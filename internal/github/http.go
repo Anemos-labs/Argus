@@ -15,6 +15,12 @@ import (
 
 const maxResponse = 8 << 20
 
+// A page decoder validates the complete bounded document while streaming
+// rows. It may consult pagination relations but never follows remote URLs.
+type pageDecoder interface {
+	decodePage(data []byte, status int, links []string) error
+}
+
 type authorization struct {
 	installation int64
 	value        string
@@ -209,11 +215,11 @@ func (a *App) request(ctx context.Context, auth authorization, method, path stri
 	if len(data) > maxResponse {
 		return errSize
 	}
+	if page, ok := out.(pageDecoder); ok {
+		return page.decodePage(data, res.StatusCode, res.Header.Values("Link"))
+	}
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) || json.Unmarshal(data, out) != nil {
 		return errResponse
-	}
-	if page, ok := out.(interface{ pagination(int, []string) error }); ok {
-		return page.pagination(res.StatusCode, res.Header.Values("Link"))
 	}
 	return nil
 }

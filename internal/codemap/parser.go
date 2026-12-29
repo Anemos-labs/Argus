@@ -16,7 +16,7 @@ const maxFileFacts = 1536
 
 type reference struct {
 	Path string `json:"path"`
-	Name string `json:"name,omitempty"` // Go alias, Python member, TS alias pattern
+	Name string `json:"name,omitempty"` // language-specific alias, member or import form
 }
 
 // A file records unresolved facts. Binding these to the current tree again is
@@ -24,11 +24,12 @@ type reference struct {
 type file struct {
 	OID     string      `json:"oid"`
 	Size    int         `json:"size"`
-	Name    string      `json:"name,omitempty"` // Go package or module
+	Name    string      `json:"name,omitempty"` // package, module or crate name
 	Imports []reference `json:"imports,omitempty"`
-	Defs    []string    `json:"defs,omitempty"` // package-level Go declarations
-	Uses    []string    `json:"uses,omitempty"` // unqualified and qualified Go references
+	Defs    []string    `json:"defs,omitempty"` // named declarations
+	Uses    []string    `json:"uses,omitempty"` // unqualified and qualified references
 	BaseURL string      `json:"base_url,omitempty"`
+	Test    bool        `json:"test,omitempty"`
 	Partial bool        `json:"partial,omitempty"`
 }
 
@@ -41,6 +42,8 @@ func language(name string) string {
 	switch path.Base(name) {
 	case "go.mod":
 		return "Go"
+	case "Cargo.toml":
+		return "Rust"
 	case "tsconfig.json":
 		return "TypeScript"
 	case "jsconfig.json":
@@ -49,6 +52,10 @@ func language(name string) string {
 	switch path.Ext(name) {
 	case ".go":
 		return "Go"
+	case ".java":
+		return "Java"
+	case ".rs":
+		return "Rust"
 	case ".ts", ".tsx", ".mts", ".cts":
 		return "TypeScript"
 	case ".js", ".jsx", ".mjs", ".cjs":
@@ -61,7 +68,7 @@ func language(name string) string {
 
 func parserKind(name string) string {
 	switch p := path.Base(name); p {
-	case "go.mod", "tsconfig.json", "jsconfig.json", "package.json":
+	case "go.mod", "tsconfig.json", "jsconfig.json", "package.json", "Cargo.toml":
 		return p
 	}
 	return language(name)
@@ -124,6 +131,12 @@ func parseFile(name, id string, src []byte) *file {
 		f.Partial = f.Name == ""
 	case "Go":
 		f.parseGo(src)
+	case "Java":
+		f.parseJava(src)
+	case "Rust":
+		f.parseRust(src)
+	case "Cargo.toml":
+		f.parseCargo(src)
 	case "TypeScript", "JavaScript":
 		f.parseJS(src)
 	case "Python":

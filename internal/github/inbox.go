@@ -126,10 +126,7 @@ var (
 	prevPage = regexp.MustCompile(`(?i);\s*rel\s*=\s*(?:"prev"|prev)\s*([,;]|$)`)
 )
 
-func (p *inboxPage) pagination(status int, links []string) error {
-	if status != http.StatusOK {
-		return errResponse
-	}
+func (p *inboxPage) pagination(links []string) error {
 	previous := false
 	for _, link := range links {
 		if nextPage.MatchString(link) {
@@ -150,14 +147,17 @@ func (p *inboxPage) pagination(status int, links []string) error {
 	return nil
 }
 
-// UnmarshalJSON is called by json.Unmarshal after it checks the full JSON
-// syntax. Bound allocation by the page size even for a mislabeled response
-// full of tiny objects. Unknown fields, including PR descriptions, are skipped.
-func (p *inboxPage) UnmarshalJSON(data []byte) error {
-	d := json.NewDecoder(bytes.NewReader(data))
-	if first, err := d.Token(); p.repo == nil || err != nil || first != json.Delim('[') || !utf8.Valid(data) {
+// Bound allocation by page size even for a response full of tiny objects.
+// The decoder skips descriptions and other fields outside the inbox contract.
+func (p *inboxPage) decodePage(data []byte, status int, links []string) error {
+	if status != http.StatusOK || p.repo == nil || !utf8.Valid(data) {
 		return errResponse
 	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	if first, err := d.Token(); err != nil || first != json.Delim('[') {
+		return errResponse
+	}
+	p.pulls, p.more = nil, false
 	if d.More() {
 		p.pulls = make([]PullSummary, 0, inboxPageSize)
 	}
@@ -203,7 +203,12 @@ func (p *inboxPage) UnmarshalJSON(data []byte) error {
 			Head: strings.ToLower(row.Head.SHA), Base: strings.ToLower(row.Base.SHA), BaseRef: row.Base.Ref,
 		})
 	}
-	return nil
+	// More also returns false at EOF. Require an actual closing bracket and
+	// permit only JSON whitespace after the array.
+	if last, err := d.Token(); err != nil || last != json.Delim(']') || len(bytes.Trim(data[d.InputOffset():], " \t\r\n")) != 0 {
+		return errResponse
+	}
+	return p.pagination(links)
 }
 
 func inboxSeparator(r rune) bool {

@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	cacheVersion  = 4
+	cacheVersion  = 7
 	maxCacheBytes = 40 << 20
 )
 
@@ -25,11 +25,12 @@ var repoName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,100}/[a-zA-Z0-9_.-]{1,100}$
 // snapshot stores metadata, never worktree contents or a PR head. Loading
 // another commit's snapshot is only a hint for reusing matching blob IDs.
 type snapshot struct {
-	Version int              `json:"version"`
-	Scope   string           `json:"scope"`
-	Base    string           `json:"base"`
-	Files   map[string]*file `json:"files"`
-	Skipped int              `json:"skipped"`
+	resolved graph
+	Version  int              `json:"version"`
+	Scope    string           `json:"scope"`
+	Base     string           `json:"base"`
+	Files    map[string]*file `json:"files"`
+	Skipped  int              `json:"skipped"`
 }
 
 type cache struct {
@@ -106,9 +107,9 @@ func openCache(req Request, checkout string) (*cache, error) {
 
 func (c *cache) filename() string { return c.key + ".map" }
 
-// read treats missing, incompatible and damaged files as cold starts. The
+// load treats missing, incompatible and damaged files as cold starts. The
 // checksum detects torn writes or corruption. The directory must be private.
-func (c *cache) read() (*snapshot, error) {
+func (c *cache) load(indexOnly bool) (*snapshot, error) {
 	fi, err := c.Lstat(c.filename())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -119,37 +120,49 @@ func (c *cache) read() (*snapshot, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, errors.New("codemap: unexpected cache file type")
 	}
-	if fi.Size() > maxCacheBytes {
+	f, err := c.Open(c.filename())
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	f, err := c.Open(c.filename())
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxCacheBytes+1))
+	fi, err = f.Stat() // read the size of this exact atomically published file
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > maxCacheBytes || len(b) <= sha256.Size {
+	if fi.Size() > maxCacheBytes || fi.Size() <= sha256.Size {
 		return nil, nil
+	}
+	b := make([]byte, fi.Size())
+	if _, err := io.ReadFull(f, b); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, nil
+		}
+		return nil, err
 	}
 	data := b[sha256.Size:]
 	check := sha256.Sum256(data)
 	if !bytes.Equal(b[:sha256.Size], check[:]) {
 		return nil, nil
 	}
+	view, metadata := c.decodeIndex(data)
+	if view == nil || indexOnly {
+		return view, nil
+	}
 	var s snapshot
-	if json.Unmarshal(data, &s) != nil || s.Version != cacheVersion || s.Scope != c.key ||
-		!isOID(s.Base) || s.Files == nil || len(s.Files) > maxFiles || s.Skipped < 0 {
+	if json.Unmarshal(metadata, &s) != nil || s.Version != cacheVersion || s.Scope != c.key ||
+		s.Base != view.Base || s.Files == nil || len(s.Files) != len(view.resolved.paths) || s.Skipped < 0 {
 		return nil, nil
 	}
-	for name, f := range s.Files {
-		if f == nil || !safePath(name) || language(name) == "" || !isOID(f.OID) ||
-			f.Size < 0 || f.Size > maxFileBytes {
+	for _, name := range view.resolved.paths {
+		f := s.Files[name]
+		if f == nil || !isOID(f.OID) || f.Size < 0 || f.Size > maxFileBytes {
 			return nil, nil
 		}
 	}
+	s.resolved = view.resolved
 	return &s, nil
 }
 
@@ -160,7 +173,11 @@ func (c *cache) write(s *snapshot) error {
 	if err != nil {
 		return err
 	}
-	if len(data)+sha256.Size > maxCacheBytes {
+	index, err := s.encodeIndex()
+	if err != nil {
+		return err
+	}
+	if len(data)+len(index)+sha256.Size > maxCacheBytes {
 		return errors.New("codemap: metadata exceeds cache limit")
 	}
 	var salt [12]byte
@@ -173,8 +190,13 @@ func (c *cache) write(s *snapshot) error {
 		return err
 	}
 	defer c.Remove(tmp)
-	digest := sha256.Sum256(data)
-	_, err = f.Write(digest[:])
+	digest := sha256.New()
+	digest.Write(index)
+	digest.Write(data)
+	_, err = f.Write(digest.Sum(nil))
+	if err == nil {
+		_, err = f.Write(index)
+	}
 	if err == nil {
 		_, err = f.Write(data)
 	}

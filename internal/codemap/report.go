@@ -49,7 +49,7 @@ func (r *Report) baseline(g graph) {
 	r.appendLinks(configs)
 }
 
-func (r *Report) impact(delta tree, before, after graph) {
+func (r *Report) impact(delta tree, before, after graph) []string {
 	changed := make(map[string]bool, len(delta.files))
 	for _, d := range delta.files {
 		changed[d.path] = true
@@ -127,6 +127,7 @@ func (r *Report) impact(delta tree, before, after graph) {
 	}
 	r.traceChains(chain, reached, incoming, outgoing)
 	r.Paths = r.sample(r.Paths)
+	return callers
 }
 
 type trace struct {
@@ -211,6 +212,9 @@ func (r Report) Context(maxBytes int) string {
 			record("caller", r.ImpactedPaths[i])
 		}
 	}
+	for _, p := range r.TestPaths[:min(len(r.TestPaths), 4)] {
+		record("candidate_test", p)
+	}
 	for _, l := range r.Links {
 		if !record("edge", l) {
 			break
@@ -223,6 +227,9 @@ func (r Report) Context(maxBytes int) string {
 		if i < len(r.ImpactedPaths) {
 			record("caller", r.ImpactedPaths[i])
 		}
+	}
+	for i := 4; i < len(r.TestPaths); i++ {
+		record("candidate_test", r.TestPaths[i])
 	}
 	if r.Head == "" || r.Base == r.Head {
 		for _, p := range r.Paths {

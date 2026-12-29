@@ -24,6 +24,10 @@ type graph struct {
 }
 
 type resolver struct {
+	rustLookups   int
+	cargo         map[string]cargoPackage
+	java          map[javaSymbol]string
+	javaLookups   int
 	workspaces    map[string]string
 	files         map[string]*file
 	packages      map[string]*goPackage // directory and package name
@@ -42,6 +46,9 @@ func resolve(ctx context.Context, files map[string]*file) (graph, error) {
 	g := graph{paths: slices.Sorted(maps.Keys(files))}
 	r := resolver{files: files, workspaces: map[string]string{}, packages: map[string]*goPackage{}, modules: map[string]*goPackage{}}
 	for _, p := range g.paths {
+		if err := ctx.Err(); err != nil {
+			return graph{}, err
+		}
 		if name := files[p].Name; path.Base(p) == "package.json" && name != "" {
 			if _, exists := r.workspaces[name]; exists {
 				r.workspaces[name] = ""
@@ -50,8 +57,14 @@ func resolve(ctx context.Context, files map[string]*file) (graph, error) {
 				r.workspaces[name] = p
 			}
 		}
-		if path.Ext(p) == ".go" {
+		if path.Base(p) == "Cargo.toml" {
+			r.cargoFile(p, files[p])
+		}
+		switch path.Ext(p) {
+		case ".go":
 			r.packageFile(p, files[p])
+		case ".java":
+			r.javaFile(p, files[p])
 		}
 	}
 	for _, p := range g.paths {
@@ -76,6 +89,10 @@ func resolve(ctx context.Context, files map[string]*file) (graph, error) {
 		switch parserKind(p) {
 		case "Go":
 			r.goEdges(p, f, add)
+		case "Java":
+			r.javaEdges(p, f, add)
+		case "Rust":
+			r.rustEdges(p, f, add)
 		case "TypeScript", "JavaScript":
 			r.jsEdges(p, f, add)
 		case "Python":

@@ -294,7 +294,7 @@ func BenchmarkInboxDecodePage(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				p := inboxPage{repo: repo}
-				if err := json.Unmarshal(raw, &p); err != nil || len(p.pulls) != inboxPageSize {
+				if err := p.decodePage(raw, http.StatusOK, nil); err != nil || len(p.pulls) != inboxPageSize {
 					b.Fatal("failed to decode the fixture")
 				}
 			}
@@ -325,9 +325,23 @@ func TestInboxRequiresCompleteOpenPullSchema(t *testing.T) {
 				t.Fatal(err)
 			}
 			page := inboxPage{repo: &Repository{ID: 11, FullName: inboxRepo}}
-			if err := json.Unmarshal(raw, &page); err == nil {
+			if err := page.decodePage(raw, http.StatusOK, nil); err == nil {
 				t.Fatal("invalid inbox row accepted")
 			}
 		})
+	}
+}
+
+func TestInboxRequiresOneCompleteArray(t *testing.T) {
+	row, err := json.Marshal(inboxRow(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	truncated := "[" + string(row)
+	for _, body := range []string{"", "null", "[", truncated, truncated + ",]", "[] []", "[]\u00a0", "[]x"} {
+		page := inboxPage{repo: &Repository{ID: 11, FullName: inboxRepo}}
+		if page.decodePage([]byte(body), http.StatusOK, nil) == nil {
+			t.Error("accepted invalid array or trailing content")
+		}
 	}
 }

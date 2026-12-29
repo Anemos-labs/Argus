@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -57,19 +58,15 @@ func Lookup(ctx context.Context, req Request, query string) (Neighborhood, error
 		return Neighborhood{}, err
 	}
 	defer store.Close()
-	base, err := store.read()
+	base, err := store.load(true)
 	if err != nil {
 		return Neighborhood{}, err
 	}
 	if base == nil || !strings.EqualFold(base.Base, req.Base) {
 		return Neighborhood{}, ErrNoMap
 	}
-	result := Neighborhood{Base: base.Base, Matches: []string{}, Incoming: []Link{}, Outgoing: []Link{}, Partial: base.Skipped > 0}
-	g, err := resolve(ctx, base.Files)
-	if err != nil {
-		return Neighborhood{}, err
-	}
-	result.Partial = result.Partial || g.partial
+	g := base.resolved
+	result := Neighborhood{Base: base.Base, Matches: []string{}, Incoming: []Link{}, Outgoing: []Link{}, Partial: g.partial}
 	addMatch := func(p string) {
 		result.Total++
 		if len(result.Matches) < maxMatches {
@@ -78,12 +75,11 @@ func Lookup(ctx context.Context, req Request, query string) (Neighborhood, error
 			result.Truncated = true
 		}
 	}
-	if base.Files[query] != nil {
+	if _, ok := slices.BinarySearch(g.paths, query); ok {
 		addMatch(query)
 	}
 	needle := strings.ToLower(query)
 	for _, p := range g.paths {
-		result.Partial = result.Partial || base.Files[p].Partial
 		if p != query && strings.Contains(strings.ToLower(p), needle) {
 			addMatch(p)
 		}

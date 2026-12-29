@@ -49,6 +49,7 @@ type Report struct {
 	Paths         []string       `json:"paths"`
 	Links         []Link         `json:"links"`
 	ChangedPaths  []string       `json:"changed_paths,omitempty"`
+	TestPaths     []string       `json:"test_paths,omitempty"`
 	ImpactedPaths []string       `json:"impacted_paths,omitempty"`
 	Partial       bool           `json:"partial"`
 	Truncated     bool           `json:"truncated"`
@@ -106,13 +107,14 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 	}
 	var base *snapshot
 	if !req.Rebuild {
-		base, err = store.read()
+		base, err = store.load(false)
 		if err != nil {
 			return Report{}, err
 		}
 	}
 	report := Report{Base: req.Base, Head: req.Head, Languages: map[string]int{}, Paths: []string{}, Links: []Link{}}
-	if base != nil && base.Base == req.Base {
+	warm := base != nil && base.Base == req.Base
+	if warm {
 		report.Reused = len(base.Files)
 	} else {
 		t, err := g.tree(ctx, req.Base, "")
@@ -130,9 +132,6 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		if err := ctx.Err(); err != nil {
 			return Report{}, err
 		}
-		if err := store.write(base); err != nil {
-			return Report{}, err
-		}
 		report.Reused, report.Parsed = index.reused, index.parsed
 	}
 	report.Skipped, report.Files = base.Skipped, len(base.Files)
@@ -140,12 +139,22 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		report.Languages[language(p)]++
 		report.Partial = report.Partial || f.Partial
 	}
-	before, err := resolve(ctx, base.Files)
-	if err != nil {
-		return Report{}, err
+	if !warm {
+		base.resolved, err = resolve(ctx, base.Files)
+		if err != nil {
+			return Report{}, err
+		}
+		base.resolved.partial = base.resolved.partial || report.Partial || report.Skipped != 0
+		if err := ctx.Err(); err != nil {
+			return Report{}, err
+		}
+		if err := store.write(base); err != nil {
+			return Report{}, err
+		}
 	}
+	before := base.resolved
 	report.Edges = len(before.links)
-	report.Partial = report.Partial || before.partial || report.Skipped != 0
+	report.Partial = before.partial
 	if !compare {
 		report.baseline(before)
 	} else {
@@ -181,14 +190,15 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		report.HeadParsed = newFiles.parsed
 		report.Skipped += newFiles.skipped
 		report.Partial = report.Partial || after.partial || report.Skipped != 0
-		report.impact(delta, before, after)
+		callers := report.impact(delta, before, after)
+		report.selectTests(delta, callers, base.Files, newFiles.files)
 	}
 	report.Truncated = report.Truncated || report.Partial
 	return report, ctx.Err()
 }
 
 func sameBindings(a, b *file) bool {
-	return a == b || a != nil && b != nil && a.Name == b.Name && a.BaseURL == b.BaseURL &&
+	return a == b || a != nil && b != nil && a.Name == b.Name && a.BaseURL == b.BaseURL && a.Test == b.Test &&
 		slices.Equal(a.Imports, b.Imports) && slices.Equal(a.Defs, b.Defs) && slices.Equal(a.Uses, b.Uses)
 }
 
