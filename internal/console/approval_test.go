@@ -695,6 +695,21 @@ func TestMatchingPartialPreservesOnlyTheSameVerifiedInventory(t *testing.T) {
 	if v.SupplyRun != original.job.ID || len(v.SupplyChecks) == 0 {
 		t.Fatal("incomplete attempt hid identical completed evidence")
 	}
+	// A mixed change can drop old test names AND change a dependency.
+	// Preserve the dependency checklist only for the same classification.
+	f.s.mu.Lock()
+	f.s.db.run(attempt.job.ID).RemovedTestCount = 5
+	f.s.mu.Unlock()
+	if f.preview(libraryAPI, 8).SupplyRun != "" {
+		t.Fatal("different removal counts retained an old checklist")
+	}
+	f.s.mu.Lock()
+	f.s.db.run(original.job.ID).RemovedTestCount = 5
+	f.s.mu.Unlock()
+	if f.preview(libraryAPI, 8).SupplyRun != original.job.ID {
+		t.Fatal("identical test removals hid an unrelated dependency checklist")
+	}
+
 	f.s.mu.Lock()
 	f.s.db.run(attempt.job.ID).SupplyChain = policy.SupplyChain([]string{"package-lock.json"})
 	f.s.mu.Unlock()
