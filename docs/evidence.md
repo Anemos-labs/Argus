@@ -54,3 +54,5 @@ ARGUS_TEST_CLI= ARGUS_TEST_LIVE=0 go test -race ./internal/review -run '^TestRes
 ```
 
 The tests use synthetic Git histories, private temporary directories and no provider connections. They check the inputs, paired revisions, workspace layout, prompt bounds, abstention, failed-start cleanup and rejection of abbreviated changes. Deployment checks for kernel confinement and a real provider run are separate.
+
+The [offline replay](evidence-replay.md) measures which definitions and callers actually fit in this packet, independently of model quality.
