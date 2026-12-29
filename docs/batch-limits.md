@@ -1,5 +1,9 @@
 # Limiting benchmark batches
 
+In **Evaluations → Start evaluation**, set **Maximum new trials**. The default is **one** even when the full comparison contains many reviews. A larger batch requires separate confirmation in the dialog. The console runs trials serially. Use [Emergency pause](model-control.md) to suspend reviews and evaluations across this instance.
+
+The authenticated `POST /api/evaluations/run` endpoint accepts `maxNewTrials` from 1 to 128. Omitting it requests one attempt. A larger value in the API request authorizes that many attempts without a further prompt.
+
 `argus-bench -max-new-trials N` caps the number of review attempts a single invocation can start. The default is zero, which leaves the existing limits in effect. Negative values are rejected. The flag does not enable live execution. Validation and offline reporting start no jobs.
 
 An attempt covers one synthetic PR, one configuration and one round. A retry also takes one slot. For an independent panel, all eight workers and the coordinator belong to one attempt. Session counts, token use, elapsed time and cost can vary within an attempt. The batch limit provides no token or spending guarantee.

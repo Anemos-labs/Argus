@@ -2,6 +2,8 @@
 
 Open **Performance** to compare retained pull request reviews across projects and organizations. Check the number of observations beside each measurement. A project with few completed jobs can show a short completion time while most attempts fail or stop early.
 
+To act on an individual PR, open the **Review queue** on Overview. Within the selected organization it shows only the newest retained request per project and PR number. A new request supersedes the earlier one even while queued. A single PR can need both supply verification and a check review, so filter counts overlap. Select its report to inspect the exact revision. Confirm current branch rules and live status on GitHub. A missing queue entry does not establish that a PR has been reviewed.
+
 ## Which reviews count
 
 Each finished attempt counts once. The service keeps up to 200 finished jobs across all projects in newest admission order. Default branch scans share that storage limit. The scorecards exclude scans, queued and running jobs, removed projects, and records whose repository no longer matches the registration. Removing a project or pruning history can change every affected total. The result describes a rolling sample with no fixed time window.

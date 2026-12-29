@@ -1,6 +1,6 @@
 # Comparing Argus review settings
 
-Start with **Evaluations → Start evaluation** in the operator console. A two-case development run pairs a seeded regression with a clean refactor. The default A/B/C selection runs six reviews. Add D to measure the impact map against B. Select E to test independent sessions and a short source briefing against D. Select E, F, G and H together to separate prompt wording from map presentation. Check completion and failed attempts before looking at the quality numbers.
+Start with **Evaluations → Start evaluation** in the operator console. A two-case development run pairs a seeded regression with a clean refactor. The default A/B/C selection plans six reviews. The [batch limit](batch-limits.md) defaults to one new attempt. Add D to measure the impact map against B. Select E to test independent sessions and a short source briefing against D. Select E, F, G and H together to separate prompt wording from map presentation. Check completion and failed attempts before looking at the quality numbers.
 
 Each trial uses the same production read-only assessment path with [Sleipnir v1.22.2](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/docs/CLI.md), with a coordinator and eight review workers on `chatgpt/gpt-6.3-astra` at medium effort. Each trial builds a synthetic change in a fresh Git repository. Docker and ordinary file-only workers receive its checkout. Restricted workers receive a bounded evidence package in an empty workspace. No GitHub token, actual pull request, labels, behavioral checks or review history enter the trial. The harness never posts the results.
 
@@ -38,6 +38,8 @@ Use a common set of completed cases for all four arms when examining interaction
 The [fixture guide](../benchmarks/README.md) describes 12 matched pairs in Go, JavaScript and Python. Policy, cross-file context and ordinary correctness each have a dedicated suite. Development contains 16 cases with eight expected findings. Holdout contains eight cases with five expected findings.
 
 A separate [policy challenge](../benchmarks/challenge/README.md) adds 12 holdout cases across access, consent and retention. Run `go run ./cmd/argus-bench -corpus benchmarks/challenge -split holdout -configs A,B,C,D` for offline validation. Use a separate output directory for measured runs. The evaluator accepts these six suite names and the three languages above. To introduce another suite, include its public label in the evaluator's metadata allowlist.
+
+Additional packaged holdouts include [Self-review](../benchmarks/selfreview/README.md), [Constraints](../benchmarks/constraints/README.md), [Continuity](../benchmarks/continuity/README.md) and [Ledger](../benchmarks/ledger/README.md). Select **Project administration** for Ledger in the console. Its eight clean and changed pairs include 11 expected effects. Every even prefix preserves complete pairs. Continuity requires the full 16 cases to preserve opposing policies. Running the reference checks verifies expected behavior in the synthetic fixtures. It provides no reviewer score.
 
 Run these commands at the repository root with Go and Git available.
 
@@ -131,7 +133,7 @@ The failure codes distinguish workspace and evidence preparation from worker fai
 
 Repeat a CLI command with the same output directory to run pending trials. Each reservation is recorded before launch. An interrupted reservation counts as a failure after restart. Add `-retry-failed` to retry failed cells once per invocation, up to three attempts per cell. All previous attempt counters remain in the checkpoint. Completed cells are never rerun in place. To measure a new sample, choose a fresh output directory or set the original repeat count before starting.
 
-A changed fixture, label set, protocol, configuration, runtime, image reference, budget or per-trial timeout requires a different directory. The wall timeout and parallelism can change when resuming. The [evaluation history](evaluation-history.md) stores up to 24 archived summaries plus current and legacy reports.
+A changed fixture, label set, protocol, configuration, runtime, image reference, budget or per-trial timeout requires a different directory. The wall timeout, batch limit and parallelism can change when resuming. The [evaluation history](evaluation-history.md) stores up to 24 archived summaries plus current and legacy reports.
 
 | File | Contents |
 | --- | --- |

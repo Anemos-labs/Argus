@@ -4,6 +4,8 @@ Argus is a self-hosted GitHub App for pull request review. It uses [Sleipnir](ht
 
 The local console manages GitHub installations, review settings, path rules, model teams, jobs, repository maps, review memory and evaluations. A single console administrator can manage every connected organization. Repository data is scoped by installation and project. Do not share an administrator login with people who should see only one organization.
 
+The **Review queue** on Overview groups the latest retained requests by PR. Open [Performance](docs/operations.md) to compare wait times, outcomes and reported usage across projects. **Settings → Emergency pause** [stops new model work](docs/model-control.md) across every organization without disabling code maps.
+
 ## Try the console
 
 You can explore every page without an App key, model subscription or network access. Use the sample-data switch for a clearly marked, read-only preview. The real dashboard starts empty.
@@ -48,7 +50,7 @@ Use [verified upgrades](docs/guarded-upgrades.md) for an existing guarded file-o
 
 **Public repositories, forks, bot authors and unverifiable origins require explicit review of each revision.** An operator confirms the current commits in the authenticated console. This permission expires in five minutes and works once. [Restricted reviews](docs/evidence.md) require the file-only worker. Their reviewers receive the checked diff and bounded source excerpts in an empty workspace, without a working tree or stored memories. Model text stays in Argus. A configured GitHub check can report a generic result. Insufficient evidence cannot pass.
 
-[Dependency, registry, build and workflow changes](docs/supply-chain.md) require a separate human check, including updates proposed by Dependabot. Verify the source, publisher, release and lockfile before completing the [checklist for that revision](docs/verification-checklist.md). Argus checks file names and Git submodule modes. A match cannot establish whether a package is trustworthy. Argus does not install changed dependencies. The [dependency comparison](docs/dependency-delta.md) shows selected npm, Go and Python changes and [base image declarations](docs/docker-declarations.md). See [review approval and merge checks](docs/review-trust.md) for GitHub permissions, operator steps and check conclusions.
+[Dependency, registry, build and workflow changes](docs/supply-chain.md) require a separate human check, including updates proposed by Dependabot. Verify the source, publisher, release and lockfile before completing the [checklist for that revision](docs/verification-checklist.md). Argus checks file names and Git submodule modes. A match cannot establish whether a package is trustworthy. Argus does not install changed dependencies. The [dependency comparison](docs/dependency-delta.md) shows selected npm, Go and Python changes, [base image declarations](docs/docker-declarations.md) and [literal action references](docs/action-declarations.md). See [review approval and merge checks](docs/review-trust.md) for GitHub permissions, operator steps and check conclusions.
 
 ### Decide what blocks a merge
 
@@ -74,6 +76,7 @@ The [evaluation guide](docs/benchmarks.md) explains eight configurations at fixe
 - The [fixture guide](benchmarks/README.md) covers executable reference checks and a context stress generator.
 - The [policy challenge](benchmarks/challenge/README.md) adds twelve held-out multi-file changes. [Self-review](benchmarks/selfreview/README.md) adds twelve cases for review services.
 - [Constraints](benchmarks/constraints/README.md) adds eight cases with explicit input domains. [Continuity](benchmarks/continuity/README.md) checks 16 transfers of identical changes across different project rules.
+- [Ledger](benchmarks/ledger/README.md) adds eight pairs of project administration changes, including three with two independent effects.
 
 Use the [evaluation archive](docs/evaluation-history.md) to compare aggregate reports and import summaries in an offline console. The [multi-corpus comparison](docs/multicorpus.md) pairs matching runs across suites. [Local validation](docs/validation.md), [map retrieval tests](docs/map-proof.md), [memory replay](tests/memoryproof/README.md) and [publication checks](tests/publishproof/README.md) measure skipped-commit recovery and scope isolation.
 
@@ -86,7 +89,7 @@ go run ./cmd/argus-bench -split all -configs A,B,C,D,E,F,G,H
 python3 benchmarks/fixtures/verify.py
 ```
 
-This plans the evaluation without calling a model. Use **Evaluations** on an enabled live deployment or pass `-live` explicitly to spend model time. Subscription usage is bounded by trial count and time. A dollar setting cannot cap plan tokens. Never include model event streams or private fixtures when sharing benchmark results.
+This plans the evaluation without calling a model. On a live deployment, the console defaults to **one new trial** per submission. An explicit CLI `-live` run needs [`-max-new-trials`](docs/batch-limits.md) to apply a batch limit. Each trial can use eight workers plus a coordinator. Neither a batch limit nor a dollar setting caps plan tokens. Never include model event streams or private fixtures when sharing benchmark results.
 
 For browser tests on a trusted machine with Node.js 20+, install the lockfile dependencies and a Playwright browser.
 
