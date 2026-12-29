@@ -260,3 +260,73 @@ func TestInvalidOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestResourceGatesIncludeFailedAttemptCosts(t *testing.T) {
+	o := testOptions(t)
+	o.Configs = "A"
+	o.Limit = 2
+	a := measured(t, o)
+	g := o.Gate
+	g.MinTwinPass = 1
+	g.MaxP95Seconds = 2
+	g.MaxTokensPerCompletion = 500
+	g.MaxRetries = 0
+	if err := g.Check(a.summarize(time.Now())); err != nil {
+		t.Fatal("exact boundary should pass", err)
+	}
+	g.MaxP95Seconds = 1.99
+	if err := g.Check(a.summarize(time.Now())); err == nil {
+		t.Fatal("latency regression passed")
+	}
+	g.MaxP95Seconds = 2
+	task := a.Plan.tasks()[0]
+	x := goodAttempt(task)
+	x.score = score{}
+	x.Failure = "workers"
+	x.Workers = 1
+	key := task.key()
+	a.Trials[key] = append([]attempt{x}, a.Trials[key]...)
+	g.MaxTokensPerCompletion = 750
+	if err := g.Check(a.summarize(time.Now())); err == nil {
+		t.Fatal("retries ignored")
+	}
+	g.MaxRetries = 1
+	if err := g.Check(a.summarize(time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	g.MaxTokensPerCompletion = 749
+	if err := g.Check(a.summarize(time.Now())); err == nil {
+		t.Fatal("failed attempt usage ignored")
+	}
+	g.MaxTokensPerCompletion = 9999
+	a.Trials[key][0].UsageKnown = false
+	if err := g.Check(a.summarize(time.Now())); err == nil {
+		t.Fatal("unknown cost treated as zero")
+	}
+	g.MaxTokensPerCompletion = -1
+	a.Trials[key][1].FalsePositives = 1
+	if err := g.Check(a.summarize(time.Now())); err == nil {
+		t.Fatal("failed twin passed")
+	}
+}
+
+func TestResourceGatesDoNotChangePlan(t *testing.T) {
+	o := testOptions(t)
+	id, err := PlanID(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Gate.MaxTokensPerCompletion = 1200
+	if err := o.validate(); err == nil {
+		t.Fatal("dry run accepted resource gate")
+	}
+	o.Live = true
+	check, err := PlanID(o)
+	if err != nil || id != check {
+		t.Fatal("resource threshold changed review identity")
+	}
+	o.Gate.MaxTokensPerCompletion = math.Inf(1)
+	if err := o.validate(); err == nil {
+		t.Fatal("unbounded threshold accepted")
+	}
+}

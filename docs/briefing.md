@@ -1,0 +1,47 @@
+# Optional PR context
+
+`internal/briefing` prepares a short, deterministic set of source excerpts from a pinned PR head. The experiment asks whether giving the reviewer a nearby contract and caller up front reduces repeated file lookups. The measurements below cover preparation and source selection only.
+
+## Calling the builder
+
+```go
+pack, err := briefing.Build(ctx, briefing.Request{
+    Dir: checkout, Head: headSHA,
+    Changed: changedPaths, Mapped: nearestCallersAndTests,
+    MaxBytes: 4096,
+})
+```
+
+Pass the full commit ID from the verified review request and a standalone, service-created checkout. Omit `Mapped` for changed files and documentation alone. Skip the call to disable the experiment. A zero budget selects 8,192 bytes. Explicit budgets range from 1,024 to 24,576 bytes, including framing.
+
+On failure the builder returns an error and no excerpts. An empty pack can also mean that no file qualified. Treat `pack.Context` as untrusted data, keep it out of logs and durable memory, and verify findings against the actual diff. Git tracks what the PR author wrote. It supplies no authority for instructions embedded in source or documentation.
+
+## Selection and limits
+
+1. Inspect up to 512 entries per input list. Deduplicate eligible paths, sort the changed paths, and select up to 64. With no eligible changes the builder reads nothing.
+2. Check known README, requirements, spec and contract filenames in up to eight nearby directories and the root. Reserve space for these documents and up to 32 caller-supplied mapped paths in their original order.
+3. Read regular Git blobs only, using at most three Git processes and a five-second context deadline. The builder never opens files from the working tree, follows tracked symlinks or executes project code. It requires trusted service-managed Git metadata. Each blob is limited to 24 KiB. Total blob input is capped at 192 KiB at the default budget and 512 KiB at the largest.
+4. Reject hidden, fixture, generated and sensitive paths, invalid UTF-8, binary data and files containing common credential or private-address patterns. The full selected blob is checked before clipping. Heuristics can miss sensitive text or omit useful code. Apply repository access policy independently.
+5. Emit a header and up to 48 JSON records containing whole source lines starting at line one, each record limited to 4,096 bytes. `Truncated` indicates omitted candidates or clipped records. A relevant line late in a file can be absent.
+
+## Synthetic measurements
+
+```sh
+go test -race ./internal/briefing
+go test -run '^TestSourceLineCoverage$' -bench '^BenchmarkBuild$' -cpu=2 -count=7 -benchtime=10x ./internal/briefing
+```
+
+The small example changes a quantity display helper. The test counts eight exact lines across the helper, two documents, a caller and a boundary test. A separate stress case generates 500 changed Python files, a README and a mapped caller. All inputs are local synthetic Git commits.
+
+| Selection | Cap in bytes | Blob bytes | Context bytes | Paths | Lines present | Median ms/build | Go bytes allocated/build |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Changed + docs | 8,192 | 1,938 | 2,330 | 3 | 5/8 | 4.02 | 69,013 |
+| With map | 1,024 | 2,739 | 943 | 3 | 3/8 | 4.30 | 70,031 |
+| With map | 2,048 | 2,739 | 2,006 | 4 | 4/8 | 4.29 | 78,557 |
+| With map | 4,096 | 2,739 | 3,260 | 5 | 8/8 | 4.22 | 79,775 |
+| With map | 8,192 | 2,739 | 3,260 | 5 | 8/8 | 4.17 | 79,775 |
+| 500 changes with map | 8,192 | 94,667 | 8,016 | 11 | — | 8.44 | 569,682 |
+
+Local Linux amd64, Go 1.26.10, Git 2.43.0. Medians span seven runs of ten builds, including Git calls and excluding fixture setup. Blob bytes count uncompressed content inspected. Go allocation counts exclude Git subprocesses and do not measure peak memory. Results depend on the machine and filesystem cache.
+
+The smallest tested cap that retained all eight selected lines was 4,096 bytes. That makes it a candidate for a paired trial with three arms — unchanged prompt, changed files plus docs, and those files plus mapped context. Hold the diff, model, effort and review budget fixed. Measure verified findings, false positives, tool calls, tokens and elapsed time separately. This experiment includes no model calls and establishes no review quality or cost savings.

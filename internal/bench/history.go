@@ -247,6 +247,6 @@ func (h History) Markdown() string {
 		}
 		write("|%s|%d|%d|%d|%d / %d / %d|%s|%s|%s|%s|%s|%s|\n", c.ID, x.Pairs, x.Excluded, x.Clusters, x.Wins, x.Ties, x.Losses, points(x.DeltaPrecision), points(x.DeltaRecall), points(x.DeltaF1), interval, number(x.DeltaSeconds), number(x.DeltaTokens))
 	}
-	write("\nWhole-run token rates include retries. Pairs use the final completed attempts for the same case and round, excluding failures on either side. Precision and recall pool comments and labels. Mean F1 differences average per-case scores, with silent controls scoring 1. Intervals resample whole fixture families.\n")
+	write("\nWhole-run token rates include retries. Pairs use the final completed attempts for the same case and round, excluding failures on either side. Precision and recall pool comments and labels. Mean F1 differences average per-case scores, with silent controls scoring 1. Intervals resample whole fixture families. Twins and repeats share a family. A small number of families can produce narrow intervals even when the difference is uncertain. Check each run's Markdown report for family-level error counts and upper limits.\n")
 	return b.String()
 }

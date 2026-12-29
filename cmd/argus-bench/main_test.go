@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,5 +40,48 @@ func TestCLIInvalidOptions(t *testing.T) {
 		if err := run(t.Context(), args, &stdout, &stderr); err == nil {
 			t.Errorf("accepted %q", args)
 		}
+	}
+}
+
+// This frozen counter schema exercises the real CLI across prompt and
+// protocol revisions. It never contacts a model or requires fixture files.
+func TestCompareCLI(t *testing.T) {
+	write := func(label, assessment string) string {
+		dir := t.TempDir()
+		samples := fmt.Sprintf(`[{"id":"case-1","pair":"postcard","suite":"policy","split":"dev","language":"python","expected":0,"digest":"%s","image":"python:3.13-bookworm"}]`, strings.Repeat(label, 64))
+		study := fmt.Sprintf(`{
+			"plan":{"assessment":"%s","protocol":"argus-bench/v0","model":"chatgpt/gpt-6.3-astra","effort":"medium",
+			"sleipnir_version":"v1.22.2","corpus":"%x","arms":[{"id":"B","depth":"standard","team":8,"impact":false}],
+			"samples":%s,"repeat":1,"budget_usd":4,"timeout_ns":1200000000000},
+			"trials":{"B/case-1/1":[{"workers":8,"steps":1,"input_tokens":100,"output_tokens":20,
+			"plan":true,"started_at":"2026-01-01T00:00:00Z","seconds":10,"usage_known":true}]}
+		}`, assessment, sha256.Sum256([]byte(samples)), samples)
+		if err := os.WriteFile(filepath.Join(dir, "results.json"), []byte(study), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	before := write("a", "argus-readonly/v0")
+	after := write("a", "argus-readonly/v1")
+	mismatch := write("b", "argus-readonly/v1")
+	args := []string{"-compare", before, "-out", after}
+	var stdout, stderr bytes.Buffer
+	if err := run(t.Context(), args, &stdout, &stderr); err != nil || !strings.Contains(stdout.String(), "Matched completed reviews") {
+		t.Fatalf("comparison failed: %v %s", err, stderr.String())
+	}
+	stdout.Reset()
+	if err := run(t.Context(), append(args, "-json"), &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Compatible, Complete bool
+		Changes              []string
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || !report.Compatible || !report.Complete || len(report.Changes) != 1 || report.Changes[0] != "assessment" {
+		t.Fatalf("unexpected JSON %s", stdout.String())
+	}
+	stdout.Reset()
+	if err := run(t.Context(), []string{"-compare", before, "-out", mismatch}, &stdout, &stderr); err == nil || !strings.Contains(stdout.String(), "Incompatible studies") {
+		t.Fatal("mismatched labels must not produce deltas")
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,10 +28,12 @@ type Options struct {
 	Gate                                          Gate
 }
 
-// Gate checks optional lower bounds on quality after checking coverage.
+// Gate checks quality, latency and efficiency after checking coverage.
 // A negative threshold skips the corresponding metric.
 type Gate struct {
-	MinPrecision, MinRecall, MinF1, MaxControlFPR float64
+	MinPrecision, MinRecall, MinF1, MinTwinPass, MaxControlFPR float64
+	MaxP95Seconds, MaxTokensPerCompletion                      float64
+	MaxRetries                                                 int
 }
 
 // Defaults validates only. A live run always needs an explicit opt-in.
@@ -39,7 +42,10 @@ func Defaults() Options {
 		Corpus: "benchmarks/fixtures", Out: "argus-benchmark", Binary: "sleipnir",
 		Split: "dev", Configs: "A,B,C", Repeat: 1, Parallel: 1, StopAfterFailures: 3,
 		Timeout: 20 * time.Minute, WallTimeout: 2 * time.Hour, BudgetUSD: 4,
-		Gate: Gate{-1, -1, -1, -1},
+		Gate: Gate{
+			MinPrecision: -1, MinRecall: -1, MinF1: -1, MinTwinPass: -1, MaxControlFPR: -1,
+			MaxP95Seconds: -1, MaxTokensPerCompletion: -1, MaxRetries: -1,
+		},
 	}
 }
 
@@ -88,12 +94,12 @@ type task struct {
 	round  int
 }
 
-func (t task) key() string { return fmt.Sprintf("%s/%s/%d", t.arm.ID, t.sample.ID, t.round) }
+func (t task) key() string { return t.arm.ID + "/" + t.sample.ID + "/" + strconv.Itoa(t.round) }
 
 // Rotate the first variant within each matched block. Every selected arm sees
 // the same cases in each round. Scheduling order never depends on a score.
 func (p plan) tasks() []task {
-	var tasks []task
+	tasks := make([]task, 0, len(p.Arms)*len(p.Samples)*p.Repeat)
 	for round := 1; round <= p.Repeat; round++ {
 		for i, c := range p.Samples {
 			for j := range p.Arms {
@@ -119,12 +125,20 @@ func (o Options) validate() error {
 		!finite(o.BudgetUSD) || o.BudgetUSD <= 0 || o.BudgetUSD > 1000 {
 		return errors.New("expected per-trial timeout 1s..6h, wall timeout 1s..24h, finite budget in (0,1000]")
 	}
-	for _, v := range []float64{o.Gate.MinPrecision, o.Gate.MinRecall, o.Gate.MinF1, o.Gate.MaxControlFPR} {
+	for _, v := range []float64{o.Gate.MinPrecision, o.Gate.MinRecall, o.Gate.MinF1, o.Gate.MinTwinPass, o.Gate.MaxControlFPR} {
 		if !finite(v) || (v != -1 && (v < 0 || v > 1)) {
 			return errors.New("gate thresholds must be -1 (off) or fractions between 0 and 1")
 		}
 		if v >= 0 && !o.Live && !o.Report {
 			return errors.New("quality gates require -live or -report")
+		}
+	}
+	for _, v := range []float64{o.Gate.MaxP95Seconds, o.Gate.MaxTokensPerCompletion, float64(o.Gate.MaxRetries)} {
+		if !finite(v) || v < 0 && v != -1 {
+			return errors.New("resource thresholds must be -1 (off) or nonnegative")
+		}
+		if v >= 0 && !o.Live && !o.Report {
+			return errors.New("resource gates require -live or -report")
 		}
 	}
 	if !slices.Contains([]string{"dev", "holdout", "all"}, o.Split) {

@@ -59,6 +59,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	f.Float64Var(&o.Gate.MinRecall, "min-recall", o.Gate.MinRecall, "minimum recall in every arm (0..1, -1 disables)")
 	f.Float64Var(&o.Gate.MinF1, "min-f1", o.Gate.MinF1, "minimum F1 in every arm (0..1, -1 disables)")
 	f.Float64Var(&o.Gate.MaxControlFPR, "max-control-fpr", o.Gate.MaxControlFPR, "maximum false-alarm fraction on controls (0..1, -1 disables)")
+	f.Float64Var(&o.Gate.MinTwinPass, "min-twin-pass", o.Gate.MinTwinPass, "minimum twin pass fraction in every arm (0..1, -1 disables)")
+	f.Float64Var(&o.Gate.MaxP95Seconds, "max-p95-seconds", o.Gate.MaxP95Seconds, "maximum p95 latency in seconds per arm (-1 disables)")
+	f.Float64Var(&o.Gate.MaxTokensPerCompletion, "max-tokens-per-completion", o.Gate.MaxTokensPerCompletion, "maximum mean tokens per completed review including failed attempts (-1 disables)")
+	f.IntVar(&o.Gate.MaxRetries, "max-retries", o.Gate.MaxRetries, "maximum retries across the whole matrix (-1 disables)")
 	if err := f.Parse(args); err != nil {
 		return err
 	}

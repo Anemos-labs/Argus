@@ -2,7 +2,7 @@
 
 Start with **Evaluations → Start evaluation** in the operator console. A two-case development run pairs a seeded regression with a clean refactor. The default A/B/C selection runs six reviews. Add D to measure the impact map against B. Check completion and failed attempts before looking at the quality numbers.
 
-Each trial uses the same production read-only assessment path, with a coordinator and eight review workers on `chatgpt/gpt-6.3-astra` at medium effort. The workers receive a synthetic change in a fresh Git repository. No GitHub token, actual pull request, labels, behavioral checks or review history enter the trial. The harness never posts the results.
+Each trial uses the same production read-only assessment path with [Sleipnir v1.22.2](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/docs/CLI.md), with a coordinator and eight review workers on `chatgpt/gpt-6.3-astra` at medium effort. The workers receive a synthetic change in a fresh Git repository. No GitHub token, actual pull request, labels, behavioral checks or review history enter the trial. The harness never posts the results.
 
 | Configuration | Scope | Required agreement | Impact hints |
 | --- | --- | ---: | --- |
@@ -17,6 +17,8 @@ B and D isolate the effect of giving a standard review the map. Their checkout a
 
 The [fixture guide](../benchmarks/README.md) describes 12 matched pairs in Go, JavaScript and Python. Policy, cross-file context and ordinary correctness each have a dedicated suite. Development contains 16 cases with eight expected findings. Holdout contains eight cases with five expected findings.
 
+A separate [policy challenge](../benchmarks/challenge/README.md) adds 12 holdout cases across access, consent and retention. Run `go run ./cmd/argus-bench -corpus benchmarks/challenge -split holdout -configs A,B,C,D` for offline validation. Use a separate output directory for measured runs. The evaluator accepts these six suite names and the three languages above. To introduce another suite, include its public label in the evaluator's metadata allowlist.
+
 Run these commands at the repository root with Go and Git available.
 
 ```sh
@@ -25,6 +27,15 @@ go test -race -count=1 ./internal/bench ./cmd/argus-bench
 ```
 
 Without `-live`, the first command validates the labels, snapshot bounds, twin identities and changed lines against temporary Git histories. It plans 96 reviews, calls no model and writes no scores. The tests include synthetic event streams through the production assessment path, all 512 possible three-by-three matching graphs, attempts with missing workers, checkpoint recovery and false-alarm controls. None measures live model quality.
+
+To measure the evaluator itself, run the in-memory benchmarks. They exclude the model, checkout, fixture loading, file writes and network time. The scoring benchmark compares two labels against 2, 24 and 128 synthetic comments. The summary benchmark computes all six pairwise intervals over 96 or 480 synthetic trials. The import benchmark checks the schema, counters and ratios in a 96-trial summary.
+
+```sh
+go test ./internal/bench -run '^$' -bench 'Benchmark(Evaluate|Summarize|DecodeSummary)$' \
+  -benchmem -benchtime 50x -cpu 1 -count 3
+```
+
+On Linux amd64 with Go 1.26.10, median times across three batches of 50 iterations on 2026-12-29 were 10 µs for scoring two comments, 0.96 ms for 96 trial counters and 1.31 ms for 480. The 480-trial summary allocated about 287 KB per iteration. Validating one 96-trial summary took 2.34 ms and allocated 779 KB. Treat these as local overhead measurements only.
 
 ## Run a live experiment
 
@@ -48,15 +59,17 @@ The console runs one trial at a time. The CLI allows up to three parallel trials
 
 Repeat a CLI command with the same output directory to run pending trials. Each reservation is recorded before launch. An interrupted reservation counts as a failure after restart. Add `-retry-failed` to retry failed cells once per invocation, up to three attempts per cell. All previous attempt counters remain in the checkpoint. Completed cells are never rerun in place. To measure a new sample, choose a fresh output directory or set the original repeat count before starting.
 
-A changed fixture, label set, protocol, configuration, image reference, budget or per-trial timeout requires a different directory. The wall timeout and parallelism can change when resuming. The UI manages its own output and keeps one previous evaluation.
+A changed fixture, label set, protocol, configuration, image reference, budget or per-trial timeout requires a different directory. The wall timeout and parallelism can change when resuming. The [evaluation history](evaluation-history.md) stores up to 24 archived summaries plus current and legacy reports.
 
 | File | Contents |
 | --- | --- |
 | `results.json` | Matrix identity and redacted counters per configuration, case and round, including failed attempts |
 | `summary.json` | Dashboard metrics, comparisons and breakdown by split, suite and language |
-| `report.md` | Human-readable scorecard with quality, usage, failures and paired differences |
+| `report.md` | Human-readable scorecard with quality, family-level uncertainty, usage, failures and paired differences |
 
 Output files use private permissions and atomic replacement. The temporary checkout, isolated runtime state and raw worker answers are discarded. The archive stores no generated claims, source, prompts or provider messages. It supports recomputing aggregates with the original scoring rules. A new label or matcher requires a fresh run. Protect local output from modification because a checksum of the plan cannot authenticate a result.
+
+The console checks every field of a summary before import. It rejects unexpected, missing and duplicate keys, unrecognized labels, invalid timings and inconsistent totals across cohorts. An imported summary can describe an earlier numeric assessment, protocol or Sleipnir release. It must still identify the pinned model and effort. The offline `-report` command can rebuild a missing summary from compatible older checkpoints. Resuming live reviews requires the exact original runtime and matrix.
 
 A completed CLI report can be read in the console by using the service's `bench` directory underneath its state directory as `-out`. Reserve its `console` subdirectory for UI runs. The two interfaces do not share a live queue. Avoid running both at once on the same deployment.
 
@@ -64,10 +77,32 @@ Rebuild the reports and enforce example quality thresholds entirely offline.
 
 ```sh
 go run ./cmd/argus-bench -report -out argus-benchmark/pilot \
-  -min-precision 0.90 -min-recall 0.80 -min-f1 0.84 -max-control-fpr 0.10
+  -min-precision 0.90 -min-recall 0.80 -min-f1 0.84 -max-control-fpr 0.10 \
+  -min-twin-pass 0.75 -max-p95-seconds 180 -max-tokens-per-completion 150000 \
+  -max-retries 0
 ```
 
-Tune thresholds on development data before using them as a release criterion. Every selected configuration must pass every enabled threshold. A missing denominator, failed trial or pending cell fails the check. The reports remain available on failure. The default gate checks completion only.
+Tune thresholds on development data before using them as a release criterion. Every selected configuration must pass every enabled threshold. A missing denominator, failed trial or pending cell fails the check. The reports remain available on failure. The default gate checks completion only. Resource thresholds apply to each configuration except `-max-retries`, which applies to the whole matrix. The token limit includes retries and fails closed when any attempt lacks usage. Thresholds evaluate existing measurements and never alter the plan identity.
+
+## Compare a prompt revision against a baseline
+
+Keep the original and candidate checkpoints in separate directories. After both runs stop, compare their saved counters. These commands read only `results.json` in each directory. They require neither model access nor a checkout of the original fixtures.
+
+```sh
+go run ./cmd/argus-bench -compare argus-benchmark/before -out argus-benchmark/after
+go run ./cmd/argus-bench -compare argus-benchmark/before -out argus-benchmark/after -json
+```
+
+The report goes to standard output. Neither directory is modified. The comparison verifies fixture and label identity independently of image names and ordering. Different fixtures, selected configurations or repeat counts yield no deltas and a nonzero exit status. An active directory lock or invalid checkpoint also stops the comparison.
+
+A changed assessment version is the intended experiment. Older protocol versions are accepted when their saved counter schema is compatible. Changes in scoring protocol, model, effort, Sleipnir version, budget, per-trial timeout, image or order trigger a warning. Confirm that the score means the same thing across versions. Keep concurrency, host load and provider conditions as similar as possible because the checkpoint cannot establish those controls.
+
+All changes are candidate minus baseline. Higher completion, precision and recall favor the candidate. Negative changes in seconds or tokens mean savings. The report includes both perspectives.
+
+- **Whole run** includes every planned cell in the completion denominator. Precision and recall describe each run's completed reviews, so look for differences in completion and recall floor. Tokens per completed review and per true positive include failed attempts. These two rates are unavailable if usage is missing.
+- **Matched reviews** use only case IDs and rounds completed on both sides. Precision and recall pool those matches. Mean F1, time and token differences pair the final successful attempts. Failures and retries still count in the whole-run table.
+
+A successful comparison command validates the inputs. It does not certify a quality gain. Look for stable improvements across suites and held-out families before changing defaults.
 
 ## Read the scores
 
@@ -80,6 +115,14 @@ Tune thresholds on development data before using them as a release criterion. Ev
 - Latencies include checkout, optional mapping, review and cleanup for completed trials. The median uses the midpoint for even samples. The 95th percentile uses nearest rank. Token and price totals include all attempts with reported usage. The Markdown report divides all reported tokens by completed reviews and by true positives. Both efficiency rates are omitted when usage is missing. Compare them on the same workload while checking recall and false alarms. API list estimates and billed charges are separate. Missing usage can understate totals.
 
 A diagnosis pattern is a proxy for semantic agreement. A genuine paraphrase can miss, and a weak explanation can match. Investigate anomalous cases with a fresh blinded assessment before revising labels. Synthetic functional and policy reviews cannot establish real-world security coverage or a ranking against another product.
+
+## Interpret small samples
+
+The Markdown report counts each underlying fixture pair once per configuration, even with multiple labels, repeated rounds and retries. It reports three overlapping outcomes. An error anywhere in the selected pair affects the first row. A missed regression label affects the second. A comment on the clean control affects the third. Each row requires every selected review relevant to that outcome to finish. For example, an incomplete regression leaves the completed control eligible for the control row only. A missing denominator appears as a dash.
+
+The one-sided 95% Clopper–Pearson upper limit estimates how much uncertainty remains under an illustrative binomial model with independent families and a common probability of at least one error over the selected rounds. For zero affected families among `n` complete families the endpoint is `1 − 0.05^(1/n)`. After eight clean families the endpoint is 31.2%. Even 20 rounds of those same eight families still give eight observations, and the event now covers all 20 rounds. A family with five errors counts once in its affected row.
+
+The cases were chosen by hand. Related examples, incomplete families and selection after tuning can all bias an estimate. Compare equal workloads. Use the limits to decide whether to add new independent examples. They do not measure production risk, adjust for testing multiple configurations or change any quality gate.
 
 ## Resolve failed trials
 

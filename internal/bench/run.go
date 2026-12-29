@@ -63,7 +63,12 @@ func Run(ctx context.Context, o Options, progress io.Writer) (Summary, error) {
 		return Summary{}, err
 	}
 	defer lock.Close()
-	a, err := loadArchive(root)
+	var a archive
+	if o.Report {
+		a, err = readCounters(root)
+	} else {
+		a, err = loadArchive(root)
+	}
 	if errors.Is(err, os.ErrNotExist) && o.Live {
 		for _, name := range []string{"summary.json", "report.md"} {
 			if _, statErr := root.Lstat(name); !errors.Is(statErr, os.ErrNotExist) {

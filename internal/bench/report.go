@@ -1,18 +1,24 @@
 package bench
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/anemos-labs/argus/internal/harness"
 )
 
 func (a archive) writeReports(root *os.Root) (Summary, error) {
-	if err := a.validate(); err != nil {
+	if a.Plan.Model != harness.Model || a.Plan.Effort != harness.Effort {
+		return Summary{}, errors.New("incompatible benchmark route")
+	}
+	if err := a.validateCounters(); err != nil {
 		return Summary{}, err
 	}
 	s := a.summarize(time.Now())
-	if err := atomicWrite(root, "report.md", []byte(s.markdown())); err != nil {
+	if err := atomicWrite(root, "report.md", []byte(s.markdown(a.familyReport()))); err != nil {
 		return Summary{}, err
 	}
 	return s, saveJSON(root, "summary.json", s)
@@ -47,7 +53,7 @@ func number(x *float64) string {
 	return fmt.Sprintf("%.2f", *x)
 }
 
-func (s Summary) markdown() string {
+func (s Summary) markdown(families string) string {
 	var b strings.Builder
 	write := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
 	write("# Argus synthetic PR evaluation\n\n")
@@ -68,6 +74,7 @@ func (s Summary) markdown() string {
 		write("|%s|%s|%d/%d|%d|%d|%d|%d|%s|%s|%s|%s|%s|%d/%d|%d/%d|%d|%d|\n", m.ID, depth, m.Completed, m.Planned, m.Failed, m.TruePositives, m.FalsePositives, m.FalseNegatives, pct(m.Precision), pct(m.Recall), pct(m.RecallFloor), pct(m.F1), pct(m.LocationAccuracy), m.FalseAlarms, m.ControlCases, m.PassingTwins, m.CompleteTwins, m.Duplicates, m.Unproven)
 	}
 	write("\nQuality uses completed trials only. The recall floor includes all planned labels. A dash means unavailable. A label needs a one-to-one match on diagnosis pattern, file and line range. Location measures exact matches among same-file diagnosis matches. Clean controls must receive no actionable comments. Twin passes require perfect positive and control reviews. These synthetic labels are proxies and unmatched findings require human adjudication.\n\n")
+	b.WriteString(families)
 	write("## Resources\n\n")
 	write("|Config|Minimum responders|Median s|p95 s|Input tokens|Output tokens|Tokens / completion|Tokens / TP|Billed USD|API list estimate USD|Missing usage|\n")
 	write("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")

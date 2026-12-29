@@ -151,6 +151,19 @@ func readSnapshot(root *os.Root, dir string) (snapshot, int, error) {
 	return files, size, err
 }
 
+// These labels are also displayed by the console on imported reports.
+var (
+	splits    = [...]string{"dev", "holdout"}
+	suites    = [...]string{"policy", "correctness", "context", "access", "consent", "retention"}
+	languages = [...]string{"go", "python", "javascript"}
+)
+
+const maxStrata = len(splits) * len(suites) * len(languages)
+
+func validStratum(split, suite, language string) bool {
+	return slices.Contains(splits[:], split) && slices.Contains(suites[:], suite) && slices.Contains(languages[:], language)
+}
+
 func loadCase(root *os.Root, id string) (fixture, int, error) {
 	var c fixture
 	b, err := readRegular(root, path.Join(id, "case.json"), 64<<10)
@@ -160,8 +173,7 @@ func loadCase(root *os.Root, id string) (fixture, int, error) {
 	if err := decode(b, &c); err != nil {
 		return c, 0, errors.New("invalid case.json")
 	}
-	if c.ID != id || !labelRE.MatchString(c.Pair) || !labelRE.MatchString(c.Suite) ||
-		(c.Split != "dev" && c.Split != "holdout") || !slices.Contains([]string{"go", "python", "javascript"}, c.Language) ||
+	if c.ID != id || !labelRE.MatchString(c.Pair) || !validStratum(c.Split, c.Suite, c.Language) ||
 		strings.TrimSpace(c.Title) == "" || c.Expected == nil || len(c.Expected) > 16 {
 		return c, 0, errors.New("invalid case metadata")
 	}

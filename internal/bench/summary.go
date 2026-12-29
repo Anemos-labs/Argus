@@ -307,6 +307,9 @@ func (g Gate) Check(s Summary) error {
 	if s.Planned == 0 || s.Completed != s.Planned || s.Failed > 0 || len(s.Configs) == 0 {
 		return errors.New("incomplete matrix: failed or unstarted trials cannot pass")
 	}
+	if g.MaxRetries >= 0 && s.Retries > g.MaxRetries {
+		return fmt.Errorf("matrix used %d retries, maximum %d", s.Retries, g.MaxRetries)
+	}
 	for _, m := range s.Configs {
 		for _, check := range []struct {
 			name      string
@@ -316,15 +319,18 @@ func (g Gate) Check(s Summary) error {
 		}{
 			{"precision", g.MinPrecision, m.Precision, false}, {"recall", g.MinRecall, m.Recall, false},
 			{"F1", g.MinF1, m.F1, false}, {"clean false-alarm rate", g.MaxControlFPR, m.CleanFalseAlarmRate, true},
+			{"twin pass rate", g.MinTwinPass, m.TwinPassRate, false},
+			{"p95 seconds", g.MaxP95Seconds, m.P95Seconds, true},
+			{"tokens per completion", g.MaxTokensPerCompletion, tokenRate(m, m.Completed), true},
 		} {
 			if check.threshold < 0 {
 				continue
 			}
 			if check.value == nil {
-				return fmt.Errorf("%s: no denominator for %s gate", m.ID, check.name)
+				return fmt.Errorf("%s: insufficient evidence for %s gate", m.ID, check.name)
 			}
 			if check.max && *check.value > check.threshold || !check.max && *check.value < check.threshold {
-				return fmt.Errorf("%s: %s failed its configured threshold", m.ID, check.name)
+				return fmt.Errorf("%s: %s measured %.6g, outside threshold %.6g", m.ID, check.name, *check.value, check.threshold)
 			}
 		}
 	}

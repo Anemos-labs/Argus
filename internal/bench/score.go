@@ -54,14 +54,16 @@ func (s score) utility() float64 {
 // just one. Extra reports for a matched label stay in the FP denominator.
 func maximum(edges [][]int, labels int) int {
 	owner := make([]int, labels)
-	var augment func(int, []bool) bool
-	augment = func(pred int, visited []bool) bool {
+	// A generation counter shares one visited array across all predictions.
+	visited := make([]int, labels)
+	var augment func(pred, generation int) bool
+	augment = func(pred, generation int) bool {
 		for _, label := range edges[pred] {
-			if visited[label] {
+			if visited[label] == generation {
 				continue
 			}
-			visited[label] = true
-			if owner[label] == 0 || augment(owner[label]-1, visited) {
+			visited[label] = generation
+			if owner[label] == 0 || augment(owner[label]-1, generation) {
 				owner[label] = pred + 1
 				return true
 			}
@@ -70,7 +72,7 @@ func maximum(edges [][]int, labels int) int {
 	}
 	n := 0
 	for i := range edges {
-		if augment(i, make([]bool, labels)) {
+		if augment(i, i+1) {
 			n++
 		}
 	}

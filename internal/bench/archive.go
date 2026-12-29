@@ -60,17 +60,24 @@ func (a archive) validate() error {
 	return a.validateCounters()
 }
 
-var metadataRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_./:+-]{0,127}$`)
+var (
+	metadataRE   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_./:+-]{0,127}$`)
+	assessmentRE = regexp.MustCompile(`^argus-readonly/v[0-9]{1,6}$`)
+	protocolRE   = regexp.MustCompile(`^argus-bench/v[0-9]{1,6}$`)
+	releaseRE    = regexp.MustCompile(`^v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$`)
+)
+
+func versionsOK(assessment, protocol, release string) bool {
+	return assessmentRE.MatchString(assessment) && protocolRE.MatchString(protocol) && releaseRE.MatchString(release)
+}
 
 // validateCounters checks saved measurements independent of the current
-// prompt version. Only comparison mode may consume a historical version.
+// prompt version. Only offline reporting may consume a historical version.
 func (a archive) validateCounters() error {
 	p := a.Plan
 	invalid := errors.New("invalid benchmark checkpoint")
-	for _, v := range []string{p.Assessment, p.Protocol, p.Model, p.Effort, p.Version} {
-		if !metadataRE.MatchString(v) {
-			return invalid
-		}
+	if !versionsOK(p.Assessment, p.Protocol, p.Version) || !metadataRE.MatchString(p.Model) || !metadataRE.MatchString(p.Effort) {
+		return invalid
 	}
 	if p.Corpus != digest(p.Samples) || len(p.Samples) < 1 || len(p.Samples) > maxCases ||
 		len(p.Arms) < 1 || len(p.Arms) > len(arms) || p.Repeat < 1 || p.Repeat > 20 ||
@@ -84,12 +91,23 @@ func (a archive) validateCounters() error {
 		}
 	}
 	seen := map[string]bool{}
+	pairs := map[string]sample{}
 	for _, s := range p.Samples {
-		if !labelRE.MatchString(s.ID) || seen[s.ID] || !labelRE.MatchString(s.Pair) || !labelRE.MatchString(s.Suite) ||
-			(s.Split != "dev" && s.Split != "holdout") || !slices.Contains([]string{"go", "javascript", "python"}, s.Language) ||
+		if !labelRE.MatchString(s.ID) || seen[s.ID] || !labelRE.MatchString(s.Pair) || !validStratum(s.Split, s.Suite, s.Language) ||
 			s.Expected < 0 || s.Expected > 16 || !hexDigest.MatchString(s.Digest) || s.Image == "" ||
 			(harness.Config{Team: 8, Depth: "standard", Image: s.Image}).Validate() != nil {
 			return invalid
+		}
+		// Explicit -cases and odd limits may select just one half of a
+		// family. A second entry must be its matched control or regression.
+		if other, ok := pairs[s.Pair]; ok {
+			if other.ID == "" || (s.Expected == 0) == (other.Expected == 0) ||
+				s.Split != other.Split || s.Suite != other.Suite || s.Language != other.Language {
+				return invalid
+			}
+			pairs[s.Pair] = sample{} // family is complete
+		} else {
+			pairs[s.Pair] = s
 		}
 		seen[s.ID] = true
 	}
@@ -108,7 +126,8 @@ func (a archive) validateCounters() error {
 				return invalid
 			}
 			if x.StartedAt.IsZero() || !finite(x.Seconds) || x.Seconds < 0 || x.Seconds > 86400 ||
-				min(x.InputTokens, x.OutputTokens, x.Workers, x.Steps, x.CacheReads) < 0 ||
+				min(x.InputTokens, x.OutputTokens, x.Workers, x.Steps, x.CacheReads) < 0 || x.Workers > 1000 ||
+				x.UsageKnown && (x.Error || min(x.Steps, x.InputTokens, x.OutputTokens) < 1) ||
 				max(x.InputTokens, x.OutputTokens, x.Workers, x.Steps, x.CacheReads) > 1<<30 ||
 				!finite(x.CostUSD) || !finite(x.ListUSD) || x.CostUSD < 0 || x.ListUSD < 0 || x.CostUSD > 1e9 || x.ListUSD > 1e9 {
 				return invalid
@@ -199,95 +218,9 @@ func ReadSummary(path string) (Summary, error) {
 		return Summary{}, err
 	}
 	defer root.Close()
-	b, err := readRegular(root, filepath.Base(path), 4<<20)
+	b, err := readRegular(root, filepath.Base(path), maxSummaryBytes)
 	if err != nil {
 		return Summary{}, err
 	}
-	var s Summary
-	if decode(b, &s) != nil || s.Assessment != review.AssessmentVersion || s.Protocol != protocol || s.Model != harness.Model || s.Effort != harness.Effort ||
-		s.Version != harness.Version || s.GeneratedAt.IsZero() || !hexDigest.MatchString(s.PlanID) ||
-		!hexDigest.MatchString(s.Corpus) || s.Planned < 1 || s.Planned > maxTrials || len(s.Configs) < 1 || len(s.Configs) > len(arms) ||
-		len(s.Breakdown) > maxCases*len(arms) || len(s.Comparisons) > 6 {
-		return Summary{}, errors.New("invalid benchmark summary")
-	}
-	var planned, completed, failed, retries int
-	byID := make(map[string]Metrics)
-	for _, m := range s.Configs {
-		if err := m.validate(); err != nil {
-			return Summary{}, err
-		}
-		if _, seen := byID[m.ID]; seen || m.Planned*len(s.Configs) != s.Planned {
-			return Summary{}, errors.New("inconsistent benchmark arms")
-		}
-		byID[m.ID] = m
-		planned += m.Planned
-		completed += m.Completed
-		failed += m.Failed
-		retries += m.Retries
-	}
-	if planned != s.Planned || completed != s.Completed || failed != s.Failed || retries != s.Retries {
-		return Summary{}, errors.New("inconsistent benchmark totals")
-	}
-	for _, b := range s.Breakdown {
-		if b.Metrics.validate() != nil || byID[b.ID].ID == "" || !labelRE.MatchString(b.Suite) ||
-			!slices.Contains([]string{"go", "python", "javascript"}, b.Language) || (b.Split != "dev" && b.Split != "holdout") {
-			return Summary{}, errors.New("invalid benchmark breakdown")
-		}
-	}
-	for _, c := range s.Comparisons {
-		left, right := byID[c.Left], byID[c.Right]
-		if left.ID == "" || right.ID == "" || c.Left == c.Right || c.Pairs != c.Wins+c.Ties+c.Losses ||
-			min(c.Wins, c.Ties, c.Losses, c.Excluded, c.Clusters) < 0 || max(c.Wins, c.Ties, c.Losses, c.Excluded, c.Clusters) > left.Planned ||
-			c.Pairs+c.Excluded != left.Planned || c.Pairs > min(left.Completed, right.Completed) || c.Clusters > c.Pairs ||
-			(c.Pairs > 0) != (c.DeltaF1 != nil) || (c.Pairs > 0) != (c.DeltaSeconds != nil) ||
-			(c.Clusters > 1) != (c.Low95 != nil) || (c.Clusters > 1) != (c.High95 != nil) ||
-			c.DeltaF1 != nil && (*c.DeltaF1 < -1 || *c.DeltaF1 > 1) ||
-			c.Low95 != nil && (*c.Low95 < -1 || *c.High95 > 1 || *c.Low95 > *c.High95) {
-			return Summary{}, errors.New("invalid benchmark comparison")
-		}
-	}
-	return s, nil
-}
-
-func (m Metrics) validate() error {
-	if !slices.Contains(arms, m.arm) || m.Planned < 1 || m.Planned > maxTrials ||
-		min(m.Completed, m.Failed, m.Retries, m.Attempts, m.ControlCases, m.FalseAlarms, m.WorkerMin, m.CompleteTwins, m.PassingTwins) < 0 ||
-		max(m.Completed, m.Failed, m.Retries, m.Attempts) > maxAttempts*m.Planned || m.Completed+m.Failed > m.Planned ||
-		m.Attempts != m.Completed+m.Failed+m.Retries || m.Completed > 0 && m.WorkerMin < m.Team ||
-		m.ControlCases > m.Completed || m.FalseAlarms > m.ControlCases || m.PassingTwins > m.CompleteTwins || m.CompleteTwins > m.Completed/2 {
-		return errors.New("invalid benchmark coverage")
-	}
-	var failed int
-	for k, n := range m.Failures {
-		if !slices.Contains(failures, k) || n < 1 || n > m.Attempts {
-			return errors.New("invalid benchmark failure counter")
-		}
-		failed += n
-	}
-	if failed != m.Failed+m.Retries || m.MissingUsage < 0 || m.MissingUsage > failed ||
-		min(m.InputTokens, m.OutputTokens) < 0 || min(m.CostUSD, m.ListUSD) < 0 ||
-		(m.MedianSeconds != nil) != (m.Completed > 0) || (m.P95Seconds != nil) != (m.Completed > 0) ||
-		m.MedianSeconds != nil && (*m.MedianSeconds < 0 || *m.P95Seconds < *m.MedianSeconds || *m.P95Seconds > 86400) {
-		return errors.New("invalid benchmark usage")
-	}
-	tp, fp, fn := m.TruePositives, m.FalsePositives, m.FalseNegatives
-	if min(tp, fp, fn, m.TextMatches, m.Duplicates, m.Unproven, m.PlannedLabels) < 0 ||
-		max(tp, fp, fn, m.TextMatches, m.Duplicates, m.Unproven) > maxFindings*m.Completed ||
-		m.PlannedLabels > 16*m.Planned || tp+fn > m.PlannedLabels || m.Duplicates > fp ||
-		m.TextMatches < tp || m.TextMatches > min(tp+fp, tp+fn) || m.FalseAlarms > fp {
-		return errors.New("invalid benchmark score")
-	}
-	expected := m
-	expected.rates()
-	for _, pair := range [][2]*float64{
-		{m.Precision, expected.Precision}, {m.Recall, expected.Recall}, {m.RecallFloor, expected.RecallFloor},
-		{m.F1, expected.F1}, {m.LocationAccuracy, expected.LocationAccuracy},
-		{m.CleanFalseAlarmRate, expected.CleanFalseAlarmRate}, {m.TwinPassRate, expected.TwinPassRate},
-	} {
-		got, want := pair[0], pair[1]
-		if (got == nil) != (want == nil) || got != nil && *got != *want {
-			return errors.New("inconsistent benchmark ratio")
-		}
-	}
-	return nil
+	return DecodeSummary(b)
 }
