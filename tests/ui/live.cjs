@@ -346,6 +346,12 @@ test('inconsistent retry counters cannot produce negative splits or inflate veri
   const summary=region(page,'Review coverage');
   await summary.getByText('3 / 3',{exact:true}).waitFor();
   assert.doesNotMatch(await summary.innerText(),/deletion retr|pass(es)? split/);
+  for (const counters of [{repacked:5}, {planned:null}, {planned:4,repacked:-1}, {repacked:1,completed:4}]) {
+    Object.assign(state.runs[0].coverage,counters);
+    await role(page,'Refresh state').click();
+    await summary.getByText('Unavailable',{exact:true}).waitFor();
+    assert.doesNotMatch(await summary.innerText(),/NaN|\/ -|deletion retr|pass(es)? split/);
+  }
 });
 
 test('unconfirmed locations are distinguishable from findings in the local report',async t=>{

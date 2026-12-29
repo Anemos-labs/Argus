@@ -315,10 +315,10 @@ function reviewProgressSummary(run) {
   const teams=run.teams||[];
   const sum=key=>teams.reduce((n,t)=>n+(t[key]||0),0);
   const b=c.ballots;
-  const {splits,deletionLabel}=replacementPasses(c);
+  const {effective,splits,deletionLabel}=replacementPasses(c);
   const metric=(label,value)=>h('div','',h('dt','',label),h('dd','',value));
   const blocked=run.status==='failed' || run.status==='partial';
-  const partial=run.status==='partial' && c.completed>0 && c.completed===c.planned-(c.repacked||0);
+  const partial=run.status==='partial' && c.completed>0 && c.completed===effective;
   const title=partial?'Partial coverage':blocked?'Review incomplete':run.status==='completed'?'Review complete':'Review stopped';
   const ratio=(n,total)=>fmt(n)+' / '+fmt(total);
   return h('section',{class:'review-result panel','aria-label':'Review coverage'},
@@ -326,7 +326,8 @@ function reviewProgressSummary(run) {
       h('span','',runDuration(run))),
     h('dl','result-numbers',
       metric(c.fixtures?'Verified in scope':'Verified paths',ratio(c.verified,c.paths)),
-      metric(b?'Passes verified':'Passes started',ratio(b?c.completed||0:c.started,b?c.planned-(c.repacked||0):c.planned)),
+      b ? metric('Passes verified', effective===null ? 'Unavailable' : ratio(c.completed??0,effective)) :
+        metric('Passes started',ratio(c.started,c.planned)),
       teams.length>0 && metric('Worker replies',ratio(sum('responded'),sum('requested'))),
       teams.length>0 && metric(b?'Validated answers':'Parsed answers',fmt(b?.valid??sum('usable')))),
     h('progress',{'aria-label':'Verified paths',value:c.verified,max:c.paths||1}),

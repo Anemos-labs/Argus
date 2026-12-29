@@ -8,16 +8,22 @@ const stages = {
 };
 const preparing = stage => ['access','fetch','map','inventory'].includes(stage);
 const count = value => Number.isSafeInteger(value) && value >= 0;
-// A deletion retry replaces a pass without splitting it into smaller groups.
-// Older runs recorded only splits in repacked.
+// A replacement retires one scheduled pass. Its replacement work is
+// already in planned. Older runs have splits but no deletionRetries.
 export function replacementPasses(coverage) {
-  const retries = coverage?.deletionRetries ?? 0;
-  const repacked = coverage?.repacked ?? 0;
-  if (!count(retries) || !count(repacked) || retries > repacked || repacked > coverage?.planned) {
-    return {splits:0, deletionLabel:false};
+  const {planned, repacked = 0, deletionRetries = 0, completed = 0} = coverage || {};
+  const unavailable = {effective:null, splits:0, deletionLabel:''};
+  if (!count(planned) || !count(repacked) || repacked > planned) return unavailable;
+  const effective = planned - repacked;
+  if (!count(completed) || completed > effective) return unavailable;
+
+  // A missing breakdown must not invalidate an independently known total.
+  if (!count(deletionRetries) || deletionRetries > repacked) {
+    return {effective, splits:0, deletionLabel:''};
   }
-  const splits = repacked - retries;
-  return {splits, deletionLabel:retries > 0 && fmt(retries)+(retries===1?' deletion retry':' deletion retries')};
+  const deletionLabel = deletionRetries === 0 ? '' :
+    fmt(deletionRetries) + (deletionRetries === 1 ? ' deletion retry' : ' deletion retries');
+  return {effective, splits:repacked - deletionRetries, deletionLabel};
 }
 const ratio = (n, total) => fmt(n) + ' of ' + fmt(total);
 const path = run => 'reviews/' + encodeURIComponent(run.id);
