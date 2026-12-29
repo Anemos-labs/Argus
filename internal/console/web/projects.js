@@ -435,7 +435,9 @@ export function runDialog(ctx, project, map = false, number = null, previous = n
       'ChatGPT subscription · dollar caps do not apply'));
     if (!map && ctx.system.runtime === 'file-only') summary.append(h('small','', 'File-only · ',fileOnlyInfo));
     if (!map && ctx.system.githubReports && selected.githubReports) {
-      summary.append(h('small','','Manually approved restricted reviews also update a report on the GitHub PR.'));
+      summary.append(h('small','',ctx.system.githubThreads ?
+        'Approving a restricted review also authorizes a GitHub summary and inline discussions.' :
+        'Manually approved restricted reviews also update a report on the GitHub PR.'));
     }
   }
   summarize();
@@ -739,7 +741,7 @@ function editProject(ctx, project) {
         'aria-labelledby':'report-title','aria-describedby':'report-help'}),
       h('span','',h('strong',{id:'report-title'},'Publish restricted review reports on GitHub'),
         h('small',{id:'report-help'},'Each restricted review still requires manual approval and excludes project memory. ',
-          restrictedReportHelp,project.private === true ? ' Other private reviews are unchanged.' :
+          restrictedReportHelp(ctx.system.githubThreads),project.private === true ? ' Other private reviews are unchanged.' :
             ' Anyone can read reports on public PRs.'))),
     ruleEditor(project)
   ], 'Save settings', data => ctx.change(projectPath(project) + '/settings', {
@@ -820,7 +822,8 @@ function projectDetail(ctx, p) {
           p.models?.length ? setting('Budget per review', '$' + fmt(p.budget)) : setting('Billing', 'ChatGPT subscription'),
           setting('Timeout', p.timeoutMinutes + ' min'),
           setting('Memory lifetime', p.memoryDays + ' days'),
-          ctx.system.githubReports && setting('Restricted reviews', p.githubReports ? 'GitHub report' : 'Local findings'),
+          ctx.system.githubReports && setting('Restricted reviews', !p.githubReports ? 'Local findings' :
+            ctx.system.githubThreads ? 'Summary and inline discussions' : 'GitHub report'),
           setting('Merge check', gates.find(([id]) => id === p.gate)?.[1] || 'Off'))),
       panel('Project context', null, mapStatus(ctx,p), h('dl', 'settings-list',
         setting('Last PR review', recent ? anchor('reviews/' + encodeURIComponent(recent.id), '#' + recent.number, 'text-link') : 'No reviews'),

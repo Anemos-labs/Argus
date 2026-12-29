@@ -20,8 +20,8 @@ A public repository, fork, bot or unverifiable contribution requires
 deployments without the file-only worker. Check the publication notice
 before approving. Restricted findings stay local by default. If the project
 enables [GitHub reports](review-trust.md#github-reports-for-restricted-reviews),
-approval also authorizes a screened PR conversation report. Ordinary
-reviews can post inline comments.
+the preview shows whether approval covers a summary and individual inline
+discussions. Each screened finding can have its own GitHub thread.
 
 Browsing alone never starts a review, calls a model or writes to a repository.
 Choose **Refresh list** to fetch current entries. Filtering uses only the rows already
@@ -69,8 +69,9 @@ The confirmation dialog sends the number (for example `{"number":42}`) to
 verifies the full revision, current project identity and origin. A permitted
 response contains a one-use value that expires in five minutes. It is held in
 memory and consumed on submission, even if the queue refuses the job.
-For restricted reviews, the preview indicates the publication policy through
-`githubReports`. A settings change requires a fresh preview.
+On restricted previews, `githubReports` indicates publication. When
+`githubThreads` is also true, the approval covers individual diff discussions.
+A settings change requires a fresh preview.
 `POST /api/projects/{id}/run` takes the number and `permit`. For explicit
 verification include both `supplyRun` and `supplyChecks`, the ordered list
 of confirmed check IDs from the preview. Omit both for a review without

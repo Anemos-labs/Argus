@@ -53,15 +53,39 @@ func githubReportRow(repo, head string, f Summary) string {
 // GitHubReportBody renders only a saved outcome. The caller revalidates the
 // installation, repository and both revisions before publishing that preview.
 func GitHubReportBody(repo string, number int, out Outcome, mode string) (body string, shown, withheld int, err error) {
-	if !github.ValidRepo(repo) || number < 1 || (mode != "findings" && mode != "summary") ||
+	if mode != "findings" && mode != "summary" {
+		return "", 0, 0, errGitHubReport
+	}
+	var b strings.Builder
+	if err := githubReportHeader(&b, repo, number, out); err != nil {
+		return "", 0, 0, err
+	}
+	if mode == "findings" {
+		for _, item := range githubReportRows(repo, out, b.Len()) {
+			if shown == 0 {
+				b.WriteString(githubReportHeading)
+			}
+			b.WriteString(item.row)
+			shown++
+		}
+	}
+	withheld = len(out.Findings) - shown
+	if mode == "summary" {
+		b.WriteString("**Summary only.** This update omits file locations and finding titles. Previously published discussions are unchanged.\n")
+	}
+	fmt.Fprintf(&b, "\n**Finding details** · %d shown · %d withheld.\n", shown, withheld)
+	return b.String(), shown, withheld, nil
+}
+
+func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome) error {
+	if !github.ValidRepo(repo) || number < 1 ||
 		(out.Status != "partial" && out.Status != "completed") ||
 		!objectID.MatchString(out.Head) || !objectID.MatchString(out.Base) ||
 		strings.Trim(out.Head, "0") == "" || strings.Trim(out.Base, "0") == "" ||
 		len(out.Findings) > MaxFindingSummaries {
-		return "", 0, 0, errGitHubReport
+		return errGitHubReport
 	}
-	var b strings.Builder
-	write := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
+	write := func(format string, args ...any) { fmt.Fprintf(b, format, args...) }
 	status := "Completed review"
 	if out.Status == "partial" {
 		status = "Partial review"
@@ -73,7 +97,7 @@ func GitHubReportBody(repo string, number int, out Outcome, mode string) (body s
 	}
 	if c := out.Coverage; c != nil {
 		if c.Verified < 0 || c.Paths < c.Verified || c.Excluded < 0 || c.Binary < 0 {
-			return "", 0, 0, errGitHubReport
+			return errGitHubReport
 		}
 		write("**%d of %d changed paths verified** · %d unverified %s\n\n", c.Verified, c.Paths, c.Paths-c.Verified, plural(c.Paths-c.Verified, "path", "paths"))
 		// Older parallel runs only recorded dispatches. Never present a
@@ -81,7 +105,7 @@ func GitHubReportBody(repo string, number int, out Outcome, mode string) (body s
 		if c.Parallel && (c.Ballots != nil || c.Completed != 0 || c.Rejected != 0 || c.Repacked != 0) {
 			if c.Repacked < 0 || c.Planned < c.Repacked || c.Completed < 0 || c.Rejected < 0 ||
 				c.Completed > c.Planned-c.Repacked || c.Rejected > c.Planned-c.Repacked-c.Completed {
-				return "", 0, 0, errGitHubReport
+				return errGitHubReport
 			}
 			write("- %d of %d passes verified", c.Completed, c.Planned-c.Repacked)
 			if c.Rejected > 0 {
@@ -118,31 +142,41 @@ func GitHubReportBody(repo string, number int, out Outcome, mode string) (body s
 	}
 	write("\n### Saved findings · %d\n\n", len(out.Findings))
 	write("| Critical | High | Medium | Low | Unrated |\n|---:|---:|---:|---:|---:|\n| %d | %d | %d | %d | %d |\n\n", counts[0], counts[1], counts[2], counts[3], counts[4])
-	if mode == "findings" {
-		findings := slices.Clone(out.Findings)
-		slices.SortFunc(findings, func(a, b Summary) int {
-			return cmp.Or(cmp.Compare(sevOrder[a.Severity], sevOrder[b.Severity]), cmp.Compare(a.Path, b.Path),
-				cmp.Compare(a.Line, b.Line), cmp.Compare(a.Title, b.Title), cmp.Compare(b.Confirms, a.Confirms))
-		})
-		const heading = "| Severity | Finding at reviewed head | Location | Confirmations |\n|---|---|---|---:|\n"
-		for _, f := range findings {
-			row := githubReportRow(repo, out.Head, f)
-			if row == "" || b.Len()+len(heading)+len(row)+256 > githubReportLimit {
-				continue
-			}
-			if shown == 0 {
-				b.WriteString(heading)
-			}
-			b.WriteString(row)
-			shown++
+	return nil
+}
+
+const githubReportHeading = "| Severity | Finding at reviewed head | Location | Confirmations |\n|---|---|---|---:|\n"
+
+type githubReportItem struct {
+	index int
+	row   string
+}
+
+// The flat and threaded previews share the same disclosure decisions, ordering
+// and byte budget. Preserve the index into the saved outcome for publication.
+func githubReportRows(repo string, out Outcome, size int) []githubReportItem {
+	indices := make([]int, len(out.Findings))
+	for i := range indices {
+		indices[i] = i
+	}
+	slices.SortFunc(indices, func(i, j int) int {
+		a, b := out.Findings[i], out.Findings[j]
+		return cmp.Or(cmp.Compare(sevOrder[a.Severity], sevOrder[b.Severity]), cmp.Compare(a.Path, b.Path),
+			cmp.Compare(a.Line, b.Line), cmp.Compare(a.Title, b.Title), cmp.Compare(b.Confirms, a.Confirms), cmp.Compare(i, j))
+	})
+	var items []githubReportItem
+	for _, i := range indices {
+		row := githubReportRow(repo, out.Head, out.Findings[i])
+		if row == "" || size+len(githubReportHeading)+len(row)+256 > githubReportLimit {
+			continue
 		}
+		if len(items) == 0 {
+			size += len(githubReportHeading)
+		}
+		items = append(items, githubReportItem{index: i, row: row})
+		size += len(row)
 	}
-	withheld = len(out.Findings) - shown
-	if mode == "summary" {
-		write("**Summary only.** File locations and finding titles remain in Argus.\n")
-	}
-	write("\n**Finding details** · %d shown · %d withheld.\n", shown, withheld)
-	return b.String(), shown, withheld, nil
+	return items
 }
 
 // Prevent two local publishers from racing a read followed by a create.
@@ -153,20 +187,36 @@ var publishingGitHubReports sync.Map
 // An ambiguous write is never followed by a second write. A subsequent
 // explicit publication starts from a fresh, complete listing.
 func PublishGitHubReport(ctx context.Context, gh *github.Client, repo string, number int, body string) (string, error) {
+	unlock, err := reservePublication(gh, repo, number, body)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	target, err := reportTarget(ctx, gh, repo, number)
+	if err != nil {
+		return "", err
+	}
+	return storeReport(ctx, gh, repo, number, body, target)
+}
+
+func reservePublication(gh *github.Client, repo string, number int, body string) (func(), error) {
 	if gh == nil || !github.ValidRepo(repo) || number < 1 || len(body) > githubReportLimit ||
 		!utf8.ValidString(body) || !strings.HasPrefix(body, githubReportMarker+"\n## Argus · ") ||
 		strings.Count(body, githubReportMarker) != 1 ||
 		!strings.Contains(body, fmt.Sprintf("](https://github.com/%s/pull/%d)", repo, number)) {
-		return "", errGitHubReport
+		return nil, errGitHubReport
 	}
 	key := fmt.Sprintf("%s#%d", strings.ToLower(repo), number)
 	if _, busy := publishingGitHubReports.LoadOrStore(key, struct{}{}); busy {
-		return "", errors.New("A report is already being published for this pull request.")
+		return nil, errors.New("A report is already being published for this pull request.")
 	}
-	defer publishingGitHubReports.Delete(key)
+	return func() { publishingGitHubReports.Delete(key) }, nil
+}
+
+func reportTarget(ctx context.Context, gh *github.Client, repo string, number int) (github.Comment, error) {
 	comments, err := gh.Comments(ctx, repo, number)
 	if err != nil {
-		return "", errors.New("Could not verify existing GitHub reports.")
+		return github.Comment{}, errors.New("Could not verify existing GitHub reports.")
 	}
 	var target github.Comment
 	for _, c := range comments {
@@ -176,15 +226,22 @@ func PublishGitHubReport(ctx context.Context, gh *github.Client, repo string, nu
 		}
 		own, err := gh.OwnsComment(ctx, c)
 		if err != nil {
-			return "", errors.New("Could not verify the GitHub App author.")
+			return github.Comment{}, errors.New("Could not verify the GitHub App author.")
 		}
 		if !own {
 			continue
 		}
 		if target.ID != 0 {
-			return "", errors.New("Multiple Argus reports exist on this pull request. No changes were made.")
+			return github.Comment{}, errors.New("Multiple Argus reports exist on this pull request. No changes were made.")
 		}
 		target = c
+	}
+	return target, nil
+}
+
+func storeReport(ctx context.Context, gh *github.Client, repo string, number int, body string, target github.Comment) (string, error) {
+	if len(body) > githubReportLimit {
+		return "", errGitHubReport
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err

@@ -3,6 +3,7 @@ package console
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -18,15 +19,17 @@ type reportPermit struct {
 }
 
 type reportPreview struct {
-	Head     string `json:"head"`
-	Base     string `json:"base"`
-	Repo     string `json:"repo"`
-	Number   int    `json:"number"`
-	Mode     string `json:"mode"`
-	Body     string `json:"body"`
-	Shown    int    `json:"shown"`
-	Withheld int    `json:"withheld"`
-	Permit   string `json:"permit"`
+	Threads    []review.ThreadDraft `json:"threads,omitempty"`
+	ReviewBody string               `json:"reviewBody,omitempty"`
+	Head       string               `json:"head"`
+	Base       string               `json:"base"`
+	Repo       string               `json:"repo"`
+	Number     int                  `json:"number"`
+	Mode       string               `json:"mode"`
+	Body       string               `json:"body"`
+	Shown      int                  `json:"shown"`
+	Withheld   int                  `json:"withheld"`
+	Permit     string               `json:"permit"`
 }
 
 // All service state checks are made under s.mu. Network calls use a snapshot.
@@ -44,14 +47,42 @@ func (s *Service) savedReport(id, mode string) (reportPermit, reportPreview, boo
 	if p == nil || !p.Enabled || p.Repo != r.Repo {
 		return reportPermit{}, reportPreview{}, false
 	}
-	body, shown, withheld, err := review.GitHubReportBody(r.Repo, r.Number, r.Outcome, mode)
+	// Do not allow a saved older run to overwrite a newer publication
+	// or race the next review of this same PR.
+	for i := range s.db.Runs {
+		newer := &s.db.Runs[i]
+		if newer.ID == id {
+			break
+		}
+		if newer.ProjectID == p.ID && newer.Number == r.Number && (newer.FinishedAt == nil ||
+			newer.GitHubReport != nil && (newer.GitHubReport.URL != "" || len(newer.GitHubReport.Threads) > 0)) {
+			return reportPermit{}, reportPreview{}, false
+		}
+	}
+	out := reportPreview{Head: r.Head, Base: r.Base, Repo: r.Repo, Number: r.Number, Mode: mode}
+	if mode == "threads" {
+		plan, err := review.GitHubThreadPlan(r.Repo, r.Number, r.Outcome)
+		if err != nil {
+			return reportPermit{}, reportPreview{}, false
+		}
+		out.Body, out.Shown, out.Withheld = plan.Body, plan.Shown, plan.Withheld
+		out.Threads, out.ReviewBody = plan.Threads, plan.ReviewBody
+	} else {
+		var err error
+		out.Body, out.Shown, out.Withheld, err = review.GitHubReportBody(r.Repo, r.Number, r.Outcome, mode)
+		if err != nil {
+			return reportPermit{}, reportPreview{}, false
+		}
+	}
+	// Bind every inline draft, its original index and the review introduction
+	// in addition to the summary. GitHub assigns the discussion IDs later.
+	encoded, err := json.Marshal(out)
 	if err != nil {
 		return reportPermit{}, reportPreview{}, false
 	}
 	a := reportPermit{permit: permit{app: s.app, project: approvalProject(*p), number: r.Number, fileOnly: true,
 		expires: time.Now().Add(permitLifetime), approval: webhook.Approval{Head: r.Head, Base: r.Base, BaseRef: r.BaseRef, Restricted: true}},
-		runID: id, mode: mode, digest: permitKey(body)}
-	out := reportPreview{Head: r.Head, Base: r.Base, Repo: r.Repo, Number: r.Number, Mode: mode, Body: body, Shown: shown, Withheld: withheld}
+		runID: id, mode: mode, digest: permitKey(string(encoded))}
 	return a, out, true
 }
 
@@ -89,8 +120,8 @@ func (s *Service) previewReport(w http.ResponseWriter, r *http.Request) {
 	if req.Mode == "" {
 		req.Mode = "findings"
 	}
-	if req.Mode != "findings" && req.Mode != "summary" {
-		reject(w, 400, "Select findings or summary.")
+	if req.Mode != "threads" && req.Mode != "findings" && req.Mode != "summary" {
+		reject(w, 400, "Choose a GitHub report format.")
 		return
 	}
 	s.mu.Lock()
@@ -137,7 +168,7 @@ func (s *Service) postReport(w http.ResponseWriter, r *http.Request) {
 	if !body(w, r, &req) {
 		return
 	}
-	if req.Permit == "" || len(req.Permit) > 128 || (req.Mode != "findings" && req.Mode != "summary") {
+	if req.Permit == "" || len(req.Permit) > 128 || (req.Mode != "threads" && req.Mode != "findings" && req.Mode != "summary") {
 		reject(w, 400, "Confirm a preview before publishing.")
 		return
 	}
@@ -158,21 +189,42 @@ func (s *Service) postReport(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	current, _, ok := s.savedReport(a.runID, a.mode)
+	var outcome review.Outcome
+	if ok {
+		outcome = s.db.run(a.runID).Outcome
+	}
 	s.mu.Unlock()
 	if !ok || !a.matches(current) || r.Context().Err() != nil {
 		reject(w, 409, reportChanged)
 		return
 	}
-	url, err := review.PublishGitHubReport(r.Context(), client, out.Repo, out.Number, out.Body)
-	receipt := review.GitHubReport{Mode: a.mode, URL: url, Shown: out.Shown, Withheld: out.Withheld}
-	if err != nil {
-		receipt = review.GitHubReport{Mode: a.mode, Failed: true}
+	var receipt review.GitHubReport
+	if a.mode == "threads" {
+		stillCurrent := func() bool {
+			if !a.currentRevision(r.Context()) {
+				return false
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			latest, _, ok := s.savedReport(a.runID, a.mode)
+			return ok && a.matches(latest)
+		}
+		receipt, err = review.PublishGitHubThreads(r.Context(), client, out.Repo, out.Number, outcome, stillCurrent)
+	} else {
+		var url string
+		url, err = review.PublishGitHubReport(r.Context(), client, out.Repo, out.Number, out.Body)
+		receipt = review.GitHubReport{Mode: a.mode, URL: url, Shown: out.Shown, Withheld: out.Withheld, Failed: err != nil}
 	}
 	s.mu.Lock()
 	next := s.db.clone()
 	saved := next.run(a.runID)
 	if saved != nil {
+		prior := saved.GitHubReport
 		saved.RecordGitHubReport(receipt)
+		// A summary-only change or failed retry cannot delete real discussions.
+		if prior != nil && len(prior.Threads) > 0 && (a.mode != "threads" || receipt.Failed || receipt.ThreadFailure) {
+			retainDiscussions(saved.GitHubReport, prior)
+		}
 		for k, prior := range s.reportPermits {
 			if prior.project.ID == a.project.ID && prior.number == a.number {
 				delete(s.reportPermits, k)

@@ -75,42 +75,63 @@ stay in Argus by default. An enabled GitHub check can report a generic result.
 
 ## GitHub reports for restricted reviews
 
-Argus can maintain one comment in the PR conversation. **Anyone can read a
-report on a public PR.** Choose how to authorize publication.
+The summary in **Conversation** shows the reviewed commits, coverage, severity
+counts and pending safeguards. Individual findings can have their own threads
+under **Files changed**. **Anyone can read both on a public PR.**
 
-- **Future runs.** In **Projects → Edit settings**, enable
-  **Publish restricted review reports on GitHub** and save. The revision
-  preview shows that approving the review also authorizes a report with
-  findings and counts. Each restricted revision still needs manual approval.
-  This setting leaves existing runs and ordinary private reviews unchanged.
-- **One saved run.** Open the run in **Reviews** and choose **Preview GitHub
-  report**. Check the repository, PR, commits and exact comment. Select
-  **Findings and counts** or **Counts only**, confirm the text and choose
-  **Post to GitHub**. Changing the contents requires fresh confirmation.
-  This works with the project option off and leaves it off. Posting a saved
-  result starts no model work.
+- **Future runs.** In **Projects → Edit settings**, enable **Publish restricted
+  review reports on GitHub**. Check the publication notice before approving
+  each revision. On deployments with inline discussions, the same approval
+  covers the summary and individual comments. The setting leaves past runs
+  and ordinary private reviews unchanged.
+- **One saved run.** Open the run under **Reviews → Preview GitHub report**.
+  Choose a format and inspect the repository, commits, summary and any inline
+  comments. Confirm the preview and choose **Post to GitHub**. Changing the
+  format requires fresh confirmation. Posting a saved run leaves the project
+  setting unchanged and starts no model work.
 
-Both paths require an enabled project, the same repository and current PR
-revision, and a completed or partial manual restricted review with at least
-one verified path. If the head or base changes, review the new revision.
-A later publication replaces the App's previous report on that PR. Turning
-the setting off leaves the existing GitHub comment in place.
+Both paths require an enabled project and a completed or partial manual
+restricted review with at least one verified path. The open PR, repository,
+target branch, head and base must still match. If either commit changes,
+review the new revision.
 
-Both formats include commit links, path coverage, severity counts and the
-number of pending dependency or build checks, if any. **Findings and counts**
-adds screened titles, links to specific lines at the reviewed head, and
-confirmation counts. Argus withholds rows
-that fail screening or exceed the comment limit. The report excludes source
-excerpts and raw model answers. Screening can miss private information.
-Leave the setting off and inspect each preview if disclosure needs human
-review. **Counts only** omits finding titles and locations.
+| Saved report format | What reaches GitHub |
+| --- | --- |
+| **Inline discussions** (default when available) | One summary with a file index and a separate diff thread per distinct screened finding. Argus groups new threads in one `COMMENT` review. |
+| **Findings and counts** | One report with screened titles, confirmation counts and file links. Creates no inline threads. |
+| **Counts only** | One summary without finding titles or locations. Creates no inline threads. |
 
-**Report posted** confirms delivery. A partial report describes only the
-checks that finished. If the merge check is enabled, an incomplete review
-still produces `action_required`.
-Publishing cannot clear a safeguard, record supply-chain verification or
-change a check conclusion. If delivery is unconfirmed, check the PR for an
-existing comment before retrying.
+All three formats update the same summary comment. An earlier report with
+file links alone has no individual discussions. To add them, preview the saved
+run with **Inline discussions** and approve that publication. Argus reuses
+its matching threads on the same PR by path, line and title. It leaves resolved
+threads closed. Switching formats or disabling reports leaves existing
+discussions on GitHub.
+
+Argus excludes source excerpts and raw model answers from its comments.
+Some findings may be withheld by screening or size limits. Screening can miss
+private information. Leave publication off and inspect each saved preview if
+disclosure needs human review.
+
+### Replying to a finding
+
+Choose **Open discussion** on a linked finding or open **Files changed** on
+GitHub. Reply in the thread. The PR author or a user with write access can
+choose [**Resolve conversation**](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/commenting-on-a-pull-request#resolving-conversations).
+Argus never resolves discussions automatically or sends model replies.
+
+Use **Sync discussions** to refresh reply counts, resolution and outdated
+status. When **Open discussion** takes you to another tab, Argus also
+checks once when you return to the same review. Status is unknown before the first successful sync. The console's
+`POST /api/runs/{id}/report/sync` reads GitHub and stores thread metadata
+without reply text or author identities. Sync leaves [local ratings](feedback.md)
+unchanged. A resolved or outdated thread does not establish that the code
+was fixed.
+
+Summary delivery and inline delivery can succeed separately. If either is
+unconfirmed, inspect the PR before retrying. Publishing and syncing cannot
+record supply-chain verification or change a check conclusion. A partial
+review still produces `action_required` when the merge check is enabled.
 
 ## Supply-chain evidence
 
@@ -136,7 +157,7 @@ not verify artifact signatures or validate the operator's evidence. Other
 1. Grant the App [Metadata read](https://docs.github.com/en/rest/repos/repos#get-a-repository)
    and [Contents read](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app),
    [Pull requests write](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request)
-   for ordinary reviews and [PR conversation reports](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment),
+   for inline reviews and [PR conversation reports](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment),
    and [Checks write](https://docs.github.com/en/rest/checks/runs#create-a-check-run)
    for merge checks. [Issues write](https://docs.github.com/en/rest/reactions/reactions#create-reaction-for-an-issue-comment)
    enables optional command reactions. Revision previews request only Metadata and

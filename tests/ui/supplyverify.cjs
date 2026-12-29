@@ -299,6 +299,26 @@ test('restricted approval explains the GitHub report without selecting supply ch
   assert.deepEqual(last(calls).data,{number:83,permit:preview.permit});
 });
 
+test('approval discloses public inline discussions from the preview, independently of supply verification', async t => {
+  const {state,preview,previous}=supply([rows[0]]);
+  Object.assign(state.system,{runtime:'file-only',githubReports:true,githubThreads:true});
+  state.projects[0].private=false;
+  Object.assign(preview,{restricted:true,private:false,githubReports:true,githubThreads:true});
+  previous.restricted=true;
+  const {page,calls}=await session(t,{state,width:320,respond:call=>call.target.endsWith('/preview') ? {json:preview} : undefined});
+  const dialog=await openPreview(page);
+  await dialog.getByText(/one PR summary.*screened finding.*discussion on the diff.*without reopening/).waitFor();
+  await dialog.getByText(/Anyone can read the GitHub summary and inline discussions/).waitFor();
+  assert.equal(await dialog.locator(':checked').count(),0);
+  assert.equal(await start(dialog).isDisabled(),true);
+  await approve(dialog).check();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await start(dialog).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(last(calls).data,{number:83,permit:preview.permit});
+});
+
 test('a restricted approval uses the current preview policy even when the project snapshot is stale', async t => {
   const state=fixture();
   Object.assign(state.system,{runtime:'file-only',githubReports:true});
@@ -326,18 +346,21 @@ test('restricted safeguards reflect recorded publication even after settings cha
   const {state,previous}=supply([]);
   const reports=[
     [{mode:'findings',shown:1,withheld:2},/shared screened finding titles and file links/],
-    [{mode:'summary',shown:0,withheld:3},/counts only.*Findings stay local/],
-    [{mode:'findings',shown:0,withheld:3},/no finding titles.*Findings stay local/],
+    [{mode:'summary',shown:0,withheld:3},/counts only.*existing GitHub discussions/],
+    [{mode:'findings',shown:0,withheld:3},/no finding titles.*existing GitHub discussions/],
+    [{mode:'threads',shown:1,withheld:2},/screened titles and file links.*does not verify a fix/],
+    [{mode:'threads',shown:0,withheld:3},/summary without new inline discussions/],
+    [{mode:'threads',shown:1,withheld:2,threadFailure:true},/could not confirm all inline discussions/],
     [{mode:'findings',shown:1,withheld:2,failed:true},/could not confirm delivery/]
   ];
   state.runs=reports.map(([githubReport],index)=>({...previous,restricted:true,id:'report-'+index,
     githubReport:{...githubReport,url:'https://github.com/'+previous.repo+'/pull/83#issuecomment-9'}}));
   const {page}=await session(t,{state});
-  for (const [index,[report,expected]] of reports.entries()) {
+  for (const [index,[,expected]] of reports.entries()) {
     await navigate(page,'reviews/report-'+index);
     const mode=page.locator('.revision-mode');
     await mode.getByText(expected).waitFor();
-    if (report.shown) assert.equal(await mode.getByText(/Findings stay local/).count(),0);
+    assert.equal(await mode.getByText(/Findings stay local/).count(),0);
   }
 });
 

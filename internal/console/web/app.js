@@ -496,7 +496,17 @@ function poll() {
   if (pending && !document.querySelector('dialog[open]') && !document.activeElement.matches('input, textarea, select:not(.orbit select)')) render();
   refresh();
 }
-document.addEventListener('visibilitychange', poll);
+// Check once when returning from a discussion opened in this view.
+// Background polling and route changes never initiate GitHub thread reads.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  const id=view.returnFromDiscussion;
+  delete view.returnFromDiscussion;
+  const sync=id && document.querySelector('[data-discussion-sync]');
+  if (!demo && snapshot && sync && sync.dataset.discussionSync===id && !sync.disabled &&
+      !document.querySelector('dialog[open]')) sync.click();
+  else poll();
+});
 setInterval(poll, 15000);
 setInterval(() => { if (!document.hidden) tickLive(Date.now()); }, 1000);
 // Fetch only the transient counters in between catalog refreshes. A new

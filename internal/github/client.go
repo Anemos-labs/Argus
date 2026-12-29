@@ -162,10 +162,18 @@ func (pr *PullRequest) NeedsApproval(repo *Repository) bool {
 
 // Comment is the common subset of issue comments, inline comments and review bodies.
 type Comment struct {
-	ID   int64    `json:"id"`
-	Body string   `json:"body"`
-	User User     `json:"user"`
-	Via  *AppInfo `json:"performed_via_github_app"`
+	// Inline roots have an original coordinate and, when GitHub can
+	// still locate the line in the current diff, a current coordinate.
+	InReplyTo        int64    `json:"in_reply_to_id,omitempty"`
+	Path             string   `json:"path,omitempty"`
+	OriginalLine     int      `json:"original_line,omitempty"`
+	Line             int      `json:"line,omitempty"`
+	OriginalCommitID string   `json:"original_commit_id,omitempty"`
+	Side             string   `json:"side,omitempty"`
+	ID               int64    `json:"id"`
+	Body             string   `json:"body"`
+	User             User     `json:"user"`
+	Via              *AppInfo `json:"performed_via_github_app"`
 }
 
 // OwnsComment verifies the author before using a marker to edit or suppress a

@@ -5,8 +5,12 @@ const commit = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
 const endpoint = project => 'projects/' + encodeURIComponent(project.id);
 const restriction = 'Public, forked, bot or unverified contributions require manual, file-only review. Project memory is excluded. ';
 const localFindings = 'Findings stay local. GitHub can receive a generic merge check.';
-export const restrictedReportHelp = 'Argus updates one report in the GitHub PR conversation with screened finding titles and file links. ' +
-  'It flags partial coverage and excludes source code and raw model responses.';
+export function restrictedReportHelp(threads) {
+  const scope = threads ?
+    'Argus updates one PR summary and groups new discussions in one GitHub review. Each screened finding gets a discussion on the diff with its title and file link. Argus reuses matching threads without reopening them. ' :
+    'Argus updates one report in the GitHub PR conversation with screened finding titles and file links. ';
+  return scope + 'The report flags partial coverage and excludes source code and raw model responses.';
+}
 export const pendingSupply = run => Array.isArray(run.supplyChain) && run.supplyChain.length > 0 && !run.supplyReviewed;
 
 function supplyReport(runs,id,project,revision) {
@@ -123,10 +127,15 @@ function declarationDetails(ctx,run) {
 // policy has changed since the review.
 function reportNotice(report) {
   if (report?.failed) return 'Argus could not confirm delivery of the GitHub report.';
-  if (report?.mode === 'summary') return 'GitHub received counts only. Findings stay local.';
+  if (report?.threadFailure) return 'GitHub received the summary. Argus could not confirm all inline discussions.';
+  if (report?.mode === 'threads') {
+    return report.shown > 0 ? 'GitHub discussions include screened titles and file links. Resolving a discussion does not verify a fix.' :
+      'Argus posted the summary without new inline discussions.';
+  }
+  if (report?.mode === 'summary') return 'This update sent counts only and kept existing GitHub discussions.';
   if (report?.mode === 'findings') {
     return report.shown > 0 ? 'Argus shared screened finding titles and file links on the GitHub PR. Source code and raw model responses stay out of the report.' :
-      'The GitHub report contains no finding titles. Findings stay local.';
+      'This update sent no finding titles and kept existing GitHub discussions.';
   }
   return localFindings;
 }
@@ -163,6 +172,7 @@ async function requestPreview(ctx,project,number,passes = 1) {
       typeof preview.baseRef !== 'string' || !preview.baseRef || typeof preview.private !== 'boolean' || typeof preview.draft !== 'boolean' ||
       typeof preview.restricted !== 'boolean' || typeof preview.allowed !== 'boolean' ||
       (preview.githubReports !== undefined && typeof preview.githubReports !== 'boolean') ||
+      (preview.githubThreads !== undefined && typeof preview.githubThreads !== 'boolean') ||
       (preview.allowed && (!preview.permit || typeof preview.permit !== 'string'))) {
     throw new Error('The server could not confirm this revision. Request a fresh preview.');
   }
@@ -188,6 +198,8 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
     // A project can change while the PR picker is open. Show the policy
     // attached to this single-use preview instead of the earlier snapshot.
     const publish = restricted && preview.githubReports === true;
+    const threads = publish && preview.githubThreads === true;
+    const scope = threads ? 'GitHub summary and inline discussions' : 'GitHub report';
     const needsIsolation = restricted && ctx.system.runtime !== 'file-only';
     const allowed = preview.allowed && !needsIsolation;
     const paid = project.models?.length > 0;
@@ -212,7 +224,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
     const actions = h('div','dialog-actions',cancel,allowed && start);
     const body = h('div','dialog-content',revision,
       changed && note('The target branch or commits changed since your last view. Check the new head and base before approving.','amber'),
-      restricted && note(restriction + (publish ? restrictedReportHelp : localFindings)),
+      restricted && note(restriction + (publish ? restrictedReportHelp(threads) : localFindings)),
       !allowed && note(needsIsolation ? 'Review blocked. This project needs an available file-only worker.' :
         'Review blocked. Check the project settings and recheck the review provider in Settings before requesting a new preview.','red'),
       allowed && !restricted && note('This review uses the displayed commits and can publish comments on GitHub. Eligible project memories may be included.'),
@@ -231,7 +243,8 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
       verification && verification.summary,
       allowed && h('label','check-field',approve,h('span','',
         h('strong','','I approve reviewing PR #' + number + ' at the head and base shown above.'),
-        h('small','',publish && (preview.private ? 'Includes a GitHub report. ' : 'Anyone can read the GitHub report. '),passes > 1 && 'Up to ' + fmt(passes) + ' Astra passes · ',
+        h('small','',publish && (preview.private ? 'Includes a ' : 'Anyone can read the ') + scope + '. ',
+          passes > 1 && 'Up to ' + fmt(passes) + ' Astra passes · ',
           'Single use · Expires within five minutes. Changed commits require a fresh preview.'))),
       status,actions);
     content.replaceChildren(body,footer);

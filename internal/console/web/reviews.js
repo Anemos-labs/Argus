@@ -241,36 +241,167 @@ const reportModes = [['findings','Findings and counts'],['summary','Counts only'
 const validCount = value => Number.isSafeInteger(value) && value >= 0;
 const validRevision = sha => typeof sha === 'string' && /^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(sha);
 
-function reportLink(run) {
-  const url=run.githubReport?.url;
+function reportLink(run,url,discussion=false) {
   if (typeof url!=='string') return null;
-  const match=/^https:\/\/github\.com\/([a-z0-9_-]+\/[a-z0-9_.-]+)\/pull\/([1-9][0-9]*)#issuecomment-[0-9]+$/i.exec(url);
+  const match=/^https:\/\/github\.com\/([a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+)\/pull\/([1-9][0-9]*)#(issuecomment-|discussion_r)[1-9][0-9]*$/.exec(url);
   if (!match || match[1].toLowerCase()!==run.repo.toLowerCase() || match[2]!==String(run.number) ||
-      ['.','..'].includes(match[1].split('/')[1])) return null;
-  return h('a',{href:url,target:'_blank',rel:'noopener noreferrer',class:'text-link'},'View GitHub comment',icon('external',14));
+      match[3] !== (discussion?'discussion_r':'issuecomment-') || ['.','..'].includes(match[1].split('/')[1])) return null;
+  return h('a',{href:url,target:'_blank',rel:'noopener noreferrer',class:'text-link'},
+    discussion?'Open discussion':'View GitHub comment',icon('external',14));
 }
 
 function reportCounts(report) {
-  return report.mode==='summary' ? 'Counts only' :
-    fmt(report.shown)+(report.shown===1?' finding shown':' findings shown')+' · '+fmt(report.withheld)+' withheld';
+  if (report.mode==='summary') return 'Counts only';
+  const label=report.mode==='threads' ? (report.shown===1?' discussion':' discussions') :
+    (report.shown===1?' finding shown':' findings shown');
+  return fmt(report.shown)+label+' · '+fmt(report.withheld)+' withheld';
 }
 
-function reportDelivery(ctx,run) {
+// The index is the original finding position, independent of severity sorting.
+function reportDiscussions(ctx,run) {
+  const report=run.githubReport;
+  const entries=new Map();
+  const synced=Number.isFinite(Date.parse(report?.syncedAt));
+  let open=0, resolved=0, outdated=0;
+  const threads=Array.isArray(report?.threads)?report.threads:[];
+  for (const thread of threads) {
+    if (!validCount(thread?.index) || !run.findings?.[thread.index] || entries.has(thread.index)) continue;
+    const link=reportLink(run,thread.url,true);
+    if (!link) continue;
+    link.addEventListener('click',()=>{ ctx.view.returnFromDiscussion=run.id; });
+    const replies=thread.replies ?? 0;
+    if (synced) {
+      if (thread.resolved) resolved++;
+      else open++;
+      if (thread.outdated) outdated++;
+    }
+    const content=h('div','github-discussion',link,
+      !synced ? badge('Unsynced','neutral',false) :
+        thread.resolved ? badge('Resolved','green') : badge('Open','blue'),
+      synced && thread.outdated && badge('Outdated','amber',false),
+      synced && validCount(replies) && muted(fmt(replies)+(replies===1?' reply':' replies')));
+    entries.set(thread.index,{content,resolved:!!thread.resolved,outdated:!!thread.outdated});
+  }
+  return {entries,synced,open,resolved,outdated,incomplete:entries.size!==threads.length};
+}
+
+function discussionFilter(ctx,discussions,findings) {
+  const {entries,synced,open,resolved,outdated}=discussions;
+  if (!entries.size) return {};
+  const choices=[['all','All findings',findings.length],['linked','All discussions',entries.size]];
+  if (synced) choices.push(['open','Open',open],['resolved','Resolved',resolved],['outdated','Outdated',outdated]);
+  const options=choices.filter(([,,count])=>count>0).map(([value,label,count])=>[value,label+' · '+fmt(count)]);
+  const selector=select('Filter findings by GitHub discussions',options,ctx.view.discussion,apply,
+    {id:'discussion-state','aria-controls':'saved-findings'});
+  const status=h('small',{role:'status'});
+  const control=h('div','github-filter',h('label',{for:selector.id},'GitHub discussions'),selector,status);
+
+  // Keep the existing comparison filter independent. Its markers affect CSS
+  // visibility while the discussion selector only changes the hidden flag.
+  function apply() {
+    const value=ctx.view.discussion=selector.value;
+    for (const {row,index} of findings) {
+      const thread=entries.get(index);
+      row.hidden=value!=='all' && (!thread || (value==='open' && thread.resolved) ||
+        (value==='resolved' && !thread.resolved) || (value==='outdated' && !thread.outdated));
+    }
+    status.textContent=value==='outdated'?'These lines changed after the comment. A discussion can still be open.':
+      value==='open'?'Includes unresolved discussions on outdated lines.':'';
+  }
+  apply();
+  const jump=button(open?'View open findings':'View discussions',()=>{
+    selector.value=open?'open':'linked';
+    apply();
+    selector.focus({preventScroll:true});
+    control.scrollIntoView({block:'start'});
+  },'down','small');
+  return {control,jump};
+}
+
+function syncDiscussions(ctx,run) {
+  const error=h('span',{role:'alert',class:'form-error',hidden:true});
+  const sync=button('Sync discussions',async ()=>{
+    delete ctx.view.returnFromDiscussion;
+    sync.disabled=true;
+    sync.textContent='Syncing…';
+    error.hidden=true;
+    try {
+      await ctx.change('runs/'+encodeURIComponent(run.id)+'/report/sync',{},'GitHub discussions synced');
+    } catch {
+      error.textContent='Sync failed. Check GitHub access and try again.';
+      error.hidden=false;
+    } finally {
+      sync.disabled=false;
+      sync.replaceChildren(icon('refresh'),'Sync discussions');
+    }
+  },'refresh','small');
+  sync.dataset.discussionSync=run.id;
+  return h('div','github-sync',sync,error);
+}
+
+function reportDelivery(ctx,run,discussions,jump) {
   const report=run.githubReport;
   if (!report && (!run.restricted || running(run))) return null;
-  const label=report?.failed?'Delivery unconfirmed':report?'Report posted':run.gateConclusion?'Merge check only':'Local only';
+  const {entries,synced,open,resolved,outdated,incomplete}=discussions;
+  const issue=report?.threadFailure || incomplete;
+  const label=report?.failed?'Delivery unconfirmed':issue?'Check discussions':report?'Report posted':run.gateConclusion?'Merge check only':'Local only';
   const summary=report?.failed?'Check the PR for an existing comment before trying again.':
-    report?reportCounts(report):run.gateConclusion?'GitHub received the check result. The review stayed in Argus.':
+    issue?fmt(entries.size)+' confirmed discussion links':report?reportCounts(report):run.gateConclusion?'GitHub received the check result. The review stayed in Argus.':
       'Argus has no record of a report posted to this PR.';
+  const canSync=ctx.system.github && ctx.system.githubThreads && !ctx.system.offline && !ctx.demo;
   return h('section',{class:'panel github-delivery','aria-label':'GitHub delivery'},
-    h('div','stack',h('strong','inline',icon('reviews',15),'GitHub',badge(label,report?.failed?'amber':report?'green':'neutral',false)),
-      h('p','',summary)), !ctx.demo && report && !report.failed && reportLink(run));
+    h('div','stack',h('strong','inline',icon('reviews',15),'GitHub',badge(label,report?.failed || issue?'amber':report?'green':'neutral',false)),
+      h('p','',summary)),
+    !ctx.demo && report && !report.failed && reportLink(run,report.url),
+    issue && h('p','github-issue','Argus could not confirm every discussion. Check Files changed on GitHub before retrying.'),
+    entries.size>0 && h('div','github-discussions',
+      h('div','inline',synced ? [
+        badge(fmt(open)+' open','blue'),badge(fmt(resolved)+' resolved','green'),badge(fmt(outdated)+' outdated','amber',false),
+        h('small','','Synced ',relative(report.syncedAt))
+      ] : [badge('Unsynced','neutral',false),h('small','','Sync to check replies and resolution.')]),
+      actions(jump,canSync && syncDiscussions(ctx,run)),
+      h('p','','Open a discussion below to ',h('strong','','Reply'),' or ',h('strong','','Resolve conversation'),
+        ' on GitHub. Finding ratings stay in Argus.')));
+}
+
+function validReportText(text,permit) {
+  return typeof text==='string' && text.trim() && !text.includes(permit);
+}
+
+function validThreadPreview(run,result) {
+  if (!result.shown) return !result.reviewBody &&
+    (result.threads==null || (Array.isArray(result.threads) && !result.threads.length));
+  if (!Array.isArray(result.threads) || result.threads.length!==result.shown ||
+      !validReportText(result.reviewBody,result.permit)) return false;
+  const seen=new Set();
+  for (const draft of result.threads) {
+    if (!validCount(draft?.index) || seen.has(draft.index) || !validCount(draft.line) || !draft.line ||
+        !validReportText(draft.path,result.permit) || !validReportText(draft.body,result.permit)) return false;
+    const finding=run.findings?.[draft.index];
+    if (finding?.path!==draft.path || finding.line!==draft.line) return false;
+    seen.add(draft.index);
+  }
+  return true;
+}
+
+function previewContents(result) {
+  const block=(label,body)=>h('div','github-block',h('strong','',label),h('pre','',body));
+  const parts=[block('PR comment',result.body)];
+  if (result.mode==='threads' && result.shown) {
+    parts.push(block('Review introduction',result.reviewBody));
+    result.threads.forEach(({path,line,body},i)=>{
+      parts.push(block([h('span','','Inline '+(i+1)),h('code','',path+':'+line)],body));
+    });
+  }
+  return parts;
 }
 
 function previewReport(ctx,project,run) {
   const path='runs/'+encodeURIComponent(run.id)+'/report';
-  const mode=select('Report contents',reportModes,'findings',load);
-  const body=h('pre',{class:'github-body',tabindex:0,role:'region','aria-label':'Comment text',hidden:true});
+  const modes=ctx.system.githubThreads ? [['threads','Inline discussions'],...reportModes] : reportModes;
+  const mode=select('Report contents',modes,modes[0][0],load);
+  const guidance=h('small','');
+  const body=h('div',{class:'github-body',tabindex:0,role:'region','aria-label':'Comment text',hidden:true});
   const counts=h('span',{class:'muted',role:'status'});
   const error=h('p',{class:'form-error',role:'alert',hidden:true});
   const approval=h('input',{type:'checkbox',autocomplete:'off',disabled:true,onchange:validate});
@@ -283,12 +414,11 @@ function previewReport(ctx,project,run) {
       h('div','stack',h('strong','inline',icon('reviews'),destination),
         h('small','inline','Base',hash(run.base),icon('right',13),'Head',hash(run.head),
           run.status==='partial' && badge('Partial review','amber',false))),
-      note(project.private===true?'Anyone with access to this private repository can read the comment.':
-        'This comment will be publicly visible on GitHub. Check the preview for private information.','amber'),
-      h('div','stack',h('div','github-contents',mode,counts),
-        h('small','','Argus updates its existing PR comment or creates one. Publishing replaces the previous report.')),
+      note(project.private===true?'Anyone with access to this private repository can read the report and comments.':
+        'This report will be publicly visible on GitHub. Check the preview for private information.','amber'),
+      h('div','stack',h('div','github-contents',mode,counts),guidance),
       body,error,
-      h('label','check-field',approval,h('strong','','I approve posting this exact comment to '+destination+'.'))),
+      h('label','check-field',approval,h('strong','','I approve posting this preview to '+destination+'.'))),
     h('div','dialog-actions',cancel,reload,publish)),'github-preview');
   let permit='',approvedMode='',generation=0;
   dialog.addEventListener('close',()=>{generation++;clear();},{once:true});
@@ -317,6 +447,9 @@ function previewReport(ctx,project,run) {
     const current=++generation;
     const requested=mode.value;
     clear();
+    guidance.textContent=requested==='threads' ?
+      'Argus opens one discussion per eligible finding and reuses matches. Links in the PR comment replace placeholders once GitHub assigns them. Switching modes keeps existing discussions and replies.' :
+      'Argus creates or updates one PR comment. Switching modes keeps existing discussions and replies.';
     counts.textContent='Checking the current revision…';
     try {
       const result=await ctx.post(path+'/preview',{mode:requested});
@@ -325,14 +458,17 @@ function previewReport(ctx,project,run) {
           result.head!==run.head || result.base!==run.base || result.mode!==requested ||
           !validCount(result.shown) || !validCount(result.withheld) ||
           typeof result.permit!=='string' || !result.permit.trim() ||
-          typeof result.body!=='string' || !result.body.trim() || result.body.includes(result.permit)) {
+          !validReportText(result.body,result.permit) || (requested==='threads' && !validThreadPreview(run,result))) {
         unavailable('The preview does not match this saved review. Refresh the run and check both commits.');
         return;
       }
       permit=result.permit;
       approvedMode=requested;
       counts.textContent=reportCounts(result);
-      body.textContent=result.body;
+      if (requested==='threads' && !result.shown) {
+        guidance.textContent='No finding is eligible for an inline discussion. Argus will update only the PR comment and keep existing discussions.';
+      }
+      body.replaceChildren(...previewContents(result));
       body.hidden=false;
       body.scrollTop=0;
       approval.disabled=false;
@@ -376,25 +512,28 @@ export function reviewDetail(ctx, id) {
   // Feedback addresses the stored finding index, even when display order differs.
   const findings = (run.findings || []).map((finding,index) => ({finding,index}))
     .sort((a,b) => severity.indexOf(findingLevel(a.finding)) - severity.indexOf(findingLevel(b.finding)));
+  const discussions=reportDiscussions(ctx,run);
   const active = running(run);
   const comparison = active ? null : reviewDelta(ctx,run);
+  for (const item of findings) {
+    const {finding:f,index}=item;
+    const thread=discussions.entries.get(index)?.content;
+    const title=h('strong','',f.title || f.category || 'Finding');
+    const location=h('small','',f.category && f.category + ' · ', f.path && h('code','',f.path+(f.line?':'+f.line:'')));
+    const feedback=findingActions(ctx,project,run,index,!run.restricted && projectNoteButton(ctx,project,f.path));
+    item.row=thread ?
+      h('li','discussion-row',state(findingLevel(f)),
+        h('div','stack',title,location,comparison?.markers[index],findingEvidence(f)),thread,feedback) :
+      h('li','',state(findingLevel(f)),h('div','stack',title,location,comparison?.markers[index],findingEvidence(f),feedback));
+  }
+  const filter=discussionFilter(ctx,discussions,findings);
   const priorUsage = run.workers > 0 || run.inputTokens > 0 || run.outputTokens > 0 || run.costUsd > 0;
   const hasMemory = run.memory && Object.values(run.memory).some(n=>n>0);
   const waiting = active && !findings.length;
   const usageCount = n => active && !n ? '—' : fmt(n);
   const item = (name, value) => h('div', 'setting', h('dt', '', name), h('dd', '', value));
-  return [
-    back,
-    heading(run.repo + ' ' + runName(run), h('span', 'inline', state(run.status), 'Requested ' + date(run.createdAt)),
-      !ctx.demo && gitLink,
-      canReport && button('Preview GitHub report',()=>previewReport(ctx,project,run),'eye'),
-      !ctx.demo && running(run) && button('Cancel run', () => cancel(ctx, run), 'stop', 'danger'),
-      !running(run) && canRerun && button(run.number ? 'Run again' : 'Rebuild map',
-        () => runDialog(ctx, project, !run.number, run.number, {head:run.head,base:run.base,baseRef:run.baseRef}), 'refresh', 'primary')),
-    runProgress(ctx,run),
-    reviewProgressSummary(run),
-    run.number>0 && reportDelivery(ctx,run),
-    run.message && !(active && run.coverage?.parallel) && note(run.message, run.status === 'failed' ? 'red' : run.status === 'partial' ? 'amber' : 'blue'),
+  const message=run.message && !(active && run.coverage?.parallel) && note(run.message, run.status === 'failed' ? 'red' : run.status === 'partial' ? 'amber' : 'blue');
+  const details=[
     h('div', 'split',
       panel('Run details', null, h('dl', 'settings-list',
         item('Trigger', run.reason || '—'), item('Started', date(run.startedAt)), item('Finished', date(run.finishedAt)),
@@ -408,6 +547,8 @@ export function reviewDetail(ctx, id) {
           run.map?.pr_index && item(run.map.pr_index.overlay ? 'Base with PR changes' : 'PR head index',
             fmt(run.map.pr_index.files)+' files · '+fmt(run.map.pr_index.edges)+' links'),
           run.number > 0 && item('Changed files', fmt(run.map?.changed)), run.number > 0 && item('Impacted files', fmt(run.map?.impacted))))),
+  ];
+  const safeguards=[
     run.gateConclusion && panel('Merge check', badge(capitalize(run.gateConclusion.replaceAll('_', ' ')),
       run.gateConclusion === 'success' ? 'green' : run.gateConclusion === 'failure' ? 'red' : 'amber'),
       h('p', 'panel-copy', 'GitHub enforces this result only when Argus / review is required by branch rules.')),
@@ -415,6 +556,8 @@ export function reviewDetail(ctx, id) {
     run.policyFailures?.length > 0 && panel('Safeguard failures', badge(fmt(run.policyFailures.length),'red'),
       h('ul', 'findings', run.policyFailures.map(rule => h('li','', icon('warning'),
         h('div', 'stack', h('strong','', rule.name), h('code','',rule.path), h('p','',rule.reason)))))),
+  ];
+  const usage=[
     run.number > 0 && h('div', 'split',
       panel('Sleipnir usage', active && muted(priorUsage ? 'Earlier passes' : 'Pending'), h('dl', 'settings-list',
         item('Models', modelList(run)),
@@ -422,7 +565,7 @@ export function reviewDetail(ctx, id) {
           item('Response tokens', usageCount(run.outputTokens)),
           run.providerTurns>0 && [item('Reported reasoning tokens',fmt(run.reasoningTokens||0)),item('Provider turns',fmt(run.providerTurns)),item('Output limit reached',fmt(run.cutoffs||0))],
           item('Reported cost', cost(run))],
-        (!active || run.posted > 0) && item('Comments posted', fmt(run.posted))),
+        (!active || run.posted > 0) && (discussions.entries.size ? item('Linked discussions',fmt(discussions.entries.size)) : item('Comments posted',fmt(run.posted)))),
         active && !priorUsage && h('p','panel-copy','Usage totals appear when a review pass finishes.'),
         run.coverage?.parallel && priorUsage && h('p','panel-copy',run.providerTurns?
           'Output includes reported reasoning and discarded replies. Input includes cache reads and repeated context across assignments.':
@@ -434,15 +577,35 @@ export function reviewDetail(ctx, id) {
         h('dl', 'settings-list', item('Included', fmt(run.memory?.included)), item('Active', fmt(run.memory?.active)),
           item('Pending', fmt(run.memory?.pending)), item('Stale or expired', run.memory ? fmt(run.memory.stale + run.memory.expired) : '—')))),
     run.number > 0 && teams(run),
-    run.number > 0 && panel('Findings', waiting ? muted('Pending') : comparison ?
+  ];
+  const findingList=run.number > 0 && panel('Findings', waiting ? muted('Pending') : comparison ?
       h('div','delta-toolbar',muted(fmt(findings.length)),comparison.toggle) : muted(fmt(findings.length)),
-      comparison?.content,
-      findings.length ? h('ol', 'findings', findings.map(({finding:f,index}) =>
-        h('li', '', state(findingLevel(f)), h('div', 'stack', h('strong', '', f.title || f.category || 'Finding'),
-          h('small', '', f.category && f.category + ' · ', f.path && h('code', '', f.path + (f.line ? ':' + f.line : ''))),
-          comparison?.markers[index],findingEvidence(f),findingActions(ctx,project,run,index,!run.restricted && projectNoteButton(ctx,project,f.path)))))) :
+      comparison?.content, filter.control,
+      findings.length ? [
+        h('ol', {id:'saved-findings',class:'findings'}, findings.map(item=>item.row)),
+        filter.control && comparison && h('p','panel-copy github-intersection','No findings match both filters. Clear the comparison filter or select All findings.')
+      ] :
         waiting ? h('p','panel-copy','Awaiting review results.') :
         empty('shield', 'No findings recorded', run.status === 'completed' ? 'This run returned no findings.' :
-          'An unfinished review cannot establish that a pull request is clear.'))
+          'An unfinished review cannot establish that a pull request is clear.'));
+  // When discussions are live, make the work list reachable without
+  // paging through worker statistics. Keep the merge decision visible.
+  const sections=discussions.entries.size ? [
+    h('details','panel discussion-details',
+      h('summary','', 'Review details, code context and usage'),message,details,usage),
+    safeguards,findingList
+  ] : [message,details,safeguards,usage,findingList];
+  return [
+    back,
+    heading(run.repo + ' ' + runName(run), h('span', 'inline', state(run.status), 'Requested ' + date(run.createdAt)),
+      !ctx.demo && gitLink,
+      canReport && button('Preview GitHub report',()=>previewReport(ctx,project,run),'eye'),
+      !ctx.demo && running(run) && button('Cancel run', () => cancel(ctx, run), 'stop', 'danger'),
+      !running(run) && canRerun && button(run.number ? 'Run again' : 'Rebuild map',
+        () => runDialog(ctx, project, !run.number, run.number, {head:run.head,base:run.base,baseRef:run.baseRef}), 'refresh', 'primary')),
+    runProgress(ctx,run),
+    reviewProgressSummary(run),
+    run.number>0 && reportDelivery(ctx,run,discussions,filter.jump),
+    sections
   ];
 }

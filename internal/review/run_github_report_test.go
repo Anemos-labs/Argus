@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/anemos-labs/argus/internal/github"
 	"github.com/anemos-labs/argus/internal/webhook"
 )
 
@@ -86,16 +88,17 @@ func TestRestrictedReportRefusesBeforeWriteGrant(t *testing.T) {
 
 func TestRestrictedReportDelivery(t *testing.T) {
 	for _, tc := range []struct {
-		name, status   string
-		grants, writes int
-		failed         bool
+		name, status               string
+		grants, summaries, reviews int
+		failed, threadFailure      bool
 	}{
-		{"complete", "completed", 1, 1, false},
-		{"partial", "partial", 1, 1, false},
-		{"malformed coverage", "partial", 0, 0, true},
-		{"grant denied", "completed", 1, 0, true},
-		{"revoked during grant", "completed", 1, 0, false},
-		{"write denied", "partial", 1, 1, true},
+		{"complete", "completed", 1, 1, 1, false, false},
+		{"partial", "partial", 1, 1, 1, false, false},
+		{"malformed coverage", "partial", 0, 0, 0, true, false},
+		{"grant denied", "completed", 1, 0, 0, true, false},
+		{"revoked during grant", "completed", 1, 0, 0, false, false},
+		{"summary denied", "partial", 1, 1, 1, true, false},
+		{"review denied", "completed", 1, 1, 1, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRestrictedReportFixture(t)
@@ -109,11 +112,16 @@ func TestRestrictedReportDelivery(t *testing.T) {
 				f.out.Message = f.out.Coverage.description()
 			}
 			check, summary := gateResult("high", f.out)
-			grants, writes := 0, 0
+			grants, summaries, reviews := 0, 0, 0
+			plan, planErr := GitHubThreadPlan(f.job.Repo, f.job.Number, f.out)
+			inline, conversation := []github.Comment{}, []github.Comment{}
+			appUser := github.User{Type: "Bot", Login: "argus[bot]"}
+			app := &github.AppInfo{ID: f.runner.App.ID}
 			current := true
 			f.runner.PolicyCurrent = func() bool { return current }
 			const private = "synthetic private API error"
 			const comments = "/repos/Synthetic/Palette/issues/7/comments"
+			const pull = "/repos/Synthetic/Palette/pulls/7"
 			f.runner.App.HTTP.Transport = reviewTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/app/installations/8/access_tokens" && r.Method == "POST" {
 					grants++
@@ -133,33 +141,56 @@ func TestRestrictedReportDelivery(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(map[string]any{"token": "fixture", "expires_at": time.Now().Add(time.Hour)})
 					return
 				}
-				if !current || r.URL.Path != comments || r.Header.Get("Authorization") != "Bearer fixture" {
+				if !current || r.Header.Get("Authorization") != "Bearer fixture" {
 					t.Fatal("unexpected request or missing publication grant")
 				}
-				switch r.Method {
-				case "GET":
-					_ = json.NewEncoder(w).Encode([]string{})
-				case "POST":
-					writes++
+				switch r.Method + " " + r.URL.Path {
+				case "GET " + comments:
+					_ = json.NewEncoder(w).Encode(conversation)
+				case "POST " + comments:
+					summaries++
 					var payload struct{ Body string }
-					want, _, _, err := GitHubReportBody(f.job.Repo, f.job.Number, f.out, "findings")
-					if err != nil || json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Body != want {
-						t.Fatal("unexpected report payload")
+					if planErr != nil || json.NewDecoder(r.Body).Decode(&payload) != nil || !strings.Contains(payload.Body, "Files changed") || strings.Contains(payload.Body, "Sensitive text omitted") || strings.Contains(payload.Body, "#discussion_r73") == tc.threadFailure {
+						t.Fatal("unexpected summary payload")
 					}
-					if tc.name == "write denied" {
+					if tc.name == "summary denied" {
 						http.Error(w, private, http.StatusForbidden)
 						return
 					}
-					_ = json.NewEncoder(w).Encode(map[string]int{"id": 42})
+					conversation = append(conversation, github.Comment{ID: 42, Body: payload.Body, User: appUser, Via: app})
+					_ = json.NewEncoder(w).Encode(conversation[0])
+				case "GET " + pull + "/comments":
+					_ = json.NewEncoder(w).Encode(inline)
+				case "POST " + pull + "/reviews":
+					reviews++
+					var review github.Review
+					if summaries != 0 || planErr != nil || len(plan.Threads) != 1 ||
+						json.NewDecoder(r.Body).Decode(&review) != nil || review.Event != "COMMENT" ||
+						review.CommitID != f.job.Head || review.Body != plan.ReviewBody || len(review.Comments) != 1 {
+						t.Fatal("unexpected review payload or missing summary")
+					}
+					comment := review.Comments[0]
+					if comment.Path != "palette.go" || comment.Line != 8 || comment.Side != "RIGHT" || comment.Body != plan.Threads[0].Body {
+						t.Fatal("unexpected inline finding")
+					}
+					if tc.threadFailure {
+						http.Error(w, private, http.StatusForbidden)
+						return
+					}
+					inline = append(inline, github.Comment{
+						ID: 73, Body: comment.Body, Path: comment.Path, OriginalLine: comment.Line, Side: "RIGHT", OriginalCommitID: review.CommitID,
+						User: appUser, Via: app,
+					})
+					_ = json.NewEncoder(w).Encode(map[string]int{"id": 72})
 				default:
-					t.Fatal("unexpected publication method")
+					t.Fatal("unexpected publication endpoint")
 				}
 			})}
 			f.runner.publishRestrictedReport(t.Context(), f.job, &f.pr, &f.repo, &f.out)
 			after, text := gateResult("high", f.out)
-			if grants != tc.grants || writes != tc.writes || f.out.Status != tc.status || f.out.Posted != 0 ||
-				check != after || summary != text || strings.Contains(f.out.Message, private) {
-				t.Fatalf("grants=%d writes=%d status=%s gate=%s", grants, writes, f.out.Status, after)
+			if grants != tc.grants || summaries != tc.summaries || reviews != tc.reviews || f.out.Status != tc.status ||
+				f.out.Posted != 0 || check != after || summary != text || strings.Contains(f.out.Message, private) {
+				t.Fatalf("grants=%d summaries=%d reviews=%d status=%s gate=%s", grants, summaries, reviews, f.out.Status, after)
 			}
 			receipt := f.out.GitHubReport
 			if !current {
@@ -168,16 +199,29 @@ func TestRestrictedReportDelivery(t *testing.T) {
 				}
 				return
 			}
-			want := GitHubReport{Mode: "findings", Failed: tc.failed}
-			if !tc.failed {
-				want.URL = "https://github.com/Synthetic/Palette/pull/7#issuecomment-42"
-				want.Shown, want.Withheld = 1, 1
-				if strings.Contains(f.out.Message, "Findings stay local") || strings.Contains(f.out.Message, "Findings remain in Argus") {
-					t.Error("published findings still labelled local")
-				}
-			}
-			if receipt == nil || *receipt != want {
+			if receipt == nil || receipt.Mode != "threads" || receipt.Failed != tc.failed ||
+				receipt.ThreadFailure != tc.threadFailure || receipt.SyncedAt != nil {
 				t.Fatalf("unexpected report receipt %+v", receipt)
+			}
+			if tc.failed {
+				if receipt.URL != "" || (len(receipt.Threads) == 1) != (tc.name == "summary denied") {
+					t.Fatal("failed delivery claimed confirmed links")
+				}
+				return
+			}
+			if receipt.URL != "https://github.com/Synthetic/Palette/pull/7#issuecomment-42" ||
+				strings.Contains(f.out.Message, "Findings stay local") || strings.Contains(f.out.Message, "Findings remain in Argus") {
+				t.Error("missing GitHub summary link or stale delivery message")
+			}
+			if tc.threadFailure {
+				if len(receipt.Threads) != 0 || !strings.Contains(f.out.Message, "inline comments") {
+					t.Error("failed inline review was not distinguished from a delivered summary")
+				}
+				return
+			}
+			if receipt.Shown != 1 || receipt.Withheld != 1 || len(receipt.Threads) != 1 ||
+				receipt.Threads[0].Index != 0 || !strings.HasSuffix(receipt.Threads[0].URL, "#discussion_r73") {
+				t.Fatalf("missing confirmed inline review %+v", receipt)
 			}
 		})
 	}
@@ -191,7 +235,7 @@ func TestRecordGitHubReportReplacesDeliveryMessage(t *testing.T) {
 	for range 2 {
 		out.RecordGitHubReport(GitHubReport{Mode: "findings", Failed: true, URL: "private error", Shown: 9})
 	}
-	if out.GitHubReport == nil || *out.GitHubReport != (GitHubReport{Mode: "findings", Failed: true}) ||
+	if !reflect.DeepEqual(out.GitHubReport, &GitHubReport{Mode: "findings", Failed: true}) ||
 		strings.Contains(out.Message, "published") || strings.Count(out.Message, "Could not confirm") != 1 {
 		t.Fatal("failure receipt retained private details or stale messages")
 	}
@@ -199,7 +243,38 @@ func TestRecordGitHubReportReplacesDeliveryMessage(t *testing.T) {
 		out.RecordGitHubReport(ok)
 	}
 	if out.Status != "partial" || out.GateConclusion != "action_required" || out.Message != success ||
-		!strings.HasPrefix(success, "Incomplete review.") || strings.Count(success, "published") != 1 || *out.GitHubReport != ok {
+		!strings.HasPrefix(success, "Incomplete review.") || strings.Count(success, "published") != 1 || !reflect.DeepEqual(out.GitHubReport, &ok) {
 		t.Fatal("repeated publication changed the verdict or duplicated the delivery message")
+	}
+}
+
+func TestRecordGitHubReportKeepsConfirmedThreads(t *testing.T) {
+	out := Outcome{Status: "partial", Message: "Incomplete review. Findings stay local.", GateConclusion: "action_required"}
+	receipt := GitHubReport{
+		Mode: "threads", URL: "https://github.com/o/r/pull/1#issuecomment-2", ThreadFailure: true,
+		Threads: []GitHubThread{{Index: 1, URL: "https://github.com/o/r/pull/1#discussion_r73"}},
+	}
+	for range 2 {
+		out.RecordGitHubReport(receipt)
+	}
+	if !reflect.DeepEqual(out.GitHubReport, &receipt) || strings.Count(out.Message, "inline comments") != 1 {
+		t.Fatal("partial delivery lost confirmed links or duplicated its warning")
+	}
+	receipt.Failed = true
+	out.RecordGitHubReport(receipt)
+	if !reflect.DeepEqual(out.GitHubReport, &receipt) || strings.Contains(out.Message, "published") {
+		t.Fatal("ambiguous delivery lost confirmed links or claimed success")
+	}
+	receipt.Failed, receipt.ThreadFailure = false, false
+	receipt.Threads[0].Resolved, receipt.Threads[0].Replies = true, 2
+	when := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	receipt.SyncedAt = &when
+	out.RecordGitHubReport(receipt)
+	receipt.Threads[0].Replies = 3
+	when = time.Time{}
+	got := out.GitHubReport
+	if got.SyncedAt == nil || got.SyncedAt.IsZero() || len(got.Threads) != 1 || got.Threads[0].Replies != 2 ||
+		out.Message != "Incomplete review. Report published on GitHub." || out.GateConclusion != "action_required" {
+		t.Fatal("delivery receipt retained mutable caller data or replaced the review outcome")
 	}
 }

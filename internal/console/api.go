@@ -56,6 +56,7 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	api.HandleFunc("POST /api/runs/{id}/cancel", s.cancel)
 	api.HandleFunc("POST /api/runs/{id}/report/preview", s.previewReport)
 	api.HandleFunc("POST /api/runs/{id}/report", s.postReport)
+	api.HandleFunc("POST /api/runs/{id}/report/sync", s.syncDiscussions)
 	api.HandleFunc("GET /api/runs/{id}/comparison", s.compareRuns)
 	api.HandleFunc("POST /api/projects/{id}/runs/{run}/feedback", s.findingFeedback)
 	api.HandleFunc("GET /api/projects/{id}/map", s.neighborhood)
@@ -158,6 +159,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	evaluation := s.eval.snapshot()
 	system["activityFeed"] = true
 	system["githubReports"] = s.reportsAvailable()
+	system["githubThreads"] = s.reportsAvailable()
 	system["modelPause"] = s.pauseStatus()
 	system["webhookConfigured"] = s.hook != nil
 	system["providerSetup"] = s.providerView(adminauth.Current(r), evaluation.running)

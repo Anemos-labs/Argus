@@ -34,6 +34,7 @@ type permit struct {
 }
 
 type revisionPreview struct {
+	GitHubThreads bool     `json:"githubThreads,omitempty"`
 	GitHubReports bool     `json:"githubReports,omitempty"`
 	Number        int      `json:"number"`
 	Passes        int      `json:"passes,omitempty"`
@@ -253,7 +254,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := revisionPreview{Number: req.number, Passes: req.passes, Head: pr.Head.SHA, Base: pr.Base.SHA, BaseRef: pr.Base.Ref,
-		Restricted: restricted, GitHubReports: restricted && project.GitHubReports, Private: meta.Private, Draft: pr.Draft, Allowed: !restricted || a.fileOnly}
+		Restricted: restricted, GitHubReports: restricted && project.GitHubReports, GitHubThreads: restricted && project.GitHubReports, Private: meta.Private, Draft: pr.Draft, Allowed: !restricted || a.fileOnly}
 	s.mu.Lock()
 	s.pruneApprovals(s.db)
 	_, current := s.approvals[key]

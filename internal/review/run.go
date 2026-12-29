@@ -49,14 +49,27 @@ func (c Config) Harness() harness.Config {
 		Depth: c.Depth, Image: c.Image, Budget: c.Budget, Progress: c.Activity}
 }
 
-// GitHubReport is a receipt for the optional PR conversation report. It is
-// independent of inline comments, review completeness and the required check.
+// GitHubThread links a saved finding to its root review comment. Replies
+// are counted without storing any discussion text or identities.
+type GitHubThread struct {
+	Index    int    `json:"index"`
+	URL      string `json:"url"`
+	Resolved bool   `json:"resolved,omitempty"`
+	Outdated bool   `json:"outdated,omitempty"`
+	Replies  int    `json:"replies,omitempty"`
+}
+
+// GitHubReport records delivery separately from review completeness and the
+// required check. Thread status is unknown until the first successful sync.
 type GitHubReport struct {
-	URL      string `json:"url,omitempty"`
-	Shown    int    `json:"shown"`
-	Withheld int    `json:"withheld"`
-	Mode     string `json:"mode"`
-	Failed   bool   `json:"failed,omitempty"`
+	URL           string         `json:"url,omitempty"`
+	Shown         int            `json:"shown"`
+	Withheld      int            `json:"withheld"`
+	Mode          string         `json:"mode"`
+	Failed        bool           `json:"failed,omitempty"`
+	Threads       []GitHubThread `json:"threads,omitempty"`
+	SyncedAt      *time.Time     `json:"syncedAt,omitempty"`
+	ThreadFailure bool           `json:"threadFailure,omitempty"`
 }
 
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
@@ -479,9 +492,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	return finish("completed", fmt.Sprintf("Review complete. %d new findings posted.", out.Posted))
 }
 
-// publishRestrictedReport runs only after final verification. An approved
-// revision can opt into one bounded report, never inline comments or a
-// walkthrough. Failure to publish must not change the review or its gate.
+// publishRestrictedReport runs only after final verification. The project
+// can opt into a bounded summary and inline threads for an approved revision.
+// Failure to publish must not change the review or its gate.
 func (rn *Runner) publishRestrictedReport(ctx context.Context, j webhook.Job, pr *github.PullRequest, repo *github.Repository, out *Outcome) {
 	if !rn.Cfg.GitHubReports || repo == nil || repo.Private != rn.Cfg.ReportPrivate || !rn.Cfg.FileOnly || !out.Restricted || j.Reason != "manual" ||
 		j.Approval == nil || !j.Approval.Restricted || !admitted(j, pr, repo, rn.Cfg.FileOnly) ||
@@ -491,11 +504,10 @@ func (rn *Runner) publishRestrictedReport(ctx context.Context, j webhook.Job, pr
 		return
 	}
 
-	const mode = "findings"
+	const mode = "threads"
 	rn.stage("publish")
-	body, shown, withheld, err := GitHubReportBody(j.Repo, j.Number, *out, mode)
 	failure := GitHubReport{Mode: mode, Failed: true}
-	if err != nil {
+	if _, err := GitHubThreadPlan(j.Repo, j.Number, *out); err != nil {
 		out.RecordGitHubReport(failure)
 		return
 	}
@@ -508,12 +520,14 @@ func (rn *Runner) publishRestrictedReport(ctx context.Context, j webhook.Job, pr
 	if ctx.Err() != nil || !rn.PolicyCurrent() {
 		return
 	}
-	url, err := PublishGitHubReport(ctx, gh, j.Repo, j.Number, body)
-	if err != nil {
-		out.RecordGitHubReport(failure)
-		return
+	receipt, err := PublishGitHubThreads(ctx, gh, j.Repo, j.Number, *out, rn.PolicyCurrent)
+	receipt.Mode = mode
+	if err != nil && !receipt.Failed && !receipt.ThreadFailure {
+		// Preserve any confirmed links even if a later request failed.
+		receipt.Failed = receipt.URL == ""
+		receipt.ThreadFailure = !receipt.Failed
 	}
-	out.RecordGitHubReport(GitHubReport{Mode: mode, URL: url, Shown: shown, Withheld: withheld})
+	out.RecordGitHubReport(receipt)
 }
 
 // RecordGitHubReport replaces only the delivery receipt and its message.
@@ -521,14 +535,26 @@ func (rn *Runner) publishRestrictedReport(ctx context.Context, j webhook.Job, pr
 func (out *Outcome) RecordGitHubReport(receipt GitHubReport) {
 	const published = "Report published on GitHub."
 	const failed = "Could not confirm the GitHub report. Check the pull request before retrying."
+	const partial = "GitHub summary published. Some inline comments could not be confirmed. Check the pull request before retrying."
 	msg := " " + out.Message
-	for _, suffix := range []string{published, failed, "Findings stay local.", "Findings remain in Argus."} {
+	for _, suffix := range []string{published, failed, partial, "Findings stay local.", "Findings remain in Argus."} {
 		msg = strings.TrimSuffix(msg, " "+suffix)
 	}
 	status := published
 	if receipt.Failed {
-		receipt = GitHubReport{Mode: receipt.Mode, Failed: true}
+		// Legacy single-comment modes cannot partially succeed. In threaded
+		// mode retain the publisher's confirmed links for reconciliation.
+		if receipt.Mode != "threads" {
+			receipt = GitHubReport{Mode: receipt.Mode, Failed: true}
+		}
 		status = failed
+	} else if receipt.ThreadFailure {
+		status = partial
+	}
+	receipt.Threads = append([]GitHubThread(nil), receipt.Threads...)
+	if receipt.SyncedAt != nil {
+		stamp := *receipt.SyncedAt
+		receipt.SyncedAt = &stamp
 	}
 	out.GitHubReport = &receipt
 	out.Message = strings.TrimSpace(msg + " " + status)

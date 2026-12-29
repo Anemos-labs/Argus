@@ -13,6 +13,11 @@ A rating stays with one project, run, reviewed commit and finding. Rating an old
 
 Ratings are private to the Argus console. They do not write to GitHub, change merge checks, edit findings, train a model or create review memory. The only stored fields are the original finding index, selected outcome and UTC update time. There is no comment text, administrator identity or vote history.
 
+Use [**Open discussion**](review-trust.md#replying-to-a-finding) to reply on
+GitHub. **Sync discussions** reads reply counts and thread status without
+changing the local rating. Marking a finding **Incorrect** has no effect on its
+GitHub discussion.
+
 ## Interpreting the project totals
 
 The project's **Finding feedback** panel summarizes the retained sample. Each finding in each eligible run counts separately, even if a later run repeats the same issue. The panel shows how many eligible findings received a rating, then breaks those ratings down by outcome.

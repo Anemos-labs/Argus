@@ -108,6 +108,18 @@ test('restricted GitHub reports require a supported, per-project opt-in independ
   assert.equal(calls.length,3);
 });
 
+test('inline discussion support changes the report disclosure without adding a second policy', async t => {
+  const {page,dialog,edit,calls}=await setup(t,{}, {githubReports:true,githubThreads:true});
+  await edit();
+  await dialog.getByText(/one PR summary.*one GitHub review.*screened finding.*discussion on the diff.*without reopening/).waitFor();
+  const reports=dialog.getByRole('checkbox',{name:'Publish restricted review reports on GitHub',exact:true});
+  assert.equal(await reports.isChecked(),false);
+  await reports.check();
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved({githubReports:true})]);
+  await page.getByText('Summary and inline discussions',{exact:true}).waitFor();
+});
+
 test('signed commands are separate from automatic reviews and share a validated daily start cap', async t => {
   const {page,dialog,edit,calls} = await setup(t,{}, {webhook:true,bot:'reviewer'});
   await edit();

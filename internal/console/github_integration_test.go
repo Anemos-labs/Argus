@@ -42,14 +42,15 @@ import (
 // The two organizations both own a "Beacon" repository. Installation tokens
 // are requested by short name, which must never select another owner's data.
 type localGitHub struct {
-	mu         sync.Mutex
-	public     *rsa.PublicKey
-	repos      []github.Repository
-	grants     map[string]localGrant
-	partial    bool
-	beforeList func()
-	editPR     func(*github.PullRequest)
-	report     func(http.ResponseWriter, *http.Request)
+	mu              sync.Mutex
+	public          *rsa.PublicKey
+	repos           []github.Repository
+	grants          map[string]localGrant
+	partial         bool
+	beforeList      func()
+	editPR          func(*github.PullRequest)
+	report          func(http.ResponseWriter, *http.Request)
+	discussionGraph func(http.ResponseWriter, *http.Request)
 }
 
 type localGrant struct {
@@ -127,7 +128,11 @@ func (g *localGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grant, ok := g.grants[token]
-	if ok && grant.publish && g.report != nil && strings.HasPrefix(r.URL.Path, "/repos/"+grant.FullName+"/issues/") {
+	if ok && grant.inbox && g.discussionGraph != nil && r.URL.Path == "/graphql" && r.Method == "POST" {
+		g.discussionGraph(w, r)
+		return
+	}
+	if ok && grant.publish && g.report != nil && (strings.HasPrefix(r.URL.Path, "/repos/"+grant.FullName+"/issues/") || strings.HasPrefix(r.URL.Path, "/repos/"+grant.FullName+"/pulls/")) {
 		g.report(w, r)
 		return
 	}

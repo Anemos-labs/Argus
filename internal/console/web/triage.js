@@ -1,7 +1,7 @@
 import {h, icon, iconButton, anchor, badge, select, relative} from './ui.js';
 import {pendingSupply} from './revision.js';
 
-const filters = [
+const baseFilters = [
   ['all','All'], ['supply','Verification'], ['rules','Rules'], ['checks','Merge checks'],
   ['high','High / critical'], ['incomplete','Incomplete'], ['active','Active']
 ];
@@ -12,27 +12,59 @@ const fmt = new Intl.NumberFormat('en-US').format;
 const statuses = new Map([['failed','Review failed'],['partial','Partial review'],['skipped','Skipped'],
   ['canceled','Review canceled'],['cancelled','Review canceled']]);
 
-// Match the visible projects by identity. The newest request supersedes all
-// older attempts for this PR, even when its job is still waiting to start.
+// Keep one row per PR. An unfinished replacement has no authority over the
+// conversations attached to the previous report.
 function latestReviews(ctx) {
   const visible = new Map(ctx.projects.map(project => [project.id,project.repo]));
   const latest = new Map();
+  const discussions = new Map();
   for (const run of ctx.runs) {
     if (!Number.isSafeInteger(run.number) || run.number < 1 || !visible.has(run.projectId) ||
         visible.get(run.projectId) !== run.repo) continue;
     const key = run.projectId + '#' + run.number;
     const requested = Date.parse(run.createdAt);
-    const prior = latest.get(key);
-    if (!prior || Number.isFinite(requested) && (!Number.isFinite(prior.requested) || requested > prior.requested)) {
-      latest.set(key,{run,requested});
+    const newer = prior => !prior || Number.isFinite(requested) && (!Number.isFinite(prior.requested) || requested > prior.requested);
+    if (newer(latest.get(key))) latest.set(key,{run,requested});
+    const threads = run.githubReport?.threads;
+    if (Array.isArray(threads) && threads.length && newer(discussions.get(key))) discussions.set(key,{run,requested});
+  }
+  for (const [key,item] of latest) {
+    const {run} = item;
+    const prior = discussions.get(key)?.run;
+    if (prior && prior.id !== run.id && !run.githubReport?.threads?.length &&
+        (run.status !== 'completed' || run.githubReport?.failed || run.githubReport?.threadFailure)) {
+      item.previous = {run:prior,reasons:discussionReasons(prior.githubReport)};
     }
   }
   return [...latest.values()];
 }
 
+function discussionReasons(report) {
+  const reasons = [];
+  const add = (label,tone,action) => reasons.push({key:'discussions',label,tone,action});
+  if (report?.failed || report?.threadFailure) {
+    add(report.failed ? 'GitHub delivery unconfirmed' : 'Some discussions unconfirmed','amber',
+      'Check GitHub before retrying delivery.');
+  }
+  const threads = report?.threads;
+  if (!Array.isArray(threads) || !threads.length) return reasons;
+  if (!Number.isFinite(Date.parse(report.syncedAt)) || threads.some(t => !t)) {
+    add('Discussions unsynced','neutral','Sync discussions in the report to check replies and resolution.');
+  } else {
+    // The API omits false flags. They have meaning only after a successful sync.
+    const resolved = threads.filter(t => t.resolved).length;
+    const outdated = threads.filter(t => t.outdated).length;
+    const open = threads.length - resolved;
+    const counts = [open && fmt(open)+' open',resolved && fmt(resolved)+' resolved',outdated && fmt(outdated)+' outdated'];
+    add('Discussions · '+counts.filter(Boolean).join(' · '),open ? 'blue' : 'neutral',
+      'Check GitHub for replies and changes since the last sync.');
+  }
+  return reasons;
+}
+
 // Only fixed labels and counts enter the queue. Details such as filenames,
 // provider messages and review text belong in the individual report.
-function classify({run,requested}) {
+function classify({run,requested,previous}) {
   const reasons = [];
   const add = (key,label,tone,action) => reasons.push({key,label,tone,action});
   const active = run.status === 'running' || run.status === 'queued';
@@ -57,21 +89,22 @@ function classify({run,requested}) {
     'Confirm whether the revision needs another check.');
   if (active) add('active',run.status === 'running' ? 'Running' : 'Queued','blue',
     'Wait for this run to finish before acting on its results.');
+  reasons.push(...discussionReasons(run.githubReport));
   const priority = active ? 4 : critical ? 0 : attention ? 1 : high ? 2 : 3;
-  return {run,requested,reasons,attention,priority};
+  return {run,requested,reasons,attention,priority,previous};
 }
 
-function reportRow({run,reasons,priority},filter) {
+function reportLink({run,reasons,priority},filter,previous=false) {
   const focus = filter === 'all' && priority === 0 ? 'high' : filter;
   const next = reasons.find(r => r.key === 'active') || reasons.find(r => r.key === focus) || reasons[0];
   const sha = typeof run.head === 'string' && /^[0-9a-f]{7,64}$/i.test(run.head) && run.head.slice(0,8);
-  return h('li','', anchor('reviews/' + encodeURIComponent(run.id),[
-    h('span','triage-id',h('strong','',h('bdi','',run.repo),' #' + run.number),
+  return anchor('reviews/' + encodeURIComponent(run.id),[
+    h('span','triage-id',h('strong','',previous ? 'Earlier discussions' : [h('bdi','',run.repo),' #' + run.number]),
       h('small','inline',sha && h('code','',sha),sha && '·',relative(run.createdAt))),
     h('span','triage-task',h('span','inline',reasons.map(r => badge(r.label,r.tone,false))),
       h('small','',next.action)),
     h('span','triage-link',h('span','','Report'),icon('right',16))
-  ],'triage-report'));
+  ],'triage-report');
 }
 
 export function safeguardsOverview(ctx) {
@@ -88,12 +121,17 @@ export function safeguardsOverview(ctx) {
     return section;
   }
   const view = ctx.view.triage ||= {filter:'all',order:'priority',page:0};
+  const discussions = rows.filter(row => row.previous || row.reasons.some(r => r.key === 'discussions'));
+  const showDiscussions = discussions.length > 0;
+  const filters = showDiscussions ? [...baseFilters,['discussions','Discussions']] : baseFilters;
+  if (!showDiscussions && view.filter === 'discussions') view.filter = 'all';
   const sort = select('Sort review queue',orders,view.order,event => {
     view.order = event.target.value;
     draw(0);
   }, {title:'Priority puts critical findings first, then safeguards and checks, high findings, incomplete reviews and active jobs.'});
-  const byFilter = new Map(filters.map(([key]) => [key,
+  const byFilter = new Map(baseFilters.map(([key]) => [key,
     key === 'all' ? rows : rows.filter(item => item.reasons.some(r => r.key === key))]));
+  byFilter.set('discussions',discussions);
   const controls = filters.map(([key,label]) => h('button',{
     type:'button',id:'triage-' + key,onclick:() => { view.filter = key; draw(0); }
   },label,h('span','',fmt(byFilter.get(key).length))));
@@ -107,7 +145,8 @@ export function safeguardsOverview(ctx) {
     (attention === 1 ? ' PR needs' : ' PRs need') + ' a merge check or safeguard review','text-link');
   section.append(
     h('div','panel-top',h('div','inline',title,h('small','',fmt(rows.length) + ' of ' + count)),sort),
-    h('p','triage-scope','Latest retained run per PR across all dates. Categories can overlap. Check GitHub for current PR status and branch rules.'),
+    h('p','triage-scope','Latest retained run per PR across all dates. Categories can overlap. Check GitHub for current PR status and branch rules.',
+      showDiscussions && ' GitHub discussion status reflects the last sync. Merge checks and private ratings are separate.'),
     h('div',{role:'group','aria-label':'Filter review queue',class:'triage-filters'},controls),
     list,empty,h('div','triage-footer',link,h('div','triage-pager',info,previous,next)));
 
@@ -124,7 +163,8 @@ export function safeguardsOverview(ctx) {
     view.page = Math.max(0,Math.min(page,Math.ceil(matches.length/pageSize)-1));
     const offset = view.page*pageSize;
     const end = Math.min(offset+pageSize,matches.length);
-    list.replaceChildren(...matches.slice(offset,end).map(row => reportRow(row,view.filter)));
+    list.replaceChildren(...matches.slice(offset,end).map(row => h('li','',reportLink(row,view.filter),
+      row.previous && reportLink(row.previous,'discussions',true))));
     list.hidden = !matches.length;
     empty.hidden = !!matches.length;
     info.textContent = (matches.length > pageSize ? fmt(offset+1) + '–' + fmt(end) + ' of ' : '') +

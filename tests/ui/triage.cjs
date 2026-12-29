@@ -82,6 +82,69 @@ test('review queue separates overlapping outcomes and links the exact retained r
   assert.deepEqual(calls,[]);
 });
 
+test('GitHub discussions distinguish delivery and last sync from merge checks and private ratings', async t => {
+  const state = fixture();
+  const syncedAt = new Date().toISOString();
+  state.runs = [
+    run('synced',21,4,{gateConclusion:'failure',githubReport:{syncedAt,
+      threads:[{index:0,url:raw},{index:1,resolved:true,outdated:true}]}}),
+    run('unsynced',22,1,{githubReport:{threads:[{index:0,resolved:true}]}}),
+    run('unknown',23,2,{githubReport:{failed:true}}),
+    run('partial-delivery',24,3,{githubReport:{threadFailure:true,syncedAt,threads:[{index:0,resolved:true}]}}),
+    run('rating',25,1,{feedback:[{index:0,outcome:'follow_up'}]})
+  ];
+  const {page,calls} = await session(t,{state,width:320});
+  const panel = queue(page);
+  await panel.getByText('4 of 5 PRs').waitFor();
+  await filter(page,'discussions').click();
+  assert.deepEqual(await ids(page),['synced','unsynced','unknown','partial-delivery']);
+  await reports(page).first().getByText('Discussions · 1 open · 1 resolved · 1 outdated').waitFor();
+  await reports(page).nth(1).getByText('Discussions unsynced').waitFor();
+  assert.doesNotMatch(await reports(page).nth(1).innerText(),/open|resolved/i);
+  await panel.getByText('GitHub delivery unconfirmed').waitFor();
+  await panel.getByText('Some discussions unconfirmed').waitFor();
+  await panel.getByText('Discussions · 1 resolved',{exact:true}).waitFor();
+  await link(panel,'1 PR needs a merge check or safeguard review').waitFor();
+  assert.ok(!(await panel.innerHTML()).includes(raw));
+  await filter(page,'checks').click();
+  assert.deepEqual(await ids(page),['synced']);
+  await panel.getByText('Check failed').waitFor();
+  assert.deepEqual(calls,[]);
+});
+
+test('a queued or failed rerun links earlier discussions once, under their own revision', async t => {
+  const state = fixture();
+  const githubReport = {threads:[{index:0}]};
+  const latest = run('retry',21,1,{status:'queued',finishedAt:null});
+  state.runs = [run('retained/job',21,4,{head:'d'.repeat(40),githubReport,findings:[critical]}), latest,
+    run('older',21,8,{githubReport}),run('unrelated',21,2,{projectId:'removed',githubReport})];
+  const {page,calls} = await session(t,{state});
+  const panel = queue(page);
+  await filter(page,'discussions').click();
+  await panel.getByText('1 of 1 PR').waitFor();
+  for (const label of ['Queued','Review failed']) {
+    if (label === 'Review failed') {
+      latest.status = 'failed';
+      latest.finishedAt = latest.createdAt;
+      await role(page,'Refresh state').click();
+    }
+    await reports(page).first().getByText(label,{exact:true}).waitFor();
+    assert.deepEqual(await ids(page),['retry','retained/job']);
+    assert.equal(await panel.getByRole('listitem').count(),1);
+    assert.equal(await filter(page,'discussions').locator('span').textContent(),'1');
+    assert.doesNotMatch(await reports(page).first().innerText(),/discussions|critical|dddddddd/i);
+    await reports(page).last().getByText('Earlier discussions').waitFor();
+    await reports(page).last().getByText('dddddddd').waitFor();
+    await reports(page).last().getByText('Discussions unsynced').waitFor();
+    assert.equal(await filter(page,'high').locator('span').textContent(),'0');
+  }
+  Object.assign(latest,{status:'completed',githubReport});
+  await role(page,'Refresh state').click();
+  await panel.getByText('Earlier discussions').waitFor({state:'hidden'});
+  assert.deepEqual(await ids(page),['retry']);
+  assert.deepEqual(calls,[]);
+});
+
 test('organization scope, latest success and earlier attempts agree with Reviews attention', async t => {
   const {page,calls} = await session(t,{state:history()});
   await link(queue(page),'3 PRs need a merge check or safeguard review').waitFor();
@@ -173,7 +236,8 @@ test('queue remains readable and keyboard accessible with long names and dense o
   const longName = 'Lyra/' + 'merchant-service-'.repeat(5);
   state.projects[0].repo=longName;
   for (const item of state.runs) if (item.projectId === 'p1') item.repo = longName;
-  Object.assign(state.runs.find(r=>r.number===23),{supplyChain:[previous],status:'partial'});
+  Object.assign(state.runs.find(r=>r.number===23),{supplyChain:[previous],status:'partial',
+    githubReport:{threadFailure:true,syncedAt:new Date().toISOString(),threads:[{index:0},{index:1,resolved:true,outdated:true}]}});
   const {page,calls} = await session(t,{state});
   await page.evaluate(axe.source);
   for (const width of [320,390,560,768,1024,1360]) {
