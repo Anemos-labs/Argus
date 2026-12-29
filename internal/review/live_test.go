@@ -71,6 +71,9 @@ func TestLiveSyntheticReview(t *testing.T) {
 	}
 	items, withheld := r.actionable()
 	t.Logf("phase=%s actionable=%d withheld=%d mapped=%d hunted=%d", r.Phase, len(items), withheld, r.Counts.Mapped, r.Counts.Hunted)
+	if len(items) != 1 || withheld != 0 || items[0].at().File != "wall.py" || items[0].at().Line != 5 || items[0].Confirms < 2 {
+		t.Error("expected one corroborated consent regression at wall.py line 5")
+	}
 	if !complete(r) {
 		t.Error("missing required checks")
 	}

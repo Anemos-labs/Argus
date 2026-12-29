@@ -1,6 +1,6 @@
 package harness
 
-import "unicode/utf8"
+import "strings"
 
 const (
 	maxAnswers = 64
@@ -8,8 +8,8 @@ const (
 )
 
 // Answers returns private, untrusted text for extracting structured reviews.
-// Never log or expose this map. Only the last 64 KiB of each of at most 64
-// participants is retained. The coordinator's result supersedes its deltas.
+// Never log or expose this map. Each participant contributes at most one
+// complete turn of up to 64 KiB. The coordinator's result supersedes its deltas.
 // Read after Summary. Validate the stream and team before using any answers.
 func (s *Stream) Answers() map[string]string {
 	if !s.finalized || s.err != nil {
@@ -17,8 +17,8 @@ func (s *Stream) Answers() map[string]string {
 	}
 	out := make(map[string]string, len(s.answers))
 	for id, a := range s.answers {
-		if text := a.text(); text != "" {
-			out[id] = text
+		if len(a.complete) > 0 {
+			out[id] = string(a.complete)
 		}
 	}
 	return out
@@ -39,46 +39,50 @@ func (s *Stream) answer(id string) *answer {
 	return a
 }
 
-// A bounded byte ring avoids copying an entire answer on every small text
-// delta after it fills up. pending tracks only the current provider attempt.
+// Keep the last complete answer independent of the next turn's fragments.
+// A tool turn, reset or incomplete retry cannot overwrite a prior decision.
+// Both buffers are bounded to answerSize bytes per participant.
 type answer struct {
-	data    []byte
-	start   int
-	n       int
-	pending int
+	complete []byte
+	pending  []byte
+	overflow bool
+	hasText  bool
 }
 
 func (a *answer) append(text string) {
-	if len(a.data) == 0 {
-		a.data = make([]byte, answerSize)
+	a.hasText = a.hasText || strings.TrimSpace(text) != ""
+	if a.overflow {
+		return
 	}
-	if len(text) >= answerSize {
-		text = text[len(text)-answerSize:]
-		a.start, a.n, a.pending = 0, 0, 0
+	if len(text) > answerSize-len(a.pending) {
+		// Never expose the suffix of an oversized answer as a standalone
+		// document. It may look like valid JSON with a different meaning.
+		clear(a.pending)
+		a.pending = nil
+		a.overflow = true
+		return
 	}
-	i := (a.start + a.n) % answerSize
-	written := copy(a.data[i:], text)
-	copy(a.data, text[written:])
-	if overflow := a.n + len(text) - answerSize; overflow > 0 {
-		a.start = (a.start + overflow) % answerSize
+	if need := len(a.pending) + len(text); need > cap(a.pending) {
+		buf := make([]byte, len(a.pending), min(answerSize, max(256, need, 2*cap(a.pending))))
+		copy(buf, a.pending)
+		clear(a.pending)
+		a.pending = buf
 	}
-	a.n = min(answerSize, a.n+len(text))
-	a.pending = min(answerSize, a.pending+len(text))
+	a.pending = append(a.pending, text...)
 }
 
-// A retry discards its uncommitted text only. A reset after the last complete
-// response never deletes the agent's final answer.
+// A nonempty completed turn supersedes any earlier judgment. An oversized
+// completed response invalidates the previous answer instead of reusing it.
+func (a *answer) commit() {
+	if a.hasText {
+		clear(a.complete)
+		a.complete, a.pending = a.pending, nil
+	}
+	a.reset()
+}
+
 func (a *answer) reset() {
-	a.n -= a.pending
-	a.pending = 0
-}
-
-func (a *answer) text() string {
-	out := make([]byte, a.n)
-	n := copy(out, a.data[a.start:])
-	copy(out[n:], a.data[:a.n-n])
-	for len(out) > 0 && !utf8.RuneStart(out[0]) {
-		out = out[1:]
-	}
-	return string(out)
+	clear(a.pending)
+	a.pending = nil
+	a.overflow, a.hasText = false, false
 }

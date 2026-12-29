@@ -128,7 +128,8 @@ func (s *Stream) Summary() (Stats, error) {
 		for id, a := range s.answers {
 			_, worker := s.workers[id]
 			if s.err != nil || (id != "main" && !worker) {
-				clear(a.data)
+				a.reset()
+				clear(a.complete)
 				delete(s.answers, id)
 				continue
 			}
@@ -253,7 +254,7 @@ func (s *Stream) event(line []byte) {
 			if !answered {
 				a.reset()
 			} else {
-				a.pending = 0
+				a.commit()
 			}
 		}
 		if e.Agent == "main" {
@@ -276,9 +277,9 @@ func (s *Stream) event(line []byte) {
 		s.result = true
 		if strings.TrimSpace(e.Text) != "" {
 			a := s.answer("main")
-			*a = answer{}
+			a.reset()
 			a.append(e.Text)
-			a.pending = 0
+			a.commit()
 		}
 		if e.Steps < 0 || e.CostUSD == nil || *e.CostUSD < 0 || (e.ListUSD != nil && *e.ListUSD < 0) || (e.Plan && e.ListUSD == nil) {
 			s.reject(errStream)
