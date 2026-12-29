@@ -157,6 +157,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		}
 		if interrupted && (maintenance || out.Status != "completed") {
 			if parent.Err() != nil {
+				out.Findings = nil
+				out.SummaryComplete = false
+				out.Unresolved, out.UnresolvedHigh = 0, 0
 				out = finish("canceled", "The review was canceled or superseded.")
 			} else {
 				out = finish("partial", "The job reached its time limit. Coverage is incomplete.")
@@ -336,6 +339,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	}
 	items, withheld := report.actionable()
 	progress("Rechecking the pull request and project before completing the review.")
+	if ctx.Err() != nil {
+		return finish("canceled", "The review was canceled before final verification.")
+	}
 	latest, err := readPR(ctx, j.Repo, j.Number)
 	if err != nil {
 		return fail("Could not confirm the pull request is still current.")
@@ -366,6 +372,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	}
 	if rn.PolicyCurrent != nil && !rn.PolicyCurrent() {
 		return finish("skipped", "Review policy changed. Run again under the current settings.")
+	}
+	if ctx.Err() != nil {
+		return finish("canceled", "The review stopped before its findings could be verified.")
 	}
 	// Only attach finding summaries after the final revision and note checks.
 	// Progress callbacks may still retain a previous outcome with the same

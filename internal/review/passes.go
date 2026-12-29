@@ -190,10 +190,12 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 					c.Verified++
 				}
 			}
+			combined.appendPass(rep)
 		} else {
+			// No nominations from an incomplete team can be displayed,
+			// even if a different pass on this revision was successful.
 			combined.Phase = "partial"
 		}
-		combined.appendPass(rep)
 	}
 	if c.Verified != c.Paths || c.Stop != "" || diff.Partial {
 		combined.Phase = "partial"

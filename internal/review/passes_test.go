@@ -74,3 +74,21 @@ func TestRestrictedPassCoverageKeepsOmissionsVisible(t *testing.T) {
 		t.Fatal("unsafe or incomplete evidence reached restricted review")
 	}
 }
+
+func TestIncompletePassWithholdsItsOwnObservations(t *testing.T) {
+	rn := Runner{Cfg: Config{Budget: 4}}
+	out := Outcome{Head: "tip", Restricted: true}
+	j := webhook.Job{Reason: "manual", Approval: &webhook.Approval{Passes: 2}}
+	report, err := rn.reviewPasses(t.Context(), "", "", "base", j, passFixture(2, 13000), &out, func(string) {}, func(_ context.Context, _ Config, _, _, base, head, _ string, _ *Outcome, d *changes.Diff) (*Report, harness.Stats, error) {
+		path := d.Files[0].Path
+		r := &Report{Phase: "done", Base: base, Commit: head, Counts: Counts{Files: 1, Shards: 1, Mapped: 1, Hunted: 1}, Findings: []Finding{{Title: path}}}
+		if path == "src/00001.go" {
+			r.Phase = "partial"
+			r.Counts.Open = 1
+		}
+		return r, harness.Stats{Workers: 8}, nil
+	})
+	if err != nil || complete(report) || out.Coverage.Verified != 1 || out.Workers != 16 || len(report.Findings) != 1 || report.Findings[0].Title != "src/00000.go" {
+		t.Fatal("incomplete pass contributed findings or clean coverage")
+	}
+}

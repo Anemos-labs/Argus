@@ -516,6 +516,9 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 		end := time.Now().UTC()
 		if ctx.Err() != nil {
 			outcome.Status, outcome.Message = "canceled", "The job was canceled or superseded."
+			outcome.Findings = nil
+			outcome.Unresolved, outcome.UnresolvedHigh = 0, 0
+			outcome.SummaryComplete = false
 			outcome.SupplyReviewed, outcome.SupplyChecks = "", nil
 		}
 		outcome.Memory = outcome.Memory.Summary()
