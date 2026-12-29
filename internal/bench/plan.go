@@ -36,6 +36,9 @@ type Options struct {
 	BudgetUSD                                       float64
 	Live, Report, RetryFailed, FileOnly, Restricted bool
 	Gate                                            Gate
+	// Optional dispatch preconditions for this invocation only. With a
+	// plan ID set, an empty checkpoint ID requires a fresh output.
+	ExpectedPlanID, ExpectedCheckpointID string
 }
 
 // Gate checks quality, latency and efficiency after checking coverage.
@@ -185,6 +188,13 @@ func (o Options) validate() error {
 	}
 	if o.MaxNewTrials < 0 {
 		return errors.New("max-new-trials must be nonnegative")
+	}
+	if o.ExpectedPlanID == "" && o.ExpectedCheckpointID != "" {
+		return errors.New("expected checkpoint ID requires an expected plan ID")
+	}
+	if o.ExpectedPlanID != "" && !hexDigest.MatchString(o.ExpectedPlanID) ||
+		o.ExpectedCheckpointID != "" && !hexDigest.MatchString(o.ExpectedCheckpointID) {
+		return errors.New("expected benchmark IDs must be lowercase SHA-256 digests")
 	}
 	if o.Timeout < time.Second || o.Timeout > 6*time.Hour || o.WallTimeout < time.Second || o.WallTimeout > 24*time.Hour ||
 		!finite(o.BudgetUSD) || o.BudgetUSD <= 0 || o.BudgetUSD > 1000 {

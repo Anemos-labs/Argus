@@ -79,22 +79,12 @@ func Run(ctx context.Context, o Options, progress io.Writer) (Summary, error) {
 	if o.Report {
 		a, err = readCounters(root)
 	} else {
-		a, err = loadArchive(root)
+		a, err = o.loadDispatch(root, matrix)
 	}
-	if errors.Is(err, os.ErrNotExist) && o.Live {
-		for _, name := range []string{"summary.json", "report.md"} {
-			if _, statErr := root.Lstat(name); !errors.Is(statErr, os.ErrNotExist) {
-				return Summary{}, errors.New("existing report without a checkpoint: use a new -out directory")
-			}
-		}
-		a = archive{Plan: matrix, Trials: map[string][]attempt{}}
-	} else if err != nil {
+	if err != nil {
 		return Summary{}, err
 	}
 	if o.Live {
-		if digest(matrix) != digest(a.Plan) {
-			return Summary{}, errors.New("matrix changed: use a new -out directory")
-		}
 		pending := a.pending(o.RetryFailed)
 		if len(pending) > 0 {
 			cli, err := o.preflight(ctx, harness.CheckFileOnly)
@@ -115,6 +105,38 @@ func Run(ctx context.Context, o Options, progress io.Writer) (Summary, error) {
 	}
 	fmt.Fprintf(progress, "Completed %d of %d, failed %d, retries %d.\n", s.Completed, s.Planned, s.Failed, s.Retries)
 	return s, o.Gate.Check(s)
+}
+
+// loadDispatch runs under the output lock, before preflight or reservations.
+// The scheduler uses exactly the counters checked here. No second read can
+// substitute a different pending queue between the check and dispatch.
+func (o Options) loadDispatch(root *os.Root, matrix plan) (archive, error) {
+	id := digest(matrix)
+	if o.ExpectedPlanID != "" && id != o.ExpectedPlanID {
+		return archive{}, errors.New("benchmark plan changed since preview")
+	}
+	a, err := loadArchive(root)
+	if errors.Is(err, os.ErrNotExist) {
+		if o.ExpectedCheckpointID != "" {
+			return archive{}, errors.New("benchmark checkpoint changed since preview")
+		}
+		for _, name := range []string{"summary.json", "report.md"} {
+			if _, statErr := root.Lstat(name); !errors.Is(statErr, os.ErrNotExist) {
+				return archive{}, errors.New("existing report without a checkpoint: use a new -out directory")
+			}
+		}
+		return archive{Plan: matrix, Trials: map[string][]attempt{}}, nil
+	}
+	if err != nil {
+		return archive{}, err
+	}
+	if o.ExpectedPlanID != "" && digest(a) != o.ExpectedCheckpointID {
+		return archive{}, errors.New("benchmark checkpoint changed since preview")
+	}
+	if id != digest(a.Plan) {
+		return archive{}, errors.New("matrix changed: use a new -out directory")
+	}
+	return a, nil
 }
 
 // Only pending live trials enter preflight. Validate file-only support before
