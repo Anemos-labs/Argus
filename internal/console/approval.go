@@ -34,7 +34,7 @@ type permit struct {
 }
 
 type revisionPreview struct {
-	GitHubReports bool     `json:"githubReports"`
+	GitHubReports bool     `json:"githubReports,omitempty"`
 	Number        int      `json:"number"`
 	Passes        int      `json:"passes,omitempty"`
 	Head          string   `json:"head"`
