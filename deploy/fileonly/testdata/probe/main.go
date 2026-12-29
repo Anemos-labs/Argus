@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,7 +29,19 @@ func denied(err error) bool { return errors.Is(err, syscall.EPERM) || errors.Is(
 
 func main() {
 	require(len(os.Args) > 1, "argv")
-	if os.Args[1] == "exit" {
+	require(!slices.Contains(os.Args[:len(os.Args)-1], "--evidence-only"), "launcher flag forwarded")
+	model := ""
+	if os.Args[1] == "run" {
+		require(len(os.Args) > 6 && os.Args[3] == "--model" && os.Args[len(os.Args)-2] == "--", "review argv")
+		model = os.Args[4]
+	}
+	marker, present := os.LookupEnv("ARGUS_RESTRICTED")
+	if model == "fixture-evidence" {
+		require(present && marker == "1", "restricted env")
+	} else {
+		require(!present, "inherited restricted env")
+	}
+	if model == "fixture-exit" {
 		os.Exit(17)
 	}
 	if os.Args[1] == "run" {

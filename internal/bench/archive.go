@@ -64,7 +64,7 @@ func (a arm) validFailure(code string, restricted bool) bool {
 
 func (a archive) validate() error {
 	p := a.Plan
-	if p.Assessment != review.AssessmentVersion || p.Protocol != protocol || p.Model != harness.Model || p.Effort != harness.Effort || p.Version != harness.Version {
+	if p.Assessment != review.AssessmentVersion(p.Restricted) || p.Protocol != protocol || p.Model != harness.Model || p.Effort != harness.Effort || p.Version != harness.Version {
 		return errors.New("benchmark runtime changed: compare historical counters or use a fresh output directory")
 	}
 	return a.validateCounters()

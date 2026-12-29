@@ -25,11 +25,13 @@ const (
 // delegated model or network option cannot come from the PR or trial config.
 type Config struct {
 	FileOnly bool
-	NoRecon  bool
-	Team     int
-	Depth    string
-	Image    string
-	Budget   float64
+	// EvidenceOnly is trusted job policy. Independent panel sessions on an
+	// ordinary checkout also skip recon, but keep the ordinary tools.
+	EvidenceOnly bool
+	Team         int
+	Depth        string
+	Image        string
+	Budget       float64
 }
 
 // Deliberately narrow subset of Docker image references. Require a tag
@@ -44,6 +46,9 @@ func (c Config) Validate() error {
 	case "survey", "standard", "deep":
 	default:
 		return errors.New("harness depth must be survey, standard or deep")
+	}
+	if c.EvidenceOnly && !c.FileOnly {
+		return errors.New("evidence-only reviews require the file-only launcher")
 	}
 	if c.FileOnly && c.Image != "" {
 		return errors.New("file-only workers do not use a sandbox image")
@@ -90,7 +95,7 @@ func (c Config) runArgs(goal, model, effort string) []string {
 		"--review", "any", "--git", "local", "--sandbox", "docker="+image,
 		"--no-mcp", "--no-web", "--no-memory", "--mode", "plan",
 	)
-	if c.NoRecon {
+	if c.EvidenceOnly {
 		args = append(args, "--no-recon")
 	}
 	if c.Budget > 0 {

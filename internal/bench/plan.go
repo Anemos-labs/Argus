@@ -191,7 +191,7 @@ func (o Options) validate() error {
 	if !slices.Contains([]string{"dev", "holdout", "all"}, o.Split) {
 		return errors.New("split must be dev, holdout or all")
 	}
-	if err := (harness.Config{Team: 8, Depth: "standard", Image: o.Image, FileOnly: o.FileOnly, NoRecon: o.Restricted}).Validate(); err != nil {
+	if err := (harness.Config{Team: 8, Depth: "standard", Image: o.Image, FileOnly: o.FileOnly, EvidenceOnly: o.Restricted}).Validate(); err != nil {
 		return err
 	}
 	return nil
@@ -271,7 +271,7 @@ func (o Options) prepareMatrix() (plan, []fixture, error) {
 }
 
 func (o Options) matrix(cases []fixture) (plan, error) {
-	p := plan{Assessment: review.AssessmentVersion, Protocol: protocol, Model: harness.Model, Effort: harness.Effort, Version: harness.Version, Repeat: o.Repeat, BudgetUSD: o.BudgetUSD, Timeout: o.Timeout, FileOnly: o.FileOnly, Restricted: o.Restricted}
+	p := plan{Assessment: review.AssessmentVersion(o.Restricted), Protocol: protocol, Model: harness.Model, Effort: harness.Effort, Version: harness.Version, Repeat: o.Repeat, BudgetUSD: o.BudgetUSD, Timeout: o.Timeout, FileOnly: o.FileOnly, Restricted: o.Restricted}
 	for _, part := range strings.Split(o.Configs, ",") {
 		id := strings.TrimSpace(part)
 		idx := slices.IndexFunc(arms, func(a arm) bool { return a.ID == id })

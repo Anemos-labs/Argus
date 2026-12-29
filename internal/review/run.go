@@ -37,7 +37,7 @@ type Config struct {
 }
 
 func (c Config) Harness() harness.Config {
-	return harness.Config{FileOnly: c.FileOnly, NoRecon: c.Restricted, Team: c.Team, Depth: c.Depth, Image: c.Image, Budget: c.Budget}
+	return harness.Config{FileOnly: c.FileOnly, EvidenceOnly: c.Restricted, Team: c.Team, Depth: c.Depth, Image: c.Image, Budget: c.Budget}
 }
 
 // Outcome contains only bounded summaries for the administrator. Raw prompts,

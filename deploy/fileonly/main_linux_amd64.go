@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -36,6 +37,7 @@ const (
 	proxyURL     = "http://127.0.0.1:18080"
 	proxyPort    = 18080
 	bootstrap    = "__argus_isolation_check"
+	evidenceOnly = "--evidence-only"
 )
 
 type target struct {
@@ -49,6 +51,7 @@ var (
 	badPaths = errors.New("requires a private job checkout, session and temporary directory")
 	badImage = errors.New("trusted static executable or SHA-256 pin unavailable")
 	badLogin = errors.New("requires one dedicated authentication method")
+	badRun   = errors.New("expected check or a supported read-only JSON review command")
 )
 
 func main() {
@@ -64,16 +67,18 @@ func main() {
 		}
 	case slices.Equal(args, []string{bootstrap}):
 		err = launch(trusted, []string{"version"}, true)
-	case validRun(args):
-		err = launch(trusted, args, false)
 	default:
-		err = errors.New("expected check or a supported read-only JSON review command")
+		err = launch(trusted, args, false)
 	}
 	fmt.Fprintln(os.Stderr, "argus file-only:", err)
 	os.Exit(125)
 }
 
 func validRun(args []string) bool {
+	restricted := len(args) > 0 && args[0] == evidenceOnly
+	if restricted {
+		args = args[1:]
+	}
 	if len(args) < 3 || args[0] != "run" || args[len(args)-2] != "--" || strings.TrimSpace(args[len(args)-1]) == "" {
 		return false
 	}
@@ -98,8 +103,21 @@ func validRun(args []string) bool {
 			return false
 		}
 	}
-	return flags["--json"] != "" && flags["--model"] != "" && flags["--git"] == "local" && flags["--mode"] == "plan" &&
+	standard := flags["--json"] != "" && flags["--model"] != "" && flags["--git"] == "local" && flags["--mode"] == "plan" &&
 		flags["--no-mcp"] != "" && flags["--no-web"] != "" && flags["--no-memory"] != ""
+	if !standard || !restricted {
+		return standard
+	}
+	if flags["--no-recon"] == "" {
+		return false
+	}
+	if flags["--no-agents"] != "" {
+		return flags["--agent-model"] == "" && flags["--agents-depth"] == "" &&
+			flags["--agents-max"] == "" && flags["--review"] == ""
+	}
+	maxAgents, err := strconv.ParseUint(flags["--agents-max"], 10, 31)
+	return err == nil && maxAgents > 0 && flags["--agents-depth"] == "1" &&
+		flags["--agent-model"] == flags["--model"]+"=review"
 }
 
 // The check supervisor has no provider login. Only a synthetic job directory
@@ -280,7 +298,7 @@ func jobPaths(src, home, state string) (paths, error) {
 	return p, nil
 }
 
-func (p paths) env(t target, key string, proxy bool) []string {
+func (p paths) env(t target, key string, proxy, restricted bool) []string {
 	out := []string{
 		"PATH=/nonexistent", "HOME=" + p.home, "PWD=" + p.src, "SLEIPNIR_HOME=" + p.state,
 		"TMPDIR=" + p.tmp, "TMP=" + p.tmp, "TEMP=" + p.tmp, "GIT_TERMINAL_PROMPT=0",
@@ -293,10 +311,25 @@ func (p paths) env(t target, key string, proxy bool) []string {
 	if proxy {
 		out = append(out, "HTTPS_PROXY="+proxyURL, "HTTP_PROXY="+proxyURL)
 	}
+	if restricted {
+		out = append(out, "ARGUS_RESTRICTED=1")
+	}
 	return out
 }
 
 func launch(t target, args []string, checking bool) error {
+	// Only the validated prefix selects the marker. Ignore any inherited
+	// value or matching prompt text and consume the flag before exec.
+	restricted := false
+	if !checking {
+		if !validRun(args) {
+			return badRun
+		}
+		restricted = args[0] == evidenceOnly
+		if restricted {
+			args = args[1:]
+		}
+	}
 	if !unprivileged() || !safeStreams() {
 		return errors.New("requires nonroot UID, no capabilities, and pipes or /dev/null for standard streams")
 	}
@@ -336,7 +369,7 @@ func launch(t target, args []string, checking bool) error {
 	if proxy != "" || checking {
 		port = proxyPort
 	}
-	return enter(t, p, args, p.env(t, key, proxy != "" && !checking), port, checking)
+	return enter(t, p, args, p.env(t, key, proxy != "" && !checking, restricted), port, checking)
 }
 
 func enter(t target, p paths, args, env []string, port uint16, checking bool) error {

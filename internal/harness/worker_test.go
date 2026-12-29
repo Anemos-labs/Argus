@@ -23,7 +23,7 @@ func TestWorkerCommandRoutes(t *testing.T) {
 	}{
 		{"docker", Config{}},
 		{"file-only", Config{FileOnly: true}},
-		{"restricted", Config{FileOnly: true, NoRecon: true}},
+		{"restricted", Config{FileOnly: true, EvidenceOnly: true}},
 	} {
 		cfg := route.cfg
 		cfg.Depth, cfg.Team, cfg.Budget = "standard", 9, 1.25
@@ -58,7 +58,7 @@ func TestWorkerCommandRoutes(t *testing.T) {
 				sandbox := len(want)
 				want = append(want, "--sandbox", "docker="+DefaultImage,
 					"--no-mcp", "--no-web", "--no-memory", "--mode", "plan")
-				if cfg.NoRecon && profile.name != "panel" {
+				if cfg.EvidenceOnly && profile.name != "panel" {
 					want = append(want, "--no-recon")
 				}
 				want = append(want, "--budget-usd", "1.25", "--", "-")
@@ -73,6 +73,9 @@ func TestWorkerCommandRoutes(t *testing.T) {
 				if cfg.FileOnly {
 					path = launcher
 					want = slices.Delete(want, sandbox, sandbox+2)
+					if cfg.EvidenceOnly {
+						want = append([]string{"--evidence-only"}, want...)
+					}
 				}
 				want = append([]string{path}, want...)
 				if cmd.Path != path || !slices.Equal(cmd.Args, want) {
@@ -86,8 +89,18 @@ func TestWorkerCommandRoutes(t *testing.T) {
 	}
 }
 
+func TestWorkerEvidenceOnlyRejectsOrdinaryRoute(t *testing.T) {
+	cfg := Config{EvidenceOnly: true, Team: 8, Depth: "standard"}
+	if args, err := cfg.RunArgs("-"); err == nil || args != nil {
+		t.Fatal("accepted evidence-only mode without the packaged launcher")
+	}
+	if cmd := cfg.Command(t.Context(), "/nonexistent/fallback", []string{"run"}); cmd.Err == nil || cmd.Path != "" {
+		t.Fatal("selected a fallback executable for evidence-only mode")
+	}
+}
+
 func TestWorkerFileOnlyHonorsEndOfFlags(t *testing.T) {
-	cfg := Config{Team: 8, Depth: "deep", FileOnly: true, NoRecon: true}
+	cfg := Config{Team: 8, Depth: "deep", FileOnly: true, EvidenceOnly: true}
 	args, err := cfg.RunArgs("--sandbox")
 	if err != nil {
 		t.Fatal(err)

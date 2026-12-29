@@ -23,6 +23,8 @@ const (
 		"Argus file-only build for Linux/amd64. Business Source License 1.1 applies.\n" +
 		"This build verifies private login and session temporary files, requires a shared\n" +
 		"renewal lock and supplies the pinned executable path for the Git guard.\n" +
+		"Restricted reviews have no model tools except internal, read-only review\n" +
+		"delegation by the coordinator. The launcher selects this per session.\n" +
 		"See /usr/local/share/licenses/sleipnir/LICENSE for production-use conditions.\n"
 )
 
@@ -135,26 +137,30 @@ func patch(dst string) error {
 		},
 	}
 	for file, edits := range files {
-		path := filepath.Join(base, file)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		source := string(data)
 		edits = append(edits, change{"import (", "import (\nargusguard \"github.com/anemos-labs/sleipnir/internal/argusguard\"\n"})
-		for _, edit := range edits {
-			if strings.Count(source, edit.from) != 1 {
-				return fmt.Errorf("unexpected compatibility call site in %s", file)
-			}
-			source = strings.Replace(source, edit.from, edit.to, 1)
-		}
-		patched, err := format.Source([]byte(source))
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(path, patched, 0o644); err != nil {
+		if err := updateSource(base, file, edits); err != nil {
 			return err
 		}
 	}
-	return nil
+	return installRestrictedTools(base)
+}
+
+func updateSource(base, file string, edits []change) error {
+	path := filepath.Join(base, file)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	source := string(data)
+	for _, edit := range edits {
+		if strings.Count(source, edit.from) != 1 {
+			return fmt.Errorf("unexpected compatibility call site in %s", file)
+		}
+		source = strings.Replace(source, edit.from, edit.to, 1)
+	}
+	patched, err := format.Source([]byte(source))
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, patched, 0o644)
 }

@@ -115,7 +115,7 @@ func TestRestrictedRuntimeComparisonAndResume(t *testing.T) {
 	for _, prior := range []string{docker, full} {
 		for _, dirs := range [][2]string{{prior, evidence}, {evidence, prior}} {
 			h, err := Compare(t.Context(), dirs[0], dirs[1])
-			if err != nil || !h.Complete || !h.Compatible || h.ControlsMatched || !slices.Equal(h.Changes, []string{"runtime"}) ||
+			if err != nil || !h.Complete || !h.Compatible || h.ControlsMatched || !slices.Equal(h.Changes, []string{"assessment", "runtime"}) ||
 				h.Configs[0].Paired.Pairs != 2 || h.Before.PlanID == h.After.PlanID || h.Before.Runtime == h.After.Runtime ||
 				!strings.Contains(h.Markdown(), "evidence-only") {
 				t.Fatal("runtime drift went unidentified or lost matched costs", err, h.Changes)
@@ -149,6 +149,27 @@ func TestRestrictedRuntimeComparisonAndResume(t *testing.T) {
 	a.Plan.Corpus = digest(a.Plan.Samples)
 	if a.validateCounters() == nil {
 		t.Fatal("restricted archive accepted Docker image")
+	}
+}
+
+func TestRestrictedToolChangeKeepsCountersButRejectsOldResume(t *testing.T) {
+	o := testOptions(t)
+	o.Configs, o.Limit = "D,E", 2
+	o.FileOnly, o.Restricted = true, true
+	current := measured(t, o)
+	if current.Plan.Assessment != "argus-readonly/v3" {
+		t.Fatalf("restricted assessment has no distinct identity: %s", current.Plan.Assessment)
+	}
+	old := current
+	old.Plan.Assessment = "argus-readonly/v2"
+	if old.validateCounters() != nil || old.validate() == nil {
+		t.Fatal("expected historical evidence-only counters to be readable but not resumable")
+	}
+	before, after := freeze(t, old), freeze(t, current)
+	h, err := Compare(t.Context(), before, after)
+	if err != nil || !h.Complete || !h.Compatible || !slices.Equal(h.Changes, []string{"assessment"}) ||
+		h.Before.PlanID == h.After.PlanID || h.Before.Runtime != EvidenceOnlyRuntime || h.After.Runtime != EvidenceOnlyRuntime {
+		t.Fatalf("historical evidence-only protocol change not identified: %v", err)
 	}
 }
 

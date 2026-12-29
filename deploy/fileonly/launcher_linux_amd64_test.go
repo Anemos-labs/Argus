@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -45,11 +46,8 @@ func runFixture(mode string) error {
 	if err := syscall.Dup3(3, 99, 0); err != nil {
 		return err
 	}
-	if mode == "exit" {
-		return launch(t, []string{"exit"}, false)
-	}
 	if mode != "network" && mode != "check" {
-		return launch(t, []string{"run", "--json"}, false)
+		return launch(t, fixtureRun(mode), false)
 	}
 	// The outer production launcher requires a dedicated loopback-only
 	// namespace. Exercise just the inner kernel controls on ephemeral local
@@ -74,7 +72,31 @@ func runFixture(mode string) error {
 		}
 		args = []string{"version"}
 	}
-	return enter(t, p, args, p.env(t, "", false), uint16(port), mode == "check")
+	return enter(t, p, args, p.env(t, "", false, false), uint16(port), mode == "check")
+}
+
+func fixtureRun(mode string) []string {
+	args := strings.Fields("run --json --model fixture --git local --no-mcp --no-web --no-memory --mode plan")
+	switch mode {
+	case "exit":
+		args[3] = "fixture-exit"
+	case "literal-marker":
+		return append(args, "--no-recon", "--no-agents", "--", "--evidence-only")
+	case "evidence", "evidence-team", "invalid-team":
+		args[3] = "fixture-evidence"
+		args = append([]string{"--evidence-only"}, args...)
+		args = append(args, "--no-recon")
+		if mode == "evidence" {
+			args = append(args, "--no-agents")
+		} else {
+			model := "fixture-evidence=review"
+			if mode == "invalid-team" {
+				model = "other=review"
+			}
+			args = append(args, "--agent-model", model, "--agents-depth", "1", "--agents-max", "4", "--review", "any")
+		}
+	}
+	return append(args, "--", "-")
 }
 
 func mkdir(t *testing.T, path string) {
@@ -164,6 +186,8 @@ func TestRestrictedBootstrap(t *testing.T) {
 		wantError string
 	}{
 		{"login", 0, ""}, {"mixed", 0, ""}, {"network", 0, ""}, {"check", 0, ""},
+		{"evidence", 0, ""}, {"evidence-team", 0, ""}, {"invalid-team", 125, "supported read-only"},
+		{"literal-marker", 0, ""},
 		{"exit", 17, ""}, {"wrong-sha", 125, "SHA-256 pin"}, {"bad-proxy", 125, "proxy requires"},
 		{"no-login", 125, "authentication method"}, {"unsafe-stdio", 125, "standard streams"},
 	} {
@@ -185,13 +209,18 @@ func TestRestrictedBootstrap(t *testing.T) {
 			defer cancel()
 			cmd := exec.CommandContext(ctx, self, "-test.run=^TestConfinementProcess$")
 			cmd.Dir = p.src
+			inherited := "1"
+			if tc.mode == "evidence" || tc.mode == "evidence-team" {
+				inherited = "wrong-parent-value"
+			}
 			cmd.Env = []string{
 				"HOME=" + p.home, "SLEIPNIR_HOME=" + p.state, "ARGUS_FILEONLY_TEST=" + tc.mode,
+				"ARGUS_RESTRICTED=" + inherited,
 				"TEST_PROGRAM=" + probe.program, "TEST_DIGEST=" + digest, "TEST_CERT=" + probe.cert, "TEST_LOGIN=" + p.login,
 				"TEST_ALLOWED=" + allowed.URL, "TEST_BLOCKED=" + blocked.URL, "TEST_PORT=" + strconv.Itoa(port),
 				"ARGUS_TEST_SECRET=synthetic", "GITHUB_APP_PRIVATE_KEY=synthetic",
 			}
-			if tc.mode == "mixed" {
+			if tc.mode == "mixed" || tc.mode == "evidence-team" || tc.mode == "literal-marker" {
 				cmd.Env = append(cmd.Env, "HEIMDALLM_API_KEY=synthetic")
 			}
 			if tc.mode == "bad-proxy" {
@@ -215,7 +244,7 @@ func TestRestrictedBootstrap(t *testing.T) {
 				t.Fatalf("wanted status %d with %q, received %v stdout=%q stderr=%q", tc.code, tc.wantError, err, stdout.String(), stderr.String())
 			}
 			expectedAuth := "synthetic"
-			if tc.mode == "login" {
+			if tc.mode == "login" || tc.mode == "evidence" {
 				expectedAuth = "refreshed"
 			}
 			for file, want := range map[string]string{filepath.Join(p.src, "fixture"): "argus", filepath.Join(p.login, "auth.json"): expectedAuth} {
@@ -351,6 +380,63 @@ func TestRunOnly(t *testing.T) {
 	for _, args := range [][]string{nil, {"version"}, {"run"}, {"run", "--", "--json"}, {"run", "--json", "--sandbox"}, {"run", "--json", "-sandbox=on"}, {"scan", "--json"}} {
 		if validRun(args) {
 			t.Errorf("unexpected invocation accepted: %q", args)
+		}
+	}
+}
+
+func TestEvidenceOnlyCLI(t *testing.T) {
+	for _, mode := range []string{"login", "literal-marker", "evidence", "evidence-team"} {
+		if !validRun(fixtureRun(mode)) {
+			t.Fatalf("rejected %s profile", mode)
+		}
+	}
+	single := strings.Join(fixtureRun("evidence"), " ")
+	team := strings.Join(fixtureRun("evidence-team"), " ")
+	for _, invalid := range []string{
+		"--evidence-only", "--evidence-only check", "--evidence-only " + bootstrap,
+		"--evidence-only " + single,
+		strings.Replace(single, "--evidence-only run", "run --evidence-only", 1),
+		strings.Replace(single, "--evidence-only", "--evidence-only=1", 1),
+		strings.Replace(single, "--no-agents", "", 1),
+		strings.Replace(single, "--no-recon", "--review any", 1),
+		strings.Replace(single, "--no-agents", "--no-agents --review any", 1),
+		strings.Replace(single, "--no-agents", "--no-agents --agent-model fixture-evidence=review", 1),
+		strings.Join(fixtureRun("invalid-team"), " "),
+		strings.Replace(team, "--no-recon", "--no-agents --no-recon", 1),
+		strings.Replace(team, "=review", "=work", 1),
+		strings.Replace(team, "--agents-depth 1", "--agents-depth 2", 1),
+		strings.Replace(team, "--agents-max 4", "--agents-max 0", 1),
+		strings.Replace(team, "--agents-max 4", "--agents-max many", 1),
+		strings.Replace(team, "--agents-max 4", "", 1),
+	} {
+		args := strings.Fields(invalid)
+		if validRun(args) {
+			t.Fatalf("accepted %q", invalid)
+		}
+	}
+	for _, setting := range []string{"--no-mcp", "--no-web", "--no-memory", "--no-recon", "--json", "--model fixture-evidence", "--mode plan", "--git local"} {
+		for _, profile := range []string{single, team} {
+			if validRun(strings.Fields(strings.Replace(profile, setting, "", 1))) {
+				t.Fatalf("accepted evidence-only invocation without %s", setting)
+			}
+		}
+	}
+}
+
+func TestEvidenceOnlyChildEnvironment(t *testing.T) {
+	p := paths{}
+	for _, inherited := range []string{"", "1", "0", "other"} {
+		t.Setenv("ARGUS_RESTRICTED", inherited)
+		for _, proxy := range []bool{true, false} {
+			base := p.env(target{}, "", proxy, false)
+			marked := p.env(target{}, "", proxy, true)
+			if slices.ContainsFunc(base, func(v string) bool { return strings.HasPrefix(v, "ARGUS_RESTRICTED=") }) ||
+				!slices.Equal(marked, append(base, "ARGUS_RESTRICTED=1")) {
+				t.Fatal("marker must be the only change to the rebuilt child environment")
+			}
+			if os.Getenv("ARGUS_RESTRICTED") != inherited {
+				t.Fatal("launcher environment changed")
+			}
 		}
 	}
 }

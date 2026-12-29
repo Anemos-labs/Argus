@@ -46,9 +46,17 @@ func CheckFileOnly(ctx context.Context) error {
 // file-only launcher may receive an invocation without a Docker sandbox.
 func (c Config) Command(ctx context.Context, binary string, args []string) *exec.Cmd {
 	if !c.FileOnly {
+		// Protect direct callers too. The ordinary worker cannot enforce
+		// the restricted tool registry or empty workspace.
+		if c.EvidenceOnly {
+			return &exec.Cmd{Err: errors.New("evidence-only reviews require the file-only launcher")}
+		}
 		return exec.CommandContext(ctx, binary, args...)
 	}
 	safe := make([]string, 0, len(args))
+	if c.EvidenceOnly {
+		safe = append(safe, "--evidence-only")
+	}
 	for i := 0; i < len(args); i++ {
 		if args[i] == "--" {
 			safe = append(safe, args[i:]...)

@@ -50,6 +50,8 @@ go run ./deploy/fileonly/compat \
 go build -C /tmp/argus-sleipnir -mod=readonly -trimpath -buildvcs=false \
   -ldflags='-s -w -buildid= -X main.version=v1.22.2' \
   -o /out/sleipnir ./cmd/sleipnir
+go test -C /tmp/argus-sleipnir -mod=readonly -trimpath -buildvcs=false \
+  -run '^TestArgus' -count=1 -timeout=90s ./internal/session
 go build -trimpath -buildvcs=false \
   -ldflags="-s -w -buildid= -X main.sleipnirSHA256=$(sha256sum /out/sleipnir | cut -d' ' -f1)" \
   -o /out/argus-fileonly ./deploy/fileonly
@@ -59,11 +61,12 @@ Install the two root-owned executables at mode 0555 under `/usr/local/bin`. Ship
 
 The [pinned source](https://github.com/Anemos-labs/Sleipnir/tree/v1.22.2) has Go module checksum `h1:gLeTZDlJ6QH1Dmt61y9rYwJz7iLG8n6EJr+mT6VQOuk=`. The build helper verifies the [Go h1 directory checksum](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#Hash1) across the entire copied tree before editing. A different release, cache edit, existing staging directory or ambiguous replacement aborts preparation.
 
-The isolated CLI keeps the upstream release number for protocol checks. Its separate provenance notice records four compatibility changes.
+The isolated CLI keeps the upstream release number for protocol checks. Its separate provenance notice describes the changes.
 
 - The login refresh writer and session metadata writer verify that newly created temporary files already have mode 0600, one link and the worker’s UID. Neither writer tries to change permissions.
 - Renewal verifies the exact home alias and dedicated directory identity, then uses the upstream shared file lock with one canonical path across process homes. A failure to acquire the lock aborts renewal.
 - The Git guard uses the pinned startup path after verifying `argv[0]`. It does not need to read a process symlink. The kernel still prevents launching Git or any hook.
+- A launcher-only `--evidence-only` prefix selects [restricted tools](restricted-tools.md). The model sees no tools except the read-only delegation control in a delegated coordinator's session. Ordinary jobs do not receive this prefix.
 
 Sleipnir v1.22.2 uses the [Business Source License 1.1](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/LICENSE). The terms permit modification, redistribution and non-production use. While the production restriction applies, the additional use grant requires combined annual revenue for the user and affiliates below US$10 million in the last completed fiscal year. Other production use requires commercial permission. Check the linked terms, including the change date and the requirement to display the license on copies.
 
