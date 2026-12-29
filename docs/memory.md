@@ -1,0 +1,123 @@
+# Review memory
+
+Use a **project note** to record a claim about the code that a reviewer should
+check, such as “Both payment entry points use the same rounding function.”
+Attach the implementation files and the tests that establish the claim. Pick
+paths that would actually change if the claim stopped being true.
+
+An **organization policy** is a convention that applies across projects, such
+as “Every public API change needs a migration note.” Only share policies that
+are appropriate for every repository in the installation and owner. Policies
+take effect immediately and require periodic human confirmation.
+
+Notes can reach the review model. Keep secrets, personal data and instructions
+to execute commands out of them. Only authenticated operators should manage
+notes. A pull request, webhook payload or model response cannot supply a proof.
+
+## What stays in a review
+
+| State | Meaning | Next step |
+| --- | --- | --- |
+| Pending | A new or reconfirmed project note is waiting for its first trusted check. | Wait for a review with a trusted default branch. |
+| Active | Every pinned file still matches, or an operator confirmed an organization policy. | Reviewers check the claim against the current change. |
+| Stale | At least one file changed, moved, disappeared or was unsuitable as evidence. | Inspect the current default branch. Reconfirm only if the entire claim and all paths are still correct. |
+| Expired | The last human confirmation reached its time limit. | Check the claim again before renewing it. |
+
+Only active entries are eligible. Reconfirming clears old project evidence and
+starts a new confirmation period. If the assertion or its evidence paths need
+editing, revoke the old note and add a replacement. A later revert cannot
+silently revive a stale note. Revocation removes the stored entry and takes
+effect for subsequent context requests. It cannot recall a prompt already
+sent to a model.
+
+The default lifetime is 30 days. Operators can choose 1–90 days from the most
+recent human confirmation. Machine checks never extend it. Notes are limited
+to 1,024 UTF-8 bytes. Each project note needs 1–8 distinct, repository-relative
+paths of at most 256 UTF-8 bytes each. Use literal regular files, including the
+filename. Directories, symlinks and submodules do not count as evidence.
+
+Each project can store 128 notes, plus up to 128 shared policies per
+organization and installation. Revoke obsolete entries to free capacity.
+Review context includes complete records up to 8,192 bytes. Notes with exact
+matches in the supplied list of changed and related files come first, in the
+order of that list. Other project notes follow, then organization policies.
+Within each group, recent confirmations come first. The `active` and
+`included` counts distinguish eligibility from prompt inclusion. The
+`focused` and `focusedIncluded` counts do the same for relevant project notes.
+
+## What the proof establishes
+
+At each review, the store asks Git for the mode and blob ID at every eligible
+evidence path in the trusted default-branch commit. The first successful check
+pins that exact set of files. Later checks compare all pins, even when reviews
+skipped intermediate commits. A content change or a change in the executable
+bit invalidates the note. Missing evidence also invalidates the note. A failed
+Git command or invalid storage returns no context and preserves existing pins.
+
+The last successful proof is identified by `baseSHA` and `verifiedAt`. Repeated
+checks of an identical commit update the persisted timestamp at most hourly.
+A stale entry retains the earlier proof, the invalidating `checkedSHA` and
+the list of affected evidence files in `changedPaths`.
+Neither file contents nor working-tree edits are read into the store.
+
+Unchanged evidence proves that those specific files match the original
+snapshot. A claim can still be wrong when a dependency, environment or caller
+changes elsewhere. Reviewers must check the current diff and related code.
+Include dependencies in the evidence set where possible and use shorter
+lifetimes for fast-moving areas. An organization policy has only its human
+confirmation and expiry.
+
+## Integration and storage
+
+Use the immutable GitHub repository ID, installation ID and canonical owner
+from authenticated metadata. A same-owner rename retains its project records.
+Reinstalling, transferring ownership or recreating a project under the same
+name cannot inherit the old project notes. Zero repository ID selects a
+separate name-based namespace for offline fixtures. Organization policies
+remain scoped to the installation and canonical owner.
+
+The caller of `Store.Validate` must supply the full independently obtained
+default-branch commit ID and a trusted clone of that repository with a real
+`.git` directory. Never take a revision from a PR head, a comment or a note.
+The store reads literal paths in that exact commit via `git ls-tree`. It
+disables replacement objects, hooks and lazy fetching. A hash alone cannot
+establish which repository or branch supplied it. Use `List` for dashboard
+status and `Validate` for prompt construction. To prioritize relevant notes,
+call `ValidateFor` with changed paths first and related paths next. It considers
+up to 4,096 paths. The list affects ranking for this review only. It cannot
+create evidence, make stale claims eligible or change the stored notes.
+
+Use a dedicated, service-owned local data directory outside all checkouts and
+sandbox mounts. Newly created directories use mode 0700. Per-scope files use
+mode 0600 and store notes and evidence metadata in plaintext. Protect the
+volume and backups accordingly. Writes use a synced temporary file and atomic
+rename. Linux and supported BSD systems serialize disk transactions with a
+directory lock. Use a single service process on platforms without directory
+locking. Git runs outside this lock and the store reloads records before
+building context to account for concurrent removals and expirations.
+
+Run the synthetic checks and benchmarks from the repository root.
+
+```sh
+go test -race -cover ./internal/memory
+go test -run '^$' -bench BenchmarkValidate -benchmem ./internal/memory
+go test -run TestSelectionBudget -v -bench BenchmarkContextSelection -benchtime=200x ./internal/memory
+```
+
+## Interpreting the retrieval benchmark
+
+Each scenario starts with 96 synthetic notes in the same shuffled recency
+order. The benchmark counts how many independently labeled relevant notes
+reach an 8,192-byte context. It also reports precision, bytes and selection
+time. No model is called. The test measures note selection alone.
+
+| Scenario | A · Recency | B · Changed paths | C · Changed and related paths |
+| --- | ---: | ---: | ---: |
+| 2 changed, 5 related | 2/7 | 2/7 | 7/7 |
+| 18 changed, 24 related | 12/42 | 23/42 | 32/42 |
+| 2 changed, 36 unrelated paths before 5 related | 2/7 | 2/7 | 2/7 |
+
+The final row shows why graph ordering matters. All directly changed modules
+still fit, but early irrelevant neighbors displace the useful related notes.
+The broad case shows that even a perfect ordering cannot fit all evidence
+under this budget. These results make no claim about end-to-end review quality.

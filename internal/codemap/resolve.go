@@ -1,0 +1,337 @@
+package codemap
+
+import (
+	"context"
+	"maps"
+	"path"
+	"slices"
+	"strings"
+)
+
+const (
+	maxEdges     = 100_000
+	maxFileEdges = 192
+	maxAliases   = 64
+	// Each attempted script target may probe several extension variants.
+	// Bound repeated unresolved alias fallbacks across the entire graph.
+	maxScriptTargets = 750_000
+)
+
+type graph struct {
+	paths   []string
+	links   []Link
+	partial bool
+}
+
+type resolver struct {
+	workspaces    map[string]string
+	files         map[string]*file
+	packages      map[string]*goPackage // directory and package name
+	modules       map[string]*goPackage // module-qualified import path
+	partial       bool
+	scriptTargets int
+}
+
+type goPackage struct {
+	name, first  string
+	defs         map[string]string
+	initializers []string
+}
+
+func resolve(ctx context.Context, files map[string]*file) (graph, error) {
+	g := graph{paths: slices.Sorted(maps.Keys(files))}
+	r := resolver{files: files, workspaces: map[string]string{}, packages: map[string]*goPackage{}, modules: map[string]*goPackage{}}
+	for _, p := range g.paths {
+		if name := files[p].Name; path.Base(p) == "package.json" && name != "" {
+			if _, exists := r.workspaces[name]; exists {
+				r.workspaces[name] = ""
+				r.partial = true
+			} else {
+				r.workspaces[name] = p
+			}
+		}
+		if path.Ext(p) == ".go" {
+			r.packageFile(p, files[p])
+		}
+	}
+	for _, p := range g.paths {
+		if err := ctx.Err(); err != nil {
+			return graph{}, err
+		}
+		deps := make(map[string]string)
+		add := func(target, kind string) {
+			if target == "" || target == p || files[target] == nil {
+				return
+			}
+			if _, ok := deps[target]; ok {
+				return
+			}
+			if len(deps) >= maxFileEdges {
+				r.partial = true
+				return
+			}
+			deps[target] = kind
+		}
+		f := files[p]
+		switch parserKind(p) {
+		case "Go":
+			r.goEdges(p, f, add)
+		case "TypeScript", "JavaScript":
+			r.jsEdges(p, f, add)
+		case "Python":
+			r.pythonEdges(p, f, add)
+		}
+		for _, to := range slices.Sorted(maps.Keys(deps)) {
+			if len(g.links) >= maxEdges {
+				g.partial = true
+				return g, nil
+			}
+			g.links = append(g.links, Link{From: p, To: to, Kind: deps[to]})
+		}
+	}
+	g.partial = r.partial
+	return g, nil
+}
+
+// All resolver paths are virtual, repository-relative names. Lookups are in
+// the immutable snapshot only. Filesystem state cannot affect resolution.
+func (r *resolver) ancestor(p string, names ...string) string {
+	for d := path.Dir(p); ; d = path.Dir(d) {
+		for _, name := range names {
+			if cfg := path.Join(d, name); r.files[cfg] != nil {
+				return cfg
+			}
+		}
+		if d == "." {
+			return ""
+		}
+	}
+}
+
+func (r *resolver) packageFile(p string, f *file) {
+	if f.Name == "" {
+		return
+	}
+	dir := path.Dir(p)
+	key := dir + "\x00" + f.Name
+	pkg := r.packages[key]
+	if pkg == nil {
+		pkg = &goPackage{name: f.Name, defs: map[string]string{}}
+		r.packages[key] = pkg
+	}
+	test := strings.HasSuffix(p, "_test.go")
+	for _, name := range f.Defs {
+		if name == "init" && !test {
+			if len(pkg.initializers) < maxFileEdges {
+				pkg.initializers = append(pkg.initializers, p)
+			} else {
+				r.partial = true
+			}
+		}
+		if !test || pkg.defs[name] == "" {
+			pkg.defs[name] = p
+		}
+	}
+	if test || pkg.first != "" {
+		return
+	}
+	pkg.first = p
+	mod := r.ancestor(p, "go.mod")
+	if mod == "" || r.files[mod].Name == "" {
+		return
+	}
+	subdir := strings.TrimPrefix(dir, path.Dir(mod)+"/")
+	if dir == path.Dir(mod) {
+		subdir = ""
+	}
+	importPath := path.Join(r.files[mod].Name, subdir)
+	if _, exists := r.modules[importPath]; exists {
+		// Multiple modules claim the same import. Do not guess.
+		r.modules[importPath] = nil
+		r.partial = true
+		return
+	}
+	r.modules[importPath] = pkg
+}
+
+func (r *resolver) goEdges(p string, f *file, add func(string, string)) {
+	if mod := r.ancestor(p, "go.mod"); mod != "" {
+		add(mod, "module")
+	}
+	local := r.packages[path.Dir(p)+"\x00"+f.Name]
+	qualified := make(map[string][]string)
+	for _, use := range f.Uses {
+		alias, symbol, ok := strings.Cut(use, ".")
+		if ok {
+			qualified[alias] = append(qualified[alias], symbol)
+		} else if local != nil {
+			if to := local.defs[use]; strings.HasSuffix(p, "_test.go") || !strings.HasSuffix(to, "_test.go") {
+				add(to, "uses")
+			}
+		}
+	}
+	for _, ref := range f.Imports {
+		pkg := r.modules[ref.Path]
+		if pkg == nil {
+			continue // standard library or dependency outside this snapshot
+		}
+		alias := ref.Name
+		if alias == "" {
+			alias = pkg.name
+		}
+		found := false
+		for _, init := range pkg.initializers {
+			add(init, "imports")
+			found = true
+		}
+		symbols := qualified[alias]
+		if alias == "." {
+			symbols = f.Uses
+		}
+		for _, sym := range symbols {
+			if to := pkg.defs[sym]; to != "" && !strings.HasSuffix(to, "_test.go") {
+				add(to, "imports")
+				found = true
+			}
+		}
+		if !found {
+			add(pkg.first, "imports")
+		}
+	}
+}
+
+var scriptSuffixes = []string{".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs", ".d.ts"}
+
+func (r *resolver) scriptTarget(p string) string {
+	if r.scriptTargets >= maxScriptTargets {
+		r.partial = true
+		return ""
+	}
+	r.scriptTargets++
+	if p == "" || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "../") {
+		return ""
+	}
+	if r.files[p] != nil && (parserKind(p) == "TypeScript" || parserKind(p) == "JavaScript") {
+		return p
+	}
+	base := p
+	switch ext := path.Ext(p); ext {
+	case ".js", ".jsx", ".mjs", ".cjs":
+		// TypeScript sources can refer to their emitted JavaScript names.
+		base = strings.TrimSuffix(p, ext)
+	}
+	for _, prefix := range []string{base, path.Join(p, "index")} {
+		for _, suffix := range scriptSuffixes {
+			if r.files[prefix+suffix] != nil {
+				return prefix + suffix
+			}
+		}
+	}
+	return ""
+}
+
+func (r *resolver) jsEdges(p string, f *file, add func(string, string)) {
+	config := r.ancestor(p, "tsconfig.json", "jsconfig.json")
+	if config != "" {
+		add(config, "config")
+	}
+	for _, ref := range f.Imports {
+		if r.scriptTargets >= maxScriptTargets {
+			r.partial = true
+			return
+		}
+		spec := ref.Path
+		if strings.HasPrefix(spec, "./") || strings.HasPrefix(spec, "../") || spec == "." || spec == ".." {
+			add(r.scriptTarget(path.Join(path.Dir(p), spec)), "imports")
+			continue
+		}
+		if config == "" {
+			r.workspace(spec, add)
+			continue
+		}
+		cfg := r.files[config]
+		root := path.Join(path.Dir(config), cfg.BaseURL)
+		mappings := cfg.Imports
+		if len(mappings) > maxAliases {
+			r.partial = true
+			mappings = mappings[:maxAliases]
+		}
+		var target string
+		best := -1
+		for _, pattern := range mappings {
+			pre, post, star := strings.Cut(pattern.Name, "*")
+			sub := ""
+			if star {
+				if !strings.HasPrefix(spec, pre) || !strings.HasSuffix(spec, post) || len(pre)+len(post) > len(spec) {
+					continue
+				}
+				sub = spec[len(pre) : len(spec)-len(post)]
+			} else if pattern.Name != spec {
+				continue
+			}
+			if len(pre) <= best {
+				continue
+			}
+			mapped := strings.Replace(pattern.Path, "*", sub, 1)
+			if to := r.scriptTarget(path.Join(root, mapped)); to != "" {
+				target, best = to, len(pre)
+			}
+		}
+		if target == "" && cfg.BaseURL != "" {
+			target = r.scriptTarget(path.Join(root, spec))
+		}
+		if target == "" {
+			r.workspace(spec, add)
+		} else {
+			add(target, "imports")
+		}
+	}
+}
+
+func (r *resolver) pythonTarget(name string) string {
+	for _, suffix := range []string{".py", ".pyi", "/__init__.py", "/__init__.pyi"} {
+		if r.files[name+suffix] != nil {
+			return name + suffix
+		}
+	}
+	if name == "." && r.files["__init__.py"] != nil {
+		return "__init__.py"
+	}
+	return ""
+}
+
+func (r *resolver) pythonEdges(p string, f *file, add func(string, string)) {
+	for _, ref := range f.Imports {
+		base := strings.TrimLeft(ref.Path, ".")
+		dots := len(ref.Path) - len(base)
+		base = strings.ReplaceAll(base, ".", "/")
+		roots := []string{".", "src"}
+		if i := strings.LastIndex(p, "/src/"); i >= 0 {
+			// A nested project in a Python monorepo may have its own src root.
+			roots = []string{p[:i+4], ".", "src"}
+		}
+		if dots > 0 {
+			dir := path.Dir(p)
+			for i := 1; i < dots && dir != "."; i++ {
+				dir = path.Dir(dir)
+			}
+			if dots > strings.Count(p, "/")+1 {
+				continue
+			}
+			roots = []string{dir}
+		}
+		for _, root := range roots {
+			full := path.Join(root, base)
+			module := r.pythonTarget(full)
+			add(module, "imports")
+			member := ""
+			if ref.Name != "" && ref.Name != "*" {
+				member = r.pythonTarget(path.Join(full, ref.Name))
+				add(member, "imports")
+			}
+			if module != "" || member != "" {
+				break
+			}
+		}
+	}
+}

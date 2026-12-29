@@ -1,0 +1,69 @@
+# Repository maps
+
+A map helps a reviewer follow a changed file into the rest of the project. Each arrow points **from a consumer to its dependency**. For example, if a handler imports a service that calls a changed library, both the handler and service are possible callers. The reviewer still needs to check the source and confirm how the PR changes behavior.
+
+## How a review uses a map
+
+1. The service supplies a standalone Git clone, an installation and repository identity, and the full commit ID of the trusted base. A baseline scan omits the PR head.
+2. On the first scan, the indexer reads the base tree and parses supported blobs in batches. It records paths, blob IDs, language-specific import and symbol metadata and limits encountered. It skips checkout files, comments and unrelated source text when saving metadata.
+3. When the same base is requested again, the indexer reuses its snapshot. If the base moved, it reconciles the current Git tree with cached blob IDs. It can reuse a renamed blob of the same parser kind even after skipped pushes or a history rewrite. It drops removed paths and resolves references against the new tree.
+4. For a PR, the indexer overlays changed records in memory. With a supplied merge base, it computes the PR path set from the fork point to the head, then applies those changes to the current target branch. This retains current consumers without treating unrelated target-branch changes as PR edits. Without a fork point it compares the base and head directly.
+5. The report combines links from the trusted baseline and the candidate overlay. This keeps evidence for deleted files, moved paths and newly resolved imports. PR metadata never replaces the saved baseline. Later baseline scans can index merged changes from their trusted commit.
+
+The overlay is a path-level approximation. It does not attempt a three-way content merge or predict how a conflict will be resolved.
+
+## Reading the results
+
+| Field | Meaning |
+| --- | --- |
+| `files`, `edges`, `languages` | Counts on the trusted base, including supported module and compiler configuration files |
+| `parsed`, `reused` | Newly parsed and reused records on the base |
+| `head_parsed` | Additional records parsed for the temporary overlay |
+| `changed` | Changed paths in the PR diff, including unsupported files and both sides of a rename |
+| `impacted` | Distinct other files reachable within three reverse hops of any changed path |
+| `changed_paths`, `impacted_paths` | Samples of the two sets, with nearby callers prioritized |
+| `paths`, `links` | A baseline sample or a PR-focused neighborhood with dependencies and callers |
+| `skipped`, `partial` | Inputs omitted for safety or resource limits, or incomplete parsing or resolution |
+| `truncated` | Coverage, traversal or display limits omitted information |
+
+For review context, the indexer follows narrow chains beyond the counted neighborhood. It keeps the direction fixed to avoid collecting unrelated dependencies of a caller. It stops at more than two choices, limits branching chains to 12 hops and allows a single-successor chain to use the remaining budget of 40 extra links. These hints do not change the three-hop impact count. The prompt contains bounded, JSON-escaped records and explicitly labels repository paths as untrusted data.
+
+A baseline path search accepts an exact path or a case-insensitive substring. The exact path wins, then results are alphabetical. Select a matching path to see its direct consumers and dependencies. Search requires the expected base ID and matching project scope. It reads the saved snapshot only and returns an unavailable result if the map is missing, corrupt or stale. A missing search result can also mean the file falls outside parser coverage.
+
+## Coverage and limits
+
+| Source | Local relationships |
+| --- | --- |
+| Go | Package declarations and references, module-qualified imports, aliases, initializers and method references with explicitly typed receivers or parameters |
+| TypeScript and JavaScript | Relative imports, re-exports, literal dynamic imports and CommonJS requires, index files, nested package entry points, and local `baseUrl` and `paths` rules in the nearest compiler configuration |
+| Python | Absolute and relative imports, package initializers, multiline members and common `src` layouts |
+
+These are static navigation hints. They can miss generated code, build-tag choices, interface dispatch, shadowed names, computed imports, unusual source roots, package-manager aliases, inherited compiler configuration and runtime wiring. The indexer never installs dependencies or executes project code. Unsupported file types can still appear as changed paths.
+
+| Resource | Bound |
+| --- | --- |
+| Git metadata per tree or diff | 150,000 entries or 32 MiB |
+| Individual source | 384 KiB, UTF-8 text with no NUL bytes |
+| Base or overlay | 12,000 records, 64 MiB of source and 500,000 parsed facts |
+| Dependency graph | 100,000 links, at most 192 dependencies per file |
+| Report | 80 entries per path sample, 160 links |
+| Search | 320-byte query, 24 matching paths, 64 incoming and 64 outgoing links |
+
+Symlinks and submodules are never traversed. The indexer skips source under `.git`, `.sleipnir`, `.venv`, `__pycache__`, `node_modules` and `vendor`. Unsafe or overlong names are omitted. A hard Git metadata limit returns an error instead of using a stale tree. Other coverage limits set the report flags.
+
+## Storage and isolation
+
+Keep the cache on service-owned storage outside checkouts and agent mounts. The service must supply an authorized installation and immutable GitHub repository ID. When a repository ID is unavailable the fallback key uses the installation and lowercased owner and repository name. A rename retains the map only when the stable identity is available.
+
+Each scope has a single versioned snapshot. Updates use a private temporary file and atomic replacement. A checksum detects damaged data, and the next analysis rebuilds missing or incompatible snapshots. Concurrent requests can finish in either order. Each request verifies its own base and rechecks any reused records against the current tree when the ID differs. A forced rebuild bypasses reuse. Snapshots contain private source metadata, so keep them out of logs and public artifacts.
+
+## Reproduce the tests
+
+Run these commands from the repository root with Go and Git installed.
+
+```sh
+go test -race ./internal/codemap
+go test ./internal/codemap -run '^$' -bench '^BenchmarkAnalyze$' -benchmem -benchtime=1s -count=3
+```
+
+The benchmark creates a 1,501-file synthetic Go, TypeScript and Python project and changes one Go file on a topic branch. It compares full rebuilding, reading a matching disk snapshot and alternating two target tips that differ by one unrelated file. Each iteration checks the same impacted caller count and the expected number of parsed and reused files. Timing covers local Git reads, metadata processing, snapshot writes when required and impact analysis. It excludes network transfer, model inference and GitHub posting.

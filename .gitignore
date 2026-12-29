@@ -1,2 +1,9 @@
 .env
 /reviewer
+
+/argus-benchmark/
+/argus-bench
+/.argus/
+/playwright-report/
+/test-results/
+/node_modules/
