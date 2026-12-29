@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -98,7 +97,7 @@ func delegated(ctx context.Context, cancel context.CancelFunc, cfg Config, args 
 		return nil, stats, errors.New("The isolated reviewer profile is unavailable.")
 	}
 	defer os.RemoveAll(home)
-	cmd := exec.CommandContext(ctx, cfg.Sleipnir, args...)
+	cmd := cfg.Harness().Command(ctx, cfg.Sleipnir, args)
 	cmd.Dir, cmd.Env = src, harness.Env(home)
 	cmd.Stdin = strings.NewReader(goal)
 	stream := &harness.Stream{Abort: cancel}

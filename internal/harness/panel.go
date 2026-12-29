@@ -90,7 +90,7 @@ func Panel(ctx context.Context, cfg Config, binary, chatGPTFile, src, parent str
 			return nil, failed, errors.New("invalid independent review prompt")
 		}
 	}
-	runner := panelRunner{cli.Binary, chatGPTFile, src, parent, panelArgs(cfg)}
+	runner := panelRunner{cli.Binary, chatGPTFile, src, parent, panelArgs(cfg), cfg}
 	workers := make([]panelReply, cfg.Team)
 	workerCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
@@ -186,6 +186,7 @@ func panelArgs(cfg Config) []string {
 type panelRunner struct {
 	binary, auth, src, parent string
 	args                      []string
+	config                    Config
 }
 
 type panelReply struct {
@@ -222,16 +223,17 @@ func (r panelRunner) run(ctx context.Context, goal string) (reply panelReply) {
 	defer cancel()
 	evidence := new(panelEvidence)
 	output := &panelOutput{Stream: Stream{Abort: cancel, panel: evidence}}
-	cmd := exec.CommandContext(processCtx, r.binary, r.args...)
+	cmd := r.config.Command(processCtx, r.binary, r.args)
 	cmd.Dir, cmd.Env = r.src, Env(home)
 	cmd.Stdin, cmd.Stdout = strings.NewReader(goal), output
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 2 * time.Second
 	runErr := cmd.Run()
 	reply.stats, err = output.Summary()
-	// A failed run may not have emitted aggregate usage. Preserve only
-	// observed response tokens in that case, never add both totals.
-	if !output.result {
+	// A failed run may have no terminal record, or one rejected before its
+	// aggregate usage was decoded. Preserve measured response tokens in
+	// either case. Never add both totals, or repair a successful result.
+	if !output.result || (err != nil && reply.stats.InputTokens == 0 && reply.stats.OutputTokens == 0) {
 		reply.stats.InputTokens = evidence.observed.InputTokens
 		reply.stats.CacheReads = evidence.observed.CacheReads
 		reply.stats.OutputTokens = evidence.observed.OutputTokens
@@ -281,12 +283,19 @@ type panelEvidence struct {
 // that the generic stream deliberately ignores. Never retain raw session IDs.
 func (p *panelEvidence) observe(kind string, line []byte) bool {
 	var h struct {
-		Agent string `json:"agent"`
-		Name  string `json:"name"`
-		Stop  string `json:"stop"`
-		Usage usage  `json:"usage"`
+		Agent  string `json:"agent"`
+		Name   string `json:"name"`
+		Model  string `json:"model"`
+		Effort string `json:"effort"`
+		Stop   string `json:"stop"`
+		Usage  usage  `json:"usage"`
 	}
 	if !utf8.Valid(line) || json.Unmarshal(line, &h) != nil || h.Agent != "" && h.Agent != "main" {
+		return false
+	}
+	// Unknown metadata, tool and thinking events aren't otherwise decoded.
+	if (h.Model != "" && h.Model != Model && h.Model != strings.TrimPrefix(Model, "chatgpt/")) ||
+		(h.Effort != "" && h.Effort != Effort) {
 		return false
 	}
 	switch kind {
@@ -301,7 +310,7 @@ func (p *panelEvidence) observe(kind string, line []byte) bool {
 		}
 		p.final = u.Output > 0 && (h.Stop == "" || h.Stop == "end_turn")
 	case "text", "thinking", "reset", "tool_start", "tool_end":
-		return h.Agent == "main" && h.Name != "agent"
+		return !p.final && h.Agent == "main" && h.Name != "agent"
 	case "result":
 		var terminal struct {
 			Session string `json:"session"`

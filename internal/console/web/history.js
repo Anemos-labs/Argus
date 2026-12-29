@@ -1,12 +1,14 @@
 import {h, anchor, button, heading, panel, badge, empty, note, field, select, table, muted, hash,
-  date, fmt, pct, formDialog, toast, tokensPer} from './ui.js';
+  date, fmt, pct, formDialog, toast, tokensPer, runtimeLabel} from './ui.js';
 
 const sourceNames = {console:'Console', pilot:'Pilot', previous:'Previous', archive:'Archive', import:'Operator import'};
 const source = item => sourceNames[item.source] || 'Unknown source';
 const complete = item => item.planned > 0 && item.completed === item.planned && item.failed === 0;
 const splits = item => [...(item.splits || [])].sort().join(' + ');
 const hasPanel = item => item.configs?.some(c => c.id === 'E');
-const caption = item => date(item.generated_at) + ' · ' + source(item) +
+// The original report format predates the runtime field and used Docker.
+const runtime = item => item.runtime || 'docker';
+const caption = item => date(item.generated_at) + ' · ' + source(item) + ' · ' + runtimeLabel(runtime(item)) +
   (hasPanel(item) ? ' · E experimental' : '') + ' · ' + item.id.slice(0,8);
 const imported = item => item.source === 'import';
 const warning = () => note('Operator-supplied report. Its structure and arithmetic were checked. Its origin and execution are unverified.', 'amber');
@@ -20,6 +22,7 @@ function differences(a,b) {
   const fields = [['protocol','protocol'],['assessment','assessment'],['model','model'],['effort','effort'],['corpus','corpus']];
   const issues = fields.filter(([key]) => !a[key] || a[key] !== b[key]).map(([,name]) => name);
   if (!splits(a) || splits(a) !== splits(b)) issues.push('split');
+  if (runtime(a) !== runtime(b) || !['docker','file-only'].includes(runtime(a))) issues.push('runtime');
   return issues;
 }
 
@@ -120,7 +123,8 @@ function historyTable(state, inspect, running) {
       h('div', 'stack', h('strong','',date(item.generated_at)), muted(hash(item.id))),
       h('div', 'stack', h('span', imported(item) ? 'amber' : '', source(item)),
         h('small','',imported(item) ? 'Origin unverified' : item.retained ? 'Retained' : 'Current snapshot')),
-      h('div', 'stack', item.model, h('small','', item.effort + ' · ' + (item.assessment || '—'))),
+      h('div', 'stack', item.model, h('small','', item.effort + ' · ' + (item.assessment || '—')),
+        h('small','', runtimeLabel(runtime(item)) + ' runtime')),
       h('div', 'stack', (item.configs || []).map(arm => arm.id).join(' / '), muted(splits(item) || '—'),
         hasPanel(item) && h('small','amber','E · Experimental panel')),
       h('div', 'stack', active ? badge('Running','blue') : complete(item) ? badge('Complete','green') : badge('Incomplete','amber'),

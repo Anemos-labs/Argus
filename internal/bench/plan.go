@@ -15,6 +15,11 @@ import (
 
 const protocol = "argus-bench/v1"
 const maxTrials = 4096
+const defaultBinary = "sleipnir"
+
+// FileOnlyRuntime marks reports created with the pinned file-only launcher.
+// Omitting runtime retains the historical Docker report format and IDs.
+const FileOnlyRuntime = "file-only"
 
 // Options describe one immutable benchmark matrix. A second invocation with
 // the same matrix resumes it. A changed protocol or corpus needs a fresh Out.
@@ -24,7 +29,7 @@ type Options struct {
 	Repeat, Limit, Parallel, StopAfterFailures    int
 	Timeout, WallTimeout                          time.Duration
 	BudgetUSD                                     float64
-	Live, Report, RetryFailed                     bool
+	Live, Report, RetryFailed, FileOnly           bool
 	Gate                                          Gate
 }
 
@@ -39,7 +44,7 @@ type Gate struct {
 // Defaults validates only. A live run always needs an explicit opt-in.
 func Defaults() Options {
 	return Options{
-		Corpus: "benchmarks/fixtures", Out: "argus-benchmark", Binary: "sleipnir",
+		Corpus: "benchmarks/fixtures", Out: "argus-benchmark", Binary: defaultBinary,
 		Split: "dev", Configs: "A,B,C", Repeat: 1, Parallel: 1, StopAfterFailures: 3,
 		Timeout: 20 * time.Minute, WallTimeout: 2 * time.Hour, BudgetUSD: 4,
 		Gate: Gate{
@@ -94,6 +99,21 @@ type plan struct {
 	Repeat     int           `json:"repeat"`
 	BudgetUSD  float64       `json:"budget_usd"`
 	Timeout    time.Duration `json:"timeout_ns"`
+	FileOnly   bool          `json:"file_only,omitempty"`
+}
+
+func (p plan) runtime() string {
+	if p.FileOnly {
+		return FileOnlyRuntime
+	}
+	return ""
+}
+
+func (o Options) binary() string {
+	if o.FileOnly {
+		return harness.FileOnlyBinary
+	}
+	return o.Binary
 }
 
 type task struct {
@@ -126,6 +146,14 @@ func (o Options) validate() error {
 	if o.Out == "" || o.Corpus == "" || o.Binary == "" {
 		return errors.New("output, corpus and binary cannot be empty")
 	}
+	if o.FileOnly {
+		if o.Image != "" {
+			return errors.New("file-only workers cannot select a Docker image")
+		}
+		if o.Binary != defaultBinary && o.Binary != harness.FileOnlyBinary {
+			return errors.New("file-only workers require the pinned Sleipnir executable")
+		}
+	}
 	if o.Parallel < 1 || o.Parallel > 3 || o.Repeat < 1 || o.Repeat > 20 || o.Limit < 0 || o.Limit > maxCases || o.StopAfterFailures < 1 {
 		return errors.New("expected parallel 1..3, repeat 1..20, limit 0..256, positive failure limit")
 	}
@@ -152,7 +180,7 @@ func (o Options) validate() error {
 	if !slices.Contains([]string{"dev", "holdout", "all"}, o.Split) {
 		return errors.New("split must be dev, holdout or all")
 	}
-	if err := (harness.Config{Team: 8, Depth: "standard", Image: o.Image}).Validate(); err != nil {
+	if err := (harness.Config{Team: 8, Depth: "standard", Image: o.Image, FileOnly: o.FileOnly}).Validate(); err != nil {
 		return err
 	}
 	return nil
@@ -232,7 +260,7 @@ func (o Options) prepareMatrix() (plan, []fixture, error) {
 }
 
 func (o Options) matrix(cases []fixture) (plan, error) {
-	p := plan{Assessment: review.AssessmentVersion, Protocol: protocol, Model: harness.Model, Effort: harness.Effort, Version: harness.Version, Repeat: o.Repeat, BudgetUSD: o.BudgetUSD, Timeout: o.Timeout}
+	p := plan{Assessment: review.AssessmentVersion, Protocol: protocol, Model: harness.Model, Effort: harness.Effort, Version: harness.Version, Repeat: o.Repeat, BudgetUSD: o.BudgetUSD, Timeout: o.Timeout, FileOnly: o.FileOnly}
 	for _, part := range strings.Split(o.Configs, ",") {
 		id := strings.TrimSpace(part)
 		idx := slices.IndexFunc(arms, func(a arm) bool { return a.ID == id })
@@ -248,7 +276,7 @@ func (o Options) matrix(cases []fixture) (plan, error) {
 	}
 	for _, c := range cases {
 		image := o.Image
-		if image == "" {
+		if !o.FileOnly && image == "" {
 			image = map[string]string{"go": "golang:1.26.10-bookworm", "javascript": "node:22-bookworm", "python": "python:3.13-bookworm"}[c.Language]
 		}
 		p.Samples = append(p.Samples, sample{c.ID, c.Pair, c.Suite, c.Split, c.Language, len(c.Expected), c.digest, image})

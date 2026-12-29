@@ -96,6 +96,7 @@ case "$behavior" in
     prose) answer='private diagnostic' ;;
     route) plan=false ;;
     charge) cost=0.25 ;;
+    no-billing) cost=null ;;
 esac
 printf '{"type":"result","session":"%s","text":"%s","plan":%s,"steps":2,"cost_usd":%s,"list_usd":0.125,"usage":{"input_tokens":10,"cache_read_tokens":4,"cache_write_5m_tokens":1,"cache_write_1h_tokens":1,"output_tokens":4},"stop":"end_turn","error":""}\n' "$session" "$answer" "$plan" "$cost"
 if [ "$behavior" = failed ]; then

@@ -77,7 +77,7 @@ export function sample() {
     median_seconds:177+i*92,p95_seconds:380+i*126
   }));
   return {
-    system:{version:'Preview',model:'Example model',effort:'medium',workers:2,active:1,waiting:1,github:true,
+    system:{version:'Preview',model:'Example model',effort:'medium',runtime:'docker',workers:2,active:1,waiting:1,github:true,
       engine:true,engineStatus:'Simulated for this preview.',bot:'argus',appName:'Sample installation',webhook:true,offline:false},
     projects, runs,
     evaluations:{model:'Example model',effort:'medium',generated_at:since(240),corpus:'example',planned:60,completed:60,failed:0,retries:0,

@@ -48,6 +48,12 @@ func NewEvaluator(stateDir, corpus string, cfg review.Config, available bool) *E
 	o := bench.Defaults()
 	o.Live = true
 	o.Corpus, o.Work, o.ChatGPTFile, o.Image = corpus, cfg.Work, cfg.ChatGPTFile, cfg.Image
+	o.FileOnly = cfg.FileOnly
+	if o.FileOnly {
+		// The confined launcher has no container image. In particular,
+		// do not carry the Docker default into the benchmark plan.
+		o.Image = ""
+	}
 	if cfg.Sleipnir != "" {
 		o.Binary = cfg.Sleipnir
 	}

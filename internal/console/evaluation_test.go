@@ -393,3 +393,33 @@ func TestEvaluatorCorruptCheckpoint(t *testing.T) {
 		t.Fatal("corrupt checkpoint was overwritten")
 	}
 }
+
+func TestEvaluatorFileOnlyRuntime(t *testing.T) {
+	fixture := evaluationFixture(t)
+	config := review.Config{Sleipnir: "sleipnir", Work: t.TempDir(), FileOnly: true, Image: "golang:1.26.10-bookworm"}
+	worker := NewEvaluator(t.TempDir(), fixture.defaults.Corpus, config, true)
+	defer worker.Close()
+	called := make(chan bench.Options, 1)
+	worker.run = func(_ context.Context, o bench.Options) (bench.Summary, error) {
+		called <- o
+		return bench.Summary{}, errors.New("synthetic stop before model execution")
+	}
+	if err := worker.Start("A,B,C,D,E", "dev", 2); err != nil {
+		t.Fatal(err)
+	}
+	evaluationDone(t, worker)
+	select {
+	case o := <-called:
+		if !o.FileOnly || o.Image != "" || o.Configs != "A,B,C,D,E" {
+			t.Fatal("file-only runner inherited a Docker setting or changed selection")
+		}
+	default:
+		t.Fatal("file-only matrix did not reach the runner")
+	}
+	config.FileOnly = false
+	docker := NewEvaluator(t.TempDir(), fixture.defaults.Corpus, config, true)
+	defer docker.Close()
+	if docker.defaults.FileOnly || docker.defaults.Image != config.Image {
+		t.Fatal("ordinary evaluation lost its selected image")
+	}
+}

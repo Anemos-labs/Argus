@@ -15,7 +15,7 @@ import (
 	"github.com/anemos-labs/argus/internal/review"
 )
 
-// ImpactContextBytes is the review prompt budget for the impact map in arm D.
+// ImpactContextBytes is the review prompt budget for the impact map in arms D and E.
 const ImpactContextBytes = 12288
 
 // Run validates synthetic fixtures by default. Live mode is the sole path
@@ -44,6 +44,7 @@ func Run(ctx context.Context, o Options, progress io.Writer) (Summary, error) {
 		if err := validateDiffs(ctx, selected, o.Work); err != nil {
 			return Summary{}, err
 		}
+		fmt.Fprintf(progress, "Worker runtime · %s\n", runtimeLabel(matrix.runtime()))
 		fmt.Fprintf(progress, "Validated %d synthetic PRs, %d configs, %d planned reviews, corpus %.12s.\n", len(selected), len(matrix.Arms), len(matrix.tasks()), matrix.Corpus)
 		if !o.Live {
 			fmt.Fprintln(progress, "Validation only. No model started and no scores generated.")
@@ -85,10 +86,7 @@ func Run(ctx context.Context, o Options, progress io.Writer) (Summary, error) {
 		}
 		pending := a.pending(o.RetryFailed)
 		if len(pending) > 0 {
-			if err := harness.CheckAuth(o.ChatGPTFile); err != nil {
-				return Summary{}, err
-			}
-			cli, err := harness.Preflight(ctx, o.Binary)
+			cli, err := o.preflight(ctx, harness.CheckFileOnly)
 			if err != nil {
 				return Summary{}, err
 			}
@@ -105,6 +103,20 @@ func Run(ctx context.Context, o Options, progress io.Writer) (Summary, error) {
 	}
 	fmt.Fprintf(progress, "Completed %d of %d, failed %d, retries %d.\n", s.Completed, s.Planned, s.Failed, s.Retries)
 	return s, o.Gate.Check(s)
+}
+
+// Only pending live trials enter preflight. Validate file-only support before
+// touching the login or running the CLI. A failure cannot select another route.
+func (o Options) preflight(ctx context.Context, checkFileOnly func(context.Context) error) (harness.Capabilities, error) {
+	if o.FileOnly {
+		if err := checkFileOnly(ctx); err != nil {
+			return harness.Capabilities{}, err
+		}
+	}
+	if err := harness.CheckAuth(o.ChatGPTFile); err != nil {
+		return harness.Capabilities{}, err
+	}
+	return harness.Preflight(ctx, o.binary())
 }
 
 func (a archive) pending(retry bool) []task {
@@ -205,7 +217,7 @@ func (a archive) settled(active map[string]bool) archive {
 
 func (t task) reviewConfig(o Options) review.Config {
 	return review.Config{
-		Sleipnir: o.Binary, Timeout: o.Timeout, ChatGPTFile: o.ChatGPTFile,
+		Sleipnir: o.binary(), Timeout: o.Timeout, ChatGPTFile: o.ChatGPTFile, FileOnly: o.FileOnly,
 		Team: t.arm.Team, Depth: t.arm.Depth, Panel: t.arm.panel(),
 		Image: t.sample.Image, Budget: o.BudgetUSD,
 	}

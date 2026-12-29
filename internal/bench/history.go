@@ -28,6 +28,7 @@ type Identity struct {
 	Fixtures   string `json:"fixtures"`
 	Protocol   string `json:"protocol"`
 	Assessment string `json:"assessment"`
+	Runtime    string `json:"runtime,omitempty"`
 }
 
 type HistoryConfig struct {
@@ -103,7 +104,7 @@ func identity(p plan) Identity {
 		cases[i].Image = ""
 	}
 	slices.SortFunc(cases, func(l, r sample) int { return strings.Compare(l.ID, r.ID) })
-	return Identity{digest(p), digest(cases), p.Protocol, p.Assessment}
+	return Identity{PlanID: digest(p), Fixtures: digest(cases), Protocol: p.Protocol, Assessment: p.Assessment, Runtime: p.runtime()}
 }
 
 func compareHistory(before, after archive) History {
@@ -124,6 +125,7 @@ func compareHistory(before, after archive) History {
 	changed("assessment", l.Assessment != r.Assessment)
 	changed("protocol", l.Protocol != r.Protocol)
 	changed("sleipnir_version", l.Version != r.Version)
+	changed("runtime", l.FileOnly != r.FileOnly)
 	changed("model", l.Model != r.Model)
 	changed("effort", l.Effort != r.Effort)
 	changed("budget_usd", l.BudgetUSD != r.BudgetUSD)
@@ -135,7 +137,7 @@ func compareHistory(before, after archive) History {
 	for _, s := range l.Samples {
 		byID[s.ID] = s.Image
 	}
-	changed("image", slices.ContainsFunc(r.Samples, func(s sample) bool { return byID[s.ID] != "" && byID[s.ID] != s.Image }))
+	changed("image", !l.FileOnly && !r.FileOnly && slices.ContainsFunc(r.Samples, func(s sample) bool { return byID[s.ID] != "" && byID[s.ID] != s.Image }))
 	if !out.Compatible {
 		return out
 	}
@@ -208,6 +210,7 @@ func (h History) Markdown() string {
 	write := func(s string, v ...any) { fmt.Fprintf(&b, s, v...) }
 	write("# Argus benchmark comparison\n\n")
 	write("Before `%s` · `%s` · `%s`  \nAfter `%s` · `%s` · `%s`\n\n", h.Before.PlanID, h.Before.Protocol, h.Before.Assessment, h.After.PlanID, h.After.Protocol, h.After.Assessment)
+	write("Worker runtime before · %s  \nWorker runtime after · %s\n\n", runtimeLabel(h.Before.Runtime), runtimeLabel(h.After.Runtime))
 	if len(h.Changes) > 0 {
 		write("Changed settings include %s.\n\n", strings.Join(h.Changes, ", "))
 	}

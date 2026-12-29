@@ -266,7 +266,7 @@ func (g *group) run(ctx context.Context, binary string, key []byte, src, parent 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stream := &Stream{mixedModel: g.model, Abort: cancel}
-	cmd := exec.CommandContext(ctx, binary, g.config.runArgs("-", g.model, "")...)
+	cmd := g.config.Command(ctx, binary, g.config.runArgs("-", g.model, ""))
 	cmd.Dir = src
 	cmd.Env = append(Env(home), "HEIMDALLM_API_KEY="+string(key))
 	cmd.Stdin, cmd.Stdout = strings.NewReader(g.goal), stream

@@ -100,8 +100,8 @@ func (a archive) validateCounters() error {
 	pairs := map[string]sample{}
 	for _, s := range p.Samples {
 		if !labelRE.MatchString(s.ID) || seen[s.ID] || !labelRE.MatchString(s.Pair) || !validStratum(s.Split, s.Suite, s.Language) ||
-			s.Expected < 0 || s.Expected > 16 || !hexDigest.MatchString(s.Digest) || s.Image == "" ||
-			(harness.Config{Team: 8, Depth: "standard", Image: s.Image}).Validate() != nil {
+			s.Expected < 0 || s.Expected > 16 || !hexDigest.MatchString(s.Digest) || (s.Image == "") != p.FileOnly ||
+			(harness.Config{Team: 8, Depth: "standard", Image: s.Image, FileOnly: p.FileOnly}).Validate() != nil {
 			return invalid
 		}
 		// Explicit -cases and odd limits may select just one half of a

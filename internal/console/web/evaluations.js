@@ -1,4 +1,5 @@
-import {h, svg, anchor, button, formDialog, field, heading, panel, badge, empty, note, table, select, muted, hash, capitalize, date, fmt, pct, duration, tokensPer} from './ui.js';
+import {h, svg, anchor, button, formDialog, field, heading, panel, badge, empty, note, table, select, muted, hash,
+  capitalize, date, fmt, pct, duration, tokensPer, runtimeLabel, fileOnlyInfo} from './ui.js';
 
 import {historyPage} from './history.js';
 
@@ -124,6 +125,7 @@ function runMatrix(ctx) {
     h('div', 'fields', field('Split', select('Split', [['dev','Development'],['holdout','Holdout']], 'dev', null, {name:'split'})),
       field('Cases per configuration', limit)),
     count,
+    ctx.system.runtime === 'file-only' && h('small','', 'File-only · ', fileOnlyInfo),
     h('small', '', 'Each trial uses eight Astra 6.3 Medium workers. Matching incomplete evaluations resume. Repeating a completed evaluation starts a new run.'),
     note('This uses live model capacity. Subscription usage has no effective dollar cap. Trials have a 20-minute limit and the entire evaluation stops after two hours.', 'amber')
   ], 'Start evaluation', data => {
@@ -165,10 +167,12 @@ function reportPanel(ctx,summary) {
     ctx.demo && note('These illustrative numbers demonstrate the comparison view. They do not measure any model or product.', 'amber'),
     panel('Benchmark run', complete ? badge('Complete','green') : badge('Incomplete','amber'),
       h('div', 'bench-meta', h('div', 'stack', h('strong', '', summary.model || '—'),
-        muted(capitalize(summary.effort) + ' effort · ' + (summary.sleipnir_version || 'Sleipnir'))),
+        muted(capitalize(summary.effort) + ' effort · ' + (summary.sleipnir_version || 'Sleipnir')),
+        h('small','',runtimeLabel(summary.runtime || 'docker') + ' runtime')),
         h('div', 'stack', h('strong', '', fmt(summary.completed) + ' / ' + fmt(summary.planned) + ' completed'),
           muted(fmt(summary.failed) + ' failed · ' + fmt(summary.retries) + ' retries')),
         h('div', 'stack', date(summary.generated_at), muted('Corpus ', hash(summary.corpus)))),
+      summary.runtime === 'file-only' && h('p','panel-copy',fileOnlyInfo),
       configs.some(c => c.id === 'E') && h('p','panel-copy',badge('Experimental','amber',false),' ',panelDetails)),
     !complete && note('Results are incomplete. Quality metrics use completed trials. Recall floor includes missed labels on failed and unstarted trials.', 'amber'),
     comparisonChart(ctx,configs),

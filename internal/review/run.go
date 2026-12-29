@@ -22,6 +22,7 @@ import (
 // Config contains deployment settings and the effective project policy for
 // one review. Neither repository content nor a webhook can set these values.
 type Config struct {
+	FileOnly                                   bool
 	RelatedPaths                               []string
 	Panel                                      bool
 	Gate, HeimdallmKey                         string
@@ -35,7 +36,7 @@ type Config struct {
 }
 
 func (c Config) Harness() harness.Config {
-	return harness.Config{Team: c.Team, Depth: c.Depth, Image: c.Image, Budget: c.Budget}
+	return harness.Config{FileOnly: c.FileOnly, Team: c.Team, Depth: c.Depth, Image: c.Image, Budget: c.Budget}
 }
 
 // Outcome contains only bounded summaries for the administrator. Raw prompts,

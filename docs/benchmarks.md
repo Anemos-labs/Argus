@@ -44,7 +44,11 @@ On Linux amd64 with Go 1.26.10, median times across three batches of 50 iteratio
 
 ## Run a live experiment
 
-Prepare a [dedicated Sleipnir login](harness.md) and [isolated Docker environment](isolation.md). Set `REVIEWER_CHATGPT_FILE` to the absolute path of the dedicated profile's login file. Set `REVIEWER_WORK` to a writable directory that Docker sees at the same absolute path. Keep credentials, the corpus and the output directory outside the sandbox's checkout mount.
+Prepare a [dedicated Sleipnir login](harness.md) and an [isolated worker deployment](isolation.md). Set `REVIEWER_CHATGPT_FILE` to the absolute path of the dedicated profile's login file. Set `REVIEWER_WORK` to a writable job directory. Keep credentials, the corpus and the output directory outside the checkout mount.
+
+### Docker workers
+
+The CLI defaults to Docker. Make the job directory visible to Docker at the same absolute path.
 
 Use a preloaded image allowed by the deployment. Pass `-image` with a tag or digest to force the same image for every language. The CLI defaults to `golang:1.26.10-bookworm`, `node:22-bookworm` or `python:3.13-bookworm` by language. Pin a digest for comparisons across machines. Do not enable network access for the sandbox.
 
@@ -59,15 +63,36 @@ go run ./cmd/argus-bench -live -configs D,E -limit 2 \
   -parallel 1 -timeout 20m -wall-timeout 2h -out argus-benchmark/panel
 ```
 
+### Trial selection and limits
+
 The CLI orders complete case pairs together, rotating the first configuration across cases and rounds. Use an even `-limit` to keep twins together, or omit it for all matching cases. `-cases amber-23,amber-61` selects an explicit pair. `-split dev` is the default. Freeze prompts, labels and thresholds before trying `-split holdout`. Keep a new holdout if those observations inform further tuning.
 
 The console runs one trial at a time. The CLI allows up to three parallel trials. For the D/E pilot, use `-parallel 1` initially because one panel already starts eight worker sessions. Keep concurrency fixed for latency comparisons. Each review defaults to 20 minutes and each invocation to two hours, with a short shutdown grace period. The command stops launching trials after three consecutive failures by default. Use `-stop-after-failures` to adjust this. **The Sleipnir dollar budget does not cap ChatGPT plan usage.** Limit the number of cases, repeats, concurrent jobs and elapsed time.
+
+### File-only workers
+
+The `-file-only` flag selects the packaged file-only launcher for every chosen configuration, including E. The CLI uses Docker unless explicitly given this flag. A file-only run requires the packaged Linux amd64 worker with `/usr/local/bin/argus-fileonly` and `/usr/local/bin/sleipnir`. The default binary name resolves to that fixed path in this mode. Other binary overrides and `-image` conflict with the selected runtime.
+
+Validate the matrix offline from the repository root. This step does not run the launcher, test kernel support or start a model.
+
+```sh
+go run ./cmd/argus-bench -file-only -configs D,E -limit 2
+```
+
+For a live pilot, use the Evaluations screen on a deployment configured for file-only workers. If your worker includes the benchmark CLI, run it from a writable directory and supply the fixture path explicitly.
+
+```sh
+argus-bench -live -file-only -corpus /usr/share/argus/fixtures \
+  -configs D,E -limit 2 -parallel 1 -out argus-benchmark/panel-file-only
+```
+
+Before starting pending live reviews the benchmark checks the launcher and executable, including the launcher's kernel capability probe. Failure stops the run without changing runtime or model. Offline validation, report regeneration and history comparison need no launcher.
 
 ## Resume and inspect results
 
 Repeat a CLI command with the same output directory to run pending trials. Each reservation is recorded before launch. An interrupted reservation counts as a failure after restart. Add `-retry-failed` to retry failed cells once per invocation, up to three attempts per cell. All previous attempt counters remain in the checkpoint. Completed cells are never rerun in place. To measure a new sample, choose a fresh output directory or set the original repeat count before starting.
 
-A changed fixture, label set, protocol, configuration, image reference, budget or per-trial timeout requires a different directory. The wall timeout and parallelism can change when resuming. The [evaluation history](evaluation-history.md) stores up to 24 archived summaries plus current and legacy reports.
+A changed fixture, label set, protocol, configuration, runtime, image reference, budget or per-trial timeout requires a different directory. The wall timeout and parallelism can change when resuming. The [evaluation history](evaluation-history.md) stores up to 24 archived summaries plus current and legacy reports.
 
 | File | Contents |
 | --- | --- |
@@ -76,6 +101,8 @@ A changed fixture, label set, protocol, configuration, image reference, budget o
 | `report.md` | Human-readable scorecard with quality, family-level uncertainty, usage, failures and paired differences |
 
 Output files use private permissions and atomic replacement. The temporary checkout, isolated runtime state and raw worker answers are discarded. The archive stores no generated claims, source, prompts or provider messages. It supports recomputing aggregates with the original scoring rules. A new label or matcher requires a fresh run. Protect local output from modification because a checksum of the plan cannot authenticate a result.
+
+File-only checkpoints include `plan.file_only=true` and an empty image for every sample. Their summaries and comparison identities include `runtime="file-only"`. Docker reports omit the runtime field, preserving earlier plan and summary identities. Regenerated reports always reflect the runtime saved in the checkpoint.
 
 The console checks every field of a summary before import. It rejects unexpected, missing and duplicate keys, unrecognized labels, invalid timings and inconsistent totals across cohorts. An imported summary can describe an earlier numeric assessment, protocol or Sleipnir release. It must still identify the pinned model and effort. The offline `-report` command can rebuild a missing summary from compatible older checkpoints. Resuming live reviews requires the exact original runtime and matrix.
 
@@ -103,7 +130,7 @@ go run ./cmd/argus-bench -compare argus-benchmark/before -out argus-benchmark/af
 
 The report goes to standard output. Neither directory is modified. The comparison verifies fixture and label identity independently of image names and ordering. Different fixtures, selected configurations or repeat counts yield no deltas and a nonzero exit status. An active directory lock or invalid checkpoint also stops the comparison.
 
-A changed assessment version is the intended experiment. Older protocol versions are accepted when their saved counter schema is compatible. Changes in scoring protocol, model, effort, Sleipnir version, budget, per-trial timeout, image or order trigger a warning. Confirm that the score means the same thing across versions. Keep concurrency, host load and provider conditions as similar as possible because the checkpoint cannot establish those controls.
+A changed assessment version is the intended experiment. Older protocol versions are accepted when their saved counter schema is compatible. Changes in scoring protocol, model, effort, Sleipnir version, budget, per-trial timeout, runtime, image or order trigger a warning. Cross-runtime comparisons retain matched estimates and mark the controls as changed. They cannot isolate a prompt effect. Confirm that the score means the same thing across versions. Keep concurrency, host load and provider conditions as similar as possible because the checkpoint cannot establish those controls.
 
 All changes are candidate minus baseline. Higher completion, precision and recall favor the candidate. Negative changes in seconds or tokens mean savings. The report includes both perspectives.
 

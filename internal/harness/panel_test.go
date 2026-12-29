@@ -149,6 +149,7 @@ func TestPanelCoordinatorFailureAccounting(t *testing.T) {
 		{"duplicate-main", ErrPanelEvidence, 16, 4},
 		{"route", ErrPanelEvidence, 16, 4},
 		{"charge", ErrPanelEvidence, 16, 4},
+		{"no-billing", ErrPanelSession, 16, 4},
 		{"failed", ErrPanelSession, 16, 4},
 		{"early", ErrPanelSession, 7, 1},
 		{"missing", ErrPanelSession, 7, 1},
@@ -296,12 +297,16 @@ func TestPanelPreconditions(t *testing.T) {
 func TestPanelRejectsChildOrUnfinishedEvidence(t *testing.T) {
 	for _, record := range []string{
 		`{"type":"thinking","agent":"other"}`,
+		`{"type":"thinking","agent":"main","effort":"high"}`,
+		`{"type":"metadata","agent":"main","model":"different"}`,
 		`{"type":"tool_start","agent":"main","name":"agent"}`,
 		`{"type":"text","agent":"child","text":"answer"}`,
 		`{"type":"notice","agent":"child"}`,
 		`{"type":"response","agent":"other","usage":{"output_tokens":2}}`,
 		`{"type":"response","agent":"main","usage":{"output_tokens":1}}
 {"type":"response","agent":"main","usage":{"output_tokens":1}}`,
+		`{"type":"response","agent":"main","usage":{"output_tokens":1}}
+{"type":"text","agent":"main","text":"unfinished turn"}`,
 	} {
 		var evidence panelEvidence
 		output := &panelOutput{Stream: Stream{panel: &evidence}}

@@ -24,10 +24,11 @@ const (
 // Config only exposes the dimensions reviews can vary. A model, role override,
 // delegated model or network option cannot come from the PR or trial config.
 type Config struct {
-	Team   int
-	Depth  string
-	Image  string
-	Budget float64
+	FileOnly bool
+	Team     int
+	Depth    string
+	Image    string
+	Budget   float64
 }
 
 // Deliberately narrow subset of Docker image references. Require a tag

@@ -22,7 +22,7 @@ const project = (repo, id) => ({
 const fixture = () => ({
   projects:[project('Lyra/merchant','p1'),project('Atlas/client','p2')],
   system:{version:'test', workers:2, waiting:0, active:0, github:true, engine:true, heimdallm:false,
-    model:'Example model', effort:'medium', appName:'Test installation', bot:'argus', webhook:true, offline:false},
+    model:'Example model', effort:'medium', runtime:'docker', appName:'Test installation', bot:'argus', webhook:true, offline:false},
   runs:[], evaluations:null
 });
 
@@ -155,6 +155,42 @@ test('offline setup only sends explicitly submitted credentials and never tries 
   assert.equal((await page.content()).includes('-----BEGIN'), false);
   await heading(page,'Settings').waitFor();
   assert.equal(await role(page,'Add project').count(),0);
+  assert.equal(await link(page,'Sleipnir v1.22.2 license').count(),0);
+});
+
+test('file-only runtime is visible before starting work and the license opens only on the same origin', async t => {
+  const state = fixture();
+  Object.assign(state.system,{runtime:'file-only',engineStatus:'Test status',benchmark:true});
+  state.evaluations = report('a',0.8,{runtime:'file-only'});
+  const {page,calls} = await session(t,{state});
+  await navigate(page,'settings');
+  await page.getByText('File-only',{exact:true}).waitFor();
+  await page.getByText('Test status').waitFor();
+  await page.getByText(/Read-only source review with shell execution disabled/).waitFor();
+  const license = link(page,'Sleipnir v1.22.2 license');
+  assert.equal(await license.getAttribute('href'),'/api/licenses/sleipnir');
+  assert.equal(calls.length,0);
+  const requests = [];
+  await page.context().route('**/*',route => {
+    if (route.request().url() !== origin + '/api/licenses/sleipnir') return route.abort();
+    requests.push(route.request().method());
+    return route.fulfill({contentType:'text/plain',body:'Test license'});
+  });
+  const opened = page.context().waitForEvent('page',{timeout:10000});
+  await license.click();
+  const popup = await opened;
+  await popup.getByText('Test license').waitFor({timeout:10000});
+  await popup.close();
+  assert.deepEqual(requests,['GET']);
+  await navigate(page,'reviews');
+  await role(page,'Run review').click();
+  await page.getByRole('dialog').getByText(/File-only.*shell execution disabled/).waitFor();
+  await role(page,'Cancel').click();
+  await navigate(page,'evaluations');
+  await page.getByText('File-only runtime').waitFor();
+  await role(page,'Start evaluation').click();
+  await page.getByRole('dialog').getByText(/File-only.*shell execution disabled/).waitFor();
+  assert.equal(calls.length,0);
 });
 
 test('sample data is opt-in, scoped, keyboard-searchable and read-only', async t => {
@@ -777,7 +813,9 @@ test('evaluation history distinguishes imported provenance and hides incompatibl
     report('c',0.625,{corpus:'other-corpus'}),
     report('d',null,{completed:0,failed:2}),
     report('e',0.625,{plan_id:'plan-02'}),
-    report('f',1,{splits:['holdout']})
+    report('f',1,{splits:['holdout']}),
+    report('0',0.75,{runtime:'file-only'}),
+    report('1',0.75,{runtime:'docker'})
   ];
   const {page} = await session(t,{respond: call => {
     if (call.target === '/api/evaluations/history') return {json:{items:rows,limit:24,skipped:2}};
@@ -800,6 +838,12 @@ test('evaluation history distinguishes imported provenance and hides incompatibl
   await page.getByText(/plan or Sleipnir version changed/).waitFor();
   await reference.selectOption(rows[5].id);
   await page.getByText(/hidden because.*split/).waitFor();
+  await reference.selectOption(rows[6].id);
+  await page.getByText(/hidden because.*runtime/).waitFor();
+  assert.equal(await page.locator('.comparison-table').count(),0);
+  await reference.selectOption(rows[7].id);
+  await page.locator('.comparison-result').first().getByText('+12.5 pp').first().waitFor();
+  await page.locator('.history-table').getByText('File-only runtime').waitFor();
   await role(page,'Inspect').first().click();
   await heading(page,'Saved evaluation').waitFor();
   await page.getByText(/origin and execution are unverified/).waitFor();

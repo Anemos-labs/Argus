@@ -9,6 +9,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/anemos-labs/argus/internal/harness"
@@ -16,24 +17,28 @@ import (
 
 const maxSummaryBytes = 4 << 20
 
-// The schema exports every tagged field, including zero and null metrics.
-// Build the exact required names once so no second list can drift from the
-// nested report structs. The value marks potentially null fields.
-func requiredKeys[T any]() map[string]bool {
-	fields := map[string]bool{}
+type reportField struct {
+	optional, nullable bool
+}
+
+// Derive the exact field names and presence rules once. The optional runtime
+// field can be absent in Docker reports. Zero and null metrics stay required.
+func reportKeys[T any]() map[string]reportField {
+	fields := map[string]reportField{}
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[T]()) {
 		if key, ok := f.Tag.Lookup("json"); ok && f.IsExported() {
-			fields[key] = f.Type.Kind() == reflect.Pointer
+			name, opts, _ := strings.Cut(key, ",")
+			fields[name] = reportField{optional: opts == "omitempty", nullable: f.Type.Kind() == reflect.Pointer}
 		}
 	}
 	return fields
 }
 
-var reportFields = map[string]map[string]bool{
-	"root":        requiredKeys[Summary](),
-	"configs":     requiredKeys[Metrics](),
-	"breakdown":   requiredKeys[Breakdown](),
-	"comparisons": requiredKeys[Comparison](),
+var reportFields = map[string]map[string]reportField{
+	"root":        reportKeys[Summary](),
+	"configs":     reportKeys[Metrics](),
+	"breakdown":   reportKeys[Breakdown](),
+	"comparisons": reportKeys[Comparison](),
 }
 
 var rowLimits = map[string]int{"configs": len(arms), "breakdown": maxStrata * len(arms), "comparisons": pairCount(len(arms))}
@@ -64,7 +69,7 @@ func summaryShape(raw []byte) bool {
 				return false
 			}
 			keys[key] = true
-			nullable, known := schema[key]
+			field, known := schema[key]
 			if name == "failures" {
 				if !slices.Contains(failures, key) {
 					return false
@@ -93,9 +98,12 @@ func summaryShape(raw []byte) bool {
 				if err != nil {
 					return false
 				}
+				if key == "runtime" && token != FileOnlyRuntime {
+					return false
+				}
 				switch v := token.(type) {
 				case nil:
-					if !nullable {
+					if !field.nullable {
 						return false
 					}
 				case string:
@@ -112,7 +120,12 @@ func summaryShape(raw []byte) bool {
 				}
 			}
 		}
-		return (name == "failures" || len(keys) == len(schema)) && delimiter('}')
+		for k, field := range schema {
+			if !field.optional && !keys[k] {
+				return false
+			}
+		}
+		return delimiter('}')
 	}
 	if !object("root") {
 		return false

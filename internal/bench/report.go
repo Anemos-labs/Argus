@@ -24,6 +24,13 @@ func (a archive) writeReports(root *os.Root) (Summary, error) {
 	return s, saveJSON(root, "summary.json", s)
 }
 
+func runtimeLabel(runtime string) string {
+	if runtime == FileOnlyRuntime {
+		return FileOnlyRuntime
+	}
+	return "Docker"
+}
+
 func pct(x *float64) string {
 	if x == nil {
 		return "—"
@@ -60,6 +67,7 @@ func (s Summary) markdown(families string) string {
 	write := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
 	write("# Argus synthetic PR evaluation\n\n")
 	write("Sleipnir %s · %s · %s effort · %s\n\n", s.Version, s.Model, s.Effort, s.GeneratedAt.Format(time.RFC3339))
+	write("Worker runtime · %s\n\n", runtimeLabel(s.Runtime))
 	write("Completed %d/%d trials with %d failed, %d pending and %d retries.\n\n", s.Completed, s.Planned, s.Failed, s.Planned-s.Completed-s.Failed, s.Retries)
 	if s.Completed != s.Planned {
 		write("**Incomplete run.** Missing trials cannot establish a clean review or a winning configuration.\n\n")

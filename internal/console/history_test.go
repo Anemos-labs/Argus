@@ -410,3 +410,35 @@ func BenchmarkEvaluationHistory(b *testing.B) {
 		}
 	}
 }
+
+func TestHistoryRuntimeIdentity(t *testing.T) {
+	e := evaluationFixture(t)
+	h, c := historyHandler(t, e)
+	o := e.defaults
+	o.Binary, o.Configs = "sleipnir", "A,B,C,D,E"
+	docker := historyPreview(t, o)
+	o.FileOnly, o.Image = true, ""
+	confined := historyPreview(t, o)
+	if docker.Runtime != "" || confined.Runtime != "file-only" || docker.PlanID == confined.PlanID {
+		t.Fatal("execution environments share a plan identity")
+	}
+	for _, s := range []bench.Summary{docker, confined} {
+		report := historyPayload(t, s)
+		historyCheck(t, h, historyRequest("POST", historyURL, report, c), 200)
+		w := historyCheck(t, h, historyRequest("GET", historyURL+"/"+historyID(report), nil, c), 200)
+		got, err := bench.DecodeSummary(w.Body.Bytes())
+		if err != nil || got.Runtime != s.Runtime || len(got.Comparisons) != 10 {
+			t.Fatal("full report lost its runtime or a configuration")
+		}
+	}
+	items := historyGet(t, h, c).Items
+	if len(items) != 2 {
+		t.Fatal("distinct runtime summaries were merged")
+	}
+	want := map[string]string{docker.PlanID: "", confined.PlanID: "file-only"}
+	for _, item := range items {
+		if runtime, known := want[item.PlanID]; !known || item.Runtime != runtime {
+			t.Fatal("history row lost its runtime")
+		}
+	}
+}

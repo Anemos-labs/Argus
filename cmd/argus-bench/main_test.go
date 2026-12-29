@@ -104,3 +104,29 @@ func TestCLIExplicitPanelValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestFileOnlyFlagIsExplicit(t *testing.T) {
+	t.Setenv("REVIEWER_FILE_ONLY", "true")
+	for _, tc := range []struct {
+		args     []string
+		expected string
+		invalid  bool
+	}{
+		{nil, "Worker runtime · Docker", false},
+		{[]string{"-file-only"}, "Worker runtime · file-only", false},
+		{[]string{"-file-only", "-sleipnir", "/usr/local/bin/sleipnir"}, "Worker runtime · file-only", false},
+		{[]string{"-file-only", "-image", "node:22"}, "Docker image", true},
+		{[]string{"-file-only", "-sleipnir", "/other/cli"}, "pinned", true},
+	} {
+		var stdout, stderr bytes.Buffer
+		args := []string{"-corpus", "../../benchmarks/fixtures", "-configs", "D,E", "-limit", "2"}
+		err := run(t.Context(), append(args, tc.args...), &stdout, &stderr)
+		if tc.invalid {
+			if err == nil || !strings.Contains(err.Error(), tc.expected) {
+				t.Fatal("wrong override validation", err)
+			}
+		} else if err != nil || !strings.Contains(stdout.String(), tc.expected) || !strings.Contains(stdout.String(), "Validation only") {
+			t.Fatal("incorrect offline runtime", err, stdout.String())
+		}
+	}
+}

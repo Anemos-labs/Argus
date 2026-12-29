@@ -12,6 +12,7 @@ import (
 func main() {
 	options := bench.Defaults()
 	options.Configs = "A,B,C,D,E"
+	options.FileOnly = true
 	options.Limit = 2
 	summary, err := bench.Preview(options)
 	if err != nil {

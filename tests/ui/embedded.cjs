@@ -118,6 +118,7 @@ test('importing a synthetic preview persists one unverified report separately fr
   const buffer = execFileSync('go', ['run','./tests/ui/testdata/summary.go'], {cwd:resolve(__dirname,'../..')});
   const preview = JSON.parse(buffer);
   assert.equal(preview.completed,0);
+  assert.equal(preview.runtime,'file-only');
   assert.deepEqual(preview.configs.map(c=>c.id),['A','B','C','D','E']);
   await page.getByRole('link',{name:'Evaluations',exact:true}).click();
   await page.getByRole('link',{name:'History',exact:true}).click();
@@ -130,9 +131,11 @@ test('importing a synthetic preview persists one unverified report separately fr
     await page.getByRole('heading',{name:'Saved evaluation'}).waitFor();
     await page.getByText(/origin and execution are unverified/).waitFor();
     await page.locator('.compare-row').getByText('Independent panel').waitFor();
+    await page.getByText('File-only runtime').waitFor();
     await page.reload();
     await page.getByText('Operator import',{exact:true}).waitFor();
     await page.getByText('E · Experimental panel').waitFor();
+    await page.getByText('File-only runtime').waitFor();
     assert.equal(await page.locator('.history-table tbody tr').count(),1);
     await page.getByText('Incomplete',{exact:true}).waitFor();
   }

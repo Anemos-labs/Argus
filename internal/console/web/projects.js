@@ -1,5 +1,5 @@
 import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, field, select, table,
-  muted, hash, capitalize, date, relative, fmt, formDialog, modal} from './ui.js';
+  muted, hash, capitalize, date, relative, fmt, formDialog, modal, runtimeLabel, fileOnlyInfo} from './ui.js';
 import {feedbackSummary} from './feedback.js';
 
 const projectPath = project => 'projects/' + encodeURIComponent(project.id);
@@ -313,6 +313,7 @@ export function runDialog(ctx, project, map = false, number = null) {
     if (!map) summary.append(modelList(selected), h('small', '', selected.models?.length ?
       'External processing through Heimdallm · $' + fmt(selected.budget) + ' budget' :
       'ChatGPT subscription · dollar caps do not apply'));
+    if (!map && ctx.system.runtime === 'file-only') summary.append(h('small','', 'File-only · ',fileOnlyInfo));
   }
   summarize();
   formDialog(map ? 'Build code map' : 'Run review', [
@@ -600,11 +601,16 @@ export function settings(ctx) {
           !ctx.demo && button(s.github ? 'Replace credentials' : 'Connect GitHub', () => setup(ctx), s.github ? 'key' : 'plus', s.github ? '' : 'primary')),
         appInstructions()),
       panel('Sleipnir', ready(s.engine || s.heimdallm, 'Available', 'Unavailable'),
-        h('dl', 'settings-list', setting('Astra subscription', ready(s.engine, 'Available', 'Unavailable')),
+        h('dl', 'settings-list', setting('Review runtime',runtimeLabel(s.offline ? 'offline' : s.runtime)),
+          setting('Astra subscription', ready(s.engine, 'Available', 'Unavailable')),
           setting('Heimdallm', ready(s.heimdallm, 'Available', 'Unavailable')),
           setting('Default model', s.model || '—'), setting('Reasoning effort', capitalize(s.effort)),
           setting('Review workers', fmt(s.workers)), setting('Active jobs', fmt(s.active)), setting('Waiting jobs', fmt(s.waiting))),
-        s.engineStatus && h('p', 'panel-copy', s.engineStatus))),
+        s.runtime === 'file-only' && h('p','panel-copy',fileOnlyInfo),
+        s.engineStatus && h('p', 'panel-copy', s.engineStatus),
+        !ctx.demo && !s.offline && s.runtime !== 'offline' && h('div','panel-actions',
+          h('a',{href:'/api/licenses/sleipnir',class:'text-link',target:'_blank',rel:'noopener noreferrer'},
+            icon('file',15),'Sleipnir v1.22.2 license')))),
     panel('Console', null, h('dl', 'settings-list', setting('Version', s.version || '—'),
       setting('GitHub network access', s.offline ? 'Offline' : 'Enabled'),
       setting('Review policies', anchor('projects', 'Manage projects', 'text-link', 'projects')),

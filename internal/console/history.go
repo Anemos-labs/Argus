@@ -43,6 +43,7 @@ type historyItem struct {
 	Model       string          `json:"model"`
 	Effort      string          `json:"effort"`
 	Version     string          `json:"sleipnir_version"`
+	Runtime     string          `json:"runtime,omitempty"`
 	GeneratedAt time.Time       `json:"generated_at"`
 	Corpus      string          `json:"corpus"`
 	PlanID      string          `json:"plan_id"`
@@ -56,7 +57,7 @@ type historyItem struct {
 func historyRow(id, source string, retained bool, s bench.Summary) historyItem {
 	row := historyItem{
 		ID: id, Source: source, Retained: retained,
-		Assessment: s.Assessment, Protocol: s.Protocol, Model: s.Model, Effort: s.Effort, Version: s.Version,
+		Assessment: s.Assessment, Protocol: s.Protocol, Model: s.Model, Effort: s.Effort, Version: s.Version, Runtime: s.Runtime,
 		GeneratedAt: s.GeneratedAt, Corpus: s.Corpus, PlanID: s.PlanID, Planned: s.Planned,
 		Completed: s.Completed, Failed: s.Failed, Retries: s.Retries, Configs: s.Configs,
 	}

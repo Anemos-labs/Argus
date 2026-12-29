@@ -12,6 +12,7 @@ import (
 // Summary is the redacted report served by the console. Ratios are fractions.
 // Nil means a metric has no denominator and must not be rendered as zero.
 type Summary struct {
+	Runtime     string       `json:"runtime,omitempty"`
 	Assessment  string       `json:"assessment"`
 	Protocol    string       `json:"protocol"`
 	Model       string       `json:"model"`
@@ -188,7 +189,7 @@ type stratum struct{ split, suite, language string }
 func (a archive) summarize(now time.Time) Summary {
 	p := a.Plan
 	s := Summary{
-		Assessment: p.Assessment, Protocol: p.Protocol, Model: p.Model, Effort: p.Effort, Version: p.Version,
+		Runtime: p.runtime(), Assessment: p.Assessment, Protocol: p.Protocol, Model: p.Model, Effort: p.Effort, Version: p.Version,
 		Corpus: p.Corpus, PlanID: digest(p), GeneratedAt: now.UTC(),
 		Comparisons: []Comparison{},
 	}
