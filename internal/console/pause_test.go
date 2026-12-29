@@ -125,7 +125,7 @@ func TestPauseModelStopsEvaluationAcrossRefresh(t *testing.T) {
 		return bench.Summary{}, ctx.Err()
 	}
 	payload := map[string]any{"configs": "E", "split": "dev", "limit": 2}
-	f.call("/api/evaluations/run", payload, 200)
+	f.call("/api/evaluations/run", f.previewEvaluation(payload), 200)
 	select {
 	case <-entered:
 	case <-time.After(5 * time.Second):

@@ -42,6 +42,8 @@ deploy/isolated/tunnel.sh "$SSH_HOST" 7381
 
 Open [Argus on loopback](http://127.0.0.1:7381/) while the command is running. For a custom remote data location set `ARGUS_REMOTE_SOCKET` to the absolute remote path ending in `/run/admin.sock`. Admin login uses the token in `$ARGUS_HOME/admin.token` on the host. Transfer it privately using a password manager or encrypted channel. Keep it out of URLs, shell history, chat and logs. Closing the tunnel removes the local listener. SSH must permit local forwarding to Unix sockets. No remote HTTP port or LAN firewall opening is required.
 
+You can paste the admin token or choose a private local copy with **Choose token file**. The installer creates only the server copy. If you keep a client copy, one possible location is `~/.local/share/argus-reviewer/admin.token`, with the directory set to mode 0700 and the file to 0600. The picker reads a single small text file locally and clears the file selection. It accepts a token of 32–512 printable ASCII characters without internal spaces. Only **Sign in** sends the value to the console. Avoid shared computers. The token grants access across organizations.
+
 The tunnel uses [OpenSSH local forwarding](https://man.openbsd.org/ssh.1#L) to a Unix socket. Binding only to loopback limits reachability to processes on the client PC. Login still matters on shared machines. Never expose the admin socket through the public webhook proxy.
 
 ### Verify or use Compose

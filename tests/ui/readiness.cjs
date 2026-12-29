@@ -6,7 +6,7 @@ const {role,link,heading,last,fixture,session,navigate,auditLayout} = require('.
 function freshSetup() {
   const state = fixture();
   Object.assign(state.system,{runtime:'file-only',engine:false,engineStatus:'Install the service login.',
-    appName:'',github:false,webhook:false,benchmark:false,corpora:[]});
+    appName:'',github:false,webhook:false,benchmark:false,corpora:[],planCorpora:['fixtures']});
   state.projects = [];
   return state;
 }
@@ -55,6 +55,7 @@ test('runtime recheck is explicit and single-flight, retains guides and reloads 
   assert.equal(await role(page,'Checking runtime…').isDisabled(),true);
   await navigate(page,'evaluations');
   assert.equal(await role(page,'Start evaluation').count(),0);
+  await role(page,'Preview plan').waitFor();
   await navigate(page,'settings');
   assert.equal(await role(page,'Checking runtime…').isDisabled(),true);
   await page.locator('#provider-guide summary').click();
@@ -67,6 +68,7 @@ test('runtime recheck is explicit and single-flight, retains guides and reloads 
   assert.equal(await role(page,'Recheck runtime').isEnabled(),true);
   await link(page,'Open evaluations').click();
   await role(page,'Start evaluation').waitFor();
+  assert.equal(await role(page,'Preview plan').count(),0);
   assert.deepEqual(calls,[refreshCall]);
 });
 

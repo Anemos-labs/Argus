@@ -148,6 +148,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		status = "Live evaluations are paused across all organizations."
 	}
 	system["corpora"] = evaluation.corpora()
+	system["planCorpora"] = evaluation.planCorpora()
 	system["benchmark"], system["benchmarkRunning"], system["benchmarkStatus"] = available, running, status
 	type view struct {
 		Project
@@ -558,38 +559,9 @@ func (s *Service) notes(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) evaluate(w http.ResponseWriter, r *http.Request) {
 	switch r.PathValue("action") {
-	case "run":
-		var req struct {
-			Configs      string `json:"configs"`
-			Corpus       string `json:"corpus"`
-			Restricted   bool   `json:"restricted"`
-			Split        string `json:"split"`
-			Limit        *int   `json:"limit"`
-			MaxNewTrials *int   `json:"maxNewTrials"`
-		}
-		if !body(w, r, &req) {
-			return
-		}
-		if req.Limit == nil {
-			reject(w, 400, "Choose a number of cases.")
-			return
-		}
-		batch := 1
-		if req.MaxNewTrials != nil {
-			batch = *req.MaxNewTrials
-		}
-		if batch < 1 || batch > 128 {
-			reject(w, 400, "Choose between 1 and 128 new trial attempts.")
-			return
-		}
-		if err := s.eval.startBatch(req.Configs, req.Split, *req.Limit, req.Corpus, req.Restricted, batch); err != nil {
-			if errors.Is(err, ErrEvaluationOptions) {
-				reject(w, 400, err.Error())
-			} else {
-				reject(w, 409, "Evaluations are unavailable or already running.")
-			}
-			return
-		}
+	case "preview", "run":
+		s.eval.batchRequest(w, r)
+		return
 	case "cancel":
 		if !body(w, r, &struct{}{}) {
 			return

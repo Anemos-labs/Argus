@@ -26,7 +26,7 @@ after(async () => {
   if (buildDir) rmSync(buildDir,{recursive:true,force:true});
 });
 
-async function openService(t, catalog) {
+async function openService(t, catalog, corpus = '', viaFile = false) {
   const dir = mkdtempSync(join(tmpdir(), 'argus-console-test-'));
   let service, page;
   t.after(async () => {
@@ -44,7 +44,7 @@ async function openService(t, catalog) {
   }
   const token = randomBytes(32).toString('hex');
   service = spawn(bin, [], {cwd:dir,env:{REVIEWER_ADMIN_TOKEN:token,
-    REVIEWER_STATE:join(dir,'state'),REVIEWER_LIVE:'false',REVIEWER_ADMIN_ADDR:'127.0.0.1:0'}});
+    REVIEWER_STATE:join(dir,'state'),REVIEWER_LIVE:'false',REVIEWER_BENCH_CORPUS:corpus,REVIEWER_ADMIN_ADDR:'127.0.0.1:0'}});
   const reader = createInterface({input:service.stderr});
   const [line] = await once(reader,'line');
   const ready = JSON.parse(line);
@@ -77,7 +77,33 @@ async function openService(t, catalog) {
   assert.match(home.headers()['content-security-policy'],/script-src 'self'/);
   assert.equal(home.headers()['x-content-type-options'],'nosniff');
   const password = page.getByLabel('Console access token');
-  await password.fill(token);
+  if (viaFile) {
+    const sent = [];
+    const track = req => { if (req.method()==='POST') sent.push(new URL(req.url()).pathname); };
+    page.on('request',track);
+    const file = page.locator('input[type=file]');
+    const choose = page.getByRole('button',{name:'Choose token file'});
+    const select = async buffer => {
+      const picker = page.waitForEvent('filechooser');
+      await choose.click();
+      await (await picker).setFiles({name:'admin.token',mimeType:'text/plain',buffer});
+    };
+    for (const invalid of [Buffer.from('short'), Buffer.from(token+'\n'+token), Buffer.alloc(1025,65), Buffer.alloc(64,0xff)]) {
+      await select(invalid);
+      await page.getByRole('alert').waitFor();
+      await page.waitForFunction(() => document.querySelector('input[type=file]').files.length===0);
+      assert.equal(await password.inputValue(),'');
+    }
+    await page.getByRole('button',{name:'Show access token'}).click();
+    await select(Buffer.from(token+'\r\n'));
+    await page.getByText(/Token loaded locally/).waitFor();
+    assert.deepEqual(sent,[]);
+    assert.equal(await password.getAttribute('type'),'password');
+    assert.equal(await file.evaluate(input=>input.files.length),0);
+    assert.equal((await page.content()).includes(token),false);
+    assert.equal(await page.evaluate(()=>localStorage.length + sessionStorage.length),0);
+    page.off('request',track);
+  } else await password.fill(token);
   await page.getByRole('button',{name:'Sign in'}).click();
   await page.getByRole('button',{name:'Refresh state'}).click();
   await page.waitForFunction(() => window.lastStateStatus === 304);
@@ -92,8 +118,8 @@ async function openService(t, catalog) {
   return {page, password, problems};
 }
 
-test('embedded Argus serves fonts, exchanges a session and saves offline setup', {timeout:90000}, async t => {
-  const {page, password, problems} = await openService(t);
+test('embedded Argus serves fonts, loads a token file locally and saves offline setup', {timeout:90000}, async t => {
+  const {page, password, problems} = await openService(t,null,'',true);
   await page.getByRole('button',{name:'Connect GitHub'}).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel(/Numeric App ID/).fill('42');
@@ -110,6 +136,38 @@ test('embedded Argus serves fonts, exchanges a session and saves offline setup',
   await page.getByRole('button',{name:'Sign out'}).click();
   await password.waitFor();
   assert.equal((await page.context().cookies()).length,0);
+  const help = page.getByText('Where do I find my token?');
+  const paths = page.locator('.token-help code');
+  assert.equal(await paths.first().isVisible(),false);
+  await help.click();
+  assert.deepEqual(await paths.allTextContents(),['~/.local/share/argus/admin.token','~/.local/share/argus-reviewer/admin.token']);
+  for (const width of [320,390,820,1400]) {
+    await page.setViewportSize({width,height:680});
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),true);
+  }
+  assert.equal(await password.inputValue(),'');
+  assert.deepEqual(problems,[]);
+});
+
+test('offline preview describes the real bundled matrix without issuing a launch ticket', {timeout:90000}, async t => {
+  const {page,problems} = await openService(t,null,resolve(__dirname,'../../benchmarks/fixtures'));
+  const calls = [];
+  page.on('request', req => { if (req.method()==='POST') calls.push(new URL(req.url()).pathname); });
+  await page.getByRole('link',{name:'Evaluations',exact:true}).click();
+  await page.getByRole('button',{name:'Preview plan',exact:true}).click();
+  const dialog = page.getByRole('dialog');
+  const reply = page.waitForResponse(r => r.url().endsWith('/api/evaluations/preview'));
+  await dialog.getByRole('button',{name:'Preview plan'}).click();
+  const plan = await (await reply).json();
+  assert.equal(plan.launchable,false);
+  assert.equal(plan.previewId,'');
+  assert.equal(plan.planned,6);
+  assert.equal(plan.selected,1);
+  await dialog.getByText('Preview only',{exact:true}).waitFor();
+  await dialog.getByText('1 trial selected',{exact:true}).waitFor();
+  assert.equal(await dialog.getByRole('button',{name:'Launch evaluation'}).count(),0);
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  assert.deepEqual(calls,['/api/evaluations/preview']);
   assert.deepEqual(problems,[]);
 });
 

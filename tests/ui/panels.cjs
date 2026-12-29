@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const axe = require('axe-core');
-const {role,heading,fixture,session,navigate,submit,auditLayout} = require('./browser.cjs');
+const {role,heading,fixture,session,navigate,submit,auditLayout,launchSingle} = require('./browser.cjs');
 
 const names = {E:'Independent panel', F:'Explicit guidance', G:'Balanced map', H:'Guidance + balanced map'};
 const arm = (dialog,id) => dialog.locator('input[name="arm"][value="' + id + '"]');
@@ -55,9 +55,8 @@ test('additional panel experiments are optional and keep their selections visibl
   await dialog.getByText('F, G, H selected').waitFor();
   assert.equal(await arm(dialog,'H').isVisible(),false);
   assert.equal(calls.length,0);
-  await submit(page,'Start evaluation');
-  assert.deepEqual(calls,[{target:'/api/evaluations/run',method:'POST',
-    data:{configs:'A,B,C,D,E,F,G,H',split:'holdout',limit:0,maxNewTrials:1,corpus:'continuity',restricted:true}}]);
+  await launchSingle(page,calls,{configs:'A,B,C,D,E,F,G,H',split:'holdout',limit:0,maxNewTrials:1,
+    corpus:'continuity',restricted:true});
 });
 
 test('each F–H experiment can run alone without implicitly adding E or changing later defaults', async t => {
@@ -74,8 +73,7 @@ test('each F–H experiment can run alone without implicitly adding E or changin
     await arm(dialog,id).check();
     await dialog.getByText('2 planned trials, one at a time.').waitFor();
     await dialog.getByText(/All nine sessions share/).waitFor();
-    await submit(page,'Start evaluation');
-    assert.deepEqual(calls.at(-1).data,{configs:id,split:'dev',limit:2,maxNewTrials:1});
+    await launchSingle(page,calls,{configs:id,split:'dev',limit:2,maxNewTrials:1});
   }
 });
 

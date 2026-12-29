@@ -25,6 +25,7 @@ func (e *Evaluator) setPaused(paused bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.paused = paused
+	e.previews.clear()
 	if paused {
 		e.cancelLocked()
 	}

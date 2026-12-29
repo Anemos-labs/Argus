@@ -89,19 +89,64 @@ function signIn(message = '') {
     reveal.setAttribute('aria-label', reveal.title = hidden ? 'Hide access token' : 'Show access token');
   });
   const submit = h('button', {class: 'button primary', type: 'submit'}, 'Sign in', icon('arrow'));
+  const fileState = h('small', {role:'status',hidden:true});
+  const file = h('input', {type:'file',accept:'.token',hidden:true,'aria-label':'Admin token file'});
+  const selectFile = h('button',{type:'button',class:'text-link',onclick:() => file.click()},'Choose token file');
+  const controls = [input, submit, reveal, selectFile, file];
+  const busy = loading => controls.forEach(el => el.disabled = loading);
+  const clear = () => {
+    input.value = '';
+    input.type = 'password';
+    reveal.setAttribute('aria-label', reveal.title = 'Show access token');
+    fileState.hidden = true;
+    fileState.textContent = '';
+  };
+  input.addEventListener('input',() => {fileState.hidden = true;});
+  file.addEventListener('change', async () => {
+    const selected = file.files?.[0];
+    file.value = '';
+    if (!selected || file.disabled) return;
+    clear();
+    error.hidden = true;
+    busy(true);
+    try {
+      if (selected.size < 32 || selected.size > 1024) throw new Error();
+      const data = await selected.arrayBuffer();
+      const token = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(data).trim();
+      if (!/^[!-~]{32,512}$/.test(token)) throw new Error();
+      if (!form.isConnected) return;
+      input.value = token;
+      fileState.textContent = 'Token loaded locally. Select Sign in to continue.';
+      fileState.hidden = false;
+    } catch {
+      error.textContent = 'Choose a small text file containing only your Argus admin token.';
+      error.hidden = false;
+    } finally {
+      busy(false);
+      if (form.isConnected) (input.value ? submit : selectFile).focus();
+    }
+  });
+  const help = h('details', 'token-help',
+    h('summary', '', 'Where do I find my token?'),
+    h('div', 'stack',
+      h('span', '', 'Use the admin token created during Argus setup. On the server, the default file is'),
+      h('code', '', '~/.local/share/argus/admin.token'),
+      h('span', '', 'If you saved a private copy on this computer, check'),
+      h('code', '', '~/.local/share/argus-reviewer/admin.token'),
+      h('span', '', 'For a custom installation, ask your administrator. Keep this token out of chat and URLs.')));
   const form = h('form', {method: 'post', class: 'signin-form'},
     h('h1', '', 'Sign in to Argus'),
     h('p', '', 'Manage pull request reviews across your GitHub organizations.'),
-    h('div', 'token-field', field('Console access token', input), reveal),
-    error, submit, h('div', 'privacy', icon('lock', 15), 'Argus uses an HTTP-only session cookie.'));
+    h('div', 'token-entry',
+      h('div', 'token-field',field('Console access token',input),reveal),
+      h('div','token-source',selectFile,file,fileState)),
+    error, submit, help, h('div', 'privacy', icon('lock', 15), 'Argus uses an HTTP-only session cookie.'));
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submit.disabled) return;
     const token = input.value.trim();
-    input.value = '';
-    input.type = 'password';
-    reveal.setAttribute('aria-label', reveal.title = 'Show access token');
-    input.disabled = submit.disabled = reveal.disabled = true;
+    clear();
+    busy(true);
     error.hidden = true;
     submit.textContent = 'Signing in…';
     try {
@@ -111,7 +156,7 @@ function signIn(message = '') {
       error.textContent = err.status === 401 ? 'That token was not accepted. Check it and try again.' : err.message;
       error.hidden = false;
     } finally {
-      input.disabled = submit.disabled = reveal.disabled = false;
+      busy(false);
       submit.replaceChildren('Sign in', icon('arrow'));
       if (form.isConnected) input.focus();
     }

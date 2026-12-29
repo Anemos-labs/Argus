@@ -30,6 +30,18 @@ const fixture = () => ({
   runs:[], evaluations:null
 });
 
+function evaluationPreview(selection, overrides = {}) {
+  const full = {challenge:12,selfreview:12,constraints:8,ledger:16,continuity:16};
+  const size = selection.limit || full[selection.corpus] || (selection.split === 'holdout' ? 8 : 16);
+  const planned = selection.configs.split(',').length * size;
+  return {
+    planId:'a'.repeat(64),previewId:overrides.launchable === false ? '' : 'b'.repeat(64),
+    launchable:true,mode:'new',planned,completed:0,retryable:0,exhausted:0,unattempted:planned,eligible:planned,
+    selected:Math.min(selection.maxNewTrials,planned),selectedRetries:0,trialSeconds:1200,wallSeconds:7200,
+    runtime:selection.restricted ? 'evidence-only' : 'docker',...overrides
+  };
+}
+
 let browser;
 before(async () => { browser = await engine.launch(); });
 after(async () => { await browser?.close(); });
@@ -71,7 +83,16 @@ async function session(t, {state = fixture(), signedIn = true, respond, respondS
       }
       const call = {target, method:req.method(), data:req.postDataJSON()};
       calls.push(call);
-      return route.fulfill(await respond?.(call) || {json:target.endsWith('/preview') ? revision(call.data.number) : {ok:true}});
+      const custom = await respond?.(call);
+      if (custom) return route.fulfill(custom);
+      if (target === '/api/evaluations/preview') {
+        const {system} = state;
+        const runtime = call.data.restricted ? 'evidence-only' : system.runtime === 'file-only' ? 'file-only' : 'docker';
+        const launchable = Boolean(system.benchmark && system.engine && !system.offline && !system.modelPause?.paused &&
+          (!system.corpora || system.corpora.includes(call.data.corpus || 'fixtures')));
+        return route.fulfill({json:evaluationPreview(call.data,{runtime,launchable})});
+      }
+      return route.fulfill({json:target.endsWith('/preview') ? revision(call.data.number) : {ok:true}});
     }
     const file = url.pathname.slice(1) || 'index.html';
     if (!/^[a-z0-9.-]+$/.test(file) || file.startsWith('.')) {
@@ -106,6 +127,21 @@ async function submit(page, label) {
   await dialog.waitFor({state:'hidden'});
 }
 
+// Default single-trial path. Assert both requests independently so old
+// matrix tests still pin the selection and cannot skip the preview.
+async function launchSingle(page, calls, selection) {
+  const start = calls.length;
+  assert.equal(selection.maxNewTrials,1);
+  const dialog = page.getByRole('dialog');
+  assert.equal(await role(dialog,'Launch evaluation').count(),0);
+  await role(dialog,'Preview plan').click();
+  await heading(dialog,'Plan preview').waitFor();
+  assert.deepEqual(calls.slice(start),[{target:'/api/evaluations/preview',method:'POST',data:selection}]);
+  await submit(page,'Launch evaluation');
+  assert.deepEqual(calls.slice(start+1),[{target:'/api/evaluations/run',method:'POST',
+    data:{...selection,previewId:'b'.repeat(64)}}]);
+}
+
 async function approveReview(page) {
   await role(page,'Preview revision').click();
   const dialog = page.getByRole('dialog',{name:'Confirm review'});
@@ -127,4 +163,5 @@ async function auditLayout(page) {
   });
 }
 
-module.exports = {role,link,heading,last,revision,project,fixture,origin,session,navigate,submit,approveReview,auditLayout};
+module.exports = {role,link,heading,last,revision,project,fixture,origin,session,navigate,submit,approveReview,auditLayout,
+  evaluationPreview,launchSingle};

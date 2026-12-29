@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const axe = require('axe-core');
-const {role, fixture, session, navigate, submit, auditLayout} = require('./browser.cjs');
+const {role, fixture, session, navigate, launchSingle, auditLayout} = require('./browser.cjs');
 
 async function openMatrix(t, corpora, runtime) {
   const state = fixture();
@@ -44,9 +44,8 @@ test('project continuity keeps all opposing-project blocks together across corpu
     assert.deepEqual(await auditLayout(page), []);
   }
   assert.equal(calls.length, 0);
-  await submit(page, 'Start evaluation');
-  assert.deepEqual(calls, [{target:'/api/evaluations/run',method:'POST',
-    data:{configs:'A,B,C,D,E',corpus:'continuity',split:'holdout',limit:0,maxNewTrials:1,restricted:true}}]);
+  await launchSingle(page, calls,
+    {configs:'A,B,C,D,E',corpus:'continuity',split:'holdout',limit:0,maxNewTrials:1,restricted:true});
 });
 
 test('a continuity-only deployment starts with a complete holdout and no extra options', async t => {
@@ -57,7 +56,5 @@ test('a continuity-only deployment starts with a complete holdout and no extra o
   assert.equal(await limit.inputValue(), '0');
   assert.equal(await dialog.getByLabel('Evidence-only review').count(), 0);
   await dialog.getByText('48 planned trials, one at a time.').waitFor();
-  await submit(page, 'Start evaluation');
-  assert.deepEqual(calls, [{target:'/api/evaluations/run',method:'POST',
-    data:{configs:'A,B,C',corpus:'continuity',split:'holdout',limit:0,maxNewTrials:1}}]);
+  await launchSingle(page, calls, {configs:'A,B,C',corpus:'continuity',split:'holdout',limit:0,maxNewTrials:1});
 });

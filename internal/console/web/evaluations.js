@@ -2,6 +2,7 @@ import {h, svg, anchor, button, formDialog, field, heading, panel, badge, empty,
   capitalize, date, fmt, pct, duration, tokensPer, runtimeBadge, fileOnlyInfo} from './ui.js';
 
 import {historyPage, panelVariants} from './history.js';
+import {liveCorpus, planDialog} from './plan.js';
 
 const money = value => Number.isFinite(value) ? '$' + value.toFixed(4) : '—';
 const points = value => Number.isFinite(value) ? (value > 0 ? '+' : '') + fmt(value * 100) + ' pp' : '—';
@@ -28,7 +29,7 @@ const corpora = [
     focus:'Identical patches appear in projects with opposite contracts. All four blocks run together. Expected labels are withheld from reviewers.'}
 ];
 
-function availableCorpora({corpora: offered = ['fixtures']}) {
+function availableCorpora({benchmark, corpora: live = benchmark ? ['fixtures'] : [], planCorpora: offered = live}) {
   return corpora.filter(({id}) => Array.isArray(offered) && offered.includes(id));
 }
 
@@ -156,8 +157,6 @@ function runMatrix(ctx, available) {
   const batch = select('Maximum new trials', [1,2,3,4,6,8,12,16,24,32,48,64,96,128].map(n =>
     [n, n === 1 ? '1 trial' : n + ' trials']),1,update,{name:'maxNewTrials'});
   const cost = h('strong', {role:'status'});
-  const acknowledge = h('input',{type:'checkbox',name:'confirmBatch',autocomplete:'off'});
-  const multiple = h('label','check-field',acknowledge,h('span','','I authorize multiple live trials for this batch.'));
   const holdout = h('small', '');
   function configureCorpus() {
     const item = available[corpus.selectedIndex];
@@ -185,8 +184,6 @@ function runMatrix(ctx, available) {
     const attempts = Math.min(Number(batch.value), selected * (cases || (split.value === 'holdout' ? 8 : 16)));
     cost.textContent = attempts ? 'Up to ' + attempts + (attempts === 1 ? ' new trial' : ' new trials') +
       ' · ' + fmt(attempts * 8) + ' requested workers and ' + fmt(attempts) + (attempts === 1 ? ' coordinator' : ' coordinators') : '';
-    acknowledge.checked = false;
-    multiple.hidden = Number(batch.value) === 1;
     if (restricted) runtime.textContent = restricted.checked ? evidenceOnlyInfo :
       'File-only · ' + fileOnlyInfo + ' Select evidence-only to omit checkout and project notes.';
     panelInfo.hidden = !ids.some(id => panelVariants.has(id));
@@ -196,7 +193,7 @@ function runMatrix(ctx, available) {
       selected * cases + ' planned trials, one at a time.';
   }
   configureCorpus();
-  formDialog('Start evaluation', [
+  planDialog(ctx, [
     h('div', 'stack', h('div', 'evaluation-options', field('Corpus', corpus), field('Split', split),
       field('Cases per configuration', limit)), holdout),
     h('fieldset', 'matrix', h('legend', '', 'Configurations'),standard,
@@ -206,21 +203,20 @@ function runMatrix(ctx, available) {
         variants),
       panelInfo),
     restricted && h('label', 'check-field', restricted, h('span', '', h('strong', '', 'Evidence-only review'), runtime)),
-    h('div', 'stack trial-count', count, field('Maximum new trials',batch),cost,multiple,
-      h('small', '', 'Each trial uses eight Astra 6.3 Medium workers and a coordinator. Failed attempts count toward the limit. Submit the same selection to continue an unfinished plan. Repeating a completed plan starts over.')),
-    note('This uses live model capacity. The trial limit does not cap tokens or provider charges. Each trial has up to 20 minutes and the batch stops after two hours.', 'amber')
-  ], 'Start evaluation', data => {
+    h('div', 'stack trial-count', count, field('Maximum new trials',batch),cost,
+      h('small', '', 'Each trial requests eight Astra 6.3 Medium workers and a coordinator. The preview checks which trials remain and how many retries fit in the batch.')),
+    note('Previewing uses no model capacity. Launching a live evaluation requires a separate confirmation.')
+  ], data => {
     if (!data.has('arm')) throw new Error('Choose at least one configuration.');
     // Disabled controls are absent from FormData. Read the locked values
     // directly and retain the original payload for default fixture runs.
     const maxNewTrials = Number(data.get('maxNewTrials'));
     if (!Number.isInteger(maxNewTrials) || maxNewTrials < 1 || maxNewTrials > 128) throw new Error('Choose a batch limit.');
-    if (maxNewTrials > 1 && (!data.has('confirmBatch') || multiple.hidden)) throw new Error('Confirm this batch or select one trial.');
     const request = {configs:data.getAll('arm').join(','), split:split.value, limit:Number(limit.value), maxNewTrials};
     if (corpus.value !== 'fixtures') request.corpus = corpus.value;
     if (data.has('restricted')) request.restricted = true;
-    return ctx.change('evaluations/run', request, 'Evaluation requested');
-  }, {cls:'evaluation-dialog'});
+    return request;
+  }, () => available[corpus.selectedIndex].label);
 }
 
 function stopMatrix(ctx) {
@@ -233,10 +229,12 @@ export function evaluations(ctx, route) {
   const summary = ctx.data.evaluations;
   const {benchmark, benchmarkRunning, benchmarkStatus} = ctx.system;
   const available = availableCorpora(ctx.system);
+  const live = available.some(item => liveCorpus(ctx.system,item.id));
   const title = [heading('Evaluations', 'Compare review configurations on the same benchmark cases.',
     !ctx.demo && anchor('evaluations/history','History','button','clock'),
     !ctx.demo && (benchmarkRunning ? button('Cancel evaluation', () => stopMatrix(ctx), 'stop', 'danger') :
-      benchmark && !ctx.system.modelPause?.paused && available.length > 0 && button('Start evaluation', () => runMatrix(ctx,available), 'play', 'primary'))),
+      available.length > 0 && button(live ? 'Start evaluation' : 'Preview plan',
+        () => runMatrix(ctx,available), live ? 'play' : 'eye', 'primary'))),
     !ctx.demo && benchmark && !benchmarkRunning && !available.length && note('No supported benchmark corpus is available.', 'amber'),
     !ctx.demo && benchmarkStatus && note(benchmarkStatus, benchmarkRunning ? 'blue' : 'neutral')];
   const configs = summary?.configs || [];

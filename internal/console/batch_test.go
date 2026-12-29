@@ -31,6 +31,9 @@ func TestEvaluationBatchScopeAndCapacity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if code == 200 {
+			raw = previewedRun(t, handler, cookie, m)
+		}
 		historyCheck(t, handler, historyRequest("POST", "/api/evaluations/run", raw, cookie), code)
 	}
 	for _, value := range []any{-1, 0, 129, 1.25, "1", true, []int{1}} {

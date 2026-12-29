@@ -1,0 +1,23 @@
+.evaluation-dialog .plan-editor {min-width:0;border:0;margin:0}
+.evaluation-dialog .plan-overview {display:grid;gap:10px}
+.evaluation-dialog .plan-overview h3 {font-size:19px}
+.evaluation-dialog .plan-overview .inline {justify-content:space-between}
+.evaluation-dialog .plan-overview p {color:var(--muted);font-size:13px}
+.plan-batch {background:#13242a;border:1px solid #2b4b4f;border-radius:11px;padding:16px;display:grid;gap:6px}
+.plan-batch .eyebrow {color:var(--mint)}
+.plan-batch strong {font:730 21px/1.3 var(--title);letter-spacing:-.02em}
+.plan-batch span {font-size:13px;color:var(--soft)}
+.plan-stats {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--border);border-radius:11px;overflow:hidden;background:var(--rule);gap:1px}
+.plan-stats div {display:grid;gap:4px;padding:11px 14px;background:#131821}
+.plan-stats dt {color:var(--muted);font-size:12px}
+.plan-stats dd {font-weight:600;font-size:16px}
+.evaluation-dialog .plan-footnote {color:var(--muted);font-size:12px}
+.evaluation-dialog .plan-confirm {display:grid;gap:12px}
+.evaluation-dialog .plan-issue {padding:0 22px 16px}
+@media (max-width:490px) {
+  .plan-stats {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .plan-stats div,.plan-batch {padding:12px}
+  .evaluation-dialog .plan-actions .button {flex:1 0 auto}
+  .evaluation-dialog .plan-actions .primary {width:100%;order:1}
+  .evaluation-dialog .plan-issue {padding-inline:16px}
+}

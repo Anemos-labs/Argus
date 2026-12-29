@@ -1,0 +1,91 @@
+{
+  "plan": {
+    "assessment": "argus-readonly/v2",
+    "protocol": "argus-bench/v1",
+    "model": "chatgpt/gpt-6.3-astra",
+    "effort": "medium",
+    "sleipnir_version": "v1.22.2",
+    "corpus": "6433b15464cba0c6efc1814f0ba950b6a8fee2c5187764fb1773e41de424e8ca",
+    "arms": [
+      {
+        "id": "A",
+        "depth": "survey",
+        "team": 8,
+        "impact": false
+      }
+    ],
+    "samples": [
+      {
+        "id": "long",
+        "pair": "rename",
+        "suite": "correctness",
+        "split": "dev",
+        "language": "go",
+        "expected": 0,
+        "digest": "4e990735eec2fe08b59296a4ff55a6df1d3b234b0ffaea7166d3d1490ba5739c",
+        "image": "golang:1.26.10-bookworm"
+      },
+      {
+        "id": "short",
+        "pair": "rename",
+        "suite": "correctness",
+        "split": "dev",
+        "language": "go",
+        "expected": 1,
+        "digest": "964ec627944e0ba702ac188ad20c5c65a3c3a427f78984b43d88325229c99cf6",
+        "image": "golang:1.26.10-bookworm"
+      }
+    ],
+    "repeat": 1,
+    "budget_usd": 2,
+    "timeout_ns": 1200000000000
+  },
+  "trials": {
+    "A/long/1": [
+      {
+        "true_positives": 0,
+        "false_positives": 0,
+        "false_negatives": 0,
+        "text_matches": 0,
+        "duplicates": 0,
+        "unproven": 0,
+        "workers": 0,
+        "steps": 0,
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "output_tokens": 0,
+        "cost_usd": 0,
+        "list_usd": 0,
+        "plan": false,
+        "error": false,
+        "started_at": "1970-01-01T00:16:40Z",
+        "seconds": 0,
+        "failure": "interrupted",
+        "usage_known": false
+      }
+    ],
+    "A/short/1": [
+      {
+        "true_positives": 0,
+        "false_positives": 0,
+        "false_negatives": 0,
+        "text_matches": 0,
+        "duplicates": 0,
+        "unproven": 0,
+        "workers": 0,
+        "steps": 0,
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "output_tokens": 0,
+        "cost_usd": 0,
+        "list_usd": 0,
+        "plan": false,
+        "error": false,
+        "started_at": "1970-01-01T00:16:40Z",
+        "seconds": 0,
+        "failure": "interrupted",
+        "usage_known": false
+      }
+    ]
+  }
+}

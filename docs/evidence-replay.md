@@ -14,6 +14,8 @@ The test names eight development pairs explicitly. It checks each case's split a
 
 Each case goes through the numbered diff, code map and [restricted evidence builder](evidence.md). D checks the exact packet in the delegated coordinator's initial prompt. Forwarding to child agents depends on that coordinator. E and H check all eight independent assignments and the final coordinator prompt using synthetic ballots. H uses the balanced map and calibrated instructions. The counts below measure one packet per case per configuration. They describe available evidence and cannot establish model accuracy or explain a particular abstention.
 
+The [supporting definitions experiment](evidence-supplement.md) measures a second selection rule on the same development cases. That experiment runs only in tests.
+
 ## Baseline for `argus-readonly/v4`
 
 The denominator comes from the fixtures' known structure, independently of the graph. Each complete source record must exactly match the immutable file at the claimed revision. A map hint counts only when the map itself names the path. Imports, mentions and clipped prefixes cannot earn credit for a definition.

@@ -16,6 +16,22 @@ import (
 	"github.com/anemos-labs/argus/internal/review"
 )
 
+// Direct dispatch for synthetic runner and storage tests only. Production
+// submissions must use a current, one-use evaluation preview.
+func (e *Evaluator) Start(configs, split string, limit int) error {
+	return e.StartMatrix(configs, split, limit, "fixtures", false)
+}
+
+func (e *Evaluator) StartMatrix(configs, split string, limit int, corpus string, restricted bool) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	o, err := e.selectionLocked(configs, split, limit, corpus, restricted, e.defaults.MaxNewTrials)
+	if err != nil {
+		return err
+	}
+	return e.launchLocked(o, corpus, nil)
+}
+
 // No live runner is used in these tests. Use the actual planner on a local
 // toy pair, with no model calls, attempts, worker counts, or invented scores.
 func writeEvaluationPair(t testing.TB, corpus, split, prefix string) {
@@ -163,9 +179,13 @@ func TestEvaluatorIndependentPanelAPI(t *testing.T) {
 	h, cookie := historyHandler(t, e)
 	post := func(configs string, code int) {
 		t.Helper()
-		data, err := json.Marshal(map[string]any{"configs": configs, "split": "dev", "limit": 2})
+		input := map[string]any{"configs": configs, "split": "dev", "limit": 2}
+		data, err := json.Marshal(input)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if code == 200 {
+			data = previewedRun(t, h, cookie, input)
 		}
 		historyCheck(t, h, historyRequest("POST", "/api/evaluations/run", data, cookie), code)
 	}
@@ -176,6 +196,7 @@ func TestEvaluatorIndependentPanelAPI(t *testing.T) {
 		o := selectedOptions(t, e, called)
 		want := e.defaults
 		want.Configs, want.Limit = ids, 2
+		want.ExpectedPlanID = historyPreview(t, want).PlanID
 		if o != want || o.BudgetUSD != 2 || o.Timeout != 20*time.Minute || o.Parallel != 1 {
 			t.Fatal("panel selection changed order, per-trial budget, timeout or concurrency")
 		}

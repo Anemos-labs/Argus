@@ -25,7 +25,7 @@ The default container has a read-only root filesystem, no network beyond loopbac
 deploy/isolated/tunnel.sh "$SSH_HOST" 7381
 ```
 
-Visit [the console](http://127.0.0.1:7381/) and enter the token from the server's `~/.local/share/argus/admin.token` through a private channel. Keep the token out of URLs, terminal recordings, issue reports and repository files. For a local development server without Docker, run the following and use the token file in the temporary directory.
+Visit [the console](http://127.0.0.1:7381/). The server's default token file is `~/.local/share/argus/admin.token`. Transfer the token through a private channel. If you have a private copy on this computer, use **Choose token file** and then **Sign in**. Selecting the file reads it locally. Only signing in submits the token. Keep it out of URLs, terminal recordings, issue reports and repository files. For a local development server without Docker, run the following and use the token file in the temporary directory.
 
 ```sh
 umask 077
@@ -89,7 +89,7 @@ go run ./cmd/argus-bench -split all -configs A,B,C,D,E,F,G,H
 python3 benchmarks/fixtures/verify.py
 ```
 
-This plans the evaluation without calling a model. On a live deployment, the console defaults to **one new trial** per submission. An explicit CLI `-live` run needs [`-max-new-trials`](docs/batch-limits.md) to apply a batch limit. Each trial can use eight workers plus a coordinator. Neither a batch limit nor a dollar setting caps plan tokens. Never include model event streams or private fixtures when sharing benchmark results.
+This plans the evaluation without calling a model. A console with packaged fixtures can also [preview its next batch](docs/batch-limits.md) while model access is unavailable or paused. A live launch defaults to **one new trial** per submission. An explicit CLI `-live` run needs `-max-new-trials` to apply a batch limit. Each trial can use eight workers plus a coordinator. Neither a batch limit nor a dollar setting caps plan tokens. Never include model event streams or private fixtures when sharing benchmark results.
 
 For browser tests on a trusted machine with Node.js 20+, install the lockfile dependencies and a Playwright browser.
 

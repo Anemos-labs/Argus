@@ -118,11 +118,17 @@ func (e *Evaluator) Corpora() []string {
 }
 
 func (e evaluationSnapshot) corpora() []string {
-	ids := []string{}
 	if !e.available {
-		return ids
+		return []string{}
 	}
-	ids = append(ids, "fixtures")
+	return e.planCorpora()
+}
+
+func (e evaluationSnapshot) planCorpora() []string {
+	if !e.plannable {
+		return []string{}
+	}
+	ids := []string{"fixtures"}
 	for _, b := range e.bundles {
 		if b.available() {
 			ids = append(ids, b.id)

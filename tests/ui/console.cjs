@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const axe = require('axe-core');
-const {role,link,heading,last,revision,project,fixture,origin,session,navigate,submit,approveReview,auditLayout} = require('./browser.cjs');
+const {role,link,heading,last,revision,project,fixture,origin,session,navigate,submit,approveReview,auditLayout,launchSingle} = require('./browser.cjs');
 
 test('same-origin login, failed attempt, session expiry and sign out leave no browser storage', async t => {
   const {page, expire} = await session(t, {signedIn:false});
@@ -99,7 +99,7 @@ test('sample data is opt-in, scoped, keyboard-searchable and read-only', async t
   assert.equal(await role(page,'Edit settings').count(),0);
   for (const target of ['reviews','projects','memory','map','evaluations','settings']) {
     await navigate(page,target);
-    assert.equal(await page.locator('main').getByRole('button', {name:/Run review|Add memory|Build code map|Start evaluation|Edit settings|Replace credentials/}).count(),0);
+    assert.equal(await page.locator('main').getByRole('button', {name:/Run review|Add memory|Build code map|Start evaluation|Preview plan|Edit settings|Replace credentials/}).count(),0);
   }
   assert.equal(calls.length,0);
   await role(page,'Exit preview').click();
@@ -478,8 +478,7 @@ test('evaluation start defaults to A/B/C and a small development split; missing 
   assert.equal(await dialog.getByLabel('Corpus').inputValue(),'fixtures');
   assert.equal(await dialog.getByLabel('Corpus').isDisabled(),true);
   assert.equal(await dialog.getByLabel('Evidence-only review').count(),0);
-  await submit(page,'Start evaluation');
-  assert.deepEqual(last(calls),{target:'/api/evaluations/run',method:'POST',data:{configs:'A,B,C',split:'dev',limit:2,maxNewTrials:1}});
+  await launchSingle(page,calls,{configs:'A,B,C',split:'dev',limit:2,maxNewTrials:1});
   await role(page,'Cancel evaluation').click();
   await submit(page,'Cancel evaluation');
   assert.equal(last(calls).target,'/api/evaluations/cancel');
@@ -530,16 +529,13 @@ test('matrix choices lock held-out corpora and require explicit opt-in for evide
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
   assert.equal(calls.length,0);
-  await submit(page,'Start evaluation');
-  assert.deepEqual(last(calls),{target:'/api/evaluations/run',method:'POST',
-    data:{configs:'A,B,C,E',split:'holdout',limit:0,maxNewTrials:1,corpus:'selfreview',restricted:true}});
+  await launchSingle(page,calls,{configs:'A,B,C,E',split:'holdout',limit:0,maxNewTrials:1,corpus:'selfreview',restricted:true});
   await role(page,'Start evaluation').click();
   assert.equal(await restricted.isChecked(),false);
   assert.equal(await corpus.inputValue(),'fixtures');
   await corpus.selectOption('challenge');
   await limit.selectOption('12');
-  await submit(page,'Start evaluation');
-  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'holdout',limit:12,maxNewTrials:1,corpus:'challenge'});
+  await launchSingle(page,calls,{configs:'A,B,C',split:'holdout',limit:12,maxNewTrials:1,corpus:'challenge'});
   await role(page,'Start evaluation').click();
   await corpus.selectOption('challenge');
   await limit.selectOption('12');
@@ -552,18 +548,16 @@ test('matrix choices lock held-out corpora and require explicit opt-in for evide
   await limit.selectOption('0');
   await dialog.getByText('24 planned trials, one at a time.').waitFor();
   await restricted.check();
-  await submit(page,'Start evaluation');
-  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'holdout',limit:0,maxNewTrials:1,corpus:'constraints',restricted:true});
+  await launchSingle(page,calls,{configs:'A,B,C',split:'holdout',limit:0,maxNewTrials:1,corpus:'constraints',restricted:true});
   await role(page,'Start evaluation').click();
   await restricted.check();
-  await submit(page,'Start evaluation');
-  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'dev',limit:2,maxNewTrials:1,restricted:true});
+  await launchSingle(page,calls,{configs:'A,B,C',split:'dev',limit:2,maxNewTrials:1,restricted:true});
 });
 
 test('an unavailable corpus never falls back silently to a different benchmark', async t => {
   const state = fixture();
   Object.assign(state.system,{benchmark:true,corpora:['challenge']});
-  const {page,calls} = await session(t,{state});
+  const {page,calls} = await session(t,{state,respond:() => ({status:409,json:{error:'Corpus changed'}})});
   await navigate(page,'evaluations');
   await role(page,'Start evaluation').click();
   const dialog = page.getByRole('dialog');
@@ -572,8 +566,13 @@ test('an unavailable corpus never falls back silently to a different benchmark',
   assert.equal(await dialog.getByLabel('Split').isDisabled(),true);
   assert.equal(await dialog.getByLabel('Evidence-only review').count(),0);
   state.system.corpora = [];
-  await submit(page,'Start evaluation');
+  await role(dialog,'Preview plan').click();
+  await dialog.getByRole('alert').waitFor();
+  assert.equal(await role(dialog,'Launch evaluation').count(),0);
+  assert.equal(last(calls).target,'/api/evaluations/preview');
   assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'holdout',limit:2,maxNewTrials:1,corpus:'challenge'});
+  await submit(page,'Cancel');
+  await role(page,'Refresh state').click();
   await page.getByText('No supported benchmark corpus is available.').waitFor();
   assert.equal(await role(page,'Start evaluation').count(),0);
   assert.equal(calls.length,1);
@@ -604,8 +603,7 @@ test('experimental independent panels are explicit evaluation choices only and s
   await dialog.getByText('All available cases for 1 configuration.').waitFor();
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
-  await submit(page,'Start evaluation');
-  assert.deepEqual(last(calls),{target:'/api/evaluations/run',method:'POST',data:{configs:'E',split:'holdout',limit:0,maxNewTrials:1}});
+  await launchSingle(page,calls,{configs:'E',split:'holdout',limit:0,maxNewTrials:1});
   await navigate(page,'reviews');
   await role(page,'Run review').click();
   assert.equal(await dialog.getByText(/Independent panel|Experimental/).count(),0);

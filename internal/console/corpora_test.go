@@ -284,7 +284,7 @@ func TestEvaluationMatrixAdminAPI(t *testing.T) {
 	f.cookie = nil
 	f.call(path, req, 401)
 	f.cookie = cookie
-	f.call(path, req, 200)
+	f.call(path, f.previewEvaluation(req), 200)
 	if opts := selectedOptions(t, e, called); opts.Corpus != filepath.Join(filepath.Dir(e.defaults.Corpus), "selfreview") ||
 		!opts.Restricted || opts.Limit != 10 || opts.Configs != "B,E" || opts.Split != "holdout" {
 		t.Fatal("admin API dropped matrix selection fields")
@@ -296,7 +296,7 @@ func TestEvaluationMatrixAdminAPI(t *testing.T) {
 	f.call(path, req, 400)
 	for _, restricted := range []bool{false, true} {
 		req["restricted"] = restricted
-		f.call(path, req, 200)
+		f.call(path, f.previewEvaluation(req), 200)
 		if opts := selectedOptions(t, e, called); opts.Restricted != restricted || opts.Limit != 8 || filepath.Base(opts.Corpus) != "constraints" {
 			t.Fatal("constraints launch lost the selected case count or evidence mode")
 		}
@@ -304,7 +304,7 @@ func TestEvaluationMatrixAdminAPI(t *testing.T) {
 	req["corpus"] = "continuity"
 	f.call(path, req, 400)
 	req["limit"] = 0
-	f.call(path, req, 200)
+	f.call(path, f.previewEvaluation(req), 200)
 	if opts := selectedOptions(t, e, called); !opts.Restricted || opts.Split != "holdout" || opts.Limit != 0 || filepath.Base(opts.Corpus) != "continuity" {
 		t.Fatal("continuity request did not use a complete holdout")
 	}
@@ -312,7 +312,7 @@ func TestEvaluationMatrixAdminAPI(t *testing.T) {
 	req["limit"] = 15
 	f.call(path, req, 400)
 	req["limit"] = 14
-	f.call(path, req, 200)
+	f.call(path, f.previewEvaluation(req), 200)
 	if opts := selectedOptions(t, e, called); !opts.Restricted || opts.Split != "holdout" || opts.Limit != 14 || filepath.Base(opts.Corpus) != "ledger" {
 		t.Fatal("ledger request lost the selected pair count or evidence mode")
 	}
@@ -321,9 +321,11 @@ func TestEvaluationMatrixAdminAPI(t *testing.T) {
 	if raw := f.call(path, req, 400); strings.Contains(string(raw), e.defaults.Corpus) {
 		t.Fatal("invalid selection disclosed a path")
 	}
-	f.call(path, map[string]any{"configs": "A,B,C", "split": "dev", "limit": 0}, 200)
-	if opts := selectedOptions(t, e, called); opts != e.defaults {
-		t.Fatal("legacy admin API launch changed its default matrix")
+	f.call(path, f.previewEvaluation(map[string]any{"configs": "A,B,C", "split": "dev", "limit": 0}), 200)
+	want := e.defaults
+	want.ExpectedPlanID = historyPreview(t, want).PlanID
+	if opts := selectedOptions(t, e, called); opts != want {
+		t.Fatal("default selection changed its planned matrix")
 	}
 }
 

@@ -30,10 +30,11 @@ type Evaluator struct {
 
 	mu sync.Mutex
 	evaluationReadiness
-	closed  bool
-	paused  bool
-	active  *evaluation
-	message string
+	closed   bool
+	paused   bool
+	previews evaluationPreviews
+	active   *evaluation
+	message  string
 	// Dashboard reads and archive rotation share a separate lock so they
 	// cannot delay cancellation of a running model.
 	historyMu    sync.Mutex
@@ -42,6 +43,7 @@ type Evaluator struct {
 
 type evaluationReadiness struct {
 	available bool
+	plannable bool
 	bundles   []evaluationBundle
 }
 
@@ -57,6 +59,7 @@ type evaluation struct {
 	label    string
 	stopping bool
 	prepared bool
+	approval *evaluationApproval
 }
 
 func NewEvaluator(stateDir, corpus string, cfg review.Config, available bool) *Evaluator {
@@ -100,13 +103,13 @@ func NewEvaluator(stateDir, corpus string, cfg review.Config, available bool) *E
 // A login installed after startup can enable the same packaged corpora.
 func (e *Evaluator) checkReadiness(ready bool) evaluationReadiness {
 	corpus := e.defaults.Corpus
-	if !ready || e.dir == "" || strings.TrimSpace(corpus) == "" {
+	if e.dir == "" || strings.TrimSpace(corpus) == "" {
 		return evaluationReadiness{}
 	}
 	if info, err := os.Stat(corpus); err != nil || !info.IsDir() {
 		return evaluationReadiness{}
 	}
-	return evaluationReadiness{available: true, bundles: evaluationBundles(corpus, "/usr/share/argus")}
+	return evaluationReadiness{available: ready, plannable: true, bundles: evaluationBundles(corpus, "/usr/share/argus")}
 }
 
 func (e *Evaluator) applyReadiness(ready evaluationReadiness) {
@@ -116,6 +119,7 @@ func (e *Evaluator) applyReadiness(ready evaluationReadiness) {
 		return
 	}
 	e.evaluationReadiness = ready
+	e.previews.clear()
 	if !e.available {
 		e.cancelLocked()
 	}
@@ -128,6 +132,7 @@ func (e *Evaluator) snapshot() evaluationSnapshot {
 	defer e.mu.Unlock()
 	ready := e.evaluationReadiness
 	ready.available = ready.available && !e.paused
+	ready.plannable = ready.plannable && !e.closed
 	return evaluationSnapshot{
 		evaluationReadiness: ready, running: e.active != nil,
 		preparing: e.active != nil && !e.active.prepared, message: e.message,
@@ -194,29 +199,20 @@ func (e *Evaluator) status(v evaluationSnapshot) (available, running bool, messa
 	return
 }
 
-func (e *Evaluator) Start(configs, split string, limit int) error {
-	return e.StartMatrix(configs, split, limit, "fixtures", false)
-}
-
-// StartMatrix accepts stable corpus IDs only. Each invocation gets its own
-// options so an evidence-only request cannot change subsequent defaults.
-func (e *Evaluator) StartMatrix(configs, split string, limit int, corpus string, restricted bool) error {
-	return e.startBatch(configs, split, limit, corpus, restricted, e.defaults.MaxNewTrials)
-}
-
-func (e *Evaluator) startBatch(configs, split string, limit int, corpus string, restricted bool, maxNewTrials int) error {
+// Only server-selected paths are permitted. Called with e.mu held.
+func (e *Evaluator) selectionLocked(configs, split string, limit int, corpus string, restricted bool, maxNewTrials int) (bench.Options, error) {
 	if corpus == "" {
 		corpus = "fixtures"
 	}
 	if maxNewTrials < 1 || maxNewTrials > 128 || len(configs) > 32 || !validCorpusSelection(corpus, split, limit) || restricted && !e.defaults.FileOnly {
-		return ErrEvaluationOptions
+		return bench.Options{}, ErrEvaluationOptions
 	}
 	ids := strings.Split(configs, ",")
 	allowed := bench.ConfigIDs()
 	for i := range ids {
 		id := strings.TrimSpace(ids[i])
 		if !slices.Contains(allowed, id) || slices.Contains(ids[:i], id) {
-			return ErrEvaluationOptions
+			return bench.Options{}, ErrEvaluationOptions
 		}
 		ids[i] = id
 	}
@@ -225,17 +221,26 @@ func (e *Evaluator) startBatch(configs, split string, limit int, corpus string, 
 	o.Restricted = restricted
 	o.MaxNewTrials = maxNewTrials
 
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if !e.available || e.paused {
-		return ErrEvaluationDisabled
+	if !e.plannable || e.closed {
+		return bench.Options{}, ErrEvaluationDisabled
 	}
 	o.Corpus = e.corpusPath(corpus)
 	if o.Corpus == "" {
+		return bench.Options{}, ErrEvaluationDisabled
+	}
+	return o, nil
+}
+
+func (e *Evaluator) launchLocked(o bench.Options, corpus string, approval *evaluationApproval) error {
+	if !e.available || e.paused || e.closed {
 		return ErrEvaluationDisabled
 	}
 	if e.active != nil {
 		return ErrEvaluationRunning
+	}
+	e.previews.clear()
+	if corpus == "" {
+		corpus = "fixtures"
 	}
 	runtime := "Docker"
 	if o.Restricted {
@@ -244,7 +249,7 @@ func (e *Evaluator) startBatch(configs, split string, limit int, corpus string, 
 		runtime = bench.FileOnlyRuntime
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), o.WallTimeout)
-	job := &evaluation{cancel: cancel, done: make(chan struct{}), label: fmt.Sprintf("%s (%s)", corpus, runtime)}
+	job := &evaluation{cancel: cancel, done: make(chan struct{}), label: fmt.Sprintf("%s (%s)", corpus, runtime), approval: approval}
 	e.active = job
 	e.message = "Validating cases for " + job.label + "."
 	go e.evaluate(ctx, job, o)
@@ -287,6 +292,12 @@ func (e *Evaluator) evaluate(ctx context.Context, job *evaluation, o bench.Optio
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		message = "Benchmark storage is in use."
 		return
+	}
+	if job.approval != nil {
+		if err := e.confirmCheckpoint(&o, job.approval); err != nil || o.ExpectedPlanID != preview.PlanID {
+			message = "The saved plan changed. Preview the batch again before starting any trials."
+			return
+		}
 	}
 	if err := e.prepare(ctx, &o, preview.PlanID); err != nil {
 		message = "Evaluation could not start. Check the saved report, checkpoint and history storage."
@@ -357,6 +368,14 @@ func (e *Evaluator) prepare(ctx context.Context, o *bench.Options, plan string) 
 	// before overwriting either. A resume can update the current report too.
 	previous := filepath.Join(e.dir, "console-previous.json")
 	resume := resumeEvaluation(s, plan, checkpoint)
+	if o.ExpectedPlanID != "" {
+		// A reviewed rollover is explicit, including a repeat after every
+		// remaining failed trial has exhausted its retries.
+		resume = o.ExpectedCheckpointID != ""
+		if resume && (!checkpoint || s.PlanID != plan) {
+			return errors.New("saved benchmark changed")
+		}
+	}
 	if !resume {
 		old, err := bench.ReadSummary(previous)
 		if err == nil {
@@ -393,7 +412,7 @@ func (e *Evaluator) prepare(ctx context.Context, o *bench.Options, plan string) 
 // A report alone cannot resume work. The scheduler needs its checkpoint to
 // skip completed trials, track retries and retain their original costs.
 func resumeEvaluation(previous bench.Summary, plan string, checkpoint bool) bool {
-	return checkpoint && previous.PlanID == plan && previous.Completed+previous.Failed < previous.Planned
+	return checkpoint && previous.PlanID == plan && previous.Completed < previous.Planned
 }
 
 // Cancel requests shutdown without admitting another matrix until the runner
@@ -418,6 +437,7 @@ func (e *Evaluator) cancelLocked() bool {
 func (e *Evaluator) Close() {
 	e.mu.Lock()
 	e.closed = true
+	e.previews.clear()
 	e.available = false
 	job := e.active
 	e.mu.Unlock()
