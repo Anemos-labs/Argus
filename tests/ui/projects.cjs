@@ -380,7 +380,8 @@ test('signed commands are separate from automatic reviews and share a validated 
   await dialog.getByText(/including drafts.*signed comment deliveries/).waitFor();
   const limit = dailyLimit(dialog);
   assert.equal(await limit.inputValue(),'4');
-  await dialog.getByText(/Resets at 00:00 UTC.*even if it fails.*maps and evaluations/).waitFor();
+  await dialog.getByText(/Resets at 00:00 UTC.*even if it fails.*Manual console reviews and maps are excluded/i).waitFor();
+  assert.doesNotMatch(await dialog.innerText(),/evaluations?/i);
   await dialog.getByText(/Signed commands can use your provider plan.*publish on GitHub/).waitFor();
   assert.equal(await role(dialog,'Save settings').getAttribute('aria-describedby'),'review-activation');
   for (const value of ['0','101','1.5','']) {

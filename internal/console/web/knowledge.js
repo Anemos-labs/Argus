@@ -316,7 +316,7 @@ function neighbors(name, links, side, option, indexed) {
   const files = new Map();
   for (const link of links) {
     if (!files.has(link[side])) files.set(link[side],new Set());
-    if (link.kind) files.get(link[side]).add(link.kind);
+    if (link.kind) files.get(link[side]).add(link.kind === 'candidate' ? 'tentative Go import' : link.kind);
   }
   const items = [...files].map(([path,kinds]) => h('li','',option(path),h('small','',[...kinds].join(', '))));
   return h('section',{'aria-label':name},
@@ -327,12 +327,16 @@ function neighbors(name, links, side, option, indexed) {
       h('ul','',items.slice(shown))));
 }
 
-function explorer(ctx, project, report, canSearch) {
+function mapSample(report) {
   const changed = new Set(report.changed_paths || []);
   const impacted = new Set(report.impacted_paths || []);
   const links = report.links || [];
   const tests = [...new Set(report.test_paths || [])];
   const paths = [...new Set([...changed, ...impacted, ...(report.paths || []), ...tests, ...links.flatMap(link => [link.from,link.to])])];
+  return {changed, impacted, links, tests, paths};
+}
+
+function explorer(ctx, project, report, canSearch, {changed, impacted, links, tests, paths}) {
   if (!paths.length && !canSearch) return empty('map','No files in the sample','This report did not return any file paths or links.');
   const previous = ctx.view.mapPosition;
   if (previous?.id !== project.id || previous?.base !== report.base || previous?.head !== report.head ||
@@ -560,8 +564,11 @@ function mapUpdate(ctx, project) {
     anchor('reviews/' + encodeURIComponent(build.id),'View update','text-link','right'));
 }
 
-function snapshot(ctx, project, run, report) {
-  const impact = Boolean(run?.number || report.head && report.head !== report.base);
+const impactMap = (report, run) => Boolean(run?.number || report.pr_index || report.head && report.head !== report.base);
+const quantity = (n, noun) => fmt(n) + ' ' + noun + (n === 1 ? '' : 's');
+
+function snapshot(ctx, project, run, report, sample) {
+  const impact = impactMap(report, run);
   const finished = instant(run?.finishedAt) !== null;
   const stamp = run ? (finished ? run.finishedAt : run.createdAt) : project.mapAt;
   const index = report.pr_index;
@@ -579,22 +586,43 @@ function snapshot(ctx, project, run, report) {
     stats.length > 0 && h('dl','map-statistics',stats.map(([label,n]) => h('div','',h('dt','',label),h('dd','',fmt(n))))),
     impact && h('p','map-scope',
       index && h('strong','',index.overlay ? 'Base with PR changes' : 'PR head index',
-        ' · ',fmt(index.files),index.files === 1 ? ' file' : ' files',' · ',fmt(index.edges),index.edges === 1 ? ' link. ' : ' links. '),
-      Number.isFinite(report.head_parsed) && fmt(report.head_parsed) + (report.head_parsed === 1 ? ' file' : ' files') + ' newly parsed at the head. ',
-      Array.isArray(report.links) && 'Saved impact sample · ' + fmt(report.links.length) + (report.links.length === 1 ? ' link. ' : ' links. '),
+        ' · ',quantity(index.files,'file'),' · ',quantity(index.edges,'link'),'. '),
+      Number.isFinite(report.head_parsed) && quantity(report.head_parsed,'file') + ' newly parsed at the head. ',
+      'Saved impact sample · ',quantity(sample.links.length,'link'),' · ',quantity(sample.paths.length,'path'),'. ',
       'Links can come from either side of the change. Impact includes callers up to three links away.'),
     !run && mapUpdate(ctx,project));
 }
 
-function mapScope(report, run) {
-  // A partial index also sets truncated, even if no display limit was reached.
-  const partial = report.partial || report.skipped > 0;
-  if (!partial && !report.truncated) return null;
+function mapScope(report, run, canSearch, sample) {
+  const {skipped, parse_gaps: gaps, resolution_gap: unresolved, candidate_links: candidates, unresolved_imports: imports} = report;
+  const loss = skipped > 0 || gaps > 0 || unresolved;
+  const partial = report.partial || loss;
+  const impact = impactMap(report, run);
+  const paths = sample.paths.length, links = sample.links.length;
+  // Older reports also set truncated for index loss. Impact samples combine
+  // two revisions and cannot be measured against either revision's totals.
+  const sampled = report.truncated && (!partial || (!impact && (paths < report.files || links < report.edges)));
+  if (!partial && !sampled && !(candidates > 0 || imports > 0)) return null;
+  const counts = !impact && Number.isSafeInteger(report.files) && Number.isSafeInteger(report.edges) &&
+    paths <= report.files && links <= report.edges;
   return note([
-    partial ? 'The dependency index is partial. Some connections may be missing. ' :
-      'This saved map shows a sample. Some paths or connections are outside this view. ',
-    report.skipped > 0 && 'Indexing skipped ' + fmt(report.skipped) + (report.skipped === 1 ? ' file. ' : ' files. '),
+    partial && 'The dependency index is partial. ',
+    skipped > 0 && 'Indexing skipped ' + quantity(skipped,'file') + '. ',
+    gaps > 0 && quantity(gaps,'file') + (gaps === 1 ? ' was' : ' were') + ' only partly parsed. ',
+    unresolved && 'Ambiguous references or graph limits prevented some links from being resolved. ',
+    partial && !loss && 'Some connections may be missing. ',
+    impact && loss && 'Gaps can come from either revision. ',
     partial && 'Check important connections in the source. ',
+    candidates > 0 && (impact ? 'PR head · ' : '') + quantity(candidates,'tentative Go link') +
+      '. External imports matched multiple targets. ',
+    imports > 0 && (impact ? 'PR head · ' : '') + quantity(imports,'Go import') +
+      ' had no matching package in the same module. Argus made no links to sibling copies. ',
+    sampled && (impact ? 'The impact view shows a sample of the change. ' : [
+      'This saved map shows a sample. ',
+      counts && fmt(paths) + ' of ' + quantity(report.files,'path') + ' and ' +
+        fmt(links) + ' of ' + quantity(report.edges,'link') + ' shown. ',
+      canSearch && 'Enter a path and choose Search full index to look beyond the sample. '
+    ]),
     run?.number > 0 && anchor('reviews/' + encodeURIComponent(run.id), 'View PR review progress', 'text-link', 'right')
   ], partial ? 'amber' : 'blue');
 }
@@ -615,18 +643,19 @@ export function codeMap(ctx, id) {
     'Build a map of ' + project.branch + ' to trace dependencies and check memory evidence. Future scans reuse unchanged files.'),
     mapUpdate(ctx,project))];
   const types = Object.entries(report.languages || {}).sort((a,b) => b[1]-a[1]);
+  const sample = mapSample(report);
+  const canSearch = Boolean(!ctx.demo && !run && !ctx.failure && report.base && !impactMap(report,run));
   return [
     run && anchor('reviews/' + encodeURIComponent(run.id), 'Back to run', 'back', 'left'), title,
-    snapshot(ctx,project,run,report),
+    snapshot(ctx,project,run,report,sample),
     activityScene(run || {id:project.id,map:report},true),
-    mapScope(report, run),
+    mapScope(report,run,canSearch,sample),
     h('section','panel knowledge-explorer',
       h('div','panel-top',h('h2','','File explorer'),
         h('div','inline',report.changed_paths?.length > 0 && badge('Changed','changed'),
           report.impacted_paths?.length > 0 && badge('Impacted','impacted'),badge('Indexed','indexed'))),
-      explorer(ctx, project, report, Boolean(!ctx.demo && !run && !ctx.failure && report.base &&
-        (!report.head || report.head === report.base))),
-      h('p', 'panel-copy', 'Callers have a direct static link to the selected file. Arrows point to dependencies. The diagram shows up to five files per side.')),
+      explorer(ctx,project,report,canSearch,sample),
+      h('p', 'panel-copy', 'Arrows point from callers to dependencies. The diagram shows up to five files per side.')),
     types.length > 0 && h('details','panel knowledge-languages',h('summary','',run?.number ? 'Base languages · ' : 'Languages · ',fmt(types.length)),
       h('div', 'language-list', types.map(([language, count]) =>
         h('div', 'inline', h('strong', '', language), muted(fmt(count))))))];

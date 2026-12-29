@@ -26,7 +26,7 @@ after(async () => {
   if (buildDir) rmSync(buildDir,{recursive:true,force:true});
 });
 
-async function openService(t, catalog, corpus = '', viaFile = false) {
+async function openService(t, catalog, viaFile = false) {
   const dir = mkdtempSync(join(tmpdir(), 'argus-console-test-'));
   let service, page;
   t.after(async () => {
@@ -44,7 +44,7 @@ async function openService(t, catalog, corpus = '', viaFile = false) {
   }
   const token = randomBytes(32).toString('hex');
   service = spawn(bin, [], {cwd:dir,env:{REVIEWER_ADMIN_TOKEN:token,
-    REVIEWER_STATE:join(dir,'state'),REVIEWER_LIVE:'false',REVIEWER_BENCH_CORPUS:corpus,REVIEWER_ADMIN_ADDR:'127.0.0.1:0'}});
+    REVIEWER_STATE:join(dir,'state'),REVIEWER_LIVE:'false',REVIEWER_ADMIN_ADDR:'127.0.0.1:0'}});
   const reader = createInterface({input:service.stderr});
   const [line] = await once(reader,'line');
   const ready = JSON.parse(line);
@@ -116,7 +116,7 @@ async function openService(t, catalog, corpus = '', viaFile = false) {
 }
 
 test('embedded Argus serves fonts, loads a token file locally and saves offline setup', {timeout:90000}, async t => {
-  const {page, password, problems} = await openService(t,null,'',true);
+  const {page, password, problems} = await openService(t,null,true);
   for (const font of ['14px Inter', '26px Manrope', '14px "JetBrains Mono"']) {
     const count = await page.evaluate(async font => (await document.fonts.load(font, 'Argus')).length, font);
     assert.ok(count > 0, `Expected an embedded font face for ${font}`);
@@ -148,80 +148,6 @@ test('embedded Argus serves fonts, loads a token file locally and saves offline 
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),true);
   }
   assert.equal(await password.inputValue(),'');
-  assert.deepEqual(problems,[]);
-});
-
-test('offline preview describes the real bundled matrix without issuing a launch ticket', {timeout:90000}, async t => {
-  const {page,problems} = await openService(t,null,resolve(__dirname,'../../benchmarks/fixtures'));
-  const calls = [];
-  page.on('request', req => { if (req.method()==='POST') calls.push(new URL(req.url()).pathname); });
-  await page.getByRole('link',{name:'Evaluations',exact:true}).click();
-  await page.getByRole('button',{name:'Preview plan',exact:true}).click();
-  const dialog = page.getByRole('dialog');
-  const reply = page.waitForResponse(r => r.url().endsWith('/api/evaluations/preview'));
-  await dialog.getByRole('button',{name:'Preview plan'}).click();
-  const plan = await (await reply).json();
-  assert.equal(plan.launchable,false);
-  assert.equal(plan.previewId,'');
-  assert.equal(plan.planned,6);
-  assert.equal(plan.selected,1);
-  await dialog.getByText('Preview only',{exact:true}).waitFor();
-  await dialog.getByText('1 trial selected',{exact:true}).waitFor();
-  assert.equal(await dialog.getByRole('button',{name:'Launch evaluation'}).count(),0);
-  await dialog.getByRole('button',{name:'Cancel'}).click();
-  assert.deepEqual(calls,['/api/evaluations/preview']);
-  assert.deepEqual(problems,[]);
-});
-
-test('imported synthetic previews retain their runtime and corpus separately from the latest run', {timeout:90000}, async t => {
-  const {page, problems} = await openService(t);
-  const plan = (...args) => execFileSync('go', ['run','./tests/ui/testdata/summary.go',...args], {cwd:resolve(__dirname,'../..')});
-  async function importReport(buffer) {
-    await page.getByRole('button',{name:'Import report'}).click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByLabel(/Report file/).setInputFiles({name:'summary.json',mimeType:'application/json',buffer});
-    await dialog.getByRole('button',{name:'Import report'}).click();
-    await page.getByRole('heading',{name:'Saved evaluation'}).waitFor();
-    await page.getByText(/origin and execution are unverified/).waitFor();
-    await page.locator('.compare-row').getByText('Independent panel').waitFor();
-  }
-  const buffer = plan();
-  const preview = JSON.parse(buffer);
-  assert.equal(preview.completed,0);
-  assert.equal(preview.runtime,'file-only');
-  assert.deepEqual(preview.configs.map(c=>c.id),['A','B','C','D','E']);
-  await page.getByRole('link',{name:'Evaluations',exact:true}).click();
-  await page.getByRole('link',{name:'History',exact:true}).click();
-  await page.getByText('No saved reports').waitFor();
-  for (let i=0; i<2; i++) {
-    await importReport(buffer);
-    await page.getByText('File-only runtime').waitFor();
-    await page.reload();
-    await page.getByText('Operator import',{exact:true}).waitFor();
-    await page.getByText('E · Experimental panel').waitFor();
-    await page.getByText('File-only runtime').waitFor();
-    assert.equal(await page.locator('.history-table tbody tr').count(),1);
-    await page.getByText('Incomplete',{exact:true}).waitFor();
-  }
-  const challenge = plan('-challenge');
-  const heldOut = JSON.parse(challenge);
-  assert.equal(heldOut.runtime,'evidence-only');
-  assert.equal(heldOut.completed,0);
-  assert.equal(heldOut.planned,60);
-  assert.notEqual(heldOut.corpus,preview.corpus);
-  await importReport(challenge);
-  await page.getByText('Evidence-only runtime').waitFor();
-  await page.getByText(/Clipped changes make the trial unavailable/).waitFor();
-  await page.getByRole('button',{name:'Compare this run'}).click();
-  const selectors = page.locator('.history-choices');
-  await selectors.getByText('File-only runtime').waitFor();
-  await selectors.getByText('Evidence-only runtime').waitFor();
-  await selectors.getByText('holdout · Corpus ' + heldOut.corpus.slice(0,8)).waitFor();
-  await selectors.getByText('dev · Corpus ' + preview.corpus.slice(0,8)).waitFor();
-  await page.getByText(/requires two complete evaluations/).waitFor();
-  assert.equal(await page.locator('.history-table tbody tr').count(),2);
-  await page.getByRole('link',{name:'Current evaluation'}).click();
-  await page.getByText('No benchmark results yet').waitFor();
   assert.deepEqual(problems,[]);
 });
 

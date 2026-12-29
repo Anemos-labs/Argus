@@ -6,7 +6,6 @@ import {reviews, reviewDetail, reviewFilters, reviewsPath} from './reviews.js';
 import {projects} from './projects.js';
 import {settings} from './readiness.js';
 import {memory, codeMap} from './knowledge.js';
-import {evaluations} from './evaluations.js';
 import {operations} from './operations.js';
 import {sample} from './sample.js';
 
@@ -18,7 +17,6 @@ const pages = {
   projects: ['Projects', projects],
   map: ['Code map', codeMap],
   memory: ['Memory', memory],
-  evaluations: ['Evaluations', evaluations],
   settings: ['Settings', settings]
 };
 
@@ -329,7 +327,7 @@ async function recheckRuntime() {
     check.error = true;
     check.status = err.status || 0;
   }
-  // A failed worker check can disable both providers and evaluations.
+  // A failed worker check can disable providers.
   // Authentication changes discard the old request and its result.
   if (runtimeCheck !== check) return;
   check.busy = false;
@@ -401,7 +399,7 @@ function navigation(ctx, current) {
     id === 'reviews' && active > 0 && h('span', 'count', active),
     id === 'memory' && attention && h('span', {class:'attention-dot', title:'Memory needs attention','aria-label':'Needs attention'}));
   return h('nav', {'aria-label':'Main',class:'main-nav'},
-    ['overview','reviews','projects','operations','map','memory','evaluations','settings'].map(link));
+    ['overview','reviews','projects','operations','map','memory','settings'].map(link));
 }
 
 function header(ctx, current) {
@@ -475,18 +473,19 @@ function palette() {
 }
 
 function render(navigated = false) {
+  const [fragment, query] = location.hash.split('?');
+  const [, requested, id] = fragment.split('/');
+  const current = Object.hasOwn(pages, requested) ? requested : 'overview';
+  if (requested && current !== requested) history.replaceState(null, '', '#/overview');
   syncPullStates();
   const ctx = context();
   if (!ctx) return;
   pending = false;
-  const [fragment, query] = location.hash.split('?');
-  const [, requested, id] = fragment.split('/');
   if (requested === 'reviews' && !id && view.focus === undefined) {
     Object.assign(view,reviewFilters(query));
   } else if (requested === 'overview' && view.days === undefined) {
     view.days = reviewFilters(query).days;
   }
-  const current = Object.hasOwn(pages, requested) ? requested : 'overview';
   let detail = '';
   try { detail = decodeURIComponent(id || ''); } catch { /* Invalid fragment opens the list. */ }
   const [title, page] = pages[current];

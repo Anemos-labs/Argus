@@ -1,6 +1,6 @@
 # Comparing Argus review settings
 
-Start with **Evaluations → Start evaluation** in the operator console. A two-case development run pairs a seeded regression with a clean refactor. The default A/B/C selection plans six reviews. The [batch limit](batch-limits.md) defaults to one new attempt. Add D to measure the impact map against B. Select E to test independent sessions and a short source briefing against D. Select E, F, G and H together to separate prompt wording from map presentation. Check completion and failed attempts before looking at the quality numbers.
+Run `go run ./cmd/argus-bench -split dev -limit 2 -configs A,B,C` to plan six reviews offline. These two development cases pair a seeded regression with a clean refactor. The [authenticated batch API](batch-limits.md) defaults to one new attempt per launch. Add D to measure the impact map against B. Select E to test independent sessions and a short source briefing against D. Select E, F, G and H together to separate prompt wording from map presentation. Check completion and failed attempts before looking at the quality numbers.
 
 Each trial uses the same production read-only assessment path with [Sleipnir v1.22.2](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/docs/CLI.md), with a coordinator and eight review workers on `chatgpt/gpt-6.3-astra` at medium effort. Each trial builds a synthetic change in a fresh Git repository. Docker and ordinary file-only workers receive its checkout. Restricted workers receive a bounded evidence package in an empty workspace. No GitHub token, actual pull request, labels, behavioral checks or review history enter the trial. The harness never posts the results.
 
@@ -39,7 +39,7 @@ The [fixture guide](../benchmarks/README.md) describes 12 matched pairs in Go, J
 
 A separate [policy challenge](../benchmarks/challenge/README.md) adds 12 holdout cases across access, consent and retention. Run `go run ./cmd/argus-bench -corpus benchmarks/challenge -split holdout -configs A,B,C,D` for offline validation. Use a separate output directory for measured runs. The evaluator accepts these six suite names and the three languages above. To introduce another suite, include its public label in the evaluator's metadata allowlist.
 
-Additional packaged holdouts include [Self-review](../benchmarks/selfreview/README.md), [Constraints](../benchmarks/constraints/README.md), [Continuity](../benchmarks/continuity/README.md) and [Ledger](../benchmarks/ledger/README.md). Select **Project administration** for Ledger in the console. Its eight clean and changed pairs include 11 expected effects. Every even prefix preserves complete pairs. Continuity requires the full 16 cases to preserve opposing policies. Running the reference checks verifies expected behavior in the synthetic fixtures. It provides no reviewer score.
+Additional packaged holdouts include [Self-review](../benchmarks/selfreview/README.md), [Constraints](../benchmarks/constraints/README.md), [Continuity](../benchmarks/continuity/README.md) and [Ledger](../benchmarks/ledger/README.md). Use `-corpus benchmarks/ledger -split holdout` for Ledger. Its eight clean and changed pairs include 11 expected effects. Every even prefix preserves complete pairs. Continuity requires the full 16 cases to preserve opposing policies. Running the reference checks verifies expected behavior in the synthetic fixtures. It provides no reviewer score.
 
 Run these commands at the repository root with Go and Git available.
 
@@ -87,7 +87,7 @@ go run ./cmd/argus-bench -live -configs D,E -limit 2 \
 
 The CLI orders complete case pairs together, rotating the first configuration across cases and rounds. Use an even `-limit` to keep twins together, or omit it for all matching cases. `-cases amber-23,amber-61` selects an explicit pair. `-split dev` is the default. Freeze prompts, labels and thresholds before trying `-split holdout`. Keep a new holdout if those observations inform further tuning.
 
-The console runs one trial at a time. The CLI allows up to three parallel trials. For the D/E pilot, use `-parallel 1` initially because one panel already starts eight worker sessions. Keep concurrency fixed for latency comparisons. Each review defaults to 20 minutes and each invocation to two hours, with a short shutdown grace period. The command stops launching trials after three consecutive failures by default. Use `-stop-after-failures` to adjust this. **The Sleipnir dollar budget does not cap ChatGPT plan usage.** Limit the number of cases, repeats, concurrent jobs and elapsed time.
+The service runs one API trial at a time. The CLI allows up to three parallel trials. For the D/E pilot, use `-parallel 1` initially because one panel already starts eight worker sessions. Keep concurrency fixed for latency comparisons. Each review defaults to 20 minutes and each invocation to two hours, with a short shutdown grace period. The command stops launching trials after three consecutive failures by default. Use `-stop-after-failures` to adjust this. **The Sleipnir dollar budget does not cap ChatGPT plan usage.** Limit the number of cases, repeats, concurrent jobs and elapsed time.
 
 ### File-only workers
 
@@ -99,7 +99,7 @@ Validate the matrix offline from the repository root. This step does not run the
 go run ./cmd/argus-bench -file-only -configs D,E -limit 2
 ```
 
-For a live pilot, use the Evaluations screen on a deployment configured for file-only workers. If your worker includes the benchmark CLI, run it from a writable directory and supply the fixture path explicitly.
+For a live pilot, use the [batch API](batch-limits.md#administrator-api) on a deployment configured for file-only workers. If your worker includes the benchmark CLI, run it from a writable directory and supply the fixture path explicitly.
 
 ```sh
 argus-bench -live -file-only -corpus /usr/share/argus/fixtures \
@@ -138,16 +138,16 @@ A changed fixture, label set, protocol, configuration, runtime, image reference,
 | File | Contents |
 | --- | --- |
 | `results.json` | Matrix identity and redacted counters per configuration, case and round, including failed attempts |
-| `summary.json` | Dashboard metrics, comparisons and breakdown by split, suite and language |
+| `summary.json` | Aggregate metrics, comparisons and breakdown by split, suite and language |
 | `report.md` | Human-readable scorecard with quality, unmatched comments and labels, family-level uncertainty, usage, failures and paired differences |
 
 Output files use private permissions and atomic replacement. The temporary checkout, isolated runtime state and raw worker answers are discarded. The archive stores no generated claims, source, prompts or provider messages. It supports recomputing aggregates with the original scoring rules. A new label or matcher requires a fresh run. Protect local output from modification because a checksum of the plan cannot authenticate a result.
 
 Both file-only variants record `plan.file_only=true` with an empty image for every sample. Ordinary file-only reports carry `runtime="file-only"`. Restricted checkpoints also record `plan.restricted=true`, and reports and comparison identities carry `runtime="evidence-only"`. Docker reports omit the runtime field, preserving earlier plan and summary identities. Regenerated reports always reflect the runtime saved in the checkpoint.
 
-The console checks every field of a summary before import. It rejects unexpected, missing and duplicate keys, unrecognized labels, invalid timings and inconsistent totals across cohorts. An imported summary can describe an earlier numeric assessment, protocol or Sleipnir release. It must still identify the pinned model and effort. The offline `-report` command can rebuild a missing summary from compatible older checkpoints. Resuming live reviews requires the exact original runtime and matrix.
+The history API checks every field of a summary before import. It rejects unexpected, missing and duplicate keys, unrecognized labels, invalid timings and inconsistent totals across cohorts. An imported summary can describe an earlier numeric assessment, protocol or Sleipnir release. It must still identify the pinned model and effort. The offline `-report` command can rebuild a missing summary from compatible older checkpoints. Resuming live reviews requires the exact original runtime and matrix.
 
-A completed CLI report can be read in the console by using the service's `bench` directory underneath its state directory as `-out`. Reserve its `console` subdirectory for UI runs. The two interfaces do not share a live queue. Avoid running both at once on the same deployment.
+Import a completed CLI summary through the [history API](evaluation-history.md#admin-api). Reserve `bench/console` in the state directory for service-managed trials. The CLI and service use separate queues. Avoid running both at once on the same deployment.
 
 Rebuild the reports and enforce example quality thresholds entirely offline.
 
@@ -213,7 +213,7 @@ Every new successful trial stores six classification counts under `diagnostics` 
 - The six distance columns partition isolated text-only pairs. Earlier and later describe where the citation falls relative to the expected range. The distance is the difference between their nearest line numbers, grouped as 1, 2–3 or 4+. A citation spanning lines 7–9 is one line earlier than an expected range of 10–12. Overlapping ranges have no distance bucket.
 - **Different file** counts a comment whose wording matches exactly one label on another file, when that label matches only this comment and neither side has any same-file candidate. Each pair remains in both Neither FP and Neither FN. A pattern match alone cannot establish that the comment identified the issue. Neither check awards partial credit.
 
-Each table's **Measured / completed** column shows its own coverage. Older successes can lack one or both measurements because raw review text was discarded. Failed attempts supply no counts. Offline `-report` omits a table when every trial lacks its counts and shows dashes for unmeasured groups in a mixed run. The counters retain no text, paths, identifiers or exact line numbers. The scorer tests at most 128 actionable comments against 16 labels once per pair. The plan identity, quality gates, dashboard summary and `-compare` calculations stay unchanged.
+Each table's **Measured / completed** column shows its own coverage. Older successes can lack one or both measurements because raw review text was discarded. Failed attempts supply no counts. Offline `-report` omits a table when every trial lacks its counts and shows dashes for unmeasured groups in a mixed run. The counters retain no text, paths, identifiers or exact line numbers. The scorer tests at most 128 actionable comments against 16 labels once per pair. The plan identity, quality gates, aggregate summary and `-compare` calculations stay unchanged.
 
 ## Interpret small samples
 
@@ -250,4 +250,4 @@ Recheck the [harness prerequisites](harness.md), then retry only the failed cell
 
 New `panel_session` failures can record a `panel_stop` object in private `results.json` with three fixed labels. They identify the worker or coordinator role, the stage (setup, process, stream or result) and a reason such as `no_output` or `missing_result`. The labels describe an observation. They cannot establish why a process stopped. A failure may cancel peers before any accepted votes arrive.
 
-The **Panel session failures** table in `report.md` counts the first observed failure in each failed attempt, including attempts followed by a successful retry. Older failures without detail appear as unclassified. No process output, session ID or provider message is stored in these annotations. Imported dashboard summaries keep the aggregate `panel_session` count.
+The **Panel session failures** table in `report.md` counts the first observed failure in each failed attempt, including attempts followed by a successful retry. Older failures without detail appear as unclassified. No process output, session ID or provider message is stored in these annotations. Imported summaries keep the aggregate `panel_session` count.

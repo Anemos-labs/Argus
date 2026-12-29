@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const axe = require('axe-core');
-const {role,link,heading,last,revision,project,fixture,origin,session,navigate,submit,approveReview,auditLayout,launchSingle} = require('./browser.cjs');
+const {role,link,heading,last,revision,project,fixture,origin,session,navigate,submit,approveReview,auditLayout} = require('./browser.cjs');
 
 const pullList = (id='p1') => ({target:'/api/projects/'+id+'/pulls',method:'GET',data:null});
 
@@ -118,8 +118,7 @@ test('externally managed and offline setup keeps unavailable actions disabled an
 
 test('file-only runtime is visible before starting work and the license opens only on the same origin', async t => {
   const state = fixture();
-  Object.assign(state.system,{runtime:'file-only',engineStatus:'Test status',benchmark:true});
-  state.evaluations = report('a',0.8,{runtime:'file-only'});
+  Object.assign(state.system,{runtime:'file-only',engineStatus:'Test status'});
   const {page,calls} = await session(t,{state});
   await navigate(page,'settings');
   await page.getByText('File-only',{exact:true}).waitFor();
@@ -145,11 +144,51 @@ test('file-only runtime is visible before starting work and the license opens on
   await page.getByRole('dialog').getByText(/File-only.*shell execution disabled/).waitFor();
   await page.getByText('No open pull requests in this project.').waitFor();
   await role(page,'Cancel').click();
-  await navigate(page,'evaluations');
-  await page.getByText('File-only runtime').waitFor();
-  await role(page,'Start evaluation').click();
-  await page.getByRole('dialog').getByText(/File-only.*shell execution disabled/).waitFor();
   assert.deepEqual(calls,[pullList()]);
+});
+
+async function assertReviewNavigation(page) {
+  assert.equal(await page.locator('a[href*="#/evaluations"]').count(),0);
+  assert.doesNotMatch(await page.locator('body').innerText(),/\bevaluations?\b|\bbenchmarks?\b|preview plan|import report/i);
+}
+
+async function visitRetiredRoute(page, target) {
+  await page.evaluate(target=>{ location.hash = '#/' + target; },target);
+  await page.waitForFunction(()=>location.hash==='#/overview' &&
+    document.querySelector('nav a[aria-current]')?.getAttribute('href')==='#/overview');
+  await page.locator('main[data-page="overview"]').waitFor();
+  await assertReviewNavigation(page);
+}
+
+test('legacy evaluation state and bookmarks leave desktop, mobile, search and Settings focused on reviews', async t => {
+  // A server can still supply benchmark data to API clients.
+  const state=fixture();
+  Object.assign(state.system,{benchmark:true,benchmarkRunning:true,corpora:['fixtures'],planCorpora:['fixtures']});
+  state.evaluations={model:'Synthetic benchmark',planned:2,completed:1,configs:[]};
+  const {page,calls}=await session(t,{state});
+  await assertReviewNavigation(page);
+  await navigate(page,'settings');
+  await heading(page,'Settings').waitFor();
+  await assertReviewNavigation(page);
+  await page.keyboard.press('Control+k');
+  const search=page.getByLabel('Search console');
+  await search.fill('eval');
+  await assertReviewNavigation(page);
+  await search.fill('');
+  await page.keyboard.press('Escape');
+  await search.waitFor({state:'hidden'});
+  await visitRetiredRoute(page,'evaluations');
+  await page.setViewportSize({width:320,height:760});
+  await role(page,'Open navigation').click();
+  const drawer=page.getByRole('dialog');
+  await drawer.waitFor();
+  await assertReviewNavigation(page);
+  await link(drawer,'Settings').click();
+  await heading(page,'Settings').waitFor();
+  await assertReviewNavigation(page);
+  await visitRetiredRoute(page,'evaluations/history');
+  await visitRetiredRoute(page,'evaluations/'+'a'.repeat(64)+'?tab=details');
+  assert.deepEqual(calls.filter(c=>c.target.startsWith('/api/evaluations')),[]);
 });
 
 test('sample data is opt-in, scoped, keyboard-searchable and read-only', async t => {
@@ -165,10 +204,13 @@ test('sample data is opt-in, scoped, keyboard-searchable and read-only', async t
   await page.keyboard.press('Enter');
   await heading(page, 'Atlas-Studio/relay').waitFor();
   assert.equal(await role(page,'Edit settings').count(),0);
-  for (const target of ['reviews','projects','memory','map','evaluations','settings']) {
+  for (const target of ['reviews','projects','memory','map','settings']) {
     await navigate(page,target);
+    await assertReviewNavigation(page);
     assert.equal(await page.locator('main').getByRole('button', {name:/Run review|Add memory|Build code map|Start evaluation|Preview plan|Edit settings|Replace credentials/}).count(),0);
   }
+  await visitRetiredRoute(page,'evaluations/history');
+  await page.locator('.banner.sample').waitFor();
   assert.equal(calls.length,0);
   await role(page,'Exit preview').click();
   await page.locator('.intro').waitFor();
@@ -607,149 +649,15 @@ test('full index search checks the base, uses exact cached links and handles nul
   await heading(page,'src/a.go').waitFor();
 });
 
-test('evaluation start defaults to A/B/C and a small development split; missing scores stay blank',async t => {
-  const state = fixture();
-  state.system.benchmark = true;
-  state.evaluations = {model:'Example model',planned:4,completed:0,failed:1,configs:[
-    {id:'A',team:8,depth:'survey',planned:4,completed:0,f1:null,precision:null,recall:null}],
-    comparisons:null,breakdown:null};
-  const {page,calls} = await session(t,{state, respond:call => {state.system.benchmarkRunning = call.target.endsWith('/run');}});
-  await navigate(page,'evaluations');
-  assert.equal((await page.locator('.score').innerText()).trim(),'—');
-  await role(page,'Start evaluation').click();
-  const dialog = page.getByRole('dialog');
-  assert.equal(await dialog.getByLabel('Corpus').inputValue(),'fixtures');
-  assert.equal(await dialog.getByLabel('Corpus').isDisabled(),true);
-  assert.equal(await dialog.getByLabel('Evidence-only review').count(),0);
-  await launchSingle(page,calls,{configs:'A,B,C',split:'dev',limit:2,maxNewTrials:1});
-  await role(page,'Cancel evaluation').click();
-  await submit(page,'Cancel evaluation');
-  assert.equal(last(calls).target,'/api/evaluations/cancel');
-});
-
-test('matrix choices lock held-out corpora and require explicit opt-in for evidence-only runs', async t => {
-  const state = fixture();
-  Object.assign(state.system,{benchmark:true,runtime:'file-only',
-    corpora:['selfreview','fixtures','challenge','challenge','constraints','unsupported']});
-  const {page,calls} = await session(t,{state,width:320});
-  await navigate(page,'evaluations');
-  await role(page,'Start evaluation').click();
-  const dialog = page.getByRole('dialog');
-  const corpus = dialog.getByLabel('Corpus');
-  const split = dialog.getByLabel('Split');
-  const limit = dialog.getByLabel('Cases per configuration');
-  const restricted = dialog.getByLabel('Evidence-only review');
-  const choices = select => select.locator('option').evaluateAll(options => options.map(o => o.value));
-  assert.deepEqual(await choices(corpus),['fixtures','challenge','selfreview','constraints']);
-  assert.equal(await corpus.inputValue(),'fixtures');
-  assert.equal(await split.inputValue(),'dev');
-  assert.equal(await restricted.isChecked(),false);
-  assert.deepEqual(await choices(limit),['2','4','6','8','0']);
-  await corpus.selectOption('challenge');
-  assert.equal(await split.inputValue(),'holdout');
-  assert.equal(await split.isDisabled(),true);
-  assert.deepEqual(await choices(limit),['2','4','6','8','10','12','0']);
-  await limit.selectOption('10');
-  await dialog.getByText('30 planned trials, one at a time.').waitFor();
-  await corpus.selectOption('fixtures');
-  assert.equal(await split.isDisabled(),false);
-  assert.equal(await split.inputValue(),'dev');
-  assert.equal(await limit.inputValue(),'2');
-  await split.selectOption('holdout');
-  await corpus.selectOption('selfreview');
-  await corpus.selectOption('fixtures');
-  assert.equal(await split.inputValue(),'holdout');
-  await corpus.selectOption('selfreview');
-  await limit.selectOption('0');
-  await dialog.getByText('36 planned trials, one at a time.').waitFor();
-  await dialog.getByRole('checkbox',{name:/Independent panel/}).check();
-  await dialog.getByText(/4 KiB of extra/).waitFor();
-  await restricted.check();
-  await dialog.getByText(/Panels can receive paired merge-base and HEAD excerpts/).waitFor();
-  await dialog.getByText(/Clipped changes make the trial unavailable/).waitFor();
-  assert.equal(await dialog.getByText(/4 KiB of extra/).count(),0);
-  await dialog.getByText('48 planned trials, one at a time.').waitFor();
-  await page.evaluate(axe.source);
-  assert.deepEqual(await auditLayout(page),[]);
-  assert.equal(calls.length,0);
-  await launchSingle(page,calls,{configs:'A,B,C,E',split:'holdout',limit:0,maxNewTrials:1,corpus:'selfreview',restricted:true});
-  await role(page,'Start evaluation').click();
-  assert.equal(await restricted.isChecked(),false);
-  assert.equal(await corpus.inputValue(),'fixtures');
-  await corpus.selectOption('challenge');
-  await limit.selectOption('12');
-  await launchSingle(page,calls,{configs:'A,B,C',split:'holdout',limit:12,maxNewTrials:1,corpus:'challenge'});
-  await role(page,'Start evaluation').click();
-  await corpus.selectOption('challenge');
-  await limit.selectOption('12');
-  await corpus.selectOption('constraints');
-  assert.equal(await split.isDisabled(),true);
-  assert.equal(await split.inputValue(),'holdout');
-  assert.equal(await limit.inputValue(),'2');
-  assert.deepEqual(await choices(limit),['2','4','6','8','0']);
-  await dialog.getByText(/8 cases · Holdout only.*Supported input/).waitFor();
-  await limit.selectOption('0');
-  await dialog.getByText('24 planned trials, one at a time.').waitFor();
-  await restricted.check();
-  await launchSingle(page,calls,{configs:'A,B,C',split:'holdout',limit:0,maxNewTrials:1,corpus:'constraints',restricted:true});
-  await role(page,'Start evaluation').click();
-  await restricted.check();
-  await launchSingle(page,calls,{configs:'A,B,C',split:'dev',limit:2,maxNewTrials:1,restricted:true});
-});
-
-test('an unavailable corpus never falls back silently to a different benchmark', async t => {
-  const state = fixture();
-  Object.assign(state.system,{benchmark:true,corpora:['challenge']});
-  const {page,calls} = await session(t,{state,respond:() => ({status:409,json:{error:'Corpus changed'}})});
-  await navigate(page,'evaluations');
-  await role(page,'Start evaluation').click();
-  const dialog = page.getByRole('dialog');
-  assert.equal(await dialog.getByLabel('Corpus').inputValue(),'challenge');
-  assert.equal(await dialog.getByLabel('Corpus').isDisabled(),true);
-  assert.equal(await dialog.getByLabel('Split').isDisabled(),true);
-  assert.equal(await dialog.getByLabel('Evidence-only review').count(),0);
-  state.system.corpora = [];
-  await role(dialog,'Preview plan').click();
-  await dialog.getByRole('alert').waitFor();
-  assert.equal(await role(dialog,'Launch evaluation').count(),0);
-  assert.equal(last(calls).target,'/api/evaluations/preview');
-  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'holdout',limit:2,maxNewTrials:1,corpus:'challenge'});
-  await submit(page,'Cancel');
-  await role(page,'Refresh state').click();
-  await page.getByText('No supported benchmark corpus is available.').waitFor();
-  assert.equal(await role(page,'Start evaluation').count(),0);
-  assert.equal(calls.length,1);
-});
-
-test('experimental independent panels are explicit evaluation choices only and stay distinct from standard impact reviews', async t => {
-  const state = fixture();
-  state.system.benchmark = true;
-  const configs = ['D','E'].map(id => ({id,depth:'standard',team:8,impact:true,planned:2,completed:2,f1:0.8}));
-  state.evaluations = {model:'Example model',planned:4,completed:4,failed:0,configs};
-  const {page,calls} = await session(t,{state,width:320});
-  await navigate(page,'evaluations');
-  const rows = page.locator('.compare-row');
-  assert.match(await rows.first().innerText(),/Standard \+ map/);
-  assert.match(await rows.last().innerText(),/Independent panel/);
-  assert.match(await rows.last().innerText(),/Experimental/);
-  await role(page,'Start evaluation').click();
-  const dialog = page.getByRole('dialog');
-  const panel = dialog.getByRole('checkbox',{name:/Independent panel/});
-  assert.equal(await panel.isChecked(),false);
-  assert.equal(await dialog.getByRole('checkbox',{name:/Standard with impact map/}).isChecked(),false);
-  assert.equal(await dialog.getByText(/All nine sessions/).isVisible(),false);
-  for (const id of ['A','B','C']) await dialog.locator('input[value="' + id + '"]').uncheck();
-  await panel.check();
-  await dialog.getByText(/All nine sessions share/).waitFor();
-  await dialog.getByLabel('Split').selectOption('holdout');
-  await dialog.getByLabel('Cases per configuration').selectOption('0');
-  await dialog.getByText('All available cases for 1 configuration.').waitFor();
-  await page.evaluate(axe.source);
-  assert.deepEqual(await auditLayout(page),[]);
-  await launchSingle(page,calls,{configs:'E',split:'holdout',limit:0,maxNewTrials:1});
+test('starting a PR review does not offer experimental panel options', async t => {
+  const {page} = await session(t,{width:320});
   await navigate(page,'reviews');
   await role(page,'Run review').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.waitFor();
   assert.equal(await dialog.getByText(/Independent panel|Experimental/).count(),0);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
 });
 
 test('sample screens remain usable at narrow widths and are free of serious accessibility errors',async t => {
@@ -758,7 +666,7 @@ test('sample screens remain usable at narrow widths and are free of serious acce
   await page.locator('.banner.sample').waitFor();
   await page.evaluate(axe.source);
   const issues = new Set();
-  for (const target of ['overview','reviews','projects','memory','map','evaluations','settings','reviews/run-2','map/run%3Arun-2']) {
+  for (const target of ['overview','reviews','projects','memory','map','settings','reviews/run-2','map/run%3Arun-2']) {
     await navigate(page,target);
     await page.locator('.banner.sample').waitFor();
     for (const width of [320,390,768,1024,1440]) {
@@ -1014,31 +922,6 @@ test('current-check alerts ignore superseded results and filters retain older sa
   assert.equal(await page.locator('tbody tr').count(),1);
 });
 
-test('configuration comparison preserves null rates and distinguishes unknown token usage', async t => {
-  const state = fixture();
-  state.evaluations = {model:'Example model',planned:4,completed:1,failed:1,configs:[
-    {id:'A',team:8,depth:'survey',planned:2,completed:1,attempts:2,missing_usage:0,input_tokens:987,output_tokens:13,true_positives:2,f1:0.5},
-    {id:'B',team:8,depth:'standard',planned:2,completed:0,attempts:1,missing_usage:1,input_tokens:0,f1:null}],
-    comparisons:[{left:'A',right:'B',pairs:0,excluded:2,clusters:0,delta_f1:null,delta_seconds:null}]};
-  const {page} = await session(t,{state});
-  await navigate(page,'evaluations');
-  const rows = page.locator('.compare-row');
-  assert.equal(await rows.first().locator('strong').last().innerText(),'50%');
-  assert.equal(await rows.last().locator('strong').last().innerText(),'—');
-  await page.getByLabel('Compare metric').selectOption('input_tokens');
-  assert.equal(await rows.first().locator('strong').last().innerText(),'987');
-  assert.equal(await rows.last().locator('strong').last().innerText(),'—');
-  await page.getByLabel('Compare metric').selectOption('per_completion');
-  assert.equal(await rows.first().locator('strong').last().innerText(),'1,000');
-  await page.getByLabel('Compare metric').selectOption('per_match');
-  assert.equal(await rows.first().locator('strong').last().innerText(),'500');
-  assert.equal(await rows.last().locator('strong').last().innerText(),'—');
-  await page.getByRole('tab',{name:'Usage and cost'}).click();
-  assert.equal(await page.locator('.cost-table tbody tr').last().locator('td').nth(4).innerText(),'—');
-  await page.getByRole('tab',{name:'Paired trials'}).click();
-  assert.equal(await page.locator('.paired-table tbody tr td').last().innerText(),'—');
-});
-
 test('conditional polling sends a previous ETag and clears it across sessions', async t => {
   const state = fixture();
   const tags = [];
@@ -1102,141 +985,6 @@ test('narrow project settings and modal forms keep long identifiers usable', asy
   await role(page,'Open navigation').click();
   await audit('Drawer');
   assert.deepEqual([...problems],[]);
-});
-
-function report(id, score, overrides = {}) {
-  const item = {id:id.repeat(64),source:'archive',retained:true,splits:['dev'],protocol:'argus-bench/v1',
-    assessment:'argus-readonly/v2',model:'Example model',effort:'medium',sleipnir_version:'example',
-    generated_at:'2025-01-12T13:05:00Z',corpus:'abc-123',plan_id:'plan-01',
-    planned:2,completed:2,failed:0,retries:0,configs:[{id:'A',depth:'survey',team:8,planned:2,planned_labels:1,
-      completed:2,failed:0,f1:score,precision:score,recall:score,clean_false_alarm_rate:0,median_seconds:100}],
-    ...overrides};
-  return item;
-}
-
-test('evaluation history distinguishes imported provenance and hides incompatible or incomplete differences', async t => {
-  const rows = [
-    report('a',0.875,{source:'import'}),
-    report('b',0.75),
-    report('c',0.625,{corpus:'other-corpus'}),
-    report('d',null,{completed:0,failed:2}),
-    report('e',0.625,{plan_id:'plan-02'}),
-    report('f',1,{splits:['holdout']}),
-    report('0',0.75,{runtime:'file-only'}),
-    report('1',0.75,{runtime:'docker'})
-  ];
-  const {page} = await session(t,{respond: call => {
-    if (call.target === '/api/evaluations/history') return {json:{items:rows,limit:24,skipped:2}};
-    return {json:rows.find(r => call.target.endsWith(r.id))};
-  }});
-  await navigate(page,'evaluations');
-  await link(page,'History').click();
-  await page.getByText(/2 reports could not/).waitFor();
-  await page.getByRole('tab',{name:'Compare reports'}).click();
-  await page.getByText(/origin and execution are unverified/).waitFor();
-  await page.locator('.comparison-result').first().getByText('+12.5 pp').first().waitFor();
-  await page.evaluate(axe.source);
-  await page.setViewportSize({width:320,height:880});
-  assert.deepEqual(await auditLayout(page),[]);
-  const reference = page.getByLabel('Reference evaluation');
-  await reference.selectOption(rows[2].id);
-  await page.getByText(/hidden because.*corpus/).waitFor();
-  await reference.selectOption(rows[3].id);
-  await page.getByText(/requires two complete/).waitFor();
-  await reference.selectOption(rows[4].id);
-  await page.getByText(/plan or Sleipnir version changed/).waitFor();
-  await reference.selectOption(rows[5].id);
-  await page.getByText(/hidden because.*split/).waitFor();
-  await reference.selectOption(rows[6].id);
-  await page.getByText(/hidden because.*runtime/).waitFor();
-  assert.equal(await page.locator('.comparison-table').count(),0);
-  await reference.selectOption(rows[7].id);
-  await page.locator('.comparison-result').first().getByText('+12.5 pp').first().waitFor();
-  await page.getByRole('tab',{name:'Saved reports'}).click();
-  await page.locator('.history-table').getByText('File-only runtime').waitFor();
-  await role(page,'Inspect').first().click();
-  await heading(page,'Saved evaluation').waitFor();
-  await page.getByText(/origin and execution are unverified/).waitFor();
-  assert.deepEqual(await auditLayout(page),[]);
-  await page.getByLabel('Compare metric').selectOption('median_seconds');
-  await page.locator('.compare-row').getByText('1m 40s').waitFor();
-  await role(page,'Compare this run').click();
-  assert.equal(await page.getByLabel('Candidate evaluation').inputValue(),rows[0].id);
-});
-
-test('history compares E with E only even when depth, team and impact match D', async t => {
-  const rows = ['a','b','c'].map((id,i) => {
-    const item = report(id,0.9-i*0.1);
-    Object.assign(item.configs[0],{id:i === 2 ? 'D' : 'E',depth:'standard',impact:true});
-    return item;
-  });
-  const {page} = await session(t,{respond:call => call.target.endsWith('/history') ?
-    {json:{items:rows,limit:24}} : {json:rows[0]}});
-  await navigate(page,'evaluations/history');
-  await page.getByRole('tab',{name:'Compare reports'}).click();
-  await page.locator('.comparison-result').first().getByText('E · Independent panel').waitFor();
-  assert.equal(await page.locator('.history-table').getByText('E · Experimental panel').count(),2);
-  await page.getByLabel('Reference evaluation').selectOption(rows[2].id);
-  await page.getByText(/No shared configuration/).waitFor();
-  await page.getByRole('tab',{name:'Saved reports'}).click();
-  await role(page,'Inspect').first().click();
-  await page.getByRole('tab',{name:'Run details'}).click();
-  await page.getByText(/Eight independent Astra/).waitFor();
-});
-
-test('evidence-only comparisons require matching evidence-only reports', async t => {
-  const rows = ['a','b','c'].map((id,i) => {
-    const item = report(id,0.9-i*0.1,{runtime:i === 2 ? 'file-only' : 'evidence-only'});
-    Object.assign(item.configs[0],{id:'E',depth:'standard',impact:true});
-    return item;
-  });
-  const {page} = await session(t,{respond:call => call.target.endsWith('/history') ?
-    {json:{items:rows,limit:24}} : {json:rows[0]}});
-  await navigate(page,'evaluations/history');
-  await page.getByRole('tab',{name:'Compare reports'}).click();
-  await page.locator('.comparison-table').getByText('+10 pp').first().waitFor();
-  assert.equal(await page.locator('.history-table').getByText('Evidence-only runtime').count(),2);
-  const selectors = page.locator('.history-choices');
-  assert.equal(await selectors.locator('.badge').getByText('Evidence-only runtime').count(),2);
-  assert.equal(await selectors.getByText(/dev · Corpus/).count(),2);
-  await page.getByLabel('Reference evaluation').selectOption(rows[2].id);
-  await selectors.getByText('File-only runtime').waitFor();
-  await page.getByText(/hidden because.*runtime/).waitFor();
-  await page.getByRole('tab',{name:'Saved reports'}).click();
-  await role(page,'Inspect').first().click();
-  await page.getByText(/supplied change evidence in an empty workspace/).waitFor();
-  assert.equal(await page.getByText(/4 KiB of extra/).count(),0);
-});
-
-test('bounded summary import rejects malformed files locally then opens the saved report', async t => {
-  const item = report('c',1,{source:'import'});
-  let imported = false;
-  const {page,calls} = await session(t,{respond: call => {
-    if (call.method === 'POST') {imported = true; return {json:{id:item.id}};}
-    if (call.target.endsWith(item.id)) return {json:item};
-    return {json:{items:imported?[item]:[],limit:24,skipped:0,maxBytes:1024}};
-  }});
-  await navigate(page,'evaluations/history');
-  await heading(page,'Saved reports').waitFor();
-  await role(page,'Import report').click();
-  const dialog = page.getByRole('dialog');
-  const upload = buffer => dialog.getByLabel(/Report file/).setInputFiles({name:'summary.json',mimeType:'application/json',buffer});
-  await upload(Buffer.alloc(1025,'x'));
-  await role(dialog,'Import report').click();
-  await dialog.getByRole('alert').waitFor();
-  await upload(Buffer.from('{}'));
-  await role(dialog,'Import report').click();
-  await dialog.getByText(/Choose an Argus evaluation/).waitFor();
-  assert.equal(calls.filter(c=>c.method === 'POST').length,0);
-  const summary = {protocol:item.protocol,model:item.model,corpus:item.corpus,generated_at:item.generated_at,configs:item.configs};
-  const buffer = Buffer.from(JSON.stringify(summary,null,2) + '\n');
-  const request = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/evaluations/history'));
-  await upload(buffer);
-  await submit(page,'Import report');
-  await heading(page,'Saved evaluation').waitFor();
-  assert.deepEqual((await request).postDataBuffer(),buffer);
-  assert.deepEqual(calls.find(c=>c.method === 'POST'),{target:'/api/evaluations/history',method:'POST',data:summary});
-  assert.equal(last(calls).target,'/api/evaluations/history/' + item.id);
 });
 
 test('team participation and corroboration are distinct from coordinated suggestions',async t => {

@@ -16,8 +16,6 @@
 .provider-card .panel-actions {margin-top:0;gap:8px 10px;font-size:12px}
 .provider-card .panel-actions>* {white-space:normal;text-align:left}
 .provider-card .panel-actions .text-link {font-size:12.5px}
-.provider-card .provider-secondary {margin:0 var(--pad) 16px;font-size:12px;color:var(--muted)}
-.provider-card .provider-secondary .text-link {font-size:12px;margin-right:5px}
 .provider-flow {margin:0 var(--pad) 16px;padding:14px;display:grid;gap:7px;background:var(--canvas);border:1px solid var(--border);border-radius:9px}
 .provider-flow strong,.providers>.provider-alert {font-size:13px}
 .provider-flow p {font-size:12.5px}

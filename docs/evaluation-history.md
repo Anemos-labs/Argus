@@ -1,6 +1,6 @@
 # Evaluation history
 
-Open **Evaluations → History** in the authenticated Argus console. History works on offline and live deployments. Choose **Import report** to store a [benchmark summary](benchmarks.md) from another run. Select a report to see its full configuration metrics, cohort breakdown and paired comparisons.
+Use the authenticated [admin API](#admin-api) to list, fetch and import [benchmark summaries](benchmarks.md) on offline or live deployments. Each report includes configuration metrics, cohort breakdowns and paired comparisons.
 
 Import only an aggregate `summary.json` that you intend to share with the console administrators. History is deployment-wide. Keep repository data, credentials, prompts, model responses, fixture snapshots and trial checkpoints out of the upload.
 
@@ -18,10 +18,10 @@ All paths below are relative to the Argus state directory.
 
 | Source | Location | Behavior |
 |---|---|---|
-| Console | `bench/console/summary.json` | Changes as the live run progresses. Refresh history if a selected snapshot has changed. |
-| Pilot | `bench/summary.json` | Existing CLI report. The console reads this file without replacing it. |
+| Console | `bench/console/summary.json` | Changes as the live run progresses. List reports again if the current snapshot changes. |
+| Pilot | `bench/summary.json` | Existing CLI report. The service reads this file without replacing it. |
 | Previous | `bench/console-previous.json` | Previous console report, retained for compatibility. |
-| Archive | `bench/history/` | The console saves the current aggregate before replacing or resuming it. It also preserves the previous valid report before rollover. |
+| Archive | `bench/history/` | The service saves the current aggregate before replacing or resuming it. It also preserves the previous valid report before rollover. |
 | Operator import | `bench/history/` | A manually supplied, validated aggregate. |
 
 The archive holds **24 summaries** shared across automatic saves and imports. At capacity a new distinct summary replaces the oldest saved entry by server recording time. A timestamp embedded in a report affects display order only. The three current and legacy files remain separate. Identical reports appear once. A retained copy keeps its ID when the original file changes.

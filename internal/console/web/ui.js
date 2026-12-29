@@ -26,7 +26,6 @@ const paths = {
   projects: 'M6 3h14v18H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z M3 18a3 3 0 0 1 3-3h14 M8 3v7l2.6-2 2.5 2V3',
   map: 'M10 5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0 M2 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0 M17 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0 M7 18h10 M6 16l5-9m3 0 4.5 9',
   memory: 'M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5',
-  evaluations: 'M3 3v17h18 M8 15V9 M13 15V5 M18 15v-4',
   settings: 'M3 6h10m4 0h4 M3 12h3m4 0h11 M3 18h10m4 0h4 M13 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M6 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M13 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
   org: 'M2 21h20 M4 21V3h11v18 M15 9h5v12 M8 7h.2m3 0h.2M8 11h.2m3 0h.2M8 15h.2m3 0h.2',
   search: 'M3 10.5a7.5 7.5 0 1 0 15 0 7.5 7.5 0 1 0-15 0 M16 16l5 5',
@@ -105,21 +104,10 @@ export function table(headers, rows, cls = '') {
 
 export const fmt = num => Number.isFinite(num) ? num.toLocaleString('en-US', {maximumFractionDigits: 2}) : '—';
 export const pct = value => Number.isFinite(value) ? fmt(Math.round(value * 1000) / 10) + '%' : '—';
-// Match the benchmark's efficiency denominator. Any missing attempt
-// would make the configuration look cheaper than it was.
-export function tokensPer(config, count) {
-  const total = config.input_tokens + config.output_tokens;
-  return config.attempts > 0 && config.missing_usage === 0 && count > 0 && Number.isFinite(total) ? total / count : null;
-}
 export const hash = sha => sha ? h('code', {title: sha}, sha.slice(0, 8)) : '—';
 export const capitalize = text => text ? text.slice(0, 1).toUpperCase() + text.slice(1) : '—';
 export const runtimeLabel = runtime => runtime === 'docker' ? 'Docker' : runtime === 'file-only' ? 'File-only' :
   runtime === 'evidence-only' ? 'Evidence-only' : runtime === 'offline' ? 'Offline' : 'Unknown runtime';
-export function runtimeBadge(runtime) {
-  const label = runtimeLabel(runtime);
-  return badge(label === 'Unknown runtime' ? label : label + ' runtime',
-    runtime === 'evidence-only' ? 'amber' : runtime === 'file-only' ? 'blue' : 'neutral', false);
-}
 export const fileOnlyInfo = 'Read-only source review with shell execution disabled.';
 export const date = iso => iso && Number.isFinite(Date.parse(iso)) ?
   new Date(iso).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : '—';

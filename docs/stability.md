@@ -11,7 +11,7 @@ go run ./cmd/argus-stability runs/original runs/position-271828
 go run ./cmd/argus-stability -json runs/original runs/position-271828 runs/paths-271828 runs/both-271828
 ```
 
-The command reads a locked snapshot of each directory's `results.json`. It starts no reviewers, reads no fixture or answer text and writes only to standard output. Freeze all inputs before starting. A dashboard summary lacks the joint case-round outcomes, family assignments and retry costs this comparison needs.
+The command reads a locked snapshot of each directory's `results.json`. It starts no reviewers, reads no fixture or answer text and writes only to standard output. Freeze all inputs before starting. A `summary.json` file lacks the joint case-round outcomes, family assignments and retry costs this comparison needs.
 
 Input 0 identifies the original. Variant 1 is the first directory after the original, and so on. Check the fixture and plan digest prefixes against the intended order. JSON includes full computed digests. The report excludes input paths, individual case and family names, image references and raw reviewer text.
 

@@ -1,21 +1,21 @@
 # Limiting benchmark batches
 
-In **Evaluations → Start evaluation**, set **Maximum new trials**. The default is **one** even when the full comparison contains many reviews. Choose **Preview plan** to see the planned reviews, active retry allowance, requested workers and time limits. The preview runs locally. It reads synthetic fixture metadata and saved counters without running Git, starting a worker, writing a checkpoint or contacting a provider.
-
-When model work is paused or unavailable, open **Evaluations → Preview plan** directly. This works with a configured fixture directory or the installed live image, including before provider setup. The minimal offline image has no bundled fixtures. It can still display imported [history](evaluation-history.md).
+Developers can use the [benchmark CLI](#command-line) or the authenticated [administrator API](#administrator-api). The API defaults to **one new trial** per launch. The CLI requires an explicit `-max-new-trials` value to impose a batch limit.
 
 ## Confirm the next batch
 
-Only **Launch evaluation** starts work. A larger batch requires separate confirmation in the dialog. The console runs trials serially. Use [Emergency pause](model-control.md) to suspend reviews and evaluations across this instance.
+The API preview reads synthetic fixture metadata and saved counters locally. It shows planned reviews, eligible retries, worker counts and time limits without starting a worker, writing a checkpoint or contacting a provider. A configured fixture directory or the live image supports previews even when model work is paused or unavailable. The minimal offline image supports [history imports](evaluation-history.md) but has no bundled fixtures.
+
+The service runs trials serially. Use [Emergency pause](model-control.md) to suspend reviews and service-managed evaluations across this instance.
 
 | Preview | What launching does |
 |---|---|
 | New plan | Start with a fresh checkpoint. |
 | Resume plan | Skip completed trials and select eligible retries and unattempted trials in plan order. A failed trial stays eligible until it has three attempts. |
 | Repeat plan | Every trial in the previous plan completed or exhausted its retries. Starting over requires explicit confirmation. The previous counters describe the old plan. |
-| Replace plan | Archive a different plan or a report without its matching checkpoint. Confirm that the old plan will no longer be resumable from the console. |
+| Replace plan | Archive a different plan or a report without its matching checkpoint. Confirm that the old plan will no longer be resumable through the API. |
 
-The console preserves aggregate reports under the [history retention limits](evaluation-history.md#storage-and-retention). It keeps the most recently replaced counters separately. Imports are for comparison only. If interrupted work lacks a current summary, the preview uses the saved counters and the launch rebuilds the missing report.
+The service preserves aggregate reports under the [history retention limits](evaluation-history.md#storage-and-retention). It keeps the most recently replaced counters separately. Imports are for comparison only. If interrupted work lacks a current summary, the preview uses the saved counters and the launch rebuilds the missing report.
 
 ### Administrator API
 
@@ -24,6 +24,8 @@ Send requests with an authenticated console session, the exact origin, `X-Argus:
 1. POST the selection to `/api/evaluations/preview`. For example, `{"configs":"A,B,C","split":"dev","limit":2,"maxNewTrials":1}`. A zero case limit selects the entire split. The optional `corpus` defaults to `fixtures`. The optional `restricted` flag selects evidence-only file workers. `maxNewTrials` accepts 1–128 and defaults to one.
 2. Inspect `mode`, `planned`, `completed`, `retryable`, `exhausted`, `unattempted`, `eligible`, `selected` and `selectedRetries`. The requested worker count is eight times `selected`, plus one coordinator per selected trial. If `launchable` is false, the response contains no usable launch ID.
 3. After operator approval, POST the same selection and the one-use `previewId` to `/api/evaluations/run`. For `replace` and `repeat` include `confirmTransition: true`. The API treats a larger submitted batch as authorization for that many attempts. The stable `planId` identifies the comparison and cannot authorize a launch.
+
+To check progress, read `evaluations` in `GET /api/state`. To request cancellation, POST `{}` to `/api/evaluations/cancel`. The service returns HTTP 409 when no evaluation is active.
 
 The preview expires after five minutes. A runtime refresh, pause, restart or another launch invalidates it. Argus retains up to 32 active previews in memory. A changed checkpoint or plan requires a fresh preview. HTTP 409 signals an outdated or unavailable selection, while 503 can indicate unreadable counters or invalid fixtures. If a launch response is lost, check status before requesting another preview.
 

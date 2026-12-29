@@ -6,7 +6,7 @@ const {role,link,heading,last,fixture,session,navigate,auditLayout} = require('.
 function freshSetup() {
   const state = fixture();
   Object.assign(state.system,{runtime:'file-only',engine:false,engineStatus:'No local Astra login.',
-    appName:'',github:false,webhook:false,benchmark:false,corpora:[],planCorpora:['fixtures']});
+    appName:'',github:false,webhook:false,benchmark:false});
   state.projects = [];
   return state;
 }
@@ -54,9 +54,7 @@ test('runtime recheck is explicit and single-flight, retains guides and reloads 
   await role(page,'Recheck runtime').click();
   await page.getByText(/up to 35 seconds/).waitFor();
   assert.equal(await role(page,'Checking runtime…').isDisabled(),true);
-  await navigate(page,'evaluations');
-  assert.equal(await role(page,'Start evaluation').count(),0);
-  await role(page,'Preview plan').waitFor();
+  await navigate(page,'overview');
   await navigate(page,'settings');
   assert.equal(await role(page,'Checking runtime…').isDisabled(),true);
   await page.locator('#provider-guide summary').click();
@@ -67,9 +65,6 @@ test('runtime recheck is explicit and single-flight, retains guides and reloads 
   await page.getByText('Local checks passed',{exact:true}).waitFor();
   await page.getByText(/Keep passwords, session files and login codes out of Argus/).waitFor();
   assert.equal(await role(page,'Recheck runtime').isEnabled(),true);
-  await link(page,'Open evaluations').click();
-  await role(page,'Start evaluation').waitFor();
-  assert.equal(await role(page,'Preview plan').count(),0);
   assert.deepEqual(calls,[refreshCall]);
 });
 
@@ -91,7 +86,7 @@ test('a completed local check can leave both providers unavailable or enable onl
   assert.deepEqual(calls,[refreshCall,refreshCall]);
 });
 
-test('runtime conflicts recover, and a failed worker recheck disables stale review and benchmark controls', async t => {
+test('runtime conflicts recover, and a failed worker recheck disables stale review controls', async t => {
   const state = fixture();
   Object.assign(state.system,{runtime:'file-only',engine:true,heimdallm:true,benchmark:true,corpora:['fixtures']});
   let attempts = 0;
@@ -113,8 +108,6 @@ test('runtime conflicts recover, and a failed worker recheck disables stale revi
   assert.equal(await link(page,'Open evaluations').count(),0);
   await navigate(page,'reviews');
   assert.equal(await role(page,'Run review').isDisabled(),true);
-  await navigate(page,'evaluations');
-  assert.equal(await role(page,'Start evaluation').count(),0);
   assert.deepEqual(calls,[refreshCall,refreshCall]);
 });
 
@@ -180,7 +173,7 @@ test('a delayed 401 from a prior session cannot sign out the current operator', 
   const response = await reply;
   await response.finished();
   // Interact in the new session after delivery to catch a late sign-in reset.
-  await navigate(page,'evaluations');
+  await navigate(page,'overview');
   await navigate(page,'settings');
   assert.equal(await role(page,'Recheck runtime').isEnabled(),true);
   assert.equal(await page.getByText(/Prior session ended|Session expired|Checking runtime/).count(),0);

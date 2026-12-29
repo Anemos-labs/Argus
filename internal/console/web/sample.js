@@ -1,5 +1,5 @@
 // A self-contained, opt-in tour. This data never crosses the network, enters
-// the live snapshot or enables a write. No real projects or trials are shown.
+// the live snapshot or enables a write. No real projects or reviews are shown.
 export function sample() {
   const since = minutes => new Date(Date.now() - minutes * 60000).toISOString();
   const paths = ['src/orders/service.go','src/api/router.go','src/orders/store.go','cmd/server/main.go',
@@ -69,19 +69,9 @@ export function sample() {
       message:completed ? '' : ({running:'Reading project context.',queued:'Waiting for a worker.',partial:'Time limit reached.',failed:'Review unavailable.'})[status]
     };
   }));
-  const configs = ['A','B','C'].map((id,i) => ({
-    id,depth:['survey','standard','deep'][i],team:8,worker_min:8,planned:20,attempts:20,completed:20,failed:0,retries:0,
-    true_positives:8+i,false_positives:2,false_negatives:2-i,duplicates:0,unproven:1,control_cases:10,
-    precision:(8+i)/(10+i),recall:(8+i)/10,recall_floor:(8+i)/10,f1:(16+i*2)/(20+i),location_accuracy:0.9,
-    clean_false_alarm_rate:0.2,twin_pass_rate:0.6+i/10,cost_usd:0,list_usd:0,missing_usage:20,
-    median_seconds:177+i*92,p95_seconds:380+i*126
-  }));
   return {
     system:{version:'Preview',model:'Example model',effort:'medium',runtime:'docker',workers:2,active:1,waiting:1,github:true,
       engine:true,engineStatus:'Simulated for this preview.',bot:'argus',appName:'Sample installation',webhook:true,offline:false},
-    projects, runs,
-    evaluations:{model:'Example model',effort:'medium',generated_at:since(240),corpus:'example',planned:60,completed:60,failed:0,retries:0,
-      configs,comparisons:[{left:'A',right:'B',pairs:20,wins:2,ties:15,losses:3,delta_f1:-0.05,excluded:0}],
-      breakdown:configs.map(config => ({...config, split:'dev',suite:'Example',language:'Go'}))}
+    projects, runs
   };
 }
