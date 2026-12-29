@@ -24,6 +24,7 @@ type ReviewCoverage struct {
 	Ballots   *ballotCounts `json:"ballots,omitempty"`
 	Parallel  bool          `json:"parallel,omitempty"`
 	Batch     int           `json:"batch,omitempty"`
+	Fixtures  int           `json:"fixtures,omitempty"`
 	Paths     int           `json:"paths"`
 	Verified  int           `json:"verified"`
 	Binary    int           `json:"binary"`
@@ -33,6 +34,29 @@ type ReviewCoverage struct {
 	Stop      string        `json:"stop,omitempty"`
 }
 
+// An evidence failure excludes the whole path, even when other sections
+// were reviewed. Retire it from the shared ledger so subsequent sections
+// cannot exclude it again or mark it verified.
+func (c *ReviewCoverage) excludePass(remaining map[string]int, files []changes.File) {
+	for _, f := range files {
+		if remaining[f.Path] > 0 {
+			delete(remaining, f.Path)
+			c.Excluded++
+		}
+	}
+}
+
+func (c *ReviewCoverage) verifyPass(remaining map[string]int, files []changes.File) {
+	for _, f := range files {
+		if n := remaining[f.Path]; n > 0 {
+			remaining[f.Path] = n - 1
+			if n == 1 {
+				c.Verified++
+			}
+		}
+	}
+}
+
 func (c ReviewCoverage) description() string {
 	msg := fmt.Sprintf("Verified %d of %d changed paths in %d of %d passes.", c.Verified, c.Paths, c.Started, c.Planned)
 	if c.Parallel && c.Ballots != nil {
@@ -40,6 +64,10 @@ func (c ReviewCoverage) description() string {
 		if c.Rejected > 0 {
 			msg += fmt.Sprintf(" %d below the verification threshold.", c.Rejected)
 		}
+	}
+	if c.Fixtures > 0 {
+		msg = strings.Replace(msg, "changed paths", "in-scope paths", 1)
+		msg += fmt.Sprintf(" %d fixture paths outside model scope.", c.Fixtures)
 	}
 	if c.Stop != "" {
 		msg += " " + c.Stop
@@ -166,7 +194,10 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 	if cfg.nativeBatch() {
 		pathBudget = batchPathBytes
 	}
-	passes, c := planPasses(diff, cfg.Restricted, pathBudget)
+	scoped, fixtures := modelScope(cfg, j, diff)
+	passes, c := planPasses(scoped, cfg.Restricted, pathBudget)
+	c.Fixtures = fixtures
+	c.Paths -= fixtures
 	// Publish immutable progress snapshots, never an in-place counter.
 	publish := func() { snapshot := c; out.Coverage = &snapshot }
 	publish()
@@ -225,7 +256,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 		out.Teams = mergePassTeams(out.Teams, part.Teams)
 		if err != nil {
 			if errors.Is(err, ErrEvidenceDiff) || errors.Is(err, ErrEvidenceData) {
-				c.Excluded += len(passes[i].Files)
+				c.excludePass(remaining, passes[i].Files)
 				combined.Phase = "partial"
 				continue
 			}
@@ -242,12 +273,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 			return nil, errors.New("Heimdallm usage could not be reconciled with the review budget.")
 		}
 		if complete(rep) {
-			for _, f := range passes[i].Files {
-				remaining[f.Path]--
-				if remaining[f.Path] == 0 {
-					c.Verified++
-				}
-			}
+			c.verifyPass(remaining, passes[i].Files)
 			combined.appendPass(rep)
 		} else {
 			// No nominations from an incomplete team can be displayed,

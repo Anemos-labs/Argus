@@ -34,6 +34,7 @@ const (
 )
 
 type Policy struct {
+	FixturePaths  []string      `json:"fixturePaths,omitempty"`
 	GitHubReports bool          `json:"githubReports,omitempty"`
 	Gate          string        `json:"gate"`
 	Models        []string      `json:"models"`
@@ -69,7 +70,7 @@ func (p Policy) valid() bool {
 	if p.Polling && !p.Automatic || p.DailyLimit < 0 || p.DailyLimit > reviewlimit.Max {
 		return false
 	}
-	return validReviewProfile(p.Team, p.Depth, p.Models, p.Panel) && policy.Validate(p.Rules) == nil &&
+	return review.ValidFixturePaths(p.FixturePaths) && validReviewProfile(p.Team, p.Depth, p.Models, p.Panel) && policy.Validate(p.Rules) == nil &&
 		(p.Gate == "off" || p.Gate == "all" || p.Gate == "high") &&
 		p.TimeoutMinutes >= 1 && p.TimeoutMinutes <= 240 && p.MemoryDays >= 1 && p.MemoryDays <= 90 &&
 		p.Budget >= 0.1 && p.Budget <= 100 && math.Abs(p.Budget*100-math.Round(p.Budget*100)) < 1e-6

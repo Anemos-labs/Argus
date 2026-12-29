@@ -223,11 +223,12 @@ function reviewProgressSummary(run) {
     h('div','result-heading',h('h2','',blocked?'Review incomplete':run.status==='completed'?'Review complete':'Review stopped'),
       h('span','',runDuration(run))),
     h('dl','result-numbers',
-      metric('Verified paths',ratio(c.verified,c.paths)),
+      metric(c.fixtures?'Verified in scope':'Verified paths',ratio(c.verified,c.paths)),
       metric(b?'Passes verified':'Passes started',ratio(b?c.completed||0:c.started,b?c.planned-(c.repacked||0):c.planned)),
       teams.length>0 && metric('Worker replies',ratio(sum('responded'),sum('requested'))),
       teams.length>0 && metric(b?'Validated answers':'Parsed answers',fmt(b?.valid??sum('usable')))),
     h('progress',{'aria-label':'Verified paths',value:c.verified,max:c.paths||1}),
+    c.fixtures>0 && h('p','result-reasons',fmt(c.paths+c.fixtures)+' changed paths · '+fmt(c.fixtures)+' fixture paths outside model scope'),
     b && h('p','result-reasons',
       [c.repacked && fmt(c.repacked)+(c.repacked===1?' pass split':' passes split')+' for a second review',
         c.rejected && fmt(c.rejected)+(c.rejected===1?' pass':' passes')+' below requirements', b.missing && fmt(b.missing)+' missing answers',
@@ -580,6 +581,7 @@ export function reviewDetail(ctx, id) {
   ];
   const findingList=run.number > 0 && panel('Findings', waiting ? muted('Pending') : comparison ?
       h('div','delta-toolbar',muted(fmt(findings.length)),comparison.toggle) : muted(fmt(findings.length)),
+      run.unsavedFindings>0 && note(fmt(run.unsavedFindings)+' additional confirmed findings exceeded the saved report limit. The list shows the highest severity findings first.','amber'),
       comparison?.content, filter.control,
       findings.length ? [
         h('ol', {id:'saved-findings',class:'findings'}, findings.map(item=>item.row)),

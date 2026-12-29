@@ -28,6 +28,7 @@ type Config struct {
 	Calibrated, Balanced                       bool
 	Restricted                                 bool
 	FileOnly                                   bool
+	FixturePaths                               []string
 	GitHubReports, ReportPrivate               bool
 	RelatedPaths                               []string
 	Panel                                      bool
@@ -95,14 +96,15 @@ type Outcome struct {
 	Memory  memory.Result   `json:"memory"`
 	// A map can have partial source coverage while every live memory
 	// was checked against the exact trusted default-branch commit.
-	MemoryVerified bool           `json:"memoryVerified,omitempty"`
-	Teams          []TeamEvidence `json:"teams,omitempty"`
-	Unresolved     int            `json:"unresolved"`
-	UnresolvedHigh int            `json:"unresolvedHigh"`
-	Findings       []Summary      `json:"findings"`
-	Workers        int            `json:"workers"`
-	InputTokens    int            `json:"inputTokens"`
-	OutputTokens   int            `json:"outputTokens"`
+	MemoryVerified  bool           `json:"memoryVerified,omitempty"`
+	Teams           []TeamEvidence `json:"teams,omitempty"`
+	Unresolved      int            `json:"unresolved"`
+	UnresolvedHigh  int            `json:"unresolvedHigh"`
+	UnsavedFindings int            `json:"unsavedFindings,omitempty"`
+	Findings        []Summary      `json:"findings"`
+	Workers         int            `json:"workers"`
+	InputTokens     int            `json:"inputTokens"`
+	OutputTokens    int            `json:"outputTokens"`
 	// ProviderTurns counts native requests with usage, including failed and
 	// retried assignments. Reported reasoning is included in OutputTokens.
 	ReasoningTokens int `json:"reasoningTokens,omitempty"`
@@ -203,6 +205,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		if interrupted && (maintenance || out.Status != "completed") {
 			if parent.Err() != nil {
 				out.Findings = nil
+				out.UnsavedFindings = 0
 				out.SummaryComplete = false
 				out.Unresolved, out.UnresolvedHigh = 0, 0
 				out = finish("canceled", "The review was canceled or superseded.")
@@ -520,7 +523,23 @@ func (rn *Runner) publishRestrictedReport(ctx context.Context, j webhook.Job, pr
 	if ctx.Err() != nil || !rn.PolicyCurrent() {
 		return
 	}
-	receipt, err := PublishGitHubThreads(ctx, gh, j.Repo, j.Number, *out, rn.PolicyCurrent)
+	// Listing comments and reconciling a posted review can span a push.
+	// Recheck the approved GitHub revision immediately before each write,
+	// including a summary-only publication. Use the existing scoped grant.
+	stillCurrent := func() bool {
+		if ctx.Err() != nil || !rn.PolicyCurrent() {
+			return false
+		}
+		meta, err := gh.Repository(ctx, j.Repo)
+		if err != nil || meta.Installation != j.Installation || meta.ID != repo.ID ||
+			meta.Private != repo.Private || meta.DefaultBranch != repo.DefaultBranch || meta.Disabled || meta.Archived {
+			return false
+		}
+		latest, err := gh.PR(ctx, j.Repo, j.Number)
+		return err == nil && sameRevision(pr, latest) && admitted(j, latest, meta, rn.Cfg.FileOnly) &&
+			ctx.Err() == nil && rn.PolicyCurrent()
+	}
+	receipt, err := PublishGitHubThreads(ctx, gh, j.Repo, j.Number, *out, stillCurrent)
 	receipt.Mode = mode
 	if err != nil && !receipt.Failed && !receipt.ThreadFailure {
 		// Preserve any confirmed links even if a later request failed.

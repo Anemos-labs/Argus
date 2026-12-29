@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/anemos-labs/argus/internal/github"
 	"github.com/anemos-labs/argus/internal/review"
@@ -92,6 +94,19 @@ func TestSavedDiscussionsPreviewAndSync(t *testing.T) {
 	if !first.Threads[0].Resolved || first.Threads[0].Outdated || first.Threads[0].Replies != 2 {
 		t.Fatal("resolution did not sync")
 	}
+	var repeat reportPreview
+	if json.Unmarshal(f.call(path+"/preview", map[string]string{"mode": "threads"}, 200), &repeat) != nil {
+		t.Fatal("missing repeat preview")
+	}
+	var delivered review.GitHubReport
+	if json.Unmarshal(f.call(path, map[string]string{"mode": "threads", "permit": repeat.Permit}, 200), &delivered) != nil {
+		t.Fatal("missing repeat receipt")
+	}
+	for _, got := range []*review.GitHubReport{&delivered, f.state().Runs[0].GitHubReport} {
+		if got == nil || got.SyncedAt == nil || !got.SyncedAt.Equal(*first.SyncedAt) || !slices.Equal(got.Threads, first.Threads) {
+			t.Fatal("republishing the same links changed the last sync")
+		}
+	}
 	failed := syncState(false, false, 1, "22", 502)
 	if !failed.SyncedAt.Equal(*first.SyncedAt) || failed.Threads[0] != first.Threads[0] {
 		t.Fatal("missing thread erased last known state")
@@ -112,5 +127,32 @@ func TestSavedDiscussionsPreviewAndSync(t *testing.T) {
 	saved := db.Runs[0].GitHubReport
 	if saved.Mode != "summary" || len(saved.Threads) != 1 || saved.Threads[0] != reopened.Threads[0] || !saved.SyncedAt.Equal(*reopened.SyncedAt) {
 		t.Fatal("counts-only edit lost discussions")
+	}
+}
+
+func TestReuseDiscussionSyncRequiresIdenticalLinks(t *testing.T) {
+	stamp := time.Unix(1700000000, 0).UTC()
+	a := review.GitHubThread{Index: 4, URL: "https://github.com/Atlas/Library/pull/4#discussion_r11"}
+	b := review.GitHubThread{Index: 0, URL: "https://github.com/Atlas/Library/pull/4#discussion_r22"}
+	prior := &review.GitHubReport{SyncedAt: &stamp, Threads: []review.GitHubThread{a, b}}
+	prior.Threads[0].Resolved = true
+	prior.Threads[1].Outdated, prior.Threads[1].Replies = true, 3
+
+	next := &review.GitHubReport{Threads: []review.GitHubThread{b, a}}
+	reuseDiscussionSync(next, prior)
+	if next.SyncedAt == nil || !next.SyncedAt.Equal(stamp) || next.SyncedAt == prior.SyncedAt ||
+		next.Threads[0] != prior.Threads[1] || next.Threads[1] != prior.Threads[0] {
+		t.Fatal("reordered links lost their original status or timestamp")
+	}
+
+	for _, links := range [][]review.GitHubThread{
+		{a}, {a, a}, {a, {Index: b.Index, URL: b.URL + "3"}},
+		{{Index: b.Index, URL: a.URL}, {Index: a.Index, URL: b.URL}},
+	} {
+		receipt := &review.GitHubReport{Threads: slices.Clone(links)}
+		reuseDiscussionSync(receipt, prior)
+		if receipt.SyncedAt != nil || !slices.Equal(receipt.Threads, links) {
+			t.Fatal("changed discussions inherited part or all of an old snapshot")
+		}
 	}
 }

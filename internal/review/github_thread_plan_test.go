@@ -3,6 +3,7 @@ package review
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"strings"
@@ -93,7 +94,7 @@ func TestGitHubThreadPlanLimits(t *testing.T) {
 	out := savedReportExample()
 	out.Findings = make([]Summary, MaxFindingSummaries)
 	for i := range out.Findings {
-		out.Findings[i] = Summary{Path: strings.Repeat("文/", 76) + fmt.Sprint(i) + ".go", Line: i + 1, Severity: "medium", Title: strings.Repeat("範", 80), Confirms: 256}
+		out.Findings[i] = Summary{Path: strings.Repeat("文/", 76) + fmt.Sprint(i) + ".go", Line: i + 1, Severity: "medium", Title: strings.Repeat("範", 78), Confirms: 256}
 	}
 	_, shown, withheld, err := GitHubReportBody("o/r", 3, out, "findings")
 	if err != nil || shown < 30 || withheld == 0 {
@@ -111,5 +112,55 @@ func TestGitHubThreadPlanLimits(t *testing.T) {
 	out.Head = "abcdef"
 	if p, err = GitHubThreadPlan("o/r", 3, out); err == nil || p.Body != "" || len(p.Threads) != 0 {
 		t.Fatal("invalid revision accepted")
+	}
+}
+
+func TestGitHubThreadPlanBudgetsFinalLinks(t *testing.T) {
+	const repo = "team/project"
+	const number = 7
+	for _, tc := range []struct {
+		name     string
+		prefix   string
+		sameFile bool
+		overflow bool
+	}{
+		{name: "short distinct paths", prefix: "src/"},
+		{name: "one file", prefix: "src/", sameFile: true},
+		{name: "long distinct paths", prefix: strings.Repeat("engine/", 29), overflow: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := savedReportExample()
+			out.Findings = make([]Summary, 100)
+			for i := range out.Findings {
+				name := fmt.Sprintf("f%02d.go", i)
+				if tc.sameFile {
+					name = "all.go"
+				}
+				out.Findings[i] = Summary{Path: tc.prefix + name, Line: i + 1, Severity: "high", Title: "Wrong sum", Confirms: 2}
+			}
+			// All findings pass flat screening. Only the final discussion
+			// links put the long-path index over GitHub's report budget.
+			if _, shown, _, err := GitHubReportBody(repo, number, out, "findings"); err != nil || shown != 100 {
+				t.Fatal("fixture did not pass screening")
+			}
+			plan, err := GitHubThreadPlan(repo, number, out)
+			if err != nil || plan.Shown != len(plan.Threads) || plan.Shown+plan.Withheld != 100 ||
+				plan.Shown < 80 || (plan.Withheld > 0) != tc.overflow || len(plan.Body) > githubReportLimit ||
+				strings.Count(plan.Body, "argus:link:") != plan.Shown {
+				t.Fatalf("unexpected discussion budget: shown %d, withheld %d, error %v", plan.Shown, plan.Withheld, err)
+			}
+			for _, count := range []int{0, 1, plan.Shown - 1, plan.Shown} {
+				links := make(map[int]string)
+				for _, draft := range plan.Threads[:count] {
+					links[draft.Index] = fmt.Sprintf("https://github.com/%s/pull/%d#discussion_r%d", repo, number, math.MaxInt64-int64(draft.Index))
+				}
+				final := plan.linkedBody(links)
+				if len(final) > githubReportLimit || strings.Contains(final, "argus:link:") ||
+					strings.Count(final, "#discussion_r") != count || strings.Count(final, "Delivery unconfirmed") != plan.Shown-count ||
+					strings.Contains(final, "Inline review incomplete") != (count < plan.Shown) {
+					t.Fatalf("invalid linked summary with %d confirmed roots (%d bytes)", count, len(final))
+				}
+			}
+		})
 	}
 }

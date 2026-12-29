@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -444,7 +445,7 @@ func (s *Service) currentPolicy(p Project, job string) bool {
 	if remotePR(run.Number, run.Reason) && !live.allowsRemote(run.Reason) {
 		return false
 	}
-	if live.GitHubReports != p.GitHubReports || p.GitHubReports && live.PolicyRevision != p.PolicyRevision {
+	if !slices.Equal(live.FixturePaths, p.FixturePaths) || live.GitHubReports != p.GitHubReports || p.GitHubReports && live.PolicyRevision != p.PolicyRevision {
 		return false
 	}
 	return live.Gate == p.Gate && live.Depth == p.Depth && live.Team == p.Team && live.Panel == p.Panel &&
@@ -482,6 +483,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 		return
 	}
 	cfg := s.cfg.Review
+	cfg.FixturePaths = slices.Clone(p.FixturePaths)
 	cfg.GitHubReports, cfg.ReportPrivate = p.GitHubReports, p.Private
 	cfg.Gate, cfg.Models, cfg.Rules = p.Gate, p.Models, p.Rules
 	cfg.Panel = j.Number > 0 && p.Panel
@@ -499,15 +501,19 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 	} else {
 		run.StartedAt, run.Status, run.Message = &now, "running", "Checking repository access."
 	}
+	// Catalog transactions clone run records, preserving the immutable
+	// StartedAt pointer. Reacquire it after startRemote's dispatch commit.
+	started := s.db.run(j.ID).StartedAt
+	activity := newRunActivity(ctx, cfg, j.Number > 0, now)
 	runner := &review.Runner{App: s.app, Cfg: cfg, Log: s.cfg.Log, Memory: s.mem, Progress: func(o review.Outcome) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if r := s.db.run(j.ID); r != nil && r.FinishedAt == nil {
+		if r := s.db.run(j.ID); r != nil && r.StartedAt == started && r.FinishedAt == nil && ctx.Err() == nil && s.activity[j.ID] == activity {
+			withholdUnverifiedResults(&o)
 			o.Memory = o.Memory.Summary()
 			r.Outcome = o
 		}
 	}}
-	activity := newRunActivity(ctx, cfg, j.Number > 0, now)
 	if s.activity == nil {
 		s.activity = make(map[string]*runActivity)
 	}
@@ -522,15 +528,19 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 	outcome := s.execute(ctx, runner, j)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.activity[j.ID] != activity {
+		return
+	}
 	delete(s.activity, j.ID)
-	if r := s.db.run(j.ID); r != nil && r.FinishedAt == nil {
+	r := s.db.run(j.ID)
+	if r == nil || r.StartedAt != started {
+		return
+	}
+	if r.FinishedAt == nil {
 		end := time.Now().UTC()
 		if ctx.Err() != nil {
 			outcome.Status, outcome.Message = "canceled", "The job was canceled or superseded."
-			outcome.Findings = nil
-			outcome.Unresolved, outcome.UnresolvedHigh = 0, 0
-			outcome.SummaryComplete = false
-			outcome.SupplyReviewed, outcome.SupplyChecks = "", nil
+			withholdUnverifiedResults(&outcome)
 		}
 		outcome.Memory = outcome.Memory.Summary()
 		if j.Reason == maintenanceReason {
@@ -559,5 +569,42 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 			}
 		}
 		s.persist()
+	} else if r.Status == "canceled" && j.Number > 0 {
+		s.settleCanceledUsage(r, p, j, outcome)
 	}
+}
+
+func withholdUnverifiedResults(o *review.Outcome) {
+	o.Findings = nil
+	o.UnsavedFindings = 0
+	o.Unresolved, o.UnresolvedHigh = 0, 0
+	o.SummaryComplete = false
+	o.SupplyReviewed, o.SupplyChecks = "", nil
+}
+
+// Cancellation closes the run immediately, while the worker can still be
+// collecting its final usage. Under Service.mu, replace the numeric totals
+// for this dispatch only. The cancellation time, reason and results stay put.
+func (s *Service) settleCanceledUsage(r *Run, p Project, j webhook.Job, final review.Outcome) {
+	live := s.db.project(p.ID)
+	if live == nil || live.scope() != p.scope() || r.ProjectID != p.ID || r.Repo != p.Repo ||
+		r.Number != j.Number || r.Reason != j.Reason ||
+		j.Head != "" && r.Head != "" && j.Head != r.Head ||
+		final.Head != "" && (r.Head != "" && final.Head != r.Head || j.Head != "" && final.Head != j.Head) {
+		return
+	}
+	if min(final.Workers, final.InputTokens, final.OutputTokens, final.ReasoningTokens, final.ProviderTurns, final.Cutoffs) < 0 ||
+		final.ReasoningTokens > final.OutputTokens || final.Cutoffs > final.ProviderTurns ||
+		final.CostUSD < 0 || math.IsNaN(final.CostUSD) || math.IsInf(final.CostUSD, 0) {
+		return
+	}
+	// A worker interrupted before receiving usage cannot correct a prior
+	// snapshot. Never add the live overlay or a second copy of earlier passes.
+	if final.Workers == 0 && final.InputTokens == 0 && final.OutputTokens == 0 && final.ProviderTurns == 0 && final.CostUSD == 0 {
+		return
+	}
+	r.Workers, r.InputTokens, r.OutputTokens = final.Workers, final.InputTokens, final.OutputTokens
+	r.ReasoningTokens, r.ProviderTurns, r.Cutoffs = final.ReasoningTokens, final.ProviderTurns, final.Cutoffs
+	r.CostUSD = final.CostUSD
+	s.persist()
 }

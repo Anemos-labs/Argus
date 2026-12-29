@@ -24,6 +24,7 @@ import (
 	"github.com/anemos-labs/argus/internal/harness"
 	"github.com/anemos-labs/argus/internal/mapcheck"
 	"github.com/anemos-labs/argus/internal/memory"
+	"github.com/anemos-labs/argus/internal/review"
 )
 
 //go:embed web
@@ -50,6 +51,7 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	api.HandleFunc("POST /api/discover", s.discover)
 	api.HandleFunc("POST /api/projects", s.register)
 	api.HandleFunc("POST /api/projects/{id}/settings", s.settings)
+	api.HandleFunc("POST /api/projects/{id}/refresh", s.refreshProject)
 	api.HandleFunc("POST /api/projects/{id}/remove", s.removeProject)
 	api.HandleFunc("POST /api/projects/{id}/preview", s.preview)
 	api.HandleFunc("POST /api/projects/{id}/run", s.start)
@@ -158,6 +160,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		"appName": s.appName, "bot": s.cfg.Review.Bot, "webhook": s.cfg.Live && s.hook != nil, "offline": !s.cfg.Live, "setupLocked": s.cfg.Credentials != nil, "heimdallm": s.heimdallm}
 	evaluation := s.eval.snapshot()
 	system["activityFeed"] = true
+	system["fixturePaths"] = s.reportsAvailable()
 	system["githubReports"] = s.reportsAvailable()
 	system["githubThreads"] = s.reportsAvailable()
 	system["modelPause"] = s.pauseStatus()
@@ -404,6 +407,37 @@ func (s *Service) register(w http.ResponseWriter, r *http.Request) {
 		reject(w, 400, "Invalid repository or installation.")
 		return
 	}
+	s.saveRegistration(w, r, req.Installation, req.Repo, nil)
+}
+
+type metadataRefresh struct {
+	PolicyRevision string `json:"policyRevision"`
+	Branch         string `json:"branch"`
+	Private        *bool  `json:"private"`
+}
+
+func (s *Service) refreshProject(w http.ResponseWriter, r *http.Request) {
+	var req metadataRefresh
+	if !body(w, r, &req) {
+		return
+	}
+	if req.PolicyRevision == "" || req.Branch == "" || req.Private == nil {
+		reject(w, 400, "Confirm the branch and visibility before refreshing.")
+		return
+	}
+	s.mu.Lock()
+	p := s.db.project(r.PathValue("id"))
+	if p == nil || p.PolicyRevision != req.PolicyRevision {
+		s.mu.Unlock()
+		reject(w, 409, "The project changed. Refresh the dashboard and try again.")
+		return
+	}
+	installation, repo := p.Installation, p.Repo
+	s.mu.Unlock()
+	s.saveRegistration(w, r, installation, repo, &req)
+}
+
+func (s *Service) saveRegistration(w http.ResponseWriter, r *http.Request, installation int64, name string, confirmed *metadataRefresh) {
 	app := s.liveApp(w)
 	if app == nil {
 		return
@@ -411,7 +445,7 @@ func (s *Service) register(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	var priorID string
 	for _, p := range s.db.Projects {
-		if p.Installation == req.Installation && strings.EqualFold(p.Repo, req.Repo) {
+		if p.Installation == installation && strings.EqualFold(p.Repo, name) {
 			priorID = p.ID
 			break
 		}
@@ -419,12 +453,12 @@ func (s *Service) register(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	// Resolve the identity again from GitHub instead of trusting the browser's
 	// inventory, which might be stale, forged or from a different installation.
-	gh, err := app.ReadOnlyClientFor(r.Context(), req.Installation, req.Repo)
+	gh, err := app.ReadOnlyClientFor(r.Context(), installation, name)
 	if err != nil {
 		reject(w, 403, "The installation cannot read this project.")
 		return
 	}
-	repo, err := gh.Repository(r.Context(), req.Repo)
+	repo, err := gh.Repository(r.Context(), name)
 	if err != nil || repo.Archived || repo.Disabled {
 		reject(w, 422, "This repository is unavailable or archived.")
 		return
@@ -441,6 +475,19 @@ func (s *Service) register(w http.ResponseWriter, r *http.Request) {
 		reject(w, 409, "This project was removed or replaced. Refresh the inventory.")
 		return
 	}
+	if confirmed != nil {
+		project := next.project(r.PathValue("id"))
+		if project == nil || project.ID != p.ID || project.PolicyRevision != confirmed.PolicyRevision || *confirmed.Private != p.Private || confirmed.Branch != p.Branch {
+			reject(w, 409, "Project settings or GitHub metadata changed. Check the latest values and confirm again.")
+			return
+		}
+		for _, run := range next.Runs {
+			if run.ProjectID == p.ID && run.FinishedAt == nil {
+				reject(w, 409, "Wait for current project work to finish before refreshing.")
+				return
+			}
+		}
+	}
 	if existing := next.project(p.ID); existing != nil {
 		if !strings.EqualFold(existing.Repo, p.Repo) {
 			reject(w, 409, "The repository has been renamed. Verify its identity before re-registering.")
@@ -448,6 +495,9 @@ func (s *Service) register(w http.ResponseWriter, r *http.Request) {
 		}
 		if existing.Branch != p.Branch {
 			existing.Map, existing.MapAt = nil, nil
+		}
+		if existing.Private != p.Private {
+			existing.GitHubReports = false
 		}
 		existing.Branch, existing.Private = p.Branch, p.Private
 		if !p.Private {
@@ -485,6 +535,10 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
 	if cfg.Gate == "" {
 		cfg.Gate = "off"
 	}
+	if !review.ValidFixturePaths(cfg.FixturePaths) {
+		reject(w, 400, "Use up to 16 synthetic fixture directories ending in /** with a literal first directory.")
+		return
+	}
 	if !cfg.valid() {
 		reject(w, 400, "Check review limits, model IDs, path rules and the gate. Independent panels require Astra at standard depth.")
 		return
@@ -504,6 +558,15 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
 	if !p.Private && (cfg.Automatic || cfg.AllowCommands || cfg.MapRefresh) {
 		reject(w, 409, "Automatic reviews, commands and daily map checks require a private project.")
 		return
+	}
+	if cfg.FixturePaths == nil {
+		cfg.FixturePaths = p.FixturePaths
+	} else if len(cfg.FixturePaths) > 0 && !s.reportsAvailable() && !slices.Equal(cfg.FixturePaths, p.FixturePaths) {
+		reject(w, 409, "Fixture exclusions require a connected project with file-only workers.")
+		return
+	}
+	if len(cfg.FixturePaths) == 0 {
+		cfg.FixturePaths = nil
 	}
 	if cfg.GitHubReports && !s.reportsAvailable() {
 		reject(w, 409, "GitHub reports require a connected project with file-only workers.")

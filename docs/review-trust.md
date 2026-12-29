@@ -133,6 +133,10 @@ unconfirmed, inspect the PR before retrying. Publishing and syncing cannot
 record supply-chain verification or change a check conclusion. A partial
 review still produces `action_required` when the merge check is enabled.
 
+## Scope of model review
+
+Restricted manual reviews on file-only workers can exclude [synthetic example directories](review-discussions.md#keeping-test-examples-out-of-product-feedback) from model assignments. This applies only after Argus inventories the full change and evaluates requirements. GitHub reports show total changed paths and distinguish excluded examples from unverified paths. An operator can change the list in project settings and must approve the revised preview.
+
 ## Supply-chain evidence
 
 **Review safeguards** shows up to one path per flagged category. Inspect the

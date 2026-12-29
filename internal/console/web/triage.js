@@ -12,8 +12,8 @@ const fmt = new Intl.NumberFormat('en-US').format;
 const statuses = new Map([['failed','Review failed'],['partial','Partial review'],['skipped','Skipped'],
   ['canceled','Review canceled'],['cancelled','Review canceled']]);
 
-// Keep one row per PR. An unfinished replacement has no authority over the
-// conversations attached to the previous report.
+// Keep one row per PR. A clean or counts-only rerun cannot establish that
+// GitHub conversations from an earlier review have been resolved.
 function latestReviews(ctx) {
   const visible = new Map(ctx.projects.map(project => [project.id,project.repo]));
   const latest = new Map();
@@ -31,9 +31,11 @@ function latestReviews(ctx) {
   for (const [key,item] of latest) {
     const {run} = item;
     const prior = discussions.get(key)?.run;
-    if (prior && prior.id !== run.id && !run.githubReport?.threads?.length &&
-        (run.status !== 'completed' || run.githubReport?.failed || run.githubReport?.threadFailure)) {
-      item.previous = {run:prior,reasons:discussionReasons(prior.githubReport)};
+    if (!prior || prior.id === run.id || run.githubReport?.threads?.length) continue;
+    const report = prior.githubReport;
+    const pending = !Number.isFinite(Date.parse(report.syncedAt)) || report.threads.some(thread => !thread?.resolved);
+    if (pending || run.status !== 'completed' || run.githubReport?.failed || run.githubReport?.threadFailure) {
+      item.previous = {run:prior,reasons:discussionReasons(report)};
     }
   }
   return [...latest.values()];
@@ -90,6 +92,8 @@ function classify({run,requested,previous}) {
   if (active) add('active',run.status === 'running' ? 'Running' : 'Queued','blue',
     'Wait for this run to finish before acting on its results.');
   reasons.push(...discussionReasons(run.githubReport));
+  if (previous && !reasons.length) add('latest','Latest review completed','neutral',
+    'This review recorded no inline discussions. Check the earlier review below.');
   const priority = active ? 4 : critical ? 0 : attention ? 1 : high ? 2 : 3;
   return {run,requested,reasons,attention,priority,previous};
 }
@@ -103,7 +107,7 @@ function reportLink({run,reasons,priority},filter,previous=false) {
       h('small','inline',sha && h('code','',sha),sha && '·',relative(run.createdAt))),
     h('span','triage-task',h('span','inline',reasons.map(r => badge(r.label,r.tone,false))),
       h('small','',next.action)),
-    h('span','triage-link',h('span','','Report'),icon('right',16))
+    h('span','triage-link',h('span','',previous ? 'Earlier review' : 'Report'),icon('right',16))
   ],'triage-report');
 }
 

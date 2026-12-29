@@ -2,7 +2,24 @@
 
 You can start a review from a private console without exposing a webhook port.
 Argus needs outbound access to GitHub, an installed App, an enabled project
-and an available reviewer. Private projects can also use [outbound checks](outbound-reviews.md) or [signed webhooks](webhooks.md).
+and an available reviewer.
+
+## Connect projects across organizations
+
+Argus uses one GitHub App ID across its registered projects. **Register App**
+prefills a private App that only its owning organization can install. For
+multiple organizations, start with an App that permits installation in each
+organization. Use **Connect GitHub** once, install that same App on selected
+repositories in each organization, then choose **Projects** and **Add project**
+for each repository. Replacing credentials keeps the same App ID while
+projects are registered.
+
+## Choose a pull request
+
+For automatic reviews on eligible private projects, choose **Check GitHub
+automatically** to use [outbound checks](outbound-reviews.md) with a live
+file-only worker. This works without a public URL. Choose **Signed webhooks**
+if GitHub can [deliver events](webhooks.md) to your webhook endpoint.
 
 1. Choose **Run review**. Open pull requests load automatically for the
    selected project. Switching projects loads the new repository’s list.
@@ -26,6 +43,38 @@ discussions. Each screened finding can have its own GitHub thread.
 Browsing alone never starts a review, calls a model or writes to a repository.
 Choose **Refresh list** to fetch current entries. Filtering uses only the rows already
 loaded.
+
+## Refresh project metadata
+
+After a change to a repository’s default branch or visibility, open the project
+in **Projects**. Under **GitHub installation**, choose **Refresh from GitHub**.
+You can refresh a paused project. Wait for its queued and running jobs to
+finish first.
+
+1. Argus checks the installation inventory and compares the saved repository
+   identity with GitHub. If the branch and visibility already match, nothing
+   is saved.
+2. Check the saved and current values. A visibility change requires a separate
+   confirmation checkbox. Choose **Apply changes** to update Argus. This
+   leaves the repository on GitHub unchanged.
+3. A default branch change clears the saved code map. Build a new map to
+   recheck project memory evidence. Enabled outbound checks establish a fresh
+   baseline, so review existing open PRs manually if needed.
+
+A visibility change turns off restricted GitHub reports. Moving to public
+visibility also turns off automatic reviews, signed review commands and daily
+map checks. Moving back to private visibility requires opting in again.
+Review history, project memories and unrelated settings stay in place.
+
+If the installation is unavailable, check that the same App still has access
+to the original repository and that the repository is still active under its
+saved name. Do not remove the project to refresh its metadata. Removal deletes
+its local history and project memories.
+
+The console reads the inventory with `POST /api/discover`. After confirmation,
+it sends the displayed `policyRevision` and the verified `branch` and `private`
+values to `POST /api/projects/{id}/refresh`. A conflict requires a fresh
+dashboard snapshot and another check before saving.
 
 ## What the list reads
 
@@ -67,8 +116,11 @@ characters for display.
 The confirmation dialog sends the number (for example `{"number":42}`) to
 `POST /api/projects/{id}/preview`. A second read-only request to GitHub
 verifies the full revision, current project identity and origin. A permitted
-response contains a one-use value that expires in five minutes. It is held in
-memory and consumed on submission, even if the queue refuses the job.
+response includes the saved `policyRevision` and a one-use permit. If the
+revision differs from the project settings shown in the picker, close it
+and refresh the dashboard before approving. Argus keeps the permit in memory
+for five minutes and consumes it on submission, even if the queue refuses
+the job.
 On restricted previews, `githubReports` indicates publication. When
 `githubThreads` is also true, the approval covers individual diff discussions.
 A settings change requires a fresh preview.

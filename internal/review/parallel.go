@@ -319,7 +319,7 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 				text, err = cfg.buildEvidence(ctx, src, base, out.Head, d, out)
 			}
 			if errors.Is(err, ErrEvidenceData) || errors.Is(err, ErrEvidenceDiff) {
-				c.Excluded += len(d.Files)
+				c.excludePass(remaining, d.Files)
 				continue
 			}
 			if err != nil {
@@ -364,12 +364,7 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 				combined.Phase = "partial"
 				continue
 			}
-			for _, f := range work[i].diff.Files {
-				remaining[f.Path]--
-				if remaining[f.Path] == 0 {
-					c.Verified++
-				}
-			}
+			c.verifyPass(remaining, work[i].diff.Files)
 			c.Completed++
 			combined.appendPass(rep)
 		}

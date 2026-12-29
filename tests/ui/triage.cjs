@@ -145,6 +145,41 @@ test('a queued or failed rerun links earlier discussions once, under their own r
   assert.deepEqual(calls,[]);
 });
 
+test('clean and counts-only reruns keep earlier open or unsynced discussions on their own revisions', async t => {
+  const state = fixture();
+  const syncedAt = new Date().toISOString();
+  const earlier = run('open/report',21,8,{head:'d'.repeat(40),findings:[critical],gateConclusion:'failure',
+    githubReport:{syncedAt,threads:[{index:0,outdated:true},{index:1,resolved:true}]}});
+  state.runs = [
+    run('clean',21,1,{gateConclusion:'success'}),earlier,
+    run('unsynced',22,9,{head:'e'.repeat(40),githubReport:{threads:[{index:0,resolved:true}]}}),
+    run('counts',22,2,{githubReport:{mode:'summary',threads:[]}}),
+    run('resolved',23,9,{githubReport:{syncedAt,threads:[{index:0,resolved:true}]}}),
+    run('empty',23,3,{githubReport:{mode:'threads',threads:[]}})
+  ];
+  const {page,calls} = await session(t,{state,width:320});
+  const panel = queue(page);
+  await panel.getByText('2 of 3 PRs').waitFor();
+  await filter(page,'discussions').click();
+  assert.deepEqual(await ids(page),['clean','open/report','counts','unsynced']);
+  assert.equal(await panel.getByRole('listitem').count(),2);
+  for (const key of ['high','checks','incomplete']) {
+    assert.equal(await filter(page,key).locator('span').textContent(),'0');
+  }
+  assert.equal(await panel.getByText('Latest review completed').count(),2);
+  assert.doesNotMatch(await reports(page).first().innerText(),/dddddddd|critical|1 open|Check failed/);
+  const prior = reports(page).nth(1);
+  await prior.getByText('Earlier discussions').waitFor();
+  await prior.getByText('dddddddd').waitFor();
+  await prior.getByText('Discussions · 1 open · 1 resolved · 1 outdated').waitFor();
+  await reports(page).last().getByText('Discussions unsynced').waitFor();
+  earlier.githubReport.threads[0].resolved=true;
+  await role(page,'Refresh state').click();
+  await panel.getByText('1 of 3 PRs').waitFor();
+  assert.deepEqual(await ids(page),['counts','unsynced']);
+  assert.deepEqual(calls,[]);
+});
+
 test('organization scope, latest success and earlier attempts agree with Reviews attention', async t => {
   const {page,calls} = await session(t,{state:history()});
   await link(queue(page),'3 PRs need a merge check or safeguard review').waitFor();

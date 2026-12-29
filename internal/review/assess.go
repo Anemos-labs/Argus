@@ -1,6 +1,7 @@
 package review
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -381,6 +382,49 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 	return r, nil
 }
 
+func claimWords(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_') })
+}
+
+// Reject an explicit reversal in the same clause. Comparing aligned words
+// keeps "base accepts, HEAD rejects" compatible with "HEAD rejects" and
+// avoids treating a boolean input as a reported return value.
+func oppositeOutcome(a, b []string) bool {
+	prev := ""
+	for len(a) > 0 && len(b) > 0 && a[0] == b[0] {
+		prev, a, b = a[0], a[1:], b[1:]
+	}
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	pair := func(x, y string) bool {
+		return a[0] == x && b[0] == y || a[0] == y && b[0] == x
+	}
+	if prev == "too" && (pair("early", "late") || pair("soon", "late")) {
+		return true
+	}
+	if (prev == "returns" || prev == "returned") && pair("true", "false") {
+		return true
+	}
+	// For less specific verbs and negation require matching trailing
+	// context as well, so different objects do not imply disagreement.
+	negates := func(negative, positive []string) bool {
+		if negative[0] == "not" || negative[0] == "never" {
+			return slices.Equal(negative[1:], positive)
+		}
+		if len(negative) < 3 || !slices.Equal(negative[3:], positive[1:]) {
+			return false
+		}
+		// claimWords splits the apostrophe in "doesn't".
+		doesNot := negative[0] == "does" && negative[1] == "not" || negative[0] == "doesn" && negative[1] == "t"
+		return doesNot && (negative[2]+"s" == positive[0] || negative[2]+"es" == positive[0])
+	}
+	if negates(a, b) || negates(b, a) {
+		return true
+	}
+	return slices.Equal(a[1:], b[1:]) && (pair("accepts", "rejects") || pair("allows", "denies") || pair("includes", "excludes"))
+}
+
 // Require a shared changed line and substantive common terms. Counting only
 // line matches merges unrelated claims on dense conditions. Each worker gets
 // one vote and a model cannot fabricate additional reviewers in its answer.
@@ -390,15 +434,17 @@ func corroborates(a, b observation) bool {
 	}
 	common := 0
 	terms := map[string]bool{}
-	words := func(s string) []string {
-		return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_') })
+	at, bt := claimWords(a.Title), claimWords(b.Title)
+	ac, bc := claimWords(a.Claim), claimWords(b.Claim)
+	if oppositeOutcome(at, bt) || oppositeOutcome(ac, bc) {
+		return false
 	}
-	for _, w := range words(a.Title + " " + a.Claim) {
+	for _, w := range append(at, ac...) {
 		if len(w) > 3 && !strings.Contains(" this that then with only should could which where when from return change before after value instead ", " "+w+" ") {
 			terms[w] = true
 		}
 	}
-	for _, w := range words(b.Title + " " + b.Claim) {
+	for _, w := range append(bt, bc...) {
 		if terms[w] {
 			common++
 			delete(terms, w)
@@ -413,6 +459,7 @@ func corroborates(a, b observation) bool {
 func combineGroups(cfg Config, answers map[string]string) (map[string]string, error) {
 	return combineQuotas(cfg, answers, nil)
 }
+
 func combineQuotas(cfg Config, answers map[string]string, quotas []int) (map[string]string, error) {
 	minimum := 8
 	if quotas != nil && cfg.Restricted && cfg.FileOnly {
@@ -422,6 +469,12 @@ func combineQuotas(cfg Config, answers map[string]string, quotas []int) (map[str
 		return nil, errors.New("Invalid model roster.")
 	}
 	combined := ballot{Findings: []observation{}}
+	type anchor struct {
+		path string
+		line int
+	}
+	var order []anchor
+	nominations := make(map[anchor][]observation)
 	checked := map[string]bool{}
 	out := map[string]string{}
 	for i := range cfg.Models {
@@ -437,16 +490,12 @@ func combineQuotas(cfg Config, answers map[string]string, quotas []int) (map[str
 			}
 		}
 		for _, v := range c.Findings {
-			duplicate := false
-			for _, other := range combined.Findings {
-				if corroborates(v, other) {
-					duplicate = true
-					break
-				}
+			key := anchor{v.Path, v.Line}
+			if _, seen := nominations[key]; !seen {
+				order = append(order, key)
 			}
-			if !duplicate {
-				combined.Findings = append(combined.Findings, v)
-			}
+			v.Severity = strings.ToLower(v.Severity)
+			nominations[key] = append(nominations[key], v)
 		}
 		needed := harness.GroupSize(cfg.Team, len(cfg.Models), i)
 		if quotas != nil {
@@ -465,6 +514,19 @@ func combineQuotas(cfg Config, answers map[string]string, quotas []int) (map[str
 		if needed > 0 {
 			return nil, errors.New("A model group returned too few usable independent reviews.")
 		}
+	}
+	// Preserve first-seen order between anchors. Within an anchor, consider
+	// the most severe nomination first and break ties by content. Keeping
+	// the whole observation lets assemble verify the selected claim against
+	// independent workers even when two coordinators phrased it differently.
+	for _, key := range order {
+		group := nominations[key]
+		slices.SortFunc(group, func(a, b observation) int {
+			return cmp.Or(cmp.Compare(sevOrder[a.Severity], sevOrder[b.Severity]),
+				strings.Compare(a.Title, b.Title), strings.Compare(a.Claim, b.Claim),
+				strings.Compare(a.Category, b.Category), strings.Compare(a.Fix, b.Fix))
+		})
+		combined.Findings = append(combined.Findings, distinctNominations(group)...)
 	}
 	raw, err := json.Marshal(combined)
 	if err != nil || len(raw) > 64<<10 {

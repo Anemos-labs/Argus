@@ -164,6 +164,22 @@ export function reviewSafety(ctx, run) {
     declarationDetails(ctx,run), mode);
 }
 
+export function validFixturePaths(paths) {
+  return Array.isArray(paths) && paths.length <= 16 && paths.every(path => {
+    if (typeof path !== 'string' || path.length > 256 || !path.endsWith('/**')) return false;
+    return path.slice(0,-3).split('/').every((part,index) =>
+      (index > 0 && part === '*') || (part !== '.' && part !== '..' && /^[A-Za-z0-9._-]+$/.test(part)));
+  });
+}
+
+function fixtureNotice(paths) {
+  if (!paths?.length) return null;
+  return note(h('div','stack',
+    h('strong','','Excluded from model coverage · '+paths.length+(paths.length===1?' fixture pattern':' fixture patterns')),
+    paths.map(path=>h('code','',path)),
+    h('span','','Confirm these directories contain only intentional examples. Argus still inventories every change and applies project rules and supply-chain checks. GitHub reports omit these patterns.')),'amber');
+}
+
 async function requestPreview(ctx,project,number,passes = 1) {
   const expires = Date.now() + 5 * 60 * 1000;
   const preview = await ctx.post(endpoint(project) + '/preview',passes === 1 ? {number} : {number,passes});
@@ -173,8 +189,16 @@ async function requestPreview(ctx,project,number,passes = 1) {
       typeof preview.restricted !== 'boolean' || typeof preview.allowed !== 'boolean' ||
       (preview.githubReports !== undefined && typeof preview.githubReports !== 'boolean') ||
       (preview.githubThreads !== undefined && typeof preview.githubThreads !== 'boolean') ||
+      (preview.fixturePaths != null && !validFixturePaths(preview.fixturePaths)) ||
       (preview.allowed && (!preview.permit || typeof preview.permit !== 'string'))) {
     throw new Error('The server could not confirm this revision. Request a fresh preview.');
+  }
+  // A settings edit in another tab can change the provider, budget or scope
+  // while this dialog holds the original project snapshot.
+  if ((project.policyRevision !== undefined || preview.policyRevision !== undefined) &&
+      (typeof preview.policyRevision !== 'string' || !preview.policyRevision.trim() ||
+       preview.policyRevision !== project.policyRevision)) {
+    throw new Error('Project settings changed. Close this dialog, refresh the dashboard and check the latest settings before previewing again.');
   }
   return {preview,expires,passes};
 }
@@ -225,6 +249,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
     const body = h('div','dialog-content',revision,
       changed && note('The target branch or commits changed since your last view. Check the new head and base before approving.','amber'),
       restricted && note(restriction + (publish ? restrictedReportHelp(threads) : localFindings)),
+      allowed && restricted && fixtureNotice(preview.fixturePaths),
       !allowed && note(needsIsolation ? 'Review blocked. This project needs an available file-only worker.' :
         'Review blocked. Check the project settings and recheck the review provider in Settings before requesting a new preview.','red'),
       allowed && !restricted && note('This review uses the displayed commits and can publish comments on GitHub. Eligible project memories may be included.'),

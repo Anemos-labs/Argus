@@ -2,6 +2,8 @@
 
 A contributor should be able to start from a PR notification, understand the limits of the review, and discuss or close one finding without opening the administration console. A maintainer should be able to tell which code was actually checked after the next push.
 
+The workflow below applies to **manually approved restricted reviews** with GitHub reporting enabled on file-only workers. It also applies when an operator previews and publishes a saved restricted run with discussions. First-party private reviews use the existing inline review and walkthrough. Their comments do not yet have dashboard discussion sync.
+
 ## The three GitHub surfaces
 
 | Where | First question | Action |
@@ -17,6 +19,23 @@ Argus updates one summary and submits new comments together in a GitHub `COMMENT
 A PR changes how a list is sorted. Argus posts a finding that equal scores lose their original order. The author replies that the product requires newest first and links to the spec. The team can resolve the discussion even if no code changes. An administrator can separately mark the finding incorrect. Neither action should change how other repositories are reviewed.
 
 If the author instead pushes a fix, GitHub may label the old line outdated. A reviewer can read the reply and latest diff before resolving it. With restricted reviews, a maintainer still approves the new head and base. Until that review finishes, the old coverage describes only the old revision.
+
+## Keeping test examples out of product feedback
+
+[Greptile](https://www.greptile.com/docs/code-review/controlling-nitpickiness) offers file exclusions alongside review settings. Argus has a narrow project setting for teams whose repository contains intentional examples of incorrect code. It defaults to reviewing all paths.
+
+In **Projects → Edit settings → Synthetic fixture directories**, enter one directory pattern per line. For example, a benchmark containing paired source snapshots can use the following two entries.
+
+```text
+benchmarks/*/*/base/**
+benchmarks/*/*/head/**
+```
+
+A single star matches one directory. The final double star matches its descendants. The first directory must be literal. Patterns start at the repository root, are case-sensitive and accept only letters, digits, dots, underscores and hyphens in literal components. Use at most 16 patterns and 256 characters per pattern. Leave the field empty to clear the setting.
+
+Review the preview before starting a restricted review. For the example above the harness, case descriptions and expectations remain in scope. A file under a matched directory will receive no model task, even if somebody adds production code there. Keep these directories separate from application code. The repository cannot change the setting. A settings change invalidates an existing preview.
+
+Policy and dependency checks still see the complete inventory. The setting does not redact files from maps or related context. GitHub receives the number of fixture paths outside model scope. Binary and unverified paths remain visible separately. A review containing only fixtures cannot certify any files.
 
 ## State and ownership
 

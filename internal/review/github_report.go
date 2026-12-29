@@ -34,8 +34,9 @@ func reportFieldOK(s string) bool {
 }
 
 func githubReportRow(repo, head string, f Summary) string {
-	// Saved paths are bounded at 320 bytes and may end mid-coordinate.
-	if len(f.Path) > 320-utf8.UTFMax || len(f.Title) > 240 || f.Confirms < 2 || f.Confirms > 256 ||
+	// Legacy summaries have no clipping flag. A shortened field can end
+	// up to three bytes before its byte limit at a UTF-8 boundary.
+	if len(f.Path) > 320-utf8.UTFMax || len(f.Title) > 240-utf8.UTFMax || f.Confirms < 2 || f.Confirms > 256 ||
 		!reportFieldOK(f.Title) || !reportFieldOK(f.Path) || strings.ContainsAny(f.Path, ">[]") ||
 		strings.ContainsAny(f.Title, "{};") || strings.Contains(f.Title, "](") {
 		return ""
@@ -96,10 +97,17 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 		write("> **Review incomplete.** Findings reflect only the checks that finished. Review the remaining changes before merging.\n\n")
 	}
 	if c := out.Coverage; c != nil {
-		if c.Verified < 0 || c.Paths < c.Verified || c.Excluded < 0 || c.Binary < 0 {
+		if c.Verified < 0 || c.Paths < c.Verified || c.Fixtures < 0 || c.Paths+c.Fixtures < c.Paths || c.Excluded < 0 || c.Binary < 0 {
 			return errGitHubReport
 		}
-		write("**%d of %d changed paths verified** · %d unverified %s\n\n", c.Verified, c.Paths, c.Paths-c.Verified, plural(c.Paths-c.Verified, "path", "paths"))
+		scope := "changed"
+		if c.Fixtures > 0 {
+			scope = "in-scope"
+		}
+		write("**%d of %d %s paths verified** · %d unverified %s\n\n", c.Verified, c.Paths, scope, c.Paths-c.Verified, plural(c.Paths-c.Verified, "path", "paths"))
+		if c.Fixtures > 0 {
+			write("- %d total changed paths · **%d** fixture paths outside model scope\n", c.Paths+c.Fixtures, c.Fixtures)
+		}
 		// Older parallel runs only recorded dispatches. Never present a
 		// started pass as verified or include superseded passes in the total.
 		if c.Parallel && (c.Ballots != nil || c.Completed != 0 || c.Rejected != 0 || c.Repacked != 0) {
@@ -131,6 +139,9 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 	}
 	if out.Unresolved > 0 {
 		write("- Unconfirmed concerns · **%d**\n", out.Unresolved)
+	}
+	if out.UnsavedFindings > 0 {
+		write("- Additional confirmed findings beyond the saved report limit · **%d**\n", out.UnsavedFindings)
 	}
 	var counts [5]int
 	for _, f := range out.Findings {

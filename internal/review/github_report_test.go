@@ -107,6 +107,11 @@ func TestGitHubReportBodyWithholdsUnsafeDetails(t *testing.T) {
 		b.Title = value
 		out.Findings = append(out.Findings, a, b)
 	}
+	for n := 237; n <= 240; n++ {
+		f := valid
+		f.Title = strings.Repeat("a ", n/2-1) + strings.Repeat("x", 2+n%2)
+		out.Findings = append(out.Findings, f)
+	}
 	for _, name := range []string{"../outside.go", strings.Repeat("x/", 159) + "f", "foo\\bar"} {
 		f := valid
 		f.Path = name
@@ -138,7 +143,7 @@ func TestGitHubReportBodyBoundsAndRevision(t *testing.T) {
 	for _, n := range []int{30, MaxFindingSummaries} {
 		out.Findings = make([]Summary, n)
 		for i := range out.Findings {
-			out.Findings[i] = Summary{Path: strings.Repeat("文/", 76) + "a.go", Line: i + 1, Severity: "medium", Title: strings.Repeat("範", 80), Confirms: 256}
+			out.Findings[i] = Summary{Path: strings.Repeat("文/", 76) + "a.go", Line: i + 1, Severity: "medium", Title: strings.Repeat("範", 78), Confirms: 256}
 		}
 		body, shown, withheld, err := GitHubReportBody("o/r", 3, out, "findings")
 		if err != nil || !utf8.ValidString(body) || len(body) > 60000 || shown < 30 || shown+withheld != n || strings.Count(body, "/blob/") != shown || !strings.Contains(body, fmt.Sprintf("%d withheld", withheld)) {

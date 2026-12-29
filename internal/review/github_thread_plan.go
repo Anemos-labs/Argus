@@ -3,6 +3,7 @@ package review
 import (
 	"crypto/sha256"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -31,14 +32,35 @@ func githubDiscussionKey(repo string, number int, f Summary) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
 }
 
-// GitHubThreadPlan uses the same saved fields, ordering and limits as the
-// findings preview. The file index covers only the visible discussions.
+const (
+	threadCounts = "**Finding details** · %d shown · %d withheld.\n\n"
+	threadIndex  = "Open [**Files changed**](https://github.com/%s/pull/%d/files) to see eligible findings inline. Argus reuses existing threads, which GitHub may mark as outdated after a push.\n\n" +
+		"Choose **Reply** to discuss a finding. Once the issue is addressed, choose **Resolve conversation** on that thread.\n\n" +
+		"<details>\n<summary>Reviewed files with findings · %d</summary>\n\n" +
+		"| File at reviewed head | Highest severity | Findings | Discussion |\n|---|---|---:|---|\n"
+	threadRow         = "| [`%s`](%s) | %s | %d | %s |\n"
+	threadSeparator   = " · "
+	threadFooter      = "\n</details>\n"
+	threadLink        = "[Discuss L%d](%s)"
+	threadUnconfirmed = "Delivery unconfirmed"
+	threadIncomplete  = "\n> **Inline review incomplete.** GitHub confirmed %d of %d discussions. Check the review before retrying.\n"
+)
+
+// GitHubThreadPlan uses the same screening and ordering as the flat preview.
+// Budget the index before approving any inline writes. A confirmed link can
+// be longer than its placeholder, and partial delivery adds a warning.
 func GitHubThreadPlan(repo string, number int, out Outcome) (plan ThreadPlan, err error) {
 	var b strings.Builder
 	if err := githubReportHeader(&b, repo, number, out); err != nil {
 		return ThreadPlan{}, err
 	}
 	plan.Threads = []ThreadDraft{}
+	// The total finding count bounds every displayed count, including the
+	// number of issues in a file and the number of confirmed discussions.
+	n := len(out.Findings)
+	remaining := githubReportLimit - b.Len() - len(fmt.Sprintf(threadCounts, n, n)) -
+		len(fmt.Sprintf(threadIndex, repo, number, n)) - len(threadFooter) - len(fmt.Sprintf(threadIncomplete, n, n))
+	longestURL := fmt.Sprintf("https://github.com/%s/pull/%d#discussion_r%d", repo, number, int64(math.MaxInt64))
 	type fileGroup struct {
 		path, link, severity string
 		links                []string
@@ -54,28 +76,36 @@ func GitHubThreadPlan(repo string, number int, out Outcome) (plan ThreadPlan, er
 		}
 		seen[key] = true
 		link := Link(repo, out.Head, Cite{File: f.Path, Line: f.Line})
+		placeholder := discussionPlaceholder(row.index, f.Line)
+		size := max(len(placeholder), len(threadUnconfirmed), len(fmt.Sprintf(threadLink, f.Line, longestURL)))
+		file := byPath[f.Path]
+		if file == nil {
+			size += len(fmt.Sprintf(threadRow, f.Path, link, severity(f.Severity), n, ""))
+		} else {
+			size += len(threadSeparator)
+		}
+		if size > remaining {
+			continue
+		}
+		remaining -= size
 		body := fmt.Sprintf("<!-- argus:discussion:v1:%s -->\n**%s · %s**\n\n[`%s:%d`](%s) · %d independent confirmations", key, severity(f.Severity), markdown(f.Title, 480), f.Path, f.Line, link, f.Confirms)
 		plan.Threads = append(plan.Threads, ThreadDraft{Index: row.index, Path: f.Path, Line: f.Line, Body: body, Key: key})
-		file := byPath[f.Path]
 		if file == nil {
 			file = &fileGroup{path: f.Path, link: link, severity: severity(f.Severity)}
 			byPath[f.Path] = file
 			files = append(files, file)
 		}
-		file.links = append(file.links, discussionPlaceholder(row.index, f.Line))
+		file.links = append(file.links, placeholder)
 	}
 	plan.Shown = len(plan.Threads)
 	plan.Withheld = len(out.Findings) - plan.Shown
-	fmt.Fprintf(&b, "**Finding details** · %d shown · %d withheld.\n\n", plan.Shown, plan.Withheld)
+	fmt.Fprintf(&b, threadCounts, plan.Shown, plan.Withheld)
 	if len(files) > 0 {
-		fmt.Fprintf(&b, "Open [**Files changed**](https://github.com/%s/pull/%d/files) to see eligible findings inline. Argus reuses existing threads, which GitHub may mark as outdated after a push.\n\n", repo, number)
-		b.WriteString("Choose **Reply** to discuss a finding. Once the issue is addressed, choose **Resolve conversation** on that thread.\n\n")
-		fmt.Fprintf(&b, "<details>\n<summary>Reviewed files with findings · %d</summary>\n\n", len(files))
-		b.WriteString("| File at reviewed head | Highest severity | Findings | Discussion |\n|---|---|---:|---|\n")
+		fmt.Fprintf(&b, threadIndex, repo, number, len(files))
 		for _, file := range files {
-			fmt.Fprintf(&b, "| [`%s`](%s) | %s | %d | %s |\n", file.path, file.link, file.severity, len(file.links), strings.Join(file.links, " · "))
+			fmt.Fprintf(&b, threadRow, file.path, file.link, file.severity, len(file.links), strings.Join(file.links, threadSeparator))
 		}
-		b.WriteString("\n</details>\n")
+		b.WriteString(threadFooter)
 		status := "Completed review"
 		if out.Status == "partial" {
 			status = "Partial review"
@@ -98,15 +128,15 @@ func discussionPlaceholder(index, line int) string {
 func (plan ThreadPlan) linkedBody(confirmed map[int]string) string {
 	substitutions := make([]string, 0, 2*len(plan.Threads))
 	for _, d := range plan.Threads {
-		value := "Delivery unconfirmed"
+		value := threadUnconfirmed
 		if u := confirmed[d.Index]; u != "" {
-			value = fmt.Sprintf("[Discuss L%d](%s)", d.Line, u)
+			value = fmt.Sprintf(threadLink, d.Line, u)
 		}
 		substitutions = append(substitutions, discussionPlaceholder(d.Index, d.Line), value)
 	}
 	body := strings.NewReplacer(substitutions...).Replace(plan.Body)
 	if len(confirmed) < len(plan.Threads) {
-		body += fmt.Sprintf("\n> **Inline review incomplete.** GitHub confirmed %d of %d discussions. Check the review before retrying.\n", len(confirmed), len(plan.Threads))
+		body += fmt.Sprintf(threadIncomplete, len(confirmed), len(plan.Threads))
 	}
 	return body
 }

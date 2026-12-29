@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const axe = require('axe-core');
-const {role,project,fixture,session,navigate,submit,auditLayout} = require('./browser.cjs');
+const {role,project,fixture,revision,session,navigate,submit,auditLayout} = require('./browser.cjs');
 
 const automatic = 'Check GitHub automatically';
 const signed = 'Signed webhooks';
@@ -80,6 +80,174 @@ test('adding a project takes the operator to its manual settings without startin
   assert.deepEqual(calls.map(call=>call.target),['/api/discover','/api/projects']);
 });
 
+test('registration explains private App scope and multi-organization setup before leaving Argus',async t=>{
+  const state=fixture();
+  state.projects=[];
+  state.system.github=false;
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'projects');
+  await role(page,'Register App').click();
+  const registration=page.getByRole('dialog',{name:'Register a GitHub App'});
+  await registration.getByText(/Only the owning organization can install/).waitFor();
+  await registration.getByText(/one App ID.*multiple organizations.*selected repositories.*Add project/).waitFor();
+  await submit(page,'Close');
+  await role(page,'Connect GitHub').click();
+  await page.getByRole('dialog',{name:'Connect GitHub App'}).getByText(/one App ID.*multiple organizations/).waitFor();
+  assert.deepEqual(calls,[]);
+});
+
+const discovery={method:'POST',target:'/api/discover',data:{}};
+const refreshTarget='/api/projects/p1/refresh';
+const refreshLabel='Refresh from GitHub';
+const refreshDialog=page=>page.getByRole('dialog',{name:refreshLabel,exact:true});
+
+test('a paused project can preview a new branch and refresh without sending project settings',async t=>{
+  const state=fixture();
+  const savedProject=state.projects[0];
+  Object.assign(savedProject,{enabled:false,policyRevision:'first',team:11,gate:'high'});
+  const branch='release/next';
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if (call.target===discovery.target) return {json:{projects:[{...project(savedProject.repo,'p1'),branch}]}};
+    if (call.target===refreshTarget) Object.assign(savedProject,{branch,policyRevision:'second'});
+  }});
+  await navigate(page,'projects/p1');
+  assert.deepEqual(calls,[]);
+  await role(page,refreshLabel).click();
+  const dialog=refreshDialog(page);
+  await dialog.getByText('main',{exact:true}).waitFor();
+  await dialog.getByText(branch,{exact:true}).waitFor();
+  await dialog.getByText(/clears the saved code map/).waitFor();
+  assert.equal(await dialog.getByRole('checkbox').count(),0);
+  assert.deepEqual(calls,[discovery]);
+  await submit(page,'Apply changes');
+  assert.deepEqual(calls,[discovery,{method:'POST',target:refreshTarget,data:{branch,private:true,policyRevision:'first'}}]);
+  await page.locator('#main').getByText(branch,{exact:true}).waitFor();
+  await role(page,'Edit settings').click();
+  assert.equal(await page.getByLabel(/Enable project/).isChecked(),false);
+  assert.equal(await page.getByLabel('GitHub merge check').inputValue(),'high');
+});
+
+test('each visibility transition requires fresh confirmation and describes the settings reset',async t=>{
+  const state=fixture();
+  const p=state.projects[0];
+  Object.assign(state.system,{runtime:'file-only',githubReports:true});
+  Object.assign(p,{policyRevision:'first',automatic:true,allowCommands:true,mapRefresh:true,githubReports:true});
+  const {page,calls}=await session(t,{state,width:320,respond:call=>{
+    if (call.target===discovery.target) return {json:{projects:[{...p,private:!p.private}]}};
+    if (call.target===refreshTarget) Object.assign(p,{private:call.data.private,policyRevision:'second',
+      automatic:false,allowCommands:false,mapRefresh:false,githubReports:false});
+  }});
+  await navigate(page,'projects/p1');
+  await page.evaluate(axe.source);
+  const dialog=refreshDialog(page);
+  const apply=role(dialog,'Apply changes');
+  const confirm=dialog.getByRole('checkbox',{name:/confirm the visibility change from Private to Public/});
+  await role(page,refreshLabel).click();
+  await dialog.getByText(/Restricted GitHub reports.*Automatic reviews.*signed review commands.*daily map checks/).waitFor();
+  assert.equal(await apply.isDisabled(),true);
+  await confirm.check();
+  assert.equal(await apply.isEnabled(),true);
+  assert.deepEqual(await auditLayout(page),[]);
+  await submit(page,'Cancel');
+  assert.deepEqual(calls,[discovery]);
+  await role(page,refreshLabel).click();
+  assert.equal(await confirm.isChecked(),false);
+  assert.equal(await apply.isDisabled(),true);
+  await confirm.check();
+  await submit(page,'Apply changes');
+  assert.deepEqual(calls,[discovery,discovery,{method:'POST',target:refreshTarget,
+    data:{branch:'main',private:false,policyRevision:'first'}}]);
+  await page.getByText('Local findings',{exact:true}).waitFor();
+  await role(page,refreshLabel).click();
+  await dialog.getByRole('checkbox',{name:/confirm the visibility change from Public to Private/}).waitFor();
+  assert.equal(await apply.isDisabled(),true);
+  await submit(page,'Cancel');
+  assert.equal(calls.filter(call=>call.target===refreshTarget).length,1);
+});
+
+test('missing installation, replaced identity, unavailable inventory and unchanged metadata never submit an update',async t=>{
+  const state=fixture();
+  const p=state.projects[0];
+  p.policyRevision='first';
+  let response;
+  const {page,calls}=await session(t,{state,respond:call=>call.target===discovery.target ? response : undefined});
+  await navigate(page,'projects/p1');
+  const dialog=refreshDialog(page);
+  for (const projects of [[],[{...p,installation:43}],[{...p,repositoryId:999}],[{...p,repo:'Other/renamed'}],
+    [{...p,private:undefined}],[p,p]]) {
+    response={json:{projects}};
+    await role(page,refreshLabel).click();
+    await dialog.getByRole('alert').filter({hasText:/saved installation.*Check GitHub App access/}).waitFor();
+    assert.equal(await role(dialog,'Apply changes').count(),0);
+    assert.doesNotMatch(await dialog.innerText(),/Other\/renamed/);
+    await submit(page,'Close');
+  }
+  response={status:502,json:{error:'unavailable'}};
+  await role(page,refreshLabel).click();
+  await dialog.getByRole('alert').filter({hasText:/Could not read the GitHub App installations/}).waitFor();
+  await submit(page,'Close');
+  response={json:{projects:[p]}};
+  await role(page,refreshLabel).click();
+  await dialog.getByText(/No changes needed/).waitFor();
+  assert.equal(await role(dialog,'Apply changes').count(),0);
+  assert.deepEqual(calls,Array(8).fill(discovery));
+});
+
+test('a repository or settings change after preview retires the metadata update',async t=>{
+  const state=fixture();
+  const p=state.projects[0];
+  p.policyRevision='first';
+  let response;
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if (call.target===discovery.target) return {json:{projects:[{...p,branch:'next'}]}};
+    if (call.target===refreshTarget) return response;
+  }});
+  await navigate(page,'projects/p1');
+  const dialog=refreshDialog(page);
+  for (const [status,message] of [[409,/settings changed/],[403,/saved installation/]]) {
+    response={status,json:{error:'unavailable'}};
+    await role(page,refreshLabel).click();
+    await role(dialog,'Apply changes').click();
+    await dialog.getByRole('alert').filter({hasText:message}).waitFor();
+    assert.equal(await role(dialog,'Apply changes').count(),0);
+    await submit(page,'Close');
+  }
+  await role(page,refreshLabel).click();
+  await role(dialog,'Apply changes').waitFor();
+  state.system.github=false;
+  await poll(page);
+  await role(dialog,'Apply changes').click();
+  await dialog.getByRole('alert').filter({hasText:/settings changed/}).waitFor();
+  await submit(page,'Close');
+  await role(page,refreshLabel).waitFor({state:'hidden'});
+  assert.deepEqual(calls.map(call=>call.target),[discovery.target,refreshTarget,discovery.target,refreshTarget,discovery.target]);
+});
+
+test('metadata refresh waits for project jobs and ignores discovery completed after Cancel',async t=>{
+  const state=fixture();
+  const p=state.projects[0];
+  p.policyRevision='first';
+  state.runs=[{id:'queued-map',projectId:p.id,repo:p.repo,number:0,status:'queued',
+    createdAt:new Date().toISOString(),depth:'index',team:0,findings:[]}];
+  let finish;
+  const inventory=new Promise(resolve=>{finish=resolve;});
+  const {page,calls}=await session(t,{state,respond:call=>call.target===discovery.target ? inventory : undefined});
+  await navigate(page,'projects/p1');
+  assert.equal(await role(page,refreshLabel).isDisabled(),true);
+  assert.deepEqual(calls,[]);
+  state.runs=[];
+  await poll(page);
+  const response=page.waitForResponse(res=>res.url().endsWith(discovery.target));
+  await role(page,refreshLabel).click();
+  await refreshDialog(page).getByRole('status').filter({hasText:/Checking GitHub App access/}).waitFor();
+  await submit(page,'Cancel');
+  finish({json:{projects:[{...p,private:false}]}});
+  await (await response).finished();
+  await poll(page);
+  assert.equal(await refreshDialog(page).count(),0);
+  assert.deepEqual(calls,[discovery]);
+});
+
 test('restricted GitHub reports require a supported, per-project opt-in independent of automatic reviews', async t => {
   const {page,dialog,edit,calls,state} = await setup(t,{private:false});
   const reports = dialog.getByRole('checkbox',{name:'Publish restricted review reports on GitHub',exact:true});
@@ -118,6 +286,89 @@ test('inline discussion support changes the report disclosure without adding a s
   await submit(page,'Save settings');
   assert.deepEqual(calls,[saved({githubReports:true})]);
   await page.getByText('Summary and inline discussions',{exact:true}).waitFor();
+});
+
+test('synthetic fixture directories are opt-in on live file-only deployments and can be explicitly cleared', async t => {
+  const {page,dialog,edit,calls,state}=await setup(t);
+  const field=dialog.getByRole('textbox',{name:'Synthetic fixture directories',exact:true});
+  for (const [fixturePaths,runtime,offline] of [[false,'file-only',false],[true,'docker',false],[true,'file-only',true]]) {
+    Object.assign(state.system,{fixturePaths,runtime,offline});
+    await poll(page);
+    await edit();
+    assert.equal(await field.count(),0);
+    await submit(page,'Cancel');
+  }
+  state.system.offline=false;
+  await poll(page);
+  await edit();
+  assert.equal(await field.inputValue(),'');
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved()]);
+  await edit();
+  await dialog.getByText(/intentional examples.*manually approved restricted reviews.*project rules and supply-chain checks/).waitFor();
+  const fixturePaths=['benchmarks/*/*/head/**','tests/example-1.seed_v2/**'];
+  await field.fill(fixturePaths.join('\n\n')+'\n');
+  await submit(page,'Save settings');
+  assert.deepEqual(calls.at(-1),saved({fixturePaths}));
+  await page.getByText('2 patterns',{exact:true}).waitFor();
+  await edit();
+  assert.equal(await field.inputValue(),fixturePaths.join('\n'));
+  await field.fill('');
+  await submit(page,'Save settings');
+  assert.deepEqual(calls.at(-1),saved({fixturePaths:[]}));
+});
+
+test('a fixture pattern requires a literal root, whole wildcard segments and a recursive suffix', async t => {
+  const {page,dialog,edit,calls}=await setup(t,{}, {fixturePaths:true});
+  await edit();
+  const field=dialog.locator('textarea[name=fixturePaths]');
+  for (const path of ['**','*/head/**','/root/**','root//head/**','./head/**','root/../head/**',
+      'root/*head/**','root/**/head/**','root/head*','root/?/**','é/**','a'.repeat(254)+'/**',
+      Array.from({length:17},(_,i)=>'test'+i+'/**').join('\n')]) {
+    await field.fill(path);
+    await role(dialog,'Save settings').click();
+    await dialog.getByRole('alert').filter({hasText:/fixture patterns/}).waitFor();
+  }
+  assert.deepEqual(calls,[]);
+  const fixturePaths=Array.from({length:16},(_,i)=>i?'test'+i+'/**':'a'.repeat(253)+'/**');
+  await field.fill(fixturePaths.join('\n'));
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved({fixturePaths})]);
+});
+
+test('the operator sees fixture exclusions only on restricted approvals and never submits patterns from the picker', async t => {
+  const state=fixture();
+  const fixturePaths=['benchmarks/*/*/head/**','testdata/**'];
+  const policyRevision='a'.repeat(64);
+  Object.assign(state.system,{runtime:'file-only',fixturePaths:true});
+  Object.assign(state.projects[0],{fixturePaths,policyRevision});
+  const {page,calls}=await session(t,{state,width:320,respond:call=>{
+    if (call.target.endsWith('/preview')) return {json:revision(call.data.number,
+      {policyRevision,restricted:call.data.number===41,fixturePaths:call.data.number===41?fixturePaths:[]})};
+  }});
+  const dialog=page.getByRole('dialog',{name:'Confirm review'});
+  async function preview(number) {
+    await role(page,'Run review').click();
+    await page.getByLabel('Pull request number').fill(String(number));
+    await role(page,'Preview revision').click();
+    await dialog.waitFor();
+  }
+  await preview(40);
+  assert.equal(await dialog.getByText(/fixture pattern/).count(),0);
+  await role(dialog,'Cancel').click();
+  await dialog.waitFor({state:'hidden'});
+  await preview(41);
+  await dialog.getByText(/Excluded from model coverage.*2 fixture patterns/).waitFor();
+  for (const path of fixturePaths) await dialog.getByText(path,{exact:true}).waitFor();
+  await dialog.getByText(/every change.*project rules and supply-chain checks.*GitHub reports omit/).waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await dialog.getByLabel(/I approve reviewing PR/).check();
+  await role(dialog,'Start review').click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(calls.filter(c=>c.method==='POST').map(c=>c.data),[
+    {number:40},{number:41},{number:41,permit:revision(41).permit}
+  ]);
 });
 
 test('signed commands are separate from automatic reviews and share a validated daily start cap', async t => {

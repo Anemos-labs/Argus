@@ -309,3 +309,23 @@ func TestCredentialFormatRedaction(t *testing.T) {
 		}
 	}
 }
+
+func TestDistinctClaimsOnOneChangedLine(t *testing.T) {
+	a := Finding{Title: "Missing discount", Category: "correctness", Status: "confirmed", Confirms: 2, Severity: "medium", Claim: "Invoice ignores the discount.", Anchor: &Cite{File: "prices.go", Line: 17, Quote: "return sum(items),sorted(items)"}}
+	b := a
+	b.Title, b.Claim, b.Severity = "Sort order", "Equal prices lose their original order.", "high"
+	duplicate := a
+	duplicate.Severity = "low"
+	var first [2]string
+	for i, items := range [][]Finding{{a, duplicate, b}, {b, duplicate, a}} {
+		got := (&Report{Findings: items}).Inline()
+		if len(got) != 2 || got[0].Title != b.Title || got[1].Severity != "medium" {
+			t.Fatal("expected both claims exactly once")
+		}
+		keys := [2]string{Fingerprint(got[0]), Fingerprint(got[1])}
+		if keys[0] == keys[1] || i > 0 && keys != first {
+			t.Fatal("claims need distinct, repeatable discussion keys")
+		}
+		first = keys
+	}
+}

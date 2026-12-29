@@ -99,10 +99,21 @@ func TestRestrictedReportDelivery(t *testing.T) {
 		{"revoked during grant", "completed", 1, 0, 0, false, false},
 		{"summary denied", "partial", 1, 1, 1, true, false},
 		{"review denied", "completed", 1, 1, 1, false, true},
+		{"push during listing", "completed", 1, 0, 0, true, false},
+		{"summary only push", "completed", 1, 0, 0, true, false},
+		{"visibility changed", "completed", 1, 0, 0, true, false},
+		{"push during readback", "completed", 1, 0, 1, true, false},
+		{"retarget during readback", "partial", 1, 0, 1, true, false},
+		{"closed during readback", "completed", 1, 0, 1, true, false},
+		{"policy revoked during recheck", "completed", 1, 0, 0, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRestrictedReportFixture(t)
 			f.out.Status = tc.status
+			if tc.name == "summary only push" {
+				f.out.Findings = f.out.Findings[1:]
+			}
+			remotePR, remoteRepo := f.pr, f.repo
 			if tc.name == "malformed coverage" {
 				f.out.Coverage.Verified = 3
 			} else if tc.status == "partial" {
@@ -145,7 +156,20 @@ func TestRestrictedReportDelivery(t *testing.T) {
 					t.Fatal("unexpected request or missing publication grant")
 				}
 				switch r.Method + " " + r.URL.Path {
+				case "GET /repos/Synthetic/Palette":
+					_ = json.NewEncoder(w).Encode(remoteRepo)
+				case "GET " + pull:
+					if tc.name == "policy revoked during recheck" {
+						current = false
+					}
+					_ = json.NewEncoder(w).Encode(remotePR)
 				case "GET " + comments:
+					switch tc.name {
+					case "push during listing", "summary only push":
+						remotePR.Head.SHA = strings.Repeat("c", 40)
+					case "visibility changed":
+						remoteRepo.Private = !remoteRepo.Private
+					}
 					_ = json.NewEncoder(w).Encode(conversation)
 				case "POST " + comments:
 					summaries++
@@ -160,6 +184,16 @@ func TestRestrictedReportDelivery(t *testing.T) {
 					conversation = append(conversation, github.Comment{ID: 42, Body: payload.Body, User: appUser, Via: app})
 					_ = json.NewEncoder(w).Encode(conversation[0])
 				case "GET " + pull + "/comments":
+					if len(inline) > 0 {
+						switch tc.name {
+						case "push during readback":
+							remotePR.Head.SHA = strings.Repeat("c", 40)
+						case "retarget during readback":
+							remotePR.Base.Ref = "release"
+						case "closed during readback":
+							remotePR.State = "closed"
+						}
+					}
 					_ = json.NewEncoder(w).Encode(inline)
 				case "POST " + pull + "/reviews":
 					reviews++
@@ -193,7 +227,7 @@ func TestRestrictedReportDelivery(t *testing.T) {
 				t.Fatalf("grants=%d summaries=%d reviews=%d status=%s gate=%s", grants, summaries, reviews, f.out.Status, after)
 			}
 			receipt := f.out.GitHubReport
-			if !current {
+			if tc.name == "revoked during grant" {
 				if receipt != nil {
 					t.Fatal("published after policy revocation")
 				}
@@ -204,8 +238,8 @@ func TestRestrictedReportDelivery(t *testing.T) {
 				t.Fatalf("unexpected report receipt %+v", receipt)
 			}
 			if tc.failed {
-				if receipt.URL != "" || (len(receipt.Threads) == 1) != (tc.name == "summary denied") {
-					t.Fatal("failed delivery claimed confirmed links")
+				if receipt.URL != "" || len(receipt.Threads) != len(inline) {
+					t.Fatal("failed delivery lost confirmed links or claimed unconfirmed links")
 				}
 				return
 			}

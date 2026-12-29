@@ -220,9 +220,12 @@ func (s *Service) postReport(w http.ResponseWriter, r *http.Request) {
 	saved := next.run(a.runID)
 	if saved != nil {
 		prior := saved.GitHubReport
+		if a.mode == "threads" {
+			reuseDiscussionSync(&receipt, prior)
+		}
 		saved.RecordGitHubReport(receipt)
 		// A summary-only change or failed retry cannot delete real discussions.
-		if prior != nil && len(prior.Threads) > 0 && (a.mode != "threads" || receipt.Failed || receipt.ThreadFailure) {
+		if prior != nil && len(prior.Threads) > 0 && receipt.SyncedAt == nil && (a.mode != "threads" || receipt.Failed || receipt.ThreadFailure) {
 			retainDiscussions(saved.GitHubReport, prior)
 		}
 		for k, prior := range s.reportPermits {
@@ -242,4 +245,28 @@ func (s *Service) postReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response(w, 200, receipt)
+}
+
+// Reconciliation only confirms links. A sync observes replies and status.
+// Preserve the old timestamp only when every original finding still links
+// to exactly the same discussion. Display order can change independently.
+func reuseDiscussionSync(next, prior *review.GitHubReport) {
+	if prior == nil || prior.SyncedAt == nil || len(next.Threads) == 0 || len(next.Threads) != len(prior.Threads) {
+		return
+	}
+	byIndex := make(map[int]review.GitHubThread, len(prior.Threads))
+	for _, thread := range prior.Threads {
+		byIndex[thread.Index] = thread
+	}
+	matched := make([]review.GitHubThread, len(next.Threads))
+	for i, thread := range next.Threads {
+		old, ok := byIndex[thread.Index]
+		if !ok || thread.URL == "" || old.URL != thread.URL {
+			return
+		}
+		matched[i] = old
+		delete(byIndex, thread.Index)
+	}
+	stamp := *prior.SyncedAt
+	next.Threads, next.SyncedAt = matched, &stamp
 }
