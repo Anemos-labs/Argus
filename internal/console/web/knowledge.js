@@ -234,7 +234,6 @@ function neighborhood(file, incoming, outgoing, kind, choose) {
   return h('div', 'graph-scroll', wide, compact);
 }
 
-
 function explorer(ctx, project, report, canSearch) {
   const changed = new Set(report.changed_paths || []);
   const impacted = new Set(report.impacted_paths || []);
@@ -342,7 +341,7 @@ function explorer(ctx, project, report, canSearch) {
       cached?.truncated || cached?.partial ? note('Some files or links are omitted. Verify in source.', 'amber') : '',
       incoming.length + outgoing.length > 0 ? neighborhood(path, incoming, outgoing, kind, choose) :
         h('p', 'panel-copy', cached ? 'No direct links returned for this file.' : 'No direct links to this file in the sample.'),
-      trace,
+      trace ?? '',
       h('div', 'edge-lists', list('Used by', incoming, true), list('Depends on', outgoing, false)),
       !ctx.demo && !changed.has(path) ? button('Add memory for file', () => addMemory(ctx, project, path), 'plus', 'small') : '');
     if (focused) heading.focus({preventScroll:true});
