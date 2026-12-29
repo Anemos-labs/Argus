@@ -9,6 +9,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Stats contains only aggregate evidence and never includes answer text.
@@ -20,16 +21,21 @@ type Stats struct {
 	InputTokens  int             `json:"input_tokens"` // includes cache reads and writes
 	CacheReads   int             `json:"cache_read_tokens"`
 	OutputTokens int             `json:"output_tokens"`
-	CostUSD      float64         `json:"cost_usd"` // amount billed per token
-	ListUSD      float64         `json:"list_usd"` // usage priced at the API list price
-	Plan         bool            `json:"plan"`
-	Error        bool            `json:"error"`
+	// These native batch diagnostics are kept out of benchmark archives.
+	// Reasoning is a subset of output. A provider turn is not a worker vote.
+	ReasoningTokens int     `json:"-"`
+	ProviderTurns   int     `json:"-"`
+	Cutoffs         int     `json:"-"`
+	CostUSD         float64 `json:"cost_usd"` // amount billed per token
+	ListUSD         float64 `json:"list_usd"` // usage priced at the API list price
+	Plan            bool    `json:"plan"`
+	Error           bool    `json:"error"`
 }
 
 // Check is the last gate before considering a report for scoring or posting.
 // A delegation cap says nothing about how many workers actually answered.
 func (s Stats) Check(team int) error {
-	if err := s.checkWorkers(team, 8); err != nil {
+	if err := s.checkWorkers(team, 8, false); err != nil {
 		return err
 	}
 	if !s.Plan || s.CostUSD != 0 {
@@ -38,9 +44,9 @@ func (s Stats) Check(team int) error {
 	return nil
 }
 
-func (s Stats) checkWorkers(team, minimum int) error {
+func (s Stats) checkWorkers(team, minimum int, mixed bool) error {
 	switch {
-	case team < minimum || team > 32:
+	case team < minimum || team > MaxTeam(mixed):
 		return errors.New("invalid review team size")
 	case s.Error || s.Steps < 1 || s.InputTokens < 1 || s.OutputTokens < 1:
 		return errors.New("incomplete Sleipnir result")
@@ -57,9 +63,18 @@ func (s Stats) checkWorkers(team, minimum int) error {
 // Call Summary once the command exits. Stream is a single-writer type.
 type Stream struct {
 	Abort context.CancelFunc
+	// Progress receives ordered, cumulative snapshots for this stream.
+	// Set before the first Write. Never call back into the stream.
+	Progress   func(Activity) `json:"-"`
+	activity   Activity
+	agentIndex map[string]int
+	nextText   time.Time
 
-	// mixedModel is set only by Mixed after validating the model roster.
-	mixedModel string
+	// Mixed and Batch supply a validated Heimdallm catalogue ID.
+	mixedModel   string
+	mixedWorkers int
+	// Batch requires a terminal task ledger instead of a coordinator.
+	batch *batchEvidence
 	// Panel additionally requires one independent, identifiable main session.
 	panel     *panelEvidence
 	line      []byte
@@ -120,13 +135,27 @@ func (s *Stream) reject(err error) {
 // Summary finalizes the stream. On failure, callers may still retain any
 // measured usage but must classify the trial or review as incomplete.
 func (s *Stream) Summary() (Stats, error) {
+	stats, err := s.summarize()
+	s.completeActivity(false)
+	return stats, err
+}
+
+func (s *Stream) completedRun() bool {
+	return s.result && (s.batch != nil || s.main)
+}
+
+// Mixed, Batch and Panel defer their completion signal until their additional
+// per-process checks pass. Final usage and answer validation are identical.
+func (s *Stream) summarize() (Stats, error) {
 	if !s.finalized {
 		s.finalized = true
 		if s.err == nil && len(s.line) > 0 {
 			s.event(s.line)
 		}
 		clear(s.line)
-		if !s.result || !s.main {
+		if s.batch != nil && !s.result {
+			s.reject(errBatchExit)
+		} else if !s.completedRun() {
 			s.reject(errors.New("Sleipnir did not report a complete run"))
 		}
 		for id, a := range s.answers {
@@ -141,7 +170,7 @@ func (s *Stream) Summary() (Stats, error) {
 			// not evidence, even when earlier requests did complete.
 			a.reset()
 		}
-		s.line, s.workers = nil, nil
+		s.line, s.workers, s.agentIndex = nil, nil, nil
 	}
 	return s.stats, s.err
 }
@@ -177,10 +206,14 @@ func (u usage) valid() bool {
 		max(u.Input, u.CacheReads, u.CacheWrite5, u.CacheWrite1, u.Output) <= math.MaxInt/4
 }
 
+func (u usage) inputTokens() int {
+	return u.Input + u.CacheReads + u.CacheWrite5 + u.CacheWrite1
+}
+
 // addUsage accounts for one disjoint part of the run. In Sleipnir v1.22.2
 // result.usage covers the coordinator only, unlike the session-wide charges.
 func (s *Stream) addUsage(u usage) {
-	input := u.Input + u.CacheReads + u.CacheWrite5 + u.CacheWrite1
+	input := u.inputTokens()
 	if s.stats.InputTokens > math.MaxInt-input || s.stats.OutputTokens > math.MaxInt-u.Output {
 		s.reject(errStream)
 		return
@@ -199,6 +232,10 @@ func (s *Stream) event(line []byte) {
 	}
 	if json.Unmarshal(line, &kind) != nil || kind.Type == "" {
 		s.reject(errStream)
+		return
+	}
+	if s.batch != nil {
+		s.batchEvent(kind.Type, line)
 		return
 	}
 	if s.panel != nil && (s.result || !s.panel.observe(kind.Type, line)) {
@@ -240,6 +277,7 @@ func (s *Stream) event(line []byte) {
 			if a := s.answer(e.Agent); a != nil {
 				a.append(e.Text)
 			}
+			s.textActivity(e.Agent)
 		}
 	case "reset":
 		if a := s.answers[e.Agent]; a != nil && !s.result {
@@ -269,18 +307,18 @@ func (s *Stream) event(line []byte) {
 			s.main = s.main || answered
 		} else {
 			s.addUsage(e.Usage)
-			if !answered {
-				return
-			}
-			if s.workers == nil {
-				s.workers = map[string]struct{}{}
-			}
-			s.workers[e.Agent] = struct{}{}
-			s.stats.Workers = len(s.workers)
-			if s.stats.Workers > 1000 { // Sleipnir's default lifetime cap
-				s.reject(errStream)
+			if answered {
+				if s.workers == nil {
+					s.workers = map[string]struct{}{}
+				}
+				s.workers[e.Agent] = struct{}{}
+				s.stats.Workers = len(s.workers)
+				if s.stats.Workers > 1000 { // Sleipnir's default lifetime cap
+					s.reject(errStream)
+				}
 			}
 		}
+		s.responseActivity(e.Agent, answered, e.Usage)
 	case "result":
 		s.result = true
 		if strings.TrimSpace(e.Text) != "" {

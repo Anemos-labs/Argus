@@ -143,6 +143,8 @@ func TestPanelIndependentSlotsAndCoordinator(t *testing.T) {
 	for _, team := range []int{8, 13, 32} {
 		t.Run(strconv.Itoa(team), func(t *testing.T) {
 			f := newPanel(t, team)
+			var activity activityLog
+			f.cfg.Progress = activity.record
 			calls := 0
 			worker := func(i int) string {
 				if i != calls {
@@ -169,6 +171,15 @@ func TestPanelIndependentSlotsAndCoordinator(t *testing.T) {
 				t.Fatal(err)
 			}
 			n := team + 1
+			for i, a := range activity.completed(t, n, stats) {
+				if a.Responses != 2 || a.InputTokens != 16 || a.OutputTokens != 4 ||
+					i < team && a.Workers != 1 || i == team && a.Workers != 0 {
+					t.Fatal("panel activity mixed up worker and coordinator accounting")
+				}
+				if len(a.Agents) != 1 || a.Agents[0] != (AgentActivity{Events: 4, Responses: 2, Replied: true, Main: true}) {
+					t.Fatal("an independent process must have one observed main agent")
+				}
+			}
 			if wave, stopped, err := f.schedule(); err != nil || wave != 8 || stopped != n {
 				t.Fatalf("expected eight concurrent reviewers and %d exits, got %d and %d: %v", n, wave, stopped, err)
 			}

@@ -771,3 +771,24 @@ select:not([size]) {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .delta-table td { vertical-align: top; }
 .delta-table .badge { justify-self: start; }
 .supply-approval .dependency-delta { margin-top: .35rem; max-width: 100%; }
+
+/* Keep history and its local deletion control usable at phone widths. */
+.review-scopes {display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:0 var(--pad) 16px;border-bottom:1px solid var(--border)}
+.review-scopes button {display:inline-flex;align-items:center;gap:8px;border:0;border-bottom:2px solid transparent;border-radius:5px 5px 0 0;background:none;color:var(--muted);font-size:13px;min-height:42px;padding:8px 11px}
+.review-scopes button:hover {background:var(--raised);color:var(--text)}
+.review-scopes [aria-pressed=true] {color:var(--gold);border-color:var(--gold)}
+.review-scopes .scope-count {color:var(--soft);background:var(--raised);border-radius:5px;padding:2px 6px;font:11px var(--mono)}
+.review-scopes [aria-pressed=true] .scope-count {color:var(--gold);background:var(--gold-bg)}
+.pr-state {color:var(--muted);font-size:11px;white-space:normal}
+.runs-table .run-actions {display:flex;justify-content:flex-end;align-items:center;gap:4px}
+.runs-table .delete-run {color:var(--muted);border:1px solid transparent}
+.runs-table .delete-run:is(:hover,:focus-visible) {background:#43252c;color:var(--red);border-color:#823945}
+.coverage-omissions {min-width:0}
+.coverage-omissions code {overflow-wrap:anywhere;white-space:normal}
+.coverage-omissions .revision-categories {max-height:21rem;overflow:auto}
+@media (max-width:820px) {
+  .runs-table td:last-child:has(.run-actions) {display:block;grid-column:1/-1;margin-top:1px}
+  .runs-table td:last-child .run-actions .icon-button {width:36px;height:36px;background:var(--raised)}
+  .review-scopes {margin:0 12px 10px;gap:2px}
+  .review-scopes button {gap:4px;font-size:12px;padding:7px 6px}
+}

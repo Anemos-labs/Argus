@@ -17,6 +17,7 @@
 !deploy/fileonly/compat/guard/*.go
 !deploy/sandbox/**/*.go
 **/*_test.go
+!internal/harness/batch_native_test.go
 !benchmarks/fixtures/**
 !benchmarks/challenge/**
 !benchmarks/selfreview/**

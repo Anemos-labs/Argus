@@ -18,6 +18,7 @@ const MaxFindingSummaries = 100
 func (out *Outcome) recordSummaries(j webhook.Job, items []Finding, withheld int) {
 	out.SummaryComplete = len(items) <= MaxFindingSummaries && withheld == 0 &&
 		out.Unresolved == 0 && out.UnresolvedHigh == 0
+	out.UnsavedFindings = max(0, len(items)-MaxFindingSummaries)
 	items = items[:min(len(items), MaxFindingSummaries)]
 	out.Findings = make([]Summary, len(items))
 	for i, f := range items {

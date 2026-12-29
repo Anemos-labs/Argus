@@ -1,3 +1,5 @@
+import {reserveScene} from './constellation.js';
+import {tickLive, updateActivity} from './live.js';
 import {h, icon, anchor, button, iconButton, field, modal, muted, toast, tick} from './ui.js';
 import {overview} from './overview.js';
 import {reviews, reviewDetail, reviewFilters, reviewsPath} from './reviews.js';
@@ -21,7 +23,10 @@ const pages = {
 };
 
 let snapshot;
+let initialVersion;
 let stateTag = '';
+let activityTag = '';
+let sampling = false;
 let demo;
 let scope = '';
 let view = {};
@@ -33,6 +38,58 @@ let updating = false;
 let pending = false;
 let drawer;
 let runtimeCheck;
+// This short-lived view is for triage only. Every approval and publication
+// still verifies its own head, base and GitHub permissions on the server.
+const pullViews = new Map();
+function pullState(run) {
+  if (!run.number || run.pullState) return run;
+  const item=pullViews.get(run.projectId);
+  const pr=item?.repo===run.repo && item.pulls?.get(run.number);
+  const stale=pr?.state==='open' && ((run.head && run.head!==pr.head) ||
+    (run.base && run.base!==pr.base) || (run.baseRef && run.baseRef!==pr.baseRef));
+  return {...run,pullState:stale?'outdated':pr?.state||'unknown'};
+}
+
+function syncPullStates() {
+  if (!snapshot?.system?.pullStatus || failure || demo || document.hidden) return;
+  const current=location.hash.split('?')[0].split('/')[1] || 'overview';
+  if (current!=='overview' && current!=='reviews') return;
+  const requested=new Map();
+  for(const run of snapshot.runs){
+    if(run.number && !run.pullState && !requested.has(run.projectId)) requested.set(run.projectId,run.id);
+  }
+  for(const id of pullViews.keys()) if(!requested.has(id)) pullViews.delete(id);
+  for(const p of snapshot.projects) {
+    const newest=requested.get(p.id);
+    if(!newest || !p.enabled || (scope && owner(p.repo)!==scope)) continue;
+    const prior=pullViews.get(p.id);
+    const revision=p.policyRevision;
+    const same=prior && prior.repo===p.repo && prior.revision===revision && prior.newest===newest;
+    if(same && (prior.pending || Date.now()<prior.refreshAt)) continue;
+    const record={repo:p.repo,revision,newest,pending:true,pulls:same?prior.pulls:undefined};
+    pullViews.set(p.id,record);
+    const epoch=sessionEpoch;
+    request('projects/'+encodeURIComponent(p.id)+'/pull-status').then(data=>{
+      if(!Array.isArray(data?.pulls)) return [];
+      return data.pulls.filter(pr=>Number.isSafeInteger(pr?.number) && pr.number>0 &&
+        ['open','merged','closed'].includes(pr.state) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(pr.head) &&
+        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(pr.base) && typeof pr.baseRef==='string');
+    }).catch(()=>[]).then(rows=>{
+      if(epoch!==sessionEpoch || pullViews.get(p.id)!==record) return;
+      const key=JSON.stringify(rows);
+      record.pending=false;
+      record.refreshAt=Date.now()+20000;
+      record.pulls=new Map(rows.map(row=>[row.number,row]));
+      record.key=key;
+      if(demo || !snapshot || (same && prior.key===key)) return;
+      if(document.hidden || document.querySelector('dialog[open]') ||
+          document.activeElement.matches('input, textarea, select:not(.orbit select)')) pending=true;
+      else render();
+    });
+  }
+}
+
+
 
 const logo = () => h('div', 'brand', h('img', {src: './icon.svg', width: 29, height: 29, alt: ''}), 'Argus');
 const owner = repo => repo.split('/')[0];
@@ -49,7 +106,7 @@ async function request(path, data, tag = '') {
     signal: AbortSignal.timeout(timeout),
     cache: 'no-store', credentials: 'same-origin', redirect: 'error', mode: 'same-origin'
   });
-  if (res.status === 304 && path === 'state' && tag) return {unchanged:true, tag};
+  if (res.status === 304 && (path === 'state' || path === 'activity') && tag) return {unchanged:true, tag};
   if (!res.ok) {
     const reason = (await res.json().catch(() => null))?.error;
     const err = new Error(res.status === 429 ?
@@ -58,6 +115,7 @@ async function request(path, data, tag = '') {
     err.status = res.status;
     throw err;
   }
+  if (path === 'activity') return {data:await res.json(),tag:res.headers.get('ETag') || ''};
   if (path === 'state') {
     const data = await res.json();
     const observed = res.headers.get('X-Argus-Observed-At');
@@ -71,9 +129,10 @@ async function request(path, data, tag = '') {
 // request. Neither the credential nor any review data goes to browser storage.
 function signIn(message = '') {
   sessionEpoch++;
+  pullViews.clear();
   sequence++;
   snapshot = demo = runtimeCheck = undefined;
-  fetched = failure = scope = stateTag = '';
+  fetched = failure = scope = activityTag = stateTag = '';
   pending = updating = false;
   view = {};
   drawer = undefined;
@@ -191,9 +250,11 @@ async function refresh(manual = false) {
     if (!result.unchanged) {
       const next = result.data;
       if (!next?.system) throw new Error('Missing system status');
+      if (next.system.version) initialVersion ??= next.system.version;
       next.projects ||= [];
       next.runs ||= [];
       changed ||= result.tag ? result.tag !== stateTag : JSON.stringify(next) !== JSON.stringify(snapshot);
+      activityTag = '';
       snapshot = next;
       stateTag = result.tag;
     }
@@ -203,11 +264,12 @@ async function refresh(manual = false) {
     // threshold of a project that has stopped checking GitHub.
     if (manual || changed || Date.now() >= view.revalidateAt) {
       // A background update must not disrupt an editor, search box or dialog.
-      if (!manual && (document.querySelector('dialog[open]') || document.activeElement.matches('input, select, textarea'))) {
+      if (!manual && (document.querySelector('dialog[open]') || document.activeElement.matches('input, textarea, select:not(.orbit select)'))) {
         pending = true;
       } else render();
     }
     tick();
+    syncPullStates();
     const stamp = document.querySelector('#last-sync');
     if (stamp) stamp.textContent = 'Synced ' + fetched;
   } catch (err) {
@@ -313,7 +375,7 @@ function context() {
   if (scope && !orgs.includes(scope)) scope = '';
   const inScope = item => !scope || scope === owner(item.repo);
   const projects = data.projects.filter(inScope);
-  const runs = data.runs.filter(inScope).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const runs = data.runs.filter(inScope).map(run=>data.system.pullStatus && !demo ? pullState(run) : run).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   return {scope, orgs, projects, runs, data, system: data.system, demo: Boolean(demo), view, go, get: path => access(path), post: access, change,
     chooseScope, toggleDemo, runtimeCheck, recheckRuntime, failure, sessionEpoch,
     refreshState: () => epoch === sessionEpoch && refresh(true),
@@ -413,6 +475,7 @@ function palette() {
 }
 
 function render(navigated = false) {
+  syncPullStates();
   const ctx = context();
   if (!ctx) return;
   pending = false;
@@ -430,19 +493,31 @@ function render(navigated = false) {
   document.title = (demo ? 'Sample · ' : '') + title + ' · Argus';
   const focused = document.activeElement;
   const focusKey = focused?.getAttribute('aria-label') || focused?.id;
-  const content = current === 'reviews' && detail ? reviewDetail(ctx, detail) : page(ctx, detail);
+  const orbit = root.querySelector('.orbit');
+  const content = reserveScene(()=>current === 'reviews' && detail ? reviewDetail(ctx, detail) : page(ctx, detail));
   const main = h('main', {id:'main', 'data-page':current, tabindex: -1}, content);
   const skip = button('Skip to content', () => main.focus(), null, 'skip');
-  root.replaceChildren(skip,
-    h('div', 'workspace', header(ctx, current),
+  const workspace = h('div', 'workspace', header(ctx, current),
       demo && h('div', 'banner sample', icon('eye'), 'Sample data · Read-only', button('Exit preview', toggleDemo, 'close', 'quiet')),
+      !demo && initialVersion && ctx.system.version && initialVersion !== ctx.system.version &&
+        h('div',{class:'banner',role:'status'},icon('refresh'),
+          'Argus has been updated. Reload to use the latest dashboard. Reviews will continue.',
+          button('Reload dashboard', () => location.reload(), 'refresh','quiet')),
       !demo && ctx.system.modelPause?.paused && h('div', {class:'banner disconnected', role:'status'}, icon('stop'),
         ctx.system.modelPause.persisted ? 'Model work paused for all organizations.' :
           'Model work paused in memory only. Retry saving before a restart.',
         anchor('settings','Manage pause','text-link')),
       !demo && failure && h('div', {class:'banner disconnected', role:'alert'}, icon('warning'), failure,
         button('Retry', () => refresh(true), 'refresh', 'quiet')),
-      main));
+      main);
+  const slot = main.querySelector('[data-orbit-slot]');
+  if (slot && orbit) {
+    const previous = [...root.childNodes];
+    root.append(skip,workspace);
+    slot.parentElement.moveBefore(orbit,slot);
+    slot.remove();
+    previous.forEach(el=>el.remove());
+  } else root.replaceChildren(skip,workspace);
   if (navigated) {
     window.scrollTo(0, 0);
     main.focus({preventScroll:true});
@@ -453,7 +528,7 @@ function render(navigated = false) {
     }
   } else if (focusKey && !focused.isConnected) {
     const matching = [...root.querySelectorAll('[aria-label], [id]')].find(el =>
-      (el.getAttribute('aria-label') === focusKey || el.id === focusKey) && el.matches('select, button, input') && el.getClientRects().length);
+      (el.getAttribute('aria-label') === focusKey || el.id === focusKey) && el.matches('select, button, input, a[href]') && el.getClientRects().length);
     matching?.focus({preventScroll:true});
   }
 }
@@ -473,11 +548,62 @@ document.addEventListener('keydown', event => {
 document.addEventListener('close', () => { if (pending && !document.querySelector('dialog[open]')) render(); }, true);
 function poll() {
   if (document.hidden || demo || !snapshot || updating) return;
-  if (pending && !document.querySelector('dialog[open]') && !document.activeElement.matches('input, select, textarea')) render();
+  if (pending && !document.querySelector('dialog[open]') && !document.activeElement.matches('input, textarea, select:not(.orbit select)')) render();
   refresh();
 }
-document.addEventListener('visibilitychange', poll);
+// Check once when returning from a discussion opened in this view.
+// Background polling and route changes never initiate GitHub thread reads.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  const id=view.returnFromDiscussion;
+  delete view.returnFromDiscussion;
+  const sync=id && document.querySelector('[data-discussion-sync]');
+  if (!demo && snapshot && sync && sync.dataset.discussionSync===id && !sync.disabled &&
+      !document.querySelector('dialog[open]')) sync.click();
+  else poll();
+});
 setInterval(poll, 15000);
+setInterval(() => { if (!document.hidden) tickLive(Date.now()); }, 1000);
+// Fetch only the transient counters in between catalog refreshes. A new
+// stage, pass or run requires a matching coverage and project snapshot.
+async function sampleActivity() {
+  if (document.hidden || demo || !snapshot || updating || sampling ||
+      !document.querySelector('.live-board')) return;
+  const active = snapshot.runs.filter(run => run.status === 'running');
+  if (!active.length && !snapshot.runs.some(run=>run.status==='queued')) return;
+  if (!snapshot.system.activityFeed || failure || !active.length) {
+    poll();
+    return;
+  }
+  if (document.querySelector('dialog[open]')) return;
+  const current = sequence;
+  sampling = true;
+  try {
+    const result = await request('activity',undefined,activityTag);
+    if (current !== sequence || result.unchanged || demo) return;
+    const updates = result.data?.runs;
+    if (!updates || Object.keys(updates).length !== active.length ||
+        active.some(r => !Object.hasOwn(updates,r.id) || !r.live || updates[r.id].since !== r.live.since ||
+          (updates[r.id].reuseGraph && r.live.graph?.phase !== 'complete'))) {
+      poll();
+      return;
+    }
+    activityTag = result.tag;
+    for (const run of active) {
+      const update = updates[run.id];
+      if (update.reuseGraph) update.graph = run.live.graph;
+      run.live = update;
+    }
+    if (document.querySelector('dialog[open]') || document.activeElement.matches('input,textarea,select:not(.orbit select)')) {
+      pending = true;
+    } else updateActivity();
+  } catch (err) {
+    if (current !== sequence) return;
+    if (err.status === 401) signIn('Session expired. Sign in again to continue.');
+    else poll();
+  } finally { sampling = false; }
+}
+setInterval(sampleActivity, 1000);
 // Refresh the local console only, while the operator is in the short
 // browser sign-in flow. Polling never contacts a provider.
 setInterval(() => {

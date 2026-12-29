@@ -316,3 +316,94 @@ test('activity bars align at every range and width, including dates without labe
   assert.doesNotMatch(await page.locator('#main').innerText(),/Lyra-Works/);
   assert.deepEqual(calls,[]);
 });
+
+test('latest interruption leads to the exact run and keeps provider output separate from input',async t=>{
+  const state=fixture();
+  const p=state.projects[0];
+  const now=new Date().toISOString();
+  const episode={repo:p.repo,projectId:p.id,id:'attempt/3',number:37,status:'failed',depth:'standard',
+    createdAt:now,finishedAt:now,message:'private-placeholder',inputTokens:238100,outputTokens:42500,
+    coverage:{paths:928,verified:0},teams:[{requested:48,responded:31,usable:27},{requested:16,responded:11,usable:5}]};
+  state.runs=[episode];
+  const {page,calls}=await session(t,{state});
+  const lead=page.getByRole('region',{name:'Latest PR review'});
+  const metrics=page.getByRole('region',{name:'Review metrics'});
+  await lead.getByText('0 of 928').waitFor();
+  await lead.getByText('42 of 64').waitFor();
+  await lead.getByText('32',{exact:true}).waitFor();
+  assert.equal(await link(lead,'Inspect failure').getAttribute('href'),'#/reviews/attempt%2F3');
+  assert.doesNotMatch(await lead.innerText(),/private-placeholder/);
+  assert.equal(await lead.getByRole('link').count(),1);
+  assert.equal(await metrics.getByTitle('238,100 input tokens').isVisible(),true);
+  assert.equal(await metrics.getByTitle('42,500 output tokens').isVisible(),true);
+  await metrics.getByText('No completed reviews').waitFor();
+  await page.evaluate(axe.source);
+  for (const width of [320,780,1360]) {
+    await page.setViewportSize({width,height:780});
+    assert.deepEqual(await auditLayout(page),[]);
+  }
+  await page.getByLabel('Organization').selectOption('Atlas');
+  assert.equal(await lead.count(),0);
+  await page.getByLabel('Organization').selectOption('Lyra');
+  await lead.waitFor();
+  state.runs.push({...episode,id:'attempt/4',createdAt:new Date(Date.now()+1000).toISOString(),status:'completed'});
+  await refresh(page);
+  assert.equal(await lead.count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('recent runs show one current review per PR and maps while metrics cover all history',async t=>{
+  const state=fixture(), [p]=state.projects;
+  state.system.pullStatus=true;
+  const run=(id,number,mins,pullState,status='completed')=>{
+    const createdAt=new Date(Date.now()-mins*60000).toISOString();
+    return {id,number,projectId:p.id,repo:p.repo,createdAt,finishedAt:createdAt,status,pullState,depth:'standard',findings:[]};
+  };
+  state.runs=[
+    run('old',32,7,'open'),run('closed',33,2,'closed','failed'),run('current',32,6,'open'),
+    run('merged',31,1,'merged','failed'),run('outdated',34,3,'outdated','failed'),run('map',0,5),
+    run('unknown',35,4,'unknown','partial')
+  ];
+  const {page,calls}=await session(t,{state,width:320});
+  const rows=page.locator('main .runs-table tbody');
+  const ids=()=>rows.locator('a.row-link').evaluateAll(links=>links.map(a=>a.hash.split('/').at(-1)));
+  assert.deepEqual(await ids(),['unknown','map','current']);
+  await rows.getByText('PR status unknown').waitFor();
+  const lead=page.getByRole('region',{name:'Latest PR review'});
+  await lead.getByText('PR status unknown').waitFor();
+  assert.equal(await link(lead,'Inspect coverage').getAttribute('href'),'#/reviews/unknown');
+  assert.equal(await link(page,'View all history').getAttribute('href'),'#/reviews?scope=all');
+  const metrics=page.getByRole('region',{name:'Review metrics'});
+  const total=metrics.getByRole('link').filter({hasText:'PR reviews'});
+  assert.equal(await total.locator('strong').textContent(),'6');
+  assert.equal(new URLSearchParams((await total.getAttribute('href')).split('?')[1]).get('scope'),'all');
+  state.runs=state.runs.filter(r=>['merged','outdated','closed'].includes(r.pullState));
+  await refresh(page);
+  assert.equal(await lead.count(),0);
+  await page.getByText('No current PR reviews or code maps to show.').waitFor();
+  assert.equal(await total.locator('strong').textContent(),'3');
+  assert.deepEqual(await ids(),[]);
+  state.system.pullStatus=false;
+  await refresh(page);
+  assert.deepEqual(await ids(),['merged','closed','outdated']);
+  assert.equal(await link(lead,'Inspect failure').getAttribute('href'),'#/reviews/merged');
+  assert.deepEqual(calls,[]);
+});
+
+test('finished passes with coverage gaps contribute to duration and keep a partial label',async t=>{
+  const state=fixture();
+  const now=Date.now(), startedAt=new Date(now-34000).toISOString();
+  state.system.pullStatus=true;
+  state.runs=[{createdAt:startedAt,startedAt,finishedAt:new Date(now).toISOString(),repo:state.projects[0].repo,
+    number:5,id:'partial',projectId:'p1',depth:'deep',status:'partial',pullState:'merged',
+    coverage:{paths:37,verified:35,completed:6,planned:6,parallel:true}}];
+  const {page}=await session(t,{state});
+  const metrics=page.getByRole('region',{name:'Review metrics'});
+  await metrics.getByText('1 finished · 1 partial').waitFor();
+  const median=metrics.getByRole('link').filter({hasText:'Median time'});
+  assert.match(await median.innerText(),/34s/);
+  await median.click();
+  await page.locator('main tbody a.row-link').waitFor();
+  assert.equal(await page.getByLabel('Status',{exact:true}).inputValue(),'finished');
+  await page.locator('main tbody').getByText('Partial coverage').waitFor();
+});

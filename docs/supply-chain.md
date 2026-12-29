@@ -19,9 +19,15 @@ Argus checks Git tree mode `160000` on **both sides** of each change. This mode 
 
 **External code remains unexamined.** The Git reader labels the pointer and records the old and new IDs where present in the bounded diff excerpt. Detection uses the two verified commit trees, without fetching a submodule or interpreting `.gitmodules` as configuration. Pointers supply no source lines, project-rule evidence or mapped external code. A regular file on the other side of a replacement receives the usual text checks.
 
-Compare each changed pointer with an independently trusted upstream revision and review the corresponding upstream changes. A completed review still requires a separate human decision in Argus. Only a manual rerun tied to the same project, pull request, head, base, target branch and review restrictions can use that decision. With the GitHub check enabled, it cannot pass while verification is pending. With the check disabled, the warning remains in Argus. Human verification cannot override incomplete coverage from unsupported file types, binary data or omitted paths.
+Compare each changed pointer with an independently trusted upstream revision and review the corresponding upstream changes. A completed review still requires a separate human decision in Argus. Only a manual rerun tied to the same project, pull request, head, base, target branch and review restrictions can use that decision. With the GitHub check enabled, it cannot pass while verification is pending. Argus shows the warning even with the check disabled. An optional [GitHub report](review-trust.md#github-reports-for-restricted-reviews) can show the pending count. Posting a report leaves verification pending. Human verification cannot override incomplete coverage from unsupported file types, binary data or omitted paths.
 
 The Git reader retains changed paths of at most 1,024 bytes each within the metadata budget. When it detects a pointer outside those limits or at an unsafe path, it keeps the manual warning and omits that path. If the raw tree diff exceeds 2 MiB, Argus cannot classify it reliably and blocks the incomplete review.
+
+## Script changes and coverage
+
+A supported `package.json` edit can change a test command without changing any dependencies. Argus compares both Git blobs, validates the script maps and requires every other field to be unchanged. Proven script-only edits require a build automation check. Missing, malformed or ambiguous snapshots keep the dependency warning. Other changed manifests and directory rules still apply independently. A parser returning zero version changes does not settle any of these decisions.
+
+A run can finish all model passes and still have partial coverage. The coverage details name omitted paths where available. See [supply-chain evidence](review-trust.md#supply-chain-evidence) for the separate operator checklist.
 
 ## Matching and display
 

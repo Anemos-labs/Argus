@@ -34,18 +34,24 @@ type permit struct {
 }
 
 type revisionPreview struct {
-	Number       int      `json:"number"`
-	Passes       int      `json:"passes,omitempty"`
-	Head         string   `json:"head"`
-	Base         string   `json:"base"`
-	BaseRef      string   `json:"baseRef"`
-	Restricted   bool     `json:"restricted"`
-	Private      bool     `json:"private"`
-	Draft        bool     `json:"draft"`
-	Allowed      bool     `json:"allowed"`
-	Permit       string   `json:"permit"`
-	SupplyRun    string   `json:"supplyRun,omitempty"`
-	SupplyChecks []string `json:"supplyChecks,omitempty"`
+	// The dialog can predate the preview. Return the permit's settings
+	// revision so it can detect a change to the displayed provider or budget.
+	PolicyRevision string   `json:"policyRevision"`
+	GitHubThreads  bool     `json:"githubThreads,omitempty"`
+	FixturePaths   []string `json:"fixturePaths,omitempty"`
+	GitHubReports  bool     `json:"githubReports,omitempty"`
+	Number         int      `json:"number"`
+	Passes         int      `json:"passes,omitempty"`
+	Head           string   `json:"head"`
+	Base           string   `json:"base"`
+	BaseRef        string   `json:"baseRef"`
+	Restricted     bool     `json:"restricted"`
+	Private        bool     `json:"private"`
+	Draft          bool     `json:"draft"`
+	Allowed        bool     `json:"allowed"`
+	Permit         string   `json:"permit"`
+	SupplyRun      string   `json:"supplyRun,omitempty"`
+	SupplyChecks   []string `json:"supplyChecks,omitempty"`
 }
 
 type approvalRequest struct {
@@ -137,13 +143,13 @@ func (s *Service) pruneApprovals(next catalog) {
 	}
 }
 
-// Only complete evidence for the exact reviewed commits is eligible. The
+// Only a verified inventory for the exact reviewed commits is eligible. The
 // operator must separately opt into using it when submitting the permit.
 func (a permit) matchesSupply(run *Run) bool {
 	return run != nil && run.ID != "" && len(run.ID) <= 128 && run.ProjectID == a.project.ID &&
 		run.Repo == a.project.Repo && run.Number == a.number && run.Restricted == a.approval.Restricted &&
 		run.Head == a.approval.Head && run.Base == a.approval.Base && run.BaseRef == a.approval.BaseRef &&
-		run.FinishedAt != nil && run.Status == "completed" && len(run.SupplyChain) > 0 && run.SupplyReviewed == "" && len(run.SupplyChecks) == 0
+		run.FinishedAt != nil && (run.Status == "completed" || run.Status == "partial" && run.SupplyInventory) && len(run.SupplyChain) > 0 && run.SupplyReviewed == "" && len(run.SupplyChecks) == 0
 }
 
 // A checklist is optional as a whole. Validate both the answers the operator
@@ -205,6 +211,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 	}
 	a := permit{app: s.app, project: approvalProject(*p), fileOnly: s.cfg.Review.FileOnly,
 		number: req.number, expires: time.Now().Add(permitLifetime)}
+	a.project.FixturePaths = slices.Clone(p.FixturePaths)
 	a.project.Models = slices.Clone(p.Models)
 	a.project.Rules = slices.Clone(p.Rules)
 	token := rand.Text()
@@ -247,8 +254,16 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	restricted := pr.NeedsApproval(meta)
-	out := revisionPreview{Number: req.number, Passes: req.passes, Head: pr.Head.SHA, Base: pr.Base.SHA, BaseRef: pr.Base.Ref,
-		Restricted: restricted, Private: meta.Private, Draft: pr.Draft, Allowed: !restricted || a.fileOnly}
+	if restricted && project.GitHubReports && meta.Private != project.Private {
+		reject(w, 409, "Repository visibility changed. Refresh this project before authorizing publication.")
+		return
+	}
+	out := revisionPreview{PolicyRevision: project.PolicyRevision, Number: req.number, Passes: req.passes,
+		Head: pr.Head.SHA, Base: pr.Base.SHA, BaseRef: pr.Base.Ref,
+		Restricted: restricted, GitHubReports: restricted && project.GitHubReports, GitHubThreads: restricted && project.GitHubReports, Private: meta.Private, Draft: pr.Draft, Allowed: !restricted || a.fileOnly}
+	if restricted && a.fileOnly {
+		out.FixturePaths = slices.Clone(project.FixturePaths)
+	}
 	s.mu.Lock()
 	s.pruneApprovals(s.db)
 	_, current := s.approvals[key]

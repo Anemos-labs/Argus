@@ -1,0 +1,167 @@
+// Synthetic local history only. The browser intercepts every request.
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const axe = require('axe-core');
+const {fixture,session,role,link,heading,navigate,auditLayout} = require('./browser.cjs');
+
+function run(id,number,minutes,patch={}) {
+  const createdAt = new Date(Date.now()-minutes*60000).toISOString();
+  return {id,number,repo:'Lyra/merchant',projectId:'p1',pullState:'open',createdAt,
+    status:'completed',startedAt:createdAt,finishedAt:createdAt,reason:'manual',team:8,depth:'standard',
+    head:'a'.repeat(40),base:'b'.repeat(40),baseRef:'main',findings:[],...patch};
+}
+function history(...runs) {
+  const state=fixture();
+  Object.assign(state.system,{pullStatus:true,runDeletion:true,githubReports:true,runtime:'file-only'});
+  state.runs=runs;
+  return state;
+}
+const table = page => page.locator('.runs-table');
+const row = (page,id) => table(page).locator('tbody tr').filter({
+  has:page.locator('a.row-link[href="#/reviews/'+encodeURIComponent(id)+'"]')
+});
+const ids = page => table(page).locator('a.row-link').evaluateAll(links=>links.map(a=>decodeURIComponent(a.hash.slice(10))));
+const remove = locator => locator.getByRole('button',{name:/^Delete run for /});
+const confirmation = page => page.getByRole('dialog',{name:'Delete run?',exact:true});
+const action = id => ({method:'POST',target:'/api/projects/p1/runs/'+encodeURIComponent(id)+'/delete',data:{confirm:id}});
+
+test('current PRs keep active jobs and maps, history keeps older results without reopening attention', async t => {
+  const issue={gateConclusion:'failure'};
+  const state=history(
+    run('old',4,30,issue),run('latest',4,1),run('unconfirmed',5,2,{pullState:'unknown',...issue}),
+    run('other',4,3,{repo:'Atlas/client',projectId:'p2'}),
+    run('queued',4,4,{status:'queued',finishedAt:null}),run('map',0,5),
+    run('active',7,6,{status:'running',finishedAt:null,pullState:'outdated'}),
+    run('merged',8,7,{pullState:'merged',...issue}),run('closed',9,8,{pullState:'closed',...issue}),
+    run('outdated',10,9,{pullState:'outdated',...issue}),run('failed',11,10,{status:'failed'}));
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'reviews');
+  assert.equal(await role(page,'Current').getAttribute('aria-pressed'),'true');
+  assert.deepEqual(await ids(page),['latest','unconfirmed','other','queued','map','active','failed']);
+  await row(page,'unconfirmed').getByText('PR status unknown').waitFor();
+  for (const id of ['queued','active','map']) assert.equal(await row(page,id).locator('td').nth(2).innerText(),'—');
+  for (const id of ['latest','failed']) assert.equal(await row(page,id).locator('td').nth(2).innerText(),'0');
+  for (const id of ['queued','active']) assert.equal(await remove(row(page,id)).count(),0);
+  await role(page,'All history').click();
+  assert.equal(new URL(page.url()).hash,'#/reviews?scope=all');
+  assert.equal((await ids(page)).length,state.runs.length);
+  await row(page,'old').getByText(/Earlier run/).waitFor();
+  await row(page,'outdated').getByText('Outdated revision').waitFor();
+  await page.getByLabel('Outcome').selectOption('attention');
+  assert.deepEqual(await ids(page),['unconfirmed']);
+  await page.getByLabel('Outcome').selectOption('');
+  await role(page,'Closed & merged').click();
+  assert.deepEqual(await ids(page),['merged','closed']);
+  await page.reload();
+  await heading(page,'Reviews').waitFor();
+  assert.equal(await role(page,'Closed & merged').getAttribute('aria-pressed'),'true');
+  assert.deepEqual(await ids(page),['merged','closed']);
+  await page.evaluate(axe.source);
+  for (const width of [320,680,1200]) {
+    await page.setViewportSize({width,height:820});
+    assert.equal(await remove(row(page,'merged')).isVisible(),true);
+    assert.deepEqual(await auditLayout(page),[]);
+  }
+  await role(page,'Clear filters').click();
+  assert.equal(new URL(page.url()).hash,'#/reviews');
+  assert.equal(await row(page,'old').count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('archived details allow local cleanup and block publication, closed PRs cannot be rerun', async t => {
+  const state=history(...['closed','merged','outdated'].map((pullState,i)=>run(pullState,i+1,i+1,
+    {restricted:true,pullState,coverage:{verified:1,paths:2,parallel:true,completed:3,planned:4,repacked:1,ballots:{}},status:'partial'})));
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'reviews');
+  await heading(page,'No current runs').waitFor();
+  await role(page,'View all history').click();
+  for (const run of state.runs) {
+    await row(page,run.id).locator('a.row-link').click();
+    await heading(page,'Partial coverage').waitFor();
+    assert.equal(await role(page,'Run again').count(),run.pullState==='outdated'?1:0);
+    assert.equal(await role(page,'Preview GitHub report').count(),0);
+    assert.equal(await role(page,'Delete run').count(),1);
+    await link(page,'All runs').click();
+    await heading(page,'Reviews').waitFor();
+    assert.equal(await role(page,'All history').getAttribute('aria-pressed'),'true');
+  }
+  assert.deepEqual(calls,[]);
+});
+
+test('overview deletion confirms the exact run, retains errors and never changes pages', async t => {
+  const target=run('report/1?rev',33,2);
+  const state=history(target,run('unrelated',0,1));
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if (!call.target.endsWith('/delete')) return;
+    if (calls.length===1) return {status:409,json:{error:'Wait for work using this run to finish before deleting it.'}};
+    state.runs=state.runs.filter(r=>r.id!==call.data.confirm);
+  }});
+  const dialog=confirmation(page);
+  const open=()=>remove(row(page,target.id)).click();
+  await open();
+  await dialog.getByText('Lyra/merchant #33',{exact:true}).waitFor();
+  await dialog.getByText(target.head,{exact:true}).waitFor();
+  await dialog.getByText(/Requested .*Completed/).waitFor();
+  await dialog.getByText(/permanently deletes the local run.*GitHub comments and checks/).waitFor();
+  await role(dialog,'Cancel').click();
+  assert.deepEqual(calls,[]);
+  await open();
+  await role(dialog,'Delete run').click();
+  await dialog.getByRole('alert').filter({hasText:/Wait for work/}).waitFor();
+  assert.deepEqual(calls,[action(target.id)]);
+  await role(dialog,'Delete run').click();
+  await dialog.waitFor({state:'hidden'});
+  await heading(page,'Security overview').waitFor();
+  assert.deepEqual(await ids(page),['unrelated']);
+  assert.deepEqual(calls,[action(target.id),action(target.id)]);
+});
+
+test('deleting from a row or detail preserves the scope, local search and bounded page', async t => {
+  const state=history(...Array.from({length:18},(_,i)=>run('saved-'+i,80,i+1,{pullState:'merged'})));
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if (call.target.endsWith('/delete')) state.runs=state.runs.filter(r=>r.id!==call.data.confirm);
+  }});
+  await navigate(page,'reviews?scope=closed&status=completed');
+  const search=page.getByLabel('Search runs');
+  await search.fill('merchant');
+  await role(page,'Next').click();
+  assert.deepEqual(await ids(page),['saved-15','saved-16','saved-17']);
+  await remove(row(page,'saved-15')).click();
+  await role(confirmation(page),'Delete run').click();
+  await confirmation(page).waitFor({state:'hidden'});
+  assert.deepEqual(await ids(page),['saved-16','saved-17']);
+  await row(page,'saved-16').locator('a.row-link').click();
+  await role(page,'Delete run').click();
+  await role(confirmation(page),'Delete run').click();
+  await heading(page,'Reviews').waitFor();
+  assert.equal(await search.inputValue(),'merchant');
+  assert.equal(new URL(page.url()).hash,'#/reviews?scope=closed&status=completed');
+  assert.deepEqual(await ids(page),['saved-17']);
+  await remove(row(page,'saved-17')).click();
+  await role(confirmation(page),'Delete run').click();
+  await confirmation(page).waitFor({state:'hidden'});
+  assert.equal((await ids(page)).length,15);
+  assert.equal(await role(page,'Next').count(),0);
+  assert.deepEqual(calls,[action('saved-15'),action('saved-16'),action('saved-17')]);
+});
+
+test('older services and unfinished runs expose no destructive controls', async t => {
+  const state=fixture();
+  state.runs=[run('first',3,2),run('second',3,1,{finishedAt:null})];
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'reviews');
+  assert.deepEqual(await ids(page),['second','first']);
+  assert.equal(await page.getByRole('group',{name:'Review history'}).count(),0);
+  assert.equal(await remove(page).count(),0);
+  state.system.runDeletion=true;
+  await page.reload();
+  await heading(page,'Reviews').waitFor();
+  assert.equal(await remove(page).count(),1);
+  await row(page,'second').locator('a.row-link').click();
+  await heading(page,'Lyra/merchant #3').waitFor();
+  assert.equal(await role(page,'Delete run').count(),0);
+  await role(page,'Explore sample data').click();
+  await navigate(page,'reviews');
+  assert.equal(await remove(page).count(),0);
+  assert.deepEqual(calls,[]);
+});

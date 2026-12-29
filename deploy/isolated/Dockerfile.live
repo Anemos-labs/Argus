@@ -29,8 +29,10 @@ RUN go mod download -json github.com/anemos-labs/sleipnir@v1.22.2 > /tmp/module.
     && go run ./deploy/fileonly/compat "$(go env GOMODCACHE)/github.com/anemos-labs/sleipnir@v1.22.2" /tmp/argus-sleipnir /out \
     && go build -C /tmp/argus-sleipnir -mod=readonly -trimpath -buildvcs=false \
        -ldflags='-s -w -buildid= -X main.version=v1.22.2' -o /out/sleipnir ./cmd/sleipnir
-RUN --network=none go test -C /tmp/argus-sleipnir -mod=readonly -trimpath -buildvcs=false \
+RUN --network=none ARGUS_CORRECT=/tmp/correction.ndjson go test -C /tmp/argus-sleipnir -mod=readonly -trimpath -buildvcs=false \
     -run '^TestArgus' -count=1 -timeout=90s ./internal/session
+COPY internal/harness ./internal/harness
+RUN --network=none ARGUS_NATIVE_REPLAY=/tmp/correction.ndjson go test -trimpath -buildvcs=false -count=1 -run '^TestBatchNative' ./internal/harness
 # Use the managed callback only for this binary. The ordinary CLI is built
 # without this overlay. Both login test packages use in-process fake issuers.
 RUN --network=none go test -C /tmp/argus-sleipnir -mod=readonly -trimpath -buildvcs=false \

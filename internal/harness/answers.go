@@ -31,7 +31,9 @@ func (s *Stream) answer(id string) *answer {
 	if a := s.answers[id]; a != nil {
 		return a
 	}
-	if len(s.answers) >= maxAnswers {
+	// Reserve room for the coordinator and replacement workers. A
+	// small group does not inherit the capacity of the entire roster.
+	if len(s.answers) >= max(maxAnswers, s.mixedWorkers+32) {
 		return nil
 	}
 	a := new(answer)

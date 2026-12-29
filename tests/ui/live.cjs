@@ -1,0 +1,313 @@
+// Browser snapshots only. All requests are intercepted by the shared harness.
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const axe = require('axe-core');
+const {fixture,session,role,link,heading,navigate,auditLayout} = require('./browser.cjs');
+
+const at = seconds => new Date(Date.now()+seconds*1000).toISOString();
+const region = (page,name) => page.getByRole('region',{name,exact:true});
+const activity = page => region(page,'Live activity');
+const progress = page => region(page,'Run progress');
+const groups = board => board.getByRole('list',{name:'Current pass groups',exact:true});
+const wave = board => board.getByRole('list',{name:'Current wave groups',exact:true});
+const metric = (board,label) => board.locator('dl.live-stats').getByText(label,{exact:true}).locator('..').locator('dd');
+const running = (p, overrides={}) => ({
+  repo:p.repo,projectId:p.id,id:'active',number:13,reason:'manual',status:'running',
+  depth:'standard',team:8,workers:0,inputTokens:0,outputTokens:0,posted:0,findings:[],
+  createdAt:at(-85),startedAt:at(-80),finishedAt:null,coverage:{started:2,planned:5,verified:3,paths:12,binary:1,excluded:2},
+  live:{stage:'review',since:at(-40),lastEvent:at(-6),deadline:at(600),
+    responses:19,events:31,inputTokens:14204,outputTokens:382,groups:[
+      {label:'First <b>group</b>',expected:4,workers:3,responses:12,events:20,lastEvent:at(-8),done:false},
+      {label:'Second group',expected:4,workers:1,responses:7,events:11,lastEvent:at(-6),done:false}
+    ]},
+  ...overrides
+});
+const queued = (p,overrides={}) => running(p,{id:'waiting',status:'queued',number:14,
+  startedAt:null,live:null,coverage:null,...overrides});
+
+test('active snapshots distinguish worker replies, turns, verified paths and usage across passes',async t=>{
+  const state=fixture();
+  const run=running(state.projects[0],{workers:8,inputTokens:18232,outputTokens:724});
+  state.runs=[run,queued(state.projects[1])];
+  const {page,calls}=await session(t,{state});
+  const live=activity(page);
+  await live.locator('.live-stage').filter({hasText:'Reviewing changes'}).waitFor();
+  assert.equal(await live.locator('.live-pass').innerText(),'Pass 2 of 5');
+  for (const [label,value] of Object.entries({'Paths verified':'3 of 12','Worker replies':'4 of 8',
+    'Provider turns':'19','Events':'31','Input tokens':'14,204','Response tokens':'382'})) {
+    assert.equal(await metric(live,label).innerText(),value);
+  }
+  const bar=live.locator('dl.live-stats').getByRole('progressbar',{name:'Paths verified'});
+  assert.equal(await bar.getAttribute('value'),'3');
+  assert.equal(await bar.getAttribute('max'),'12');
+  assert.match(await bar.getAttribute('aria-description'),/every piece has had a complete independent review/);
+  assert.match(await live.locator('.live-verification').innerText(),/Indexed paths can still be pending/);
+  assert.match(await live.innerText(),/distinct participants observed in this pass/);
+  assert.equal(await live.locator('.live-dispatch,.live-wave').count(),0);
+  assert.match(await metric(live,'Last event').innerText(),/ago$/);
+  assert.equal(await groups(live).locator('b').count(),0);
+  assert.match(await groups(live).innerText(),/First <b>group<\/b>/);
+  assert.match(await groups(live).innerText(),/3 of 4 workers/);
+  assert.match(await groups(live).innerText(),/12 turns/);
+  await live.getByText('Queued',{exact:true}).waitFor();
+  await page.getByLabel('Organization').selectOption('Lyra');
+  assert.doesNotMatch(await live.innerText(),/Atlas\/client/);
+  await link(live,'Open live run for Lyra/merchant #13').click();
+  const detail=progress(page);
+  await detail.waitFor();
+  assert.match(await detail.innerText(),/Deadline · .* left/);
+  assert.match(await detail.innerText(),/Provider turns include coordinator and tool activity/);
+  assert.match(await detail.locator('.live-verification').innerText(),/every piece has had a complete independent review/);
+  assert.equal(await metric(detail,'Input tokens').innerText(),'14,204');
+  const usage=heading(page,'Sleipnir usage').locator('../..');
+  assert.match(await usage.innerText(),/Earlier passes/);
+  assert.match(await usage.innerText(),/18,232/);
+  assert.doesNotMatch(await usage.innerText(),/14,204/);
+  await page.getByText('Awaiting review results.',{exact:true}).waitFor();
+  assert.equal(await heading(page,'No findings recorded').count(),0);
+  assert.equal(await role(page,'Cancel run').isVisible(),true);
+  assert.deepEqual(calls,[]);
+});
+
+test('parallel waves count dispatched, active and replying workers across collapsed groups and switch to lead checks',async t=>{
+  const state=fixture();
+  const run=running(state.projects[0],{coverage:{parallel:true,batch:2,started:5,planned:9,verified:0,paths:7}});
+  run.live.groups=[
+    {label:'First',expected:4,started:3,active:2,workers:1,responses:5,events:9,lastEvent:at(-1),done:false},
+    // One request finished without a reply. In-flight counts must come from dispatch reports.
+    {label:'Second',expected:2,started:2,active:0,workers:1,responses:4,events:6,done:true},
+    {label:'Third',expected:2,started:0,active:0,workers:0,responses:0,events:0,done:false},
+    {label:'Fourth',expected:1,started:1,active:0,workers:1,responses:3,events:5,done:true},
+    {label:'Fifth',expected:3,started:2,active:1,workers:1,responses:7,events:11,done:false},
+    {label:'Coordinator',expected:0,started:0,active:0,workers:0,responses:0,events:0,done:false}
+  ];
+  state.runs=[run];
+  const {page,calls}=await session(t,{state,width:320});
+  await page.evaluate(axe.source);
+  const live=activity(page);
+  assert.equal(await live.locator('.live-pass').innerText(),'Passes started 5 of 9');
+  assert.equal(await live.locator('.live-wave').innerText(),'2 passes scheduled in this wave');
+  assert.equal(await wave(live).getByRole('listitem').count(),4);
+  for(const [label,value] of Object.entries({'Active workers':'3','Workers dispatched':'8 of 12',
+    'Worker replies':'4 of 12','Provider turns':'19','Paths verified':'0 of 7'})) {
+    assert.equal(await metric(live,label).innerText(),value);
+  }
+  const first=wave(live).getByRole('listitem').first();
+  for(const value of ['2 active','3 of 4 dispatched','1 of 4 replies','9 events']) {
+    assert.equal(await first.getByText(value,{exact:true}).count(),1);
+  }
+  assert.match(await first.innerText(),/Last event .* ago/);
+  assert.deepEqual(await auditLayout(page),[]);
+  await link(live,'View all 6 groups').click();
+  const detail=progress(page);
+  await detail.waitFor();
+  assert.equal(await wave(detail).getByRole('listitem').count(),6);
+  assert.equal(await metric(detail,'Workers dispatched').innerText(),'8 of 12');
+  assert.doesNotMatch(await wave(detail).getByRole('listitem').last().innerText(),/dispatched|active|0 of 0/);
+  assert.equal(await detail.locator('.pool-status progress').getAttribute('max'),'12');
+  assert.match(await detail.locator('.pool-status').innerText(),/4 queued/);
+  assert.deepEqual(await auditLayout(page),[]);
+  // Same pass counters and stage. New dispatches and group events still update.
+  Object.assign(run.live.groups[2],{started:2,active:2,events:1,lastEvent:at(-1)});
+  run.live.events++;
+  await metric(detail,'Workers dispatched').filter({hasText:'10 of 12'}).waitFor();
+  assert.equal(await metric(detail,'Active workers').innerText(),'5');
+  assert.equal(await metric(detail,'Worker replies').innerText(),'4 of 12');
+  assert.equal(await wave(detail).getByRole('listitem').nth(2).getByText('1 event',{exact:true}).count(),1);
+  Object.assign(run.live,{stage:'synthesis',responses:1,events:2,groups:[
+    {label:'Verifier',expected:2,started:2,active:1,workers:1,responses:1,events:2,done:false}
+  ]});
+  await detail.locator('.live-stage').filter({hasText:'Checking responses'}).waitFor();
+  assert.equal(await metric(detail,'Worker replies').count(),0);
+  assert.equal(await metric(detail,'Active leads').innerText(),'1');
+  assert.equal(await metric(detail,'Leads dispatched').innerText(),'2 of 2');
+  assert.equal(await metric(detail,'Lead replies').innerText(),'1 of 2');
+  assert.match(await detail.innerText(),/Leads check completed worker responses/);
+  assert.deepEqual(calls,[]);
+});
+
+test('dispatch before the first group is pending and explicit zeros stay distinct from missing counters',async t=>{
+  const state=fixture();
+  const run=running(state.projects[0],{coverage:{parallel:true,batch:0,started:0,planned:4,verified:0,paths:3},
+    live:{stage:'map',since:at(-2),groups:null,events:0,responses:0}});
+  state.runs=[run,running(state.projects[1],{id:'preflight',number:21,coverage:null,live:{stage:'inventory'}})];
+  const {page,calls}=await session(t,{state});
+  const live=activity(page);
+  await live.locator('.live-stage').filter({hasText:'Mapping code'}).waitFor();
+  const preflight=live.locator('.live-job').filter({hasText:'Planning review'});
+  assert.match(await preflight.innerText(),/Review activity is pending/);
+  assert.equal(await preflight.locator('.live-dispatch').count(),0);
+  assert.equal(await live.locator('.live-wave').count(),0);
+  assert.equal(await live.locator('.live-pass').innerText(),'Passes started 0 of 4');
+  for(const label of ['Active workers','Workers dispatched','Worker replies']) {
+    assert.equal(await metric(live,label).innerText(),'Pending');
+  }
+  assert.equal(await metric(live,'Paths verified').innerText(),'0 of 3');
+  assert.match(await live.locator('.live-verification').innerText(),/every piece has had a complete independent review/);
+  Object.assign(run.coverage,{batch:1,started:1});
+  Object.assign(run.live,{stage:'review',groups:[
+    {label:'Snapshot',expected:3,started:0,active:0,workers:0,responses:0,events:0,done:false}
+  ]});
+  await live.locator('.live-wave').filter({hasText:'1 pass scheduled in this wave'}).waitFor();
+  assert.equal(await metric(live,'Active workers').innerText(),'0');
+  assert.equal(await metric(live,'Workers dispatched').innerText(),'0 of 3');
+  assert.equal(await metric(live,'Worker replies').innerText(),'0 of 3');
+  Object.assign(run.live.groups[0],{started:undefined,active:undefined,workers:1,responses:1,events:2});
+  Object.assign(run.live,{responses:1,events:2});
+  await metric(live,'Worker replies').filter({hasText:'1 of 3'}).waitFor();
+  assert.equal(await metric(live,'Active workers').innerText(),'Pending');
+  assert.equal(await metric(live,'Workers dispatched').innerText(),'Pending');
+  assert.deepEqual(calls,[]);
+});
+
+test('clocks advance across conditional polls, changed snapshots replace progress and completion removes it',async t=>{
+  const state=fixture();
+  const run=running(state.projects[0]);
+  state.runs=[run];
+  let version=1,unchanged=0;
+  const {page,calls}=await session(t,{state,respondState:headers=>{
+    const tag='"version'+version+'"';
+    if(headers['if-none-match']===tag) {
+      unchanged++;
+      return {status:304,headers:{ETag:tag}};
+    }
+    return {json:state,headers:{ETag:tag}};
+  }});
+  const live=activity(page);
+  const before=await metric(live,'Last event').innerText();
+  const request=page.waitForResponse(r=>r.url().endsWith('/api/state'));
+  await page.waitForFunction(before=>{
+    const age=document.querySelector('.live-stats [data-live-clock="age"]');
+    return age && age.textContent!==before;
+  },before);
+  await request;
+  assert.ok(unchanged>0);
+  assert.equal(await metric(live,'Worker replies').innerText(),'4 of 8');
+  assert.equal(await page.getByText(/Connection lost/).count(),0);
+  Object.assign(run.live,{stage:'verify',since:at(-1),events:64,responses:25});
+  Object.assign(run.coverage,{started:5,verified:10});
+  version++;
+  await live.locator('.live-stage').filter({hasText:'Verifying results'}).waitFor();
+  assert.equal(await metric(live,'Paths verified').innerText(),'10 of 12');
+  assert.equal(await metric(live,'Provider turns').innerText(),'25');
+  await link(live,'Open live run for Lyra/merchant #13').click();
+  await progress(page).waitFor();
+  Object.assign(run,{status:'completed',finishedAt:at(0),live:null});
+  version++;
+  await heading(page,'No findings recorded').waitFor();
+  assert.equal(await progress(page).count(),0);
+  await navigate(page,'overview');
+  assert.equal(await live.count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('queued, indexing and older jobs render only known progress and no empty success',async t=>{
+  const state=fixture();
+  const job=queued(state.projects[0]);
+  const old=running(state.projects[1],{id:'index',number:0,live:undefined,coverage:null,message:'Preparing code map.'});
+  state.runs=[job,old];
+  const {page,calls}=await session(t,{state});
+  const live=activity(page);
+  await live.getByText('In progress',{exact:true}).waitFor();
+  assert.equal(await live.locator('dl.live-stats').count(),0);
+  const metrics=region(page,'Review metrics');
+  assert.match(await metrics.innerText(),/Awaiting results/);
+  assert.match(await metrics.innerText(),/Awaiting completion/);
+  assert.match(await metrics.innerText(),/Awaiting usage/);
+  await link(live,'Open live run for Lyra/merchant #14').click();
+  await progress(page).getByText('Queued',{exact:true}).waitFor();
+  assert.match(await progress(page).innerText(),/Waiting /);
+  assert.doesNotMatch(await progress(page).innerText(),/Elapsed|Deadline|turns|Paths verified|Pass 0/);
+  assert.equal(await heading(page,'No findings recorded').count(),0);
+  await navigate(page,'reviews/index');
+  await page.getByText('Preparing code map.',{exact:true}).waitFor();
+  assert.equal(await heading(page,'Findings').count(),0);
+  Object.assign(old,{live:{stage:'map',since:at(-2),groups:null,events:0,responses:0,deadline:at(-1)}});
+  await progress(page).locator('.live-stage').filter({hasText:'Mapping code'}).waitFor();
+  assert.match(await progress(page).innerText(),/Deadline reached/);
+  assert.equal(await progress(page).locator('dl.live-stats').count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('panel groups include the independent coordinator without counting it as a worker and fit a phone',async t=>{
+  const state=fixture();
+  const run=running(state.projects[0],{panel:true});
+  const longName='Example-'+'a'.repeat(75);
+  run.live.groups=Array.from({length:8},(_,i)=>({label:i===0?longName:'Worker '+(i+1),
+    expected:1,workers:0,responses:0,events:0,done:false}));
+  run.live.groups.push({label:'Coordinator',expected:0,workers:0,responses:0,events:0,done:false});
+  Object.assign(run.live,{events:0,responses:0,inputTokens:0,outputTokens:0,lastEvent:null});
+  state.runs=[run];
+  const {page,calls}=await session(t,{state,width:320});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.evaluate(axe.source);
+  const live=activity(page);
+  assert.equal(await metric(live,'Worker replies').innerText(),'8 expected');
+  assert.equal(await metric(live,'Provider turns').innerText(),'Pending');
+  assert.equal(await metric(live,'Last event').count(),0);
+  assert.equal(await groups(live).getByRole('listitem').count(),4);
+  assert.equal(await live.locator('.live-dot').evaluate(el=>getComputedStyle(el).animationName),'none');
+  assert.deepEqual(await auditLayout(page),[]);
+  await link(live,'View all 9 groups').click();
+  const detail=progress(page);
+  await detail.waitFor();
+  assert.equal(await groups(detail).getByRole('listitem').count(),9);
+  assert.match(await groups(detail).innerText(),/Coordinator/);
+  assert.doesNotMatch(await groups(detail).innerText(),/0 of 0|0 turns|0 workers/);
+  assert.equal(await metric(detail,'Response tokens').innerText(),'Pending');
+  for (const width of [320,768,1360]) {
+    await page.setViewportSize({width,height:820});
+    assert.deepEqual(await auditLayout(page),[]);
+  }
+  assert.deepEqual(calls,[]);
+});
+
+test('a server update offers a reload without interrupting live work',async t=>{
+  const state=fixture();
+  state.system.version='first';
+  const {page}=await session(t,{state});
+  const reload=role(page,'Reload dashboard');
+  assert.equal(await reload.count(),0);
+  state.system.version='second';
+  await role(page,'Refresh state').click();
+  await reload.waitFor();
+  assert.equal(await reload.count(),1);
+  await Promise.all([page.waitForEvent('load'),reload.click()]);
+  await role(page,'Refresh state').waitFor();
+  assert.equal(await reload.count(),0);
+});
+
+test('single-model waves keep previous token usage visible without duplicating the roster',async t=>{
+  const state=fixture();
+  const run=running(state.projects[0],{team:128,providerTurns:600,inputTokens:12000,outputTokens:700,
+    coverage:{parallel:true,batch:91,started:219,planned:219,verified:316,paths:1603}});
+  run.live.groups=[{label:'Synthetic',expected:364,started:364,active:4,workers:360,responses:360,events:1120,done:false}];
+  state.runs=[run];
+  const {page}=await session(t,{state,width:350});
+  await page.evaluate(axe.source);
+  const live=activity(page);
+  assert.equal(await live.locator('.live-group').count(),0);
+  assert.match(await live.locator('.pool-owner').innerText(),/All assignments dispatched/);
+  assert.equal(await metric(live,'Input tokens').innerText(),'26,204');
+  assert.equal(await metric(live,'Response tokens').innerText(),'1,082');
+  assert.equal(await metric(live,'Provider turns').innerText(),'619');
+  assert.equal(await metric(live,'Active workers').innerText(),'4');
+  assert.deepEqual(await auditLayout(page),[]);
+});
+
+test('second review explains new assignments and counts the replacement passes once',async t=>{
+  const state=fixture();
+  const run=running(state.projects[0],{coverage:{parallel:true,started:9,planned:9,repacked:1,completed:6,
+    batch:2,verified:30,paths:36,ballots:{valid:24}}});
+  state.runs=[run];
+  const {page}=await session(t,{state});
+  await activity(page).getByText(/1 incomplete pass was split into smaller groups/).waitFor();
+  Object.assign(run,{status:'completed',finishedAt:at(-3),live:null});
+  Object.assign(run.coverage,{verified:36,completed:8,ballots:{valid:32}});
+  await role(page,'Refresh state').click();
+  await navigate(page,'reviews/active');
+  const summary=region(page,'Review coverage');
+  await summary.getByText(/1 pass split for a second review/).waitFor();
+  assert.equal(await summary.getByText('8 / 8',{exact:true}).count(),1);
+  assert.equal(await summary.getByText('36 / 36',{exact:true}).count(),1);
+});

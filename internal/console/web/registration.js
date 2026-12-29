@@ -60,6 +60,7 @@ export function registrationButton(ctx) {
 }
 
 const changed = 'Setup changed. Close this dialog and check Settings again.';
+const organizations = 'Argus uses one App ID across all projects. For multiple organizations, connect an App that each organization can install. Install it on selected repositories in each organization, then use Add project.';
 
 function registrationDialog(ctx, launch) {
   const owner = h('input', {type:'text', required:true, autocomplete:'off', autocapitalize:'off', autocorrect:'off',
@@ -117,6 +118,7 @@ function registrationDialog(ctx, launch) {
   const dialog = modal('Register a GitHub App', h('div', '',
     h('div', 'dialog-content',
       h('p', '', 'A private App supports manual reviews and optional outbound PR checks without a public webhook. Only the owning organization can install it.'),
+      h('p','policy-help',organizations,' Use Connect GitHub for an existing App.'),
       field('GitHub organization', owner, hint),
       h('div', 'run-info',
         h('strong', 'inline', icon('shield'), 'Permissions', badge('Private App', 'blue', false)),
@@ -188,6 +190,7 @@ export function setup(ctx) {
   const dialog = formDialog(replacing ? 'Replace GitHub App credentials' : 'Connect GitHub App', [
     h('p', '', replacing ? 'Use the existing App ID for registered projects. Replacement affects every organization.' :
       'Use an App you administer. Install it on the repositories you want Argus to discover.'),
+    !replacing && h('p','policy-help',organizations),
     ctx.system.offline && note('You can save credentials offline. GitHub verification, repository discovery and reviews are unavailable in this deployment.', 'amber'),
     field('Numeric App ID', id, 'Find the App ID in the GitHub App settings.'),
     field('Private key', key, 'Choose the PEM file downloaded from GitHub. Use one RSA key of at least 2048 bits, up to 16 KiB.'),

@@ -1,3 +1,4 @@
+import {activityScene} from './constellation.js';
 import {h, svg, icon, anchor, button, heading, panel, badge, empty, note, field, select, muted, hash,
   capitalize, date, relative, fmt, formDialog} from './ui.js';
 import {connectButton, runControl, projectSelector} from './projects.js';
@@ -563,6 +564,7 @@ function snapshot(ctx, project, run, report) {
   const impact = Boolean(run?.number || report.head && report.head !== report.base);
   const finished = instant(run?.finishedAt) !== null;
   const stamp = run ? (finished ? run.finishedAt : run.createdAt) : project.mapAt;
+  const index = report.pr_index;
   const metrics = impact ?
     [['Changed files',report.changed],['Impacted files',report.impacted],['Base files',report.files],['Base links',report.edges]] :
     [['Indexed files',report.files],['Links',report.edges],['Reused files',report.reused],['Parsed files',report.parsed]];
@@ -575,9 +577,26 @@ function snapshot(ctx, project, run, report) {
       h('span','inline',icon('clock',15),instant(stamp) !== null ? [run ? (finished ? 'Finished ' : 'Created ') : 'Updated ',relative(stamp)] : 'Update time unavailable'),
       run && project.map && anchor('map/' + encodeURIComponent(project.id),'Saved branch map','text-link','map')),
     stats.length > 0 && h('dl','map-statistics',stats.map(([label,n]) => h('div','',h('dt','',label),h('dd','',fmt(n))))),
-    impact && h('p','map-scope','Impact includes callers up to three links away. Connections can come from either side of the change.',
-      Number.isFinite(report.head_parsed) && ' ' + fmt(report.head_parsed) + (report.head_parsed === 1 ? ' file' : ' files') + ' parsed at the head.'),
+    impact && h('p','map-scope',
+      index && h('strong','',index.overlay ? 'Base with PR changes' : 'PR head index',
+        ' · ',fmt(index.files),index.files === 1 ? ' file' : ' files',' · ',fmt(index.edges),index.edges === 1 ? ' link. ' : ' links. '),
+      Number.isFinite(report.head_parsed) && fmt(report.head_parsed) + (report.head_parsed === 1 ? ' file' : ' files') + ' newly parsed at the head. ',
+      Array.isArray(report.links) && 'Saved impact sample · ' + fmt(report.links.length) + (report.links.length === 1 ? ' link. ' : ' links. '),
+      'Links can come from either side of the change. Impact includes callers up to three links away.'),
     !run && mapUpdate(ctx,project));
+}
+
+function mapScope(report, run) {
+  // A partial index also sets truncated, even if no display limit was reached.
+  const partial = report.partial || report.skipped > 0;
+  if (!partial && !report.truncated) return null;
+  return note([
+    partial ? 'The dependency index is partial. Some connections may be missing. ' :
+      'This saved map shows a sample. Some paths or connections are outside this view. ',
+    report.skipped > 0 && 'Indexing skipped ' + fmt(report.skipped) + (report.skipped === 1 ? ' file. ' : ' files. '),
+    partial && 'Check important connections in the source. ',
+    run?.number > 0 && anchor('reviews/' + encodeURIComponent(run.id), 'View PR review progress', 'text-link', 'right')
+  ], partial ? 'amber' : 'blue');
 }
 
 export function codeMap(ctx, id) {
@@ -599,10 +618,8 @@ export function codeMap(ctx, id) {
   return [
     run && anchor('reviews/' + encodeURIComponent(run.id), 'Back to run', 'back', 'left'), title,
     snapshot(ctx,project,run,report),
-    (report.truncated || report.partial) && note([
-      report.partial && 'Coverage is incomplete. ' + fmt(report.skipped) + ' files skipped. ',
-      report.truncated && 'This sample reached the path, link or traversal limit. ',
-      'Verify relationships in source.'], 'amber'),
+    activityScene(run || {id:project.id,map:report},true),
+    mapScope(report, run),
     h('section','panel knowledge-explorer',
       h('div','panel-top',h('h2','','File explorer'),
         h('div','inline',report.changed_paths?.length > 0 && badge('Changed','changed'),
@@ -610,7 +627,7 @@ export function codeMap(ctx, id) {
       explorer(ctx, project, report, Boolean(!ctx.demo && !run && !ctx.failure && report.base &&
         (!report.head || report.head === report.base))),
       h('p', 'panel-copy', 'Callers have a direct static link to the selected file. Arrows point to dependencies. The diagram shows up to five files per side.')),
-    types.length > 0 && h('details','panel knowledge-languages',h('summary','','Languages · ' + fmt(types.length)),
+    types.length > 0 && h('details','panel knowledge-languages',h('summary','',run?.number ? 'Base languages · ' : 'Languages · ',fmt(types.length)),
       h('div', 'language-list', types.map(([language, count]) =>
         h('div', 'inline', h('strong', '', language), muted(fmt(count))))))];
 }

@@ -3,8 +3,8 @@
 Use **Run review → Preview revision** to see how Argus classifies the current
 pull request. A preview shows the head, base, target branch, visibility,
 draft state and review restrictions. It starts no work. Confirm the specific
-revision before selecting **Start review**. This decision authorizes review
-processing only. GitHub enforces merge rules separately.
+revision and check what Argus can publish before selecting **Start review**.
+GitHub enforces merge rules separately.
 
 ## Admission matrix
 
@@ -36,7 +36,9 @@ manually. A blocked preview reports `allowed=false` and provides no permit.
 A [restricted review](review-trust.md#restricted-reviews) gives the worker
 bounded evidence in an empty workspace and excludes project and organization
 memories. The selected provider still receives changed text. Findings stay
-in Argus. An enabled merge check can report a generic result.
+in Argus by default. An operator can enable [GitHub reports](review-trust.md#github-reports-for-restricted-reviews)
+for future manual approvals or approve a single saved report. Neither path
+enables automatic review or changes the merge check.
 
 ## What the operator sees
 

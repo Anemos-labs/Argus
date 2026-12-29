@@ -107,7 +107,7 @@ func TestSummaryBoundsAndOptOut(t *testing.T) {
 			items[i].Anchor = &at
 		}
 		out.recordSummaries(j, items, 0)
-		if out.Findings == nil || len(out.Findings) != min(n, MaxFindingSummaries) || out.SummaryComplete != (n <= MaxFindingSummaries) {
+		if out.UnsavedFindings != max(0, n-MaxFindingSummaries) || out.Findings == nil || len(out.Findings) != min(n, MaxFindingSummaries) || out.SummaryComplete != (n <= MaxFindingSummaries) {
 			t.Fatalf("incorrect completeness or limit for %d findings", n)
 		}
 		for i, s := range out.Findings {

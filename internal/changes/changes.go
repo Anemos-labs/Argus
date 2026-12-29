@@ -37,6 +37,9 @@ type Diff struct {
 	// their source text in memory, outside serialized reports.
 	Pieces   []Diff `json:"-"`
 	Segments []Diff `json:"-"`
+	// ContextOnly sections remain available for whole-file screening but
+	// contain no changes or deletion anchors requiring a review assignment.
+	ContextOnly bool `json:"-"`
 	// InventoryComplete excludes unsafe paths, unsupported types and resource
 	// omissions. A fully read binary pair still counts as an inventoried path.
 	InventoryComplete bool

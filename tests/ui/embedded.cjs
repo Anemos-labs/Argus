@@ -111,15 +111,16 @@ async function openService(t, catalog, corpus = '', viaFile = false) {
   assert.equal(cookies.length,1);
   assert.equal(cookies[0].httpOnly,true);
   assert.equal(cookies[0].sameSite,'Strict');
-  assert.equal(await page.evaluate(async () => {
-    await document.fonts.ready;
-    return document.fonts.check('14px Inter') && document.fonts.check('26px Manrope');
-  }),true);
+  await page.evaluate(() => document.fonts.ready);
   return {page, password, problems};
 }
 
 test('embedded Argus serves fonts, loads a token file locally and saves offline setup', {timeout:90000}, async t => {
   const {page, password, problems} = await openService(t,null,'',true);
+  for (const font of ['14px Inter', '26px Manrope', '14px "JetBrains Mono"']) {
+    const count = await page.evaluate(async font => (await document.fonts.load(font, 'Argus')).length, font);
+    assert.ok(count > 0, `Expected an embedded font face for ${font}`);
+  }
   await page.getByRole('button',{name:'Connect GitHub'}).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel(/Numeric App ID/).fill('42');

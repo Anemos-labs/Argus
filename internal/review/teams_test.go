@@ -161,3 +161,26 @@ func TestSmallModelGroupReceivesAnIndependentTask(t *testing.T) {
 		t.Fatal("group asked to exceed its worker limit")
 	}
 }
+
+func TestLargeRosterRetainsGroupQuotas(t *testing.T) {
+	cfg := Config{Team: 256, Depth: "standard"}
+	for i := range 5 {
+		cfg.Models = append(cfg.Models, fmt.Sprintf("heimdallm/example/group%d", i))
+	}
+	votes := map[string]string{}
+	for i, n := range []int{52, 51, 51, 51, 51} {
+		votes[fmt.Sprintf("m%d/main", i+1)] = testNominations(t)
+		for j := range n {
+			votes[fmt.Sprintf("m%d/w%d", i+1, j)] = testNominations(t)
+		}
+	}
+	combined, err := combineGroups(cfg, votes)
+	if err != nil || len(combined) != 257 {
+		t.Fatalf("lost ballots: %d %v", len(combined), err)
+	}
+	delete(votes, "m5/w50")
+	votes["m1/extra"] = testNominations(t)
+	if _, err := combineGroups(cfg, votes); err == nil {
+		t.Fatal("unbalanced 256-worker roster accepted")
+	}
+}

@@ -1,7 +1,8 @@
 # Review approval and merge checks
 
-**Approving a review authorizes Argus to process a revision.** GitHub enforces
-merge rules separately. Argus never approves or merges a pull request.
+**Review approval covers the displayed revision and publication policy.**
+GitHub enforces merge rules separately. Argus never approves or merges a
+pull request.
 
 ## Starting a review
 
@@ -69,8 +70,72 @@ without repository files, project memory or organization memory.
 
 **The model provider still receives changed text**, potentially with source
 excerpts and dependency context. Check the provider before confirming.
-Incomplete or oversized evidence can stop the review. Findings stay in
-Argus. An enabled GitHub check can report a generic result.
+Incomplete or oversized evidence can stop the review. Restricted findings
+stay in Argus by default. An enabled GitHub check can report a generic result.
+
+## GitHub reports for restricted reviews
+
+The summary in **Conversation** shows the reviewed commits, coverage, severity
+counts and pending safeguards. Individual findings can have their own threads
+under **Files changed**. **Anyone can read both on a public PR.**
+
+- **Future runs.** In **Projects → Edit settings**, enable **Publish restricted
+  review reports on GitHub**. Check the publication notice before approving
+  each revision. On deployments with inline discussions, the same approval
+  covers the summary and individual comments. The setting leaves past runs
+  and ordinary private reviews unchanged.
+- **One saved run.** Open the run under **Reviews → Preview GitHub report**.
+  Choose a format and inspect the repository, commits, summary and any inline
+  comments. Confirm the preview and choose **Post to GitHub**. Changing the
+  format requires fresh confirmation. Posting a saved run leaves the project
+  setting unchanged and starts no model work.
+
+Both paths require an enabled project and a completed or partial manual
+restricted review with at least one verified path. The open PR, repository,
+target branch, head and base must still match. If either commit changes,
+review the new revision.
+
+| Saved report format | What reaches GitHub |
+| --- | --- |
+| **Inline discussions** (default when available) | One summary with a file index and a separate diff thread per distinct screened finding. Argus groups new threads in one `COMMENT` review. |
+| **Findings and counts** | One report with screened titles, confirmation counts and file links. Creates no inline threads. |
+| **Counts only** | One summary without finding titles or locations. Creates no inline threads. |
+
+All three formats update the same summary comment. An earlier report with
+file links alone has no individual discussions. To add them, preview the saved
+run with **Inline discussions** and approve that publication. Argus reuses
+its matching threads on the same PR by path, line and title. It leaves resolved
+threads closed. Switching formats or disabling reports leaves existing
+discussions on GitHub.
+
+Argus excludes source excerpts and raw model answers from its comments.
+Some findings may be withheld by screening or size limits. Screening can miss
+private information. Leave publication off and inspect each saved preview if
+disclosure needs human review.
+
+### Replying to a finding
+
+Choose **Open discussion** on a linked finding or open **Files changed** on
+GitHub. Reply in the thread. The PR author or a user with write access can
+choose [**Resolve conversation**](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/commenting-on-a-pull-request#resolving-conversations).
+Argus never resolves discussions automatically or sends model replies.
+
+Use **Sync discussions** to refresh reply counts, resolution and outdated
+status. When **Open discussion** takes you to another tab, Argus also
+checks once when you return to the same review. Status is unknown before the first successful sync. The console's
+`POST /api/runs/{id}/report/sync` reads GitHub and stores thread metadata
+without reply text or author identities. Sync leaves [local ratings](feedback.md)
+unchanged. A resolved or outdated thread does not establish that the code
+was fixed.
+
+Summary delivery and inline delivery can succeed separately. If either is
+unconfirmed, inspect the PR before retrying. Publishing and syncing cannot
+record supply-chain verification or change a check conclusion. A partial
+review still produces `action_required` when the merge check is enabled.
+
+## Scope of model review
+
+Restricted manual reviews on file-only workers can exclude [synthetic example directories](review-discussions.md#keeping-test-examples-out-of-product-feedback) from model assignments. This applies only after Argus inventories the full change and evaluates requirements. GitHub reports show total changed paths and distinguish excluded examples from unverified paths. An operator can change the list in project settings and must approve the revised preview.
 
 ## Supply-chain evidence
 
@@ -83,11 +148,11 @@ Independently check publishers, sources, checksums, image digests and
 upstream revisions as applicable. Only then confirm every item on the
 [verification checklist](verification-checklist.md) in a fresh preview.
 Leave all items empty to review again without recording verification.
-Completing the checklist links the new run to a completed review awaiting
-verification for the same project, PR, head, base, target branch and
-restriction level. The service validates the checklist again at dispatch
-and compares it with the categories found in the fresh diff. Only a completed review with matching checks retains
-**the operator’s attestation**. Argus does
+Use **Run again** to preview a checklist for the same project, PR, head, base, target branch and restriction level. A completed review qualifies. A partial review qualifies only when Argus inventoried the entire change, verified at least one path and reconfirmed the revision and project at the end. Earlier partial reviews without that inventory record need a new review.
+
+Argus rechecks the selected evidence at dispatch and compares answers with the categories in the fresh diff. A verified inventory can retain the operator’s decision even when the model could not inspect a binary or a withheld file. Coverage remains partial and the merge check remains `action_required`. A failed or canceled run cannot record the decision.
+
+For new reviews, expand the omitted paths in the coverage section to inspect up to 100 screened filenames and the reason each was omitted. GitHub receives only the counts. Argus does
 not verify artifact signatures or validate the operator's evidence. Other
 [project rules](../internal/policy/README.md) and review thresholds still apply.
 
@@ -96,9 +161,10 @@ not verify artifact signatures or validate the operator's evidence. Other
 1. Grant the App [Metadata read](https://docs.github.com/en/rest/repos/repos#get-a-repository)
    and [Contents read](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app),
    [Pull requests write](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request)
-   for ordinary publishing, and [Checks write](https://docs.github.com/en/rest/checks/runs#create-a-check-run)
+   for inline reviews and [PR conversation reports](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment),
+   and [Checks write](https://docs.github.com/en/rest/checks/runs#create-a-check-run)
    for merge checks. [Issues write](https://docs.github.com/en/rest/reactions/reactions#create-reaction-for-an-issue-comment)
-   enables optional command reactions. Previews request only Metadata and
+   enables optional command reactions. Revision previews request only Metadata and
    [Pull requests read](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) for one repository.
 2. In project settings, change **GitHub merge check** from **Off** to
    **Critical and high findings** or **Any confirmed finding**. Off sends

@@ -118,7 +118,7 @@ async function navigate(page, target) {
     });
   }, target);
   await page.waitForFunction(target => (
-    document.querySelector('nav a[aria-current]')?.getAttribute('href') === '#/' + target.split('/')[0]
+    document.querySelector('nav a[aria-current]')?.getAttribute('href') === '#/' + target.split('?')[0].split('/')[0]
   ), target);
 }
 

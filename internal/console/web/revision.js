@@ -3,9 +3,50 @@ import {verificationChecklist, recordedChecks} from './supplyverify.js';
 
 const commit = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
 const endpoint = project => 'projects/' + encodeURIComponent(project.id);
-const restriction = 'Public, forked, bot or unverified contributions require manual, file-only review. ' +
-  'Project memory is excluded. Findings stay local. GitHub can receive a generic merge check.';
-export const pendingSupply = run => Array.isArray(run.supplyChain) && run.supplyChain.length > 0 && !run.supplyReviewed;
+const restriction = 'Public, forked, bot or unverified contributions require manual, file-only review. Project memory is excluded. ';
+const localFindings = 'Findings stay local. GitHub can receive a generic merge check.';
+export function restrictedReportHelp(threads) {
+  const scope = threads ?
+    'Argus updates one PR summary and groups new discussions in one GitHub review. Each screened finding gets a discussion on the diff with its title and file link. Argus reuses matching threads without reopening them. ' :
+    'Argus updates one report in the GitHub PR conversation with screened finding titles and file links. ';
+  return scope + 'The report flags partial coverage and excludes source code and raw model responses.';
+}
+const archived = new Map([['merged','PR merged'],['closed','PR closed'],['outdated','Earlier revision']]);
+const hasCategories = run => Array.isArray(run.supplyChain) && run.supplyChain.length > 0;
+export const pendingSupply = run => !archived.has(run.pullState) && hasCategories(run) && !run.supplyReviewed;
+// A completed set of passes can still leave unsupplied files.
+export function finishedWithGaps(run) {
+  const c=run.coverage;
+  return run.status==='partial' && c?.completed>0 && c.completed===c.planned-(c.repacked||0) &&
+    c.verified<c.paths && !c.stop;
+}
+const inventoryReady = run => run.status === 'completed' ||
+  (run.status === 'partial' && run.supplyInventory === true);
+
+const omissionReasons = new Map([
+  ['binary','Binary or non-UTF-8 file'],
+  ['withheld','Content withheld from the model'],
+  ['incomplete','Incomplete change evidence'],
+  ['unverified','Review did not verify this path']
+]);
+
+// Show only the local, screened path labels and fixed reason text. The server
+// can omit labels even when it counted the corresponding paths.
+export function coverageOmissions(run) {
+  const coverage = run.coverage;
+  if (!Array.isArray(coverage?.omissions)) return null;
+  const items = coverage.omissions.filter(item => omissionReasons.has(item?.reason) &&
+    typeof item.path === 'string' && item.path.length && item.path.length <= 512 &&
+    !/[<>:\\\p{C}]/u.test(item.path) && !/www\./i.test(item.path));
+  if (!items.length) return null;
+  const total = coverage.paths - coverage.verified;
+  const shown = fmt(items.length) + (total > items.length ? ' of ' + fmt(total) : '');
+  return h('details','coverage-omissions discussion-details',
+    h('summary','','Paths without verified coverage · ' + shown + ' shown'),
+    hasCategories(run) && h('p','result-reasons','Supply-chain verification cannot fill these coverage gaps.'),
+    h('ul',{class:'revision-categories','aria-label':'Paths without verified coverage'},
+      items.map(item => h('li','',h('code','',item.path),h('span','',omissionReasons.get(item.reason))))));
+}
 
 function supplyReport(runs,id,project,revision) {
   if (typeof id !== 'string' || !id || id.trim() !== id || new TextEncoder().encode(id).length > 128 || !revision.baseRef) return null;
@@ -15,31 +56,28 @@ function supplyReport(runs,id,project,revision) {
   if (r.projectId !== project.id || r.repo !== project.repo || r.number !== revision.number ||
       r.head !== revision.head || r.base !== revision.base || r.baseRef !== revision.baseRef ||
       (r.restricted !== undefined && typeof r.restricted !== 'boolean') ||
-      Boolean(r.restricted) !== Boolean(revision.restricted) || r.status !== 'completed' ||
-      typeof r.finishedAt !== 'string' || !Number.isFinite(Date.parse(r.finishedAt)) || !pendingSupply(r) ||
+      Boolean(r.restricted) !== Boolean(revision.restricted) || !inventoryReady(r) ||
+      typeof r.finishedAt !== 'string' || !Number.isFinite(Date.parse(r.finishedAt)) || !hasCategories(r) || r.supplyReviewed ||
       (r.supplyChecks != null && (!Array.isArray(r.supplyChecks) || r.supplyChecks.length))) return null;
   return r;
 }
 
-function safeguards(rows) {
-  return h('ul','findings',rows.map(row => h('li','',icon('warning'),
-    h('div','stack',h('strong','',row.name),row.path && h('code','',row.path),h('p','',row.reason)))));
+function safeguards(rows,historical = false) {
+  return h('ul','findings',rows.map(row => h('li','',icon(historical ? 'info' : 'warning'),
+    h('div','stack',h('strong','',row.name),row.path && h('code','',row.path),!historical && h('p','',row.reason)))));
 }
 
-function dependencyChanges(result) {
-  if (!result) return null;
-  const rows = Array.isArray(result.changes) ? result.changes : [];
-  const shown = fmt(rows.length) + (result.total > rows.length ? ' of ' + fmt(result.total) : '') + ' shown';
-  return h('section','dependency-delta',
-    h('strong','inline',icon('branch'),'Dependency changes',badge(shown,'neutral',false)),
-    h('p','panel-copy','Selected declarations include npm, Go and Python requirements, plus supported Dockerfile and Containerfile ',
+function declarationHelp(rows) {
+  return h('p','panel-copy','Selected declarations include npm, Go and Python requirements, plus supported Dockerfile and Containerfile ',
       h('code','','FROM'),' instructions and literal GitHub Actions steps. File labels are sanitized and may differ from actual filenames. Verify sources in the full diff.',
       rows.some(row => row.section === 'uses') && [' For action steps, ',h('code','','commit'),
         ' denotes a full commit reference. A changed reference does not verify the publisher or the commit.'],
       rows.some(row => row.section === 'FROM') && [' Digest-only images show ',h('code','','sha256'),
-        '. Registry and checksum flags indicate metadata changes. Check the original digest independently.']),
-    result.partial && note('Partial list. Some declarations could not be displayed. Inspect the complete change independently.', 'amber'),
-    rows.length ? table(['Dependency','Before','After','File label and changes'],rows.map(change => [
+        '. Registry and checksum flags indicate metadata changes. Check the original digest independently.']);
+}
+
+function declarationRows(rows) {
+  return rows.map(change => [
       h('div','stack',h('code','',change.package),h('small','',change.section)),
       change.before ? h('code','',change.before) : 'Added',
       change.after ? h('code','',change.after) : 'Removed',
@@ -47,24 +85,156 @@ function dependencyChanges(result) {
         change.checksumChanged && badge(change.section === 'uses' ? 'Commit reference changed' : 'Checksum changed','amber',false),
         change.registryChanged && badge('Registry changed','amber',false),
         change.count > 1 && h('small','',fmt(change.count) + ' entries'))
-    ]), 'delta-table') :
-      h('p','panel-copy','No version details to display. The manual check still applies.')
+    ]);
+}
+
+function declarationSummary(run) {
+  const result = run.dependencies;
+  const count = run.scriptOnlyCount;
+  const messages = [];
+  if (Number.isSafeInteger(count) && count > 0) {
+    messages.push('Only npm scripts changed in ' + fmt(count) + (count === 1 ? ' package.json file.' : ' package.json files.') +
+      ' These changes count as build automation.');
+  }
+  if (result && !result.changes?.length) {
+    messages.push(result.total > 0 ? 'No version details to display.' : 'No dependency version changes were parsed.');
+    if (result.partial) messages.push('Some declarations could not be compared.');
+  }
+  return messages.length ? h('p','panel-copy revision-scripts',messages.join(' ')) : null;
+}
+
+function dependencyChanges(run) {
+  const result = run.dependencies;
+  const rows = Array.isArray(result?.changes) ? result.changes : [];
+  if (!rows.length) return declarationSummary(run);
+  const shown = fmt(rows.length) + (result.total > rows.length ? ' of ' + fmt(result.total) : '') + ' shown';
+  return h('section','dependency-delta',
+    declarationSummary(run),
+    h('strong','inline',icon('branch'),'Dependency changes',badge(shown,'neutral',false)),
+    declarationHelp(rows),
+    result.partial && note('Partial list. Some declarations could not be displayed. Inspect the complete change independently.', 'amber'),
+    table(['Dependency','Before','After','File label and changes'],declarationRows(rows), 'delta-table')
   );
+}
+
+// A saved comparison must keep pointing at the two commits reviewed here,
+// even if the branch moved. Never link a sample path as the entire change.
+function revisionDiff(ctx,run) {
+  if (ctx.demo || !/^[a-z0-9_-]+\/[a-z0-9_.-]+$/i.test(run.repo) || !commit.test(run.head) || !commit.test(run.base)) return null;
+  return h('a',{class:'text-link',target:'_blank',rel:'noopener noreferrer',
+    href:'https://github.com/'+run.repo+'/compare/'+run.base+'...'+run.head},
+    'Compare commits',icon('external',14));
+}
+
+function verificationNext(run) {
+  if (inventoryReady(run)) return 'Check the full diff, then choose Run again. Confirm the checklist in a fresh preview for these commits.' +
+    (run.status === 'partial' ? ' This run’s coverage remains partial.' : '');
+  if (run.status === 'partial') return 'This partial review has no confirmed file inventory. Run again to collect one before verification.';
+  if (run.status === 'running' || run.status === 'queued') return 'You can inspect these changes while Argus works.';
+  return 'The checklist requires a completed review or a partial review with a confirmed file inventory for these commits.';
+}
+
+function categoryList(rows) {
+  return h('ul',{class:'revision-categories','aria-label':'Categories requiring manual verification'},
+    rows.map(row => h('li','',
+      h('div','stack',h('strong','',row.name),row.path && h('code','',row.path)),
+      h('p','',row.reason?.replace(/^Human review required[.] /,'')))));
+}
+
+function declarationDetails(ctx,run) {
+  const result=run.dependencies;
+  const rows=Array.isArray(result?.changes) ? result.changes : [];
+  if (!rows.length) return declarationSummary(run);
+  // Make metadata changes and incomplete coverage visible without expanding
+  // an extensive table on every run. Keep short diffs immediately readable.
+  const order = row => row.registryChanged ? 0 : row.checksumChanged ? 1 : 2;
+  const sorted=[...rows].sort((a,b)=>order(a)-order(b));
+  const count=fn=>rows.filter(fn).length;
+  const registries=count(r=>r.registryChanged);
+  const digests=count(r=>r.checksumChanged && r.section!=='uses');
+  const refs=count(r=>r.checksumChanged && r.section==='uses');
+  const flag=(n,label)=>n>0 && h('span','',fmt(n)+' '+label+(n===1?'':'s'));
+  const limit=rows.length>5;
+  const open=limit && ctx.view.expandedDependencies===run.id;
+  const body=h('div',{hidden:limit && !open},
+    table(['Dependency','Before','After','File label and changes'],declarationRows(sorted),'delta-table'),
+    !archived.has(run.pullState) && declarationHelp(sorted));
+  const toggle=limit && button(open?'Hide changes':'Show changes',()=>{
+    body.hidden=!body.hidden;
+    toggle.textContent=body.hidden?'Show changes':'Hide changes';
+    toggle.setAttribute('aria-expanded',String(!body.hidden));
+    ctx.view.expandedDependencies=body.hidden ? null : run.id;
+  },null,'small quiet');
+  if (toggle) toggle.setAttribute('aria-expanded',String(open));
+  return h('section','dependency-delta revision-changes',
+    declarationSummary(run),
+    h('div','revision-summary',h('strong','inline','Dependency changes',
+      badge(fmt(rows.length)+(result.total>rows.length?' of '+fmt(result.total):'')+' parsed','neutral',false)),
+      toggle),
+    (registries+digests+refs)>0 && h('p','revision-flags',flag(registries,'registry change'),flag(digests,'checksum change'),flag(refs,'commit reference change')),
+    result.partial && h('p','revision-partial','Partial list. Some declarations could not be displayed.'),
+    body);
+}
+
+// Historical notices reflect the report for this run, even if the project
+// policy has changed since the review.
+function reportNotice(report) {
+  if (report?.failed) return 'Argus could not confirm delivery of the GitHub report.';
+  if (report?.threadFailure) return 'GitHub received the summary. Argus could not confirm all inline discussions.';
+  if (report?.mode === 'threads') {
+    return report.shown > 0 ? 'GitHub discussions include screened titles and file links. Resolving a discussion does not verify a fix.' :
+      'Argus posted the summary without new inline discussions.';
+  }
+  if (report?.mode === 'summary') return 'This update sent counts only and kept existing GitHub discussions.';
+  if (report?.mode === 'findings') {
+    return report.shown > 0 ? 'Argus shared screened finding titles and file links on the GitHub PR. Source code and raw model responses stay out of the report.' :
+      'This update sent no finding titles and kept existing GitHub discussions.';
+  }
+  return localFindings;
 }
 
 export function reviewSafety(ctx, run) {
   const rows = run.supplyChain || [];
   if (!run.restricted && !run.supplyReviewed && !rows.length) return null;
   const previous = supplyReport(ctx.runs,run.supplyReviewed,{id:run.projectId,repo:run.repo},run);
-  return panel('Review safeguards', run.restricted ? badge('Restricted','amber') : null,
-    run.restricted && h('p','panel-copy',restriction),
-    run.supplyReviewed && h('div','panel-copy','An operator recorded supply-chain verification for this revision. ',
+  const pending=pendingSupply(run);
+  const history=archived.get(run.pullState);
+  const status=history ? badge('Historical · '+history,'neutral',false) :
+    pending ? badge('Manual verification','amber',false) :
+    run.supplyReviewed ? badge('Verification recorded','neutral',false) : null;
+  const mode=run.restricted && h('div','revision-mode',
+    h('strong','inline',icon('shield',15),'Restricted review'),
+    h('span','','File-only access. Project memory is excluded. ',reportNotice(run.githubReport)));
+  return panel('Review safeguards',status,
+    pending && h('div','revision-summary revision-next',
+      h('div','stack',h('strong','','Verify '+fmt(rows.length)+(rows.length===1?' supply-chain category':' supply-chain categories')),
+        h('p','',verificationNext(run)),
+        h('small','','One example per category. Inspect all affected files, including removals and renames.')),
+      revisionDiff(ctx,run)),
+    pending && categoryList(rows),
+    run.supplyReviewed && h('div','panel-copy','An operator recorded supply-chain verification for these commits. ',
+      run.status === 'partial' && 'Coverage remains partial. ',
       previous ? anchor('reviews/' + encodeURIComponent(previous.id),'View prior review','text-link') :
         h('span','','Prior run ',h('code','',run.supplyReviewed)),recordedChecks(run)),
-    rows.length > 0 && h('div','',h('p','panel-copy',fmt(rows.length) +
-      (rows.length === 1 ? ' supply-chain finding' : ' supply-chain findings') +
-      (pendingSupply(run) ? '. Inspect the full diff and verify each category independently. An enabled merge check requires action until verified. Other checks still apply.' : '.')),
-      safeguards(rows)), dependencyChanges(run.dependencies));
+    !pending && rows.length>0 && h('details','discussion-details',
+      h('summary','','Original categories and examples'),safeguards(rows,true),history && declarationDetails(ctx,run)),
+    !history && declarationDetails(ctx,run), mode);
+}
+
+export function validFixturePaths(paths) {
+  return Array.isArray(paths) && paths.length <= 16 && paths.every(path => {
+    if (typeof path !== 'string' || path.length > 256 || !path.endsWith('/**')) return false;
+    return path.slice(0,-3).split('/').every((part,index) =>
+      (index > 0 && part === '*') || (part !== '.' && part !== '..' && /^[A-Za-z0-9._-]+$/.test(part)));
+  });
+}
+
+function fixtureNotice(paths) {
+  if (!paths?.length) return null;
+  return note(h('div','stack',
+    h('strong','','Excluded from model coverage · '+paths.length+(paths.length===1?' fixture pattern':' fixture patterns')),
+    paths.map(path=>h('code','',path)),
+    h('span','','Confirm these directories contain only intentional examples. Argus still inventories every change and applies project rules and supply-chain checks. GitHub reports omit these patterns.')),'amber');
 }
 
 async function requestPreview(ctx,project,number,passes = 1) {
@@ -74,8 +244,18 @@ async function requestPreview(ctx,project,number,passes = 1) {
       !commit.test(preview.head) || !commit.test(preview.base) ||
       typeof preview.baseRef !== 'string' || !preview.baseRef || typeof preview.private !== 'boolean' || typeof preview.draft !== 'boolean' ||
       typeof preview.restricted !== 'boolean' || typeof preview.allowed !== 'boolean' ||
+      (preview.githubReports !== undefined && typeof preview.githubReports !== 'boolean') ||
+      (preview.githubThreads !== undefined && typeof preview.githubThreads !== 'boolean') ||
+      (preview.fixturePaths != null && !validFixturePaths(preview.fixturePaths)) ||
       (preview.allowed && (!preview.permit || typeof preview.permit !== 'string'))) {
     throw new Error('The server could not confirm this revision. Request a fresh preview.');
+  }
+  // A settings edit in another tab can change the provider, budget or scope
+  // while this dialog holds the original project snapshot.
+  if ((project.policyRevision !== undefined || preview.policyRevision !== undefined) &&
+      (typeof preview.policyRevision !== 'string' || !preview.policyRevision.trim() ||
+       preview.policyRevision !== project.policyRevision)) {
+    throw new Error('Project settings changed. Close this dialog, refresh the dashboard and check the latest settings before previewing again.');
   }
   return {preview,expires,passes};
 }
@@ -96,6 +276,11 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
     const changed = previous && ['head','base','baseRef'].some(key => previous[key] && previous[key] !== preview[key]);
     previous = {head:preview.head,base:preview.base,baseRef:preview.baseRef};
     const restricted = preview.restricted || !preview.private;
+    // A project can change while the PR picker is open. Show the policy
+    // attached to this single-use preview instead of the earlier snapshot.
+    const publish = restricted && preview.githubReports === true;
+    const threads = publish && preview.githubThreads === true;
+    const scope = threads ? 'GitHub summary and inline discussions' : 'GitHub report';
     const needsIsolation = restricted && ctx.system.runtime !== 'file-only';
     const allowed = preview.allowed && !needsIsolation;
     const paid = project.models?.length > 0;
@@ -103,13 +288,13 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
       required:true,inputmode:'numeric',autocomplete:'off','aria-label':'Maximum review passes',
       'aria-describedby':'revision-pass-hint',oninput:editPasses,onchange:editPasses});
     const prior = allowed && restricted === preview.restricted && supplyReport(ctx.runs,preview.supplyRun,project,preview);
-    const verification = prior && verificationChecklist(prior,preview.supplyChecks,update);
+    const verification = prior && !archived.has(prior.pullState) && verificationChecklist(prior,preview.supplyChecks,update);
     const offered = preview.supplyRun != null || preview.supplyChecks != null;
     const status = h('div',{class:'form-error',role:'alert',hidden:true});
     const revision = h('div','revision-details',
       h('strong','inline',icon('reviews'),project.repo + ' #' + number),
       h('div','inline',badge(preview.private ? 'Private' : 'Public','neutral',false),
-        restricted && badge('Restricted','amber',false),preview.draft && badge('Draft','neutral',false)),
+        restricted && badge('Restricted','neutral',false),preview.draft && badge('Draft','neutral',false)),
       h('small','','Head commit'), h('code','',preview.head),
       h('small','inline','Base commit · ',h('bdi','',preview.baseRef)), h('code','',preview.base));
     const approve = h('input',{type:'checkbox',required:true,autocomplete:'off',onchange:update});
@@ -120,7 +305,8 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
     const actions = h('div','dialog-actions',cancel,allowed && start);
     const body = h('div','dialog-content',revision,
       changed && note('The target branch or commits changed since your last view. Check the new head and base before approving.','amber'),
-      restricted && note(restriction,'amber'),
+      restricted && note(restriction + (publish ? restrictedReportHelp(threads) : localFindings)),
+      allowed && restricted && fixtureNotice(preview.fixturePaths),
       !allowed && note(needsIsolation ? 'Review blocked. This project needs an available file-only worker.' :
         'Review blocked. Check the project settings and recheck the review provider in Settings before requesting a new preview.','red'),
       allowed && !restricted && note('This review uses the displayed commits and can publish comments on GitHub. Eligible project memories may be included.'),
@@ -130,8 +316,10 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
         'Choose a whole number from 1 to 1,000. Large changes are split by evidence size. Reviews stop at the project time limit. Astra uses quota per pass and has no dollar limit.')),
       allowed && offered && (verification ? h('div','supply-approval',
         h('strong','inline','Previous supply-chain findings',badge('Verification optional','neutral',false)),
-        h('p','supply-scope','Run ',h('code','',prior.id),' shows at most one example per category. Verify every relevant file independently. An ordinary review leaves this safeguard pending. Verification applies only to these commits. Other checks still apply.'),
-        safeguards(prior.supplyChain),dependencyChanges(prior.dependencies),verification.fields) :
+        h('p','supply-scope','Run ',h('code','',prior.id),' shows at most one example per category. Verify every relevant file independently. ',
+          prior.status === 'partial' && 'The file inventory is complete. Coverage remains partial even after verification. ',
+          'Verification applies only to these commits and categories. Other checks still apply.'),
+        safeguards(prior.supplyChain),dependencyChanges(prior),verification.fields) :
         note('The prior supply-chain report is unavailable or its checklist does not match. You can review without verification. Refresh the dashboard before recording a decision.','amber')));
     // Keep the required approval next to Start, even when the optional
     // verification and its evidence extend beyond the first screen.
@@ -139,7 +327,8 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
       verification && verification.summary,
       allowed && h('label','check-field',approve,h('span','',
         h('strong','','I approve reviewing PR #' + number + ' at the head and base shown above.'),
-        h('small','',passes > 1 && 'Up to ' + fmt(passes) + ' Astra passes · ',
+        h('small','',publish && (preview.private ? 'Includes a ' : 'Anyone can read the ') + scope + '. ',
+          passes > 1 && 'Up to ' + fmt(passes) + ' Astra passes · ',
           'Single use · Expires within five minutes. Changed commits require a fresh preview.'))),
       status,actions);
     content.replaceChildren(body,footer);

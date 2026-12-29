@@ -25,6 +25,8 @@ const (
 		"renewal lock and supplies the pinned executable path for the Git guard.\n" +
 		"Restricted reviews have no model tools except internal, read-only review\n" +
 		"delegation by the coordinator. The launcher selects this per session.\n" +
+		"Argus restricted Heimdallm batches use a fixed read-only child roster\n" +
+		"and the native session budget without a coordinator model request.\n" +
 		"The separate argus-login adapter uses native Sleipnir login with a managed\n" +
 		"loopback return address and a private callback and confirmation pipe.\n" +
 		"See /usr/local/share/licenses/sleipnir/LICENSE for production-use conditions.\n"

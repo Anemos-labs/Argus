@@ -56,6 +56,7 @@ func TestApprovalRequestContract(t *testing.T) {
 			`{"number":1.0}`, `{"number":"0"}`, `{"Number":0}`, `{"number":1,"number":0}`,
 			`{"number":1,"Number":0}`, `{"number":5}{}`, `{"number":5,"head":"head"}`,
 			`{"number":5,"baseRef":"main"}`, `{"number":5,"restricted":false}`,
+			`{"number":5,"policyRevision":"old"}`,
 			`{"number":0,"passes":1}`, `{"number":1,"passes":null}`, `{"number":1,"passes":0}`,
 			`{"number":1,"passes":-1}`, `{"number":1,"passes":1001}`, `{"number":1,"passes":"2"}`,
 			`{"number":1,"passes":1.0}`, `{"number":1,"passes":1e1}`, `{"number":1,"passes":true}`,
@@ -139,6 +140,40 @@ func TestApprovalPassLimitAstraOnly(t *testing.T) {
 	}
 }
 
+func TestApprovalPreviewReflectsProviderChangeBeforePreview(t *testing.T) {
+	f := newGitHubConsole(t)
+	f.register(71, "Atlas/Beacon", 200)
+	displayed := f.state().project(t, "71-701")
+	before := f.preview(atlasAPI, 31)
+	if before.PolicyRevision == "" || before.PolicyRevision != displayed.PolicyRevision {
+		t.Fatal("Astra preview did not identify the displayed policy")
+	}
+
+	// A second editor changes the provider before the first editor asks
+	// for another preview of exactly the same commits.
+	f.s.mu.Lock()
+	f.s.heimdallm = true
+	f.s.mu.Unlock()
+	paid := displayed.Policy
+	paid.Models, paid.Budget = []string{"heimdallm/lyra/slot-1"}, 7.25
+	f.call(atlasAPI+"settings", paid, 200)
+	current := f.state().project(t, "71-701")
+	after := f.preview(atlasAPI, 31)
+	if !after.Allowed || after.Head != before.Head || after.Base != before.Base ||
+		after.PolicyRevision == "" || after.PolicyRevision == displayed.PolicyRevision ||
+		after.PolicyRevision != current.PolicyRevision {
+		t.Fatal("preview did not signal a provider change on unchanged commits")
+	}
+	f.call(atlasAPI+"run", approvedRun(before), 409)
+	f.call(atlasAPI+"run", approvedRun(after), 200)
+	work := f.next()
+	if !slices.Equal(work.cfg.Models, paid.Models) || work.cfg.Budget != paid.Budget {
+		t.Fatal("worker settings diverged from the previewed policy")
+	}
+	work.result <- review.Outcome{Status: "completed"}
+	f.idle()
+}
+
 func TestApprovalExactRevisionSingleUse(t *testing.T) {
 	f := newGitHubConsole(t)
 	f.register(71, "Atlas/Beacon", 200)
@@ -150,7 +185,8 @@ func TestApprovalExactRevisionSingleUse(t *testing.T) {
 	var fields map[string]any
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" ||
 		json.Unmarshal(w.Body.Bytes(), &v) != nil || json.Unmarshal(w.Body.Bytes(), &fields) != nil ||
-		len(fields) != 9 || v.Number != 42 || !v.Allowed || !v.Private || !v.Draft || v.Restricted ||
+		len(fields) != 10 || v.PolicyRevision == "" || fields["policyRevision"] != v.PolicyRevision ||
+		v.Number != 42 || !v.Allowed || !v.Private || !v.Draft || v.Restricted ||
 		v.Head != strings.Repeat("d", 40) || v.Base != strings.Repeat("c", 40) || v.BaseRef != "release/next" ||
 		len(v.Permit) < 22 || v.SupplyRun != "" || strings.Contains(w.Body.String(), "private-fixture-") {
 		t.Fatal("preview disclosed unnecessary fields or failed to identify the live revision")
@@ -603,5 +639,28 @@ func TestApprovalChecklistBoundWhileQueued(t *testing.T) {
 				t.Fatal("the queued review did not retain an independent, exact checklist")
 			}
 		})
+	}
+}
+
+func TestPartialChecklistRequiresARevalidatedInventory(t *testing.T) {
+	f := trustConsole(t, true, false)
+	f.register(71, "Atlas/Library", 200)
+	f.manual(libraryAPI, 4)
+	job := f.next()
+	job.result <- review.Outcome{Status: "partial", Restricted: true, Head: job.job.Approval.Head, Base: job.job.Approval.Base, BaseRef: job.job.Approval.BaseRef,
+		SupplyInventory: true, SupplyChain: policy.SupplyChain([]string{"package.json"}), Coverage: &review.ReviewCoverage{Paths: 2, Verified: 1, Binary: 1}}
+	run := f.idle().Runs[0]
+	v := f.preview(libraryAPI, 4)
+	if v.SupplyRun != run.ID || len(v.SupplyChecks) < 2 {
+		t.Fatal("verified inventory missing from preview")
+	}
+	f.s.mu.Lock()
+	f.s.db.run(run.ID).SupplyInventory = false
+	f.s.mu.Unlock()
+	request := approvedRun(v)
+	request["supplyRun"], request["supplyChecks"] = v.SupplyRun, v.SupplyChecks
+	f.call(libraryAPI+"run", request, 409)
+	if fresh := f.preview(libraryAPI, 4); fresh.SupplyRun != "" || len(fresh.SupplyChecks) != 0 {
+		t.Fatal("missing inventory proof still offered")
 	}
 }

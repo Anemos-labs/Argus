@@ -149,6 +149,9 @@ test('previous reports must be unique, finished and match every requested catego
   state.runs = [
     {supplyChain:[rows[0],rows[0]]},{supplyChain:[{...rows[0],name:'Unrecognized'}]},
     {supplyChain:[]},{supplyChain:[rows[1]]},{head:'c'.repeat(40)},{status:'partial'},
+    {status:'partial',supplyInventory:false},{status:'partial',supplyInventory:'true'},
+    {status:'partial',supplyInventory:true,base:'c'.repeat(40)},{status:'failed',supplyInventory:true},
+    {pullState:'closed'},{pullState:'merged'},{pullState:'outdated'},
     {finishedAt:null},{finishedAt:1},{projectId:'p2'},{repo:'Lyra/other'},{number:84},{supplyReviewed:'older'},
     {restricted:'false'},{supplyChecks:dependencyChecks},{supplyChain:[{...rows[0],path:17}]},
     {id:'duplicate'},{id:'duplicate'}
@@ -162,6 +165,81 @@ test('previous reports must be unique, finished and match every requested catego
     await role(dialog,'Cancel').click();
   }
   assert.deepEqual(calls.map(c=>c.target),state.runs.flatMap(()=>['/api/projects/p1/pulls','/api/projects/p1/preview']));
+});
+
+test('a partial run with a confirmed inventory offers the exact build checks on a fresh preview',async t=>{
+  const {state,previous,preview}=supply([{...rows[2],path:'package.json'}]);
+  Object.assign(previous,{status:'partial',supplyInventory:true,scriptOnlyCount:2,
+    dependencies:{total:0,changes:[],partial:false}});
+  const {page,calls}=await session(t,{state,width:320,respond:call=>call.target.endsWith('/preview') ? {json:preview} : undefined});
+  await navigate(page,'reviews/prior');
+  const panel=page.locator('section.panel').filter({has:heading(page,'Review safeguards')});
+  await panel.getByText(/Run again.*fresh preview.*coverage remains partial/).waitFor();
+  const scripts=/Only npm scripts changed in 2 package.json files.*build automation.*No dependency version changes were parsed/;
+  await panel.getByText(scripts).waitFor();
+  assert.equal(await panel.getByText(/0 parsed|Dependency changes/).count(),0);
+  await navigate(page,'reviews');
+  const dialog=await openPreview(page);
+  await dialog.getByText(/inventory is complete.*Coverage remains partial.*Other checks still apply/).waitFor();
+  await dialog.getByText(scripts).waitFor();
+  assert.equal(await dialog.locator(':checked').count(),0);
+  assert.deepEqual(await checks(dialog).evaluateAll(nodes=>nodes.map(el=>el.value)),['full_diff','build_sources']);
+  await selectChecks(dialog);
+  await approve(dialog).check();
+  await start(dialog).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(last(calls).data,{number:83,permit:preview.permit,supplyRun:'prior',supplyChecks:['full_diff','build_sources']});
+});
+
+test('coverage gaps stay separate from supply checks and only screened labels and fixed reasons appear',async t=>{
+  const {state,previous}=supply([rows[0]]);
+  const omissions=[
+    {path:'assets/font.woff2',reason:'binary'},
+    {path:'config/local.txt',reason:'withheld',detail:'private detail'},
+    {path:'docs/'+ 'long'.repeat(25)+'.md',reason:'incomplete'},
+    {path:'app/index.js',reason:'unverified'},
+    {path:'internal.txt',reason:'private diagnostic'},
+    {path:'https://example.invalid/private',reason:'withheld'}
+  ];
+  Object.assign(previous,{status:'partial',coverage:{paths:9,verified:3,omissions}});
+  state.runs.push({...previous,id:'plain',supplyChain:[]});
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/prior');
+  await page.getByText(/partial review has no confirmed file inventory/).waitFor();
+  const summary=page.getByText('Paths without verified coverage · 4 of 6 shown',{exact:true});
+  const list=page.getByRole('list',{name:'Paths without verified coverage'});
+  await summary.waitFor();
+  assert.equal(await list.count(),0);
+  await summary.click();
+  await page.getByText(/Supply-chain verification cannot fill these coverage gaps/).waitFor();
+  assert.deepEqual(await list.locator('code').allTextContents(),omissions.slice(0,4).map(row=>row.path));
+  assert.deepEqual(await list.locator('span').allTextContents(),['Binary or non-UTF-8 file','Content withheld from the model',
+    'Incomplete change evidence','Review did not verify this path']);
+  assert.doesNotMatch(await page.content(),/private detail|private diagnostic|example\.invalid\/private/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await navigate(page,'reviews/plain');
+  await summary.waitFor();
+  assert.equal(await heading(page,'Review safeguards').count(),0);
+  assert.equal(await page.getByText(/Supply-chain verification cannot fill/).count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('closed, merged and superseded revisions keep historical categories without a verification prompt',async t=>{
+  const {state,previous}=supply([rows[2]]);
+  const labels={merged:'PR merged',closed:'PR closed',outdated:'Earlier revision'};
+  state.runs=Object.keys(labels).map(pullState=>({...previous,id:pullState,pullState}));
+  const {page,calls}=await session(t,{state});
+  const panel=page.locator('section.panel').filter({has:heading(page,'Review safeguards')});
+  for (const [id,label] of Object.entries(labels)) {
+    await navigate(page,'reviews/'+id);
+    await panel.getByText('Historical · '+label).waitFor();
+    assert.equal(await panel.getByText(/Manual verification|Run again|Verify 1 supply/).count(),0);
+    assert.equal(await link(panel,'Compare commits').count(),0);
+    await panel.getByText('Original categories and examples').click();
+    await panel.getByText('Build and release automation').waitFor();
+  }
+  assert.deepEqual(calls,[]);
 });
 
 test('failure and stale preview replacement retire every selection before an ordinary retry', async t => {
@@ -275,4 +353,137 @@ test('action reference changes are distinct from verified checksums and keep the
   assert.equal(await group(dialog).locator(':checked').count(),0);
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
+});
+
+test('restricted approval explains the GitHub report without selecting supply checks or changing the review request', async t => {
+  const {state,preview,previous}=supply([rows[0]]);
+  Object.assign(state.system,{runtime:'file-only',githubReports:true});
+  Object.assign(state.projects[0],{githubReports:true,private:false});
+  Object.assign(preview,{restricted:true,private:false,githubReports:true});
+  previous.restricted=true;
+  const {page,calls}=await session(t,{state,width:320,respond:call=>call.target.endsWith('/preview') ? {json:preview} : undefined});
+  const dialog=await openPreview(page);
+  await dialog.getByText(/Project memory is excluded.*one report.*screened finding titles and file links.*partial coverage.*source code and raw model responses/).waitFor();
+  await dialog.getByText(/Anyone can read the GitHub report/).waitFor();
+  assert.equal(await dialog.getByText(/Findings stay local/).count(),0);
+  assert.equal(await start(dialog).isDisabled(),true);
+  assert.equal(await checks(dialog).count(),3);
+  assert.equal(await dialog.locator(':checked').count(),0);
+  await approve(dialog).check();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await start(dialog).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(last(calls).data,{number:83,permit:preview.permit});
+});
+
+test('approval discloses public inline discussions from the preview, independently of supply verification', async t => {
+  const {state,preview,previous}=supply([rows[0]]);
+  Object.assign(state.system,{runtime:'file-only',githubReports:true,githubThreads:true});
+  state.projects[0].private=false;
+  Object.assign(preview,{restricted:true,private:false,githubReports:true,githubThreads:true});
+  previous.restricted=true;
+  const {page,calls}=await session(t,{state,width:320,respond:call=>call.target.endsWith('/preview') ? {json:preview} : undefined});
+  const dialog=await openPreview(page);
+  await dialog.getByText(/one PR summary.*screened finding.*discussion on the diff.*without reopening/).waitFor();
+  await dialog.getByText(/Anyone can read the GitHub summary and inline discussions/).waitFor();
+  assert.equal(await dialog.locator(':checked').count(),0);
+  assert.equal(await start(dialog).isDisabled(),true);
+  await approve(dialog).check();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await start(dialog).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(last(calls).data,{number:83,permit:preview.permit});
+});
+
+test('a restricted approval uses the current preview policy even when the project snapshot is stale', async t => {
+  const state=fixture();
+  Object.assign(state.system,{runtime:'file-only',githubReports:true});
+  state.projects[0].githubReports=true;
+  const {page}=await session(t,{state,respond:call=>call.target.endsWith('/preview') ?
+    {json:revision(83,{restricted:true,githubReports:false})} : undefined});
+  const dialog=await openPreview(page);
+  await dialog.getByText(/Findings stay local/).waitFor();
+  assert.equal(await dialog.getByText(/GitHub report|screened finding titles/).count(),0);
+  await role(dialog,'Cancel').click();
+});
+
+test('ordinary private approvals keep their existing publication and memory policy', async t => {
+  const state=fixture();
+  Object.assign(state.system,{runtime:'file-only',githubReports:true});
+  state.projects[0].githubReports=true;
+  const {page}=await session(t,{state});
+  const dialog=await openPreview(page);
+  await dialog.getByText(/can publish comments on GitHub.*project memories may be included/).waitFor();
+  assert.equal(await dialog.getByText(/GitHub report|screened finding titles/).count(),0);
+  await role(dialog,'Cancel').click();
+});
+
+test('restricted safeguards reflect recorded publication even after settings change', async t => {
+  const {state,previous}=supply([]);
+  const reports=[
+    [{mode:'findings',shown:1,withheld:2},/shared screened finding titles and file links/],
+    [{mode:'summary',shown:0,withheld:3},/counts only.*existing GitHub discussions/],
+    [{mode:'findings',shown:0,withheld:3},/no finding titles.*existing GitHub discussions/],
+    [{mode:'threads',shown:1,withheld:2},/screened titles and file links.*does not verify a fix/],
+    [{mode:'threads',shown:0,withheld:3},/summary without new inline discussions/],
+    [{mode:'threads',shown:1,withheld:2,threadFailure:true},/could not confirm all inline discussions/],
+    [{mode:'findings',shown:1,withheld:2,failed:true},/could not confirm delivery/]
+  ];
+  state.runs=reports.map(([githubReport],index)=>({...previous,restricted:true,id:'report-'+index,
+    githubReport:{...githubReport,url:'https://github.com/'+previous.repo+'/pull/83#issuecomment-9'}}));
+  const {page}=await session(t,{state});
+  for (const [index,[,expected]] of reports.entries()) {
+    await navigate(page,'reviews/report-'+index);
+    const mode=page.locator('.revision-mode');
+    await mode.getByText(expected).waitFor();
+    assert.equal(await mode.getByText(/Findings stay local/).count(),0);
+  }
+});
+
+test('a failed restricted review separates manual verification from isolation and keeps flagged changes in view', async t => {
+  const {state,previous}=supply([rows[0],rows[2]]);
+  Object.assign(previous,{
+    status:'failed',restricted:true,
+    supplyChain:previous.supplyChain.map(row=>({...row,reason:'Human review required. Review '+row.path+'.'})),
+    dependencies:{total:9,partial:true,changes:Array.from({length:7},(_,i)=>({
+      package:'example-'+i,path:'package.json',section:'dependencies',before:'1',after:'2',
+      registryChanged:i===6,checksumChanged:i===5,count:1
+    }))}
+  });
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/prior');
+  const panel=page.locator('section.panel').filter({has:heading(page,'Review safeguards')});
+  await panel.getByText('Verify 2 supply-chain categories').waitFor();
+  await panel.getByText(/The checklist requires a completed review/).waitFor();
+  assert.equal(await panel.getByRole('listitem').count(),2);
+  assert.equal(await panel.getByText(/Human review required/).count(),0);
+  assert.equal(await panel.locator('.revision-mode .amber').count(),0);
+  assert.equal(await link(panel,'Compare commits').getAttribute('href'),
+    'https://github.com/'+previous.repo+'/compare/'+previous.base+'...'+previous.head);
+  await panel.getByText('1 registry change').waitFor();
+  await panel.getByText('1 checksum change').waitFor();
+  await panel.getByText(/Partial list/).waitFor();
+  assert.equal(await panel.getByRole('table').count(),0);
+  await role(panel,'Show changes').click();
+  await panel.getByRole('table').waitFor();
+  assert.match(await panel.locator('tbody tr').first().innerText(),/example-6/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await role(panel,'Hide changes').click();
+  assert.equal(await panel.getByRole('table').count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('routine file-only protection does not ask for verification or use a warning badge',async t=>{
+  const {state,previous}=supply([]);
+  previous.restricted=true;
+  const {page}=await session(t,{state});
+  await navigate(page,'reviews/prior');
+  const panel=page.locator('section.panel').filter({has:heading(page,'Review safeguards')});
+  await panel.getByText('Restricted review').waitFor();
+  await panel.getByText(/Findings stay local/).waitFor();
+  assert.equal(await panel.locator('.amber,.red').count(),0);
+  assert.equal(await link(panel,'Compare commits').count(),0);
 });

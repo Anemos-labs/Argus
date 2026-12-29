@@ -34,10 +34,12 @@ const (
 )
 
 type Policy struct {
-	Gate   string        `json:"gate"`
-	Models []string      `json:"models"`
-	Panel  bool          `json:"panel,omitempty"`
-	Rules  []policy.Rule `json:"rules"`
+	FixturePaths  []string      `json:"fixturePaths,omitempty"`
+	GitHubReports bool          `json:"githubReports,omitempty"`
+	Gate          string        `json:"gate"`
+	Models        []string      `json:"models"`
+	Panel         bool          `json:"panel,omitempty"`
+	Rules         []policy.Rule `json:"rules"`
 
 	Enabled        bool    `json:"enabled"`
 	Automatic      bool    `json:"automatic"`
@@ -56,12 +58,20 @@ func panelAllowed(depth string, models []string) bool {
 	return depth == "standard" && len(models) == 0
 }
 
+// Review settings, dispatch and historical comparisons use the same profile
+// bounds. Team is the total across the selected Heimdallm roster.
+func validReviewProfile(team int, depth string, models []string, panel bool) bool {
+	return team >= 8 && team <= harness.MaxTeam(len(models) > 0) &&
+		(depth == "survey" || depth == "standard" || depth == "deep") &&
+		(!panel || panelAllowed(depth, models)) && harness.ValidateModels(models) == nil
+}
+
 func (p Policy) valid() bool {
-	if p.Polling && !p.Automatic || p.Panel && !panelAllowed(p.Depth, p.Models) ||
-		p.DailyLimit < 0 || p.DailyLimit > reviewlimit.Max {
+	if p.Polling && !p.Automatic || p.DailyLimit < 0 || p.DailyLimit > reviewlimit.Max {
 		return false
 	}
-	return harness.ValidateModels(p.Models) == nil && policy.Validate(p.Rules) == nil && (p.Gate == "off" || p.Gate == "all" || p.Gate == "high") && p.Team >= 8 && p.Team <= 32 && (p.Depth == "survey" || p.Depth == "standard" || p.Depth == "deep") &&
+	return review.ValidFixturePaths(p.FixturePaths) && validReviewProfile(p.Team, p.Depth, p.Models, p.Panel) && policy.Validate(p.Rules) == nil &&
+		(p.Gate == "off" || p.Gate == "all" || p.Gate == "high") &&
 		p.TimeoutMinutes >= 1 && p.TimeoutMinutes <= 240 && p.MemoryDays >= 1 && p.MemoryDays <= 90 &&
 		p.Budget >= 0.1 && p.Budget <= 100 && math.Abs(p.Budget*100-math.Round(p.Budget*100)) < 1e-6
 }

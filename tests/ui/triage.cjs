@@ -1,5 +1,5 @@
 // All PRs, reports and provider outcomes are fabricated locally. The overview
-// must never ask GitHub or a model whether a retained PR is still current.
+// uses only local, intercepted status responses for retained PRs.
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const axe = require('axe-core');
@@ -82,6 +82,138 @@ test('review queue separates overlapping outcomes and links the exact retained r
   assert.deepEqual(calls,[]);
 });
 
+test('GitHub discussions distinguish delivery and last sync from merge checks and private ratings', async t => {
+  const state = fixture();
+  const syncedAt = new Date().toISOString();
+  state.runs = [
+    run('synced',21,4,{gateConclusion:'failure',githubReport:{syncedAt,
+      threads:[{index:0,url:raw},{index:1,resolved:true,outdated:true}]}}),
+    run('unsynced',22,1,{githubReport:{threads:[{index:0,resolved:true}]}}),
+    run('unknown',23,2,{githubReport:{failed:true}}),
+    run('partial-delivery',24,3,{githubReport:{threadFailure:true,syncedAt,threads:[{index:0,resolved:true}]}}),
+    run('rating',25,1,{feedback:[{index:0,outcome:'follow_up'}]})
+  ];
+  const {page,calls} = await session(t,{state,width:320});
+  const panel = queue(page);
+  await panel.getByText('4 of 5 PRs').waitFor();
+  await filter(page,'discussions').click();
+  assert.deepEqual(await ids(page),['synced','unsynced','unknown','partial-delivery']);
+  await reports(page).first().getByText('Discussions · 1 open · 1 resolved · 1 outdated').waitFor();
+  await reports(page).nth(1).getByText('Discussions unsynced').waitFor();
+  assert.doesNotMatch(await reports(page).nth(1).innerText(),/open|resolved/i);
+  await panel.getByText('GitHub delivery unconfirmed').waitFor();
+  await panel.getByText('Some discussions unconfirmed').waitFor();
+  await panel.getByText('Discussions · 1 resolved',{exact:true}).waitFor();
+  await link(panel,'1 PR needs a merge check or safeguard review').waitFor();
+  assert.ok(!(await panel.innerHTML()).includes(raw));
+  await filter(page,'checks').click();
+  assert.deepEqual(await ids(page),['synced']);
+  await panel.getByText('Check failed').waitFor();
+  assert.deepEqual(calls,[]);
+});
+
+test('a queued or failed rerun links earlier discussions once, under their own revision', async t => {
+  const state = fixture();
+  const githubReport = {threads:[{index:0}]};
+  const latest = run('retry',21,1,{status:'queued',finishedAt:null});
+  state.runs = [run('retained/job',21,4,{head:'d'.repeat(40),githubReport,findings:[critical]}), latest,
+    run('older',21,8,{githubReport}),run('unrelated',21,2,{projectId:'removed',githubReport})];
+  const {page,calls} = await session(t,{state});
+  const panel = queue(page);
+  await filter(page,'discussions').click();
+  await panel.getByText('1 of 1 PR').waitFor();
+  for (const label of ['Queued','Review failed']) {
+    if (label === 'Review failed') {
+      latest.status = 'failed';
+      latest.finishedAt = latest.createdAt;
+      await role(page,'Refresh state').click();
+    }
+    await reports(page).first().getByText(label,{exact:true}).waitFor();
+    assert.deepEqual(await ids(page),['retry','retained/job']);
+    assert.equal(await panel.getByRole('listitem').count(),1);
+    assert.equal(await filter(page,'discussions').locator('span').textContent(),'1');
+    assert.doesNotMatch(await reports(page).first().innerText(),/discussions|critical|dddddddd/i);
+    await reports(page).last().getByText('Earlier discussions').waitFor();
+    await reports(page).last().getByText('dddddddd').waitFor();
+    await reports(page).last().getByText('Discussions unsynced').waitFor();
+    assert.equal(await filter(page,'high').locator('span').textContent(),'0');
+  }
+  Object.assign(latest,{status:'completed',githubReport});
+  await role(page,'Refresh state').click();
+  await panel.getByText('Earlier discussions').waitFor({state:'hidden'});
+  assert.deepEqual(await ids(page),['retry']);
+  assert.deepEqual(calls,[]);
+});
+
+test('clean and counts-only reruns keep earlier open or unsynced discussions on their own revisions', async t => {
+  const state = fixture();
+  const syncedAt = new Date().toISOString();
+  const earlier = run('open/report',21,8,{head:'d'.repeat(40),findings:[critical],gateConclusion:'failure',
+    githubReport:{syncedAt,threads:[{index:0,outdated:true},{index:1,resolved:true}]}});
+  state.runs = [
+    run('clean',21,1,{gateConclusion:'success'}),earlier,
+    run('unsynced',22,9,{head:'e'.repeat(40),githubReport:{threads:[{index:0,resolved:true}]}}),
+    run('counts',22,2,{githubReport:{mode:'summary',threads:[]}}),
+    run('resolved',23,9,{githubReport:{syncedAt,threads:[{index:0,resolved:true}]}}),
+    run('empty',23,3,{githubReport:{mode:'threads',threads:[]}})
+  ];
+  const {page,calls} = await session(t,{state,width:320});
+  const panel = queue(page);
+  await panel.getByText('2 of 3 PRs').waitFor();
+  await filter(page,'discussions').click();
+  assert.deepEqual(await ids(page),['clean','open/report','counts','unsynced']);
+  assert.equal(await panel.getByRole('listitem').count(),2);
+  for (const key of ['high','checks','incomplete']) {
+    assert.equal(await filter(page,key).locator('span').textContent(),'0');
+  }
+  assert.equal(await panel.getByText('Latest review completed').count(),2);
+  assert.doesNotMatch(await reports(page).first().innerText(),/dddddddd|critical|1 open|Check failed/);
+  const prior = reports(page).nth(1);
+  await prior.getByText('Earlier discussions').waitFor();
+  await prior.getByText('dddddddd').waitFor();
+  await prior.getByText('Discussions · 1 open · 1 resolved · 1 outdated').waitFor();
+  await reports(page).last().getByText('Discussions unsynced').waitFor();
+  earlier.githubReport.threads[0].resolved=true;
+  await role(page,'Refresh state').click();
+  await panel.getByText('1 of 3 PRs').waitFor();
+  assert.deepEqual(await ids(page),['counts','unsynced']);
+  assert.deepEqual(calls,[]);
+});
+
+test('the queue counts current PRs and keeps earlier discussions only while a current review exists', async t => {
+  const state = fixture();
+  state.system.pullStatus = true;
+  const archived = {gateConclusion:'failure',policyFailures:[rule],findings:[critical],supplyChain:[previous],
+    githubReport:{syncedAt:new Date().toISOString(),threads:[{index:0}]}};
+  state.runs = [
+    run('merged',21,1,{...archived,pullState:'merged'}),
+    run('closed',22,2,{...archived,pullState:'closed'}),
+    run('old-only',23,3,{...archived,pullState:'outdated'}),
+    run('older',24,7,{...archived,pullState:'outdated'}),
+    run('current',24,4,{pullState:'open',gateConclusion:'failure'}),
+    run('unknown',25,5,{pullState:'unknown'}),
+    run('missing',26,6)
+  ];
+  const {page,calls} = await session(t,{state});
+  const panel=queue(page);
+  await panel.getByText('3 of 3 PRs').waitFor();
+  assert.deepEqual(await ids(page),['current','older','unknown','missing']);
+  assert.equal(await panel.getByText('PR status unknown',{exact:true}).count(),2);
+  await panel.getByText(/could not confirm the PR status/).waitFor();
+  await panel.getByText('Earlier discussions').waitFor();
+  await link(panel,'1 PR needs a merge check or safeguard review').waitFor();
+  for (const [key,n] of Object.entries({supply:0,rules:0,checks:1,high:0,discussions:1})) {
+    assert.equal(await filter(page,key).locator('span').textContent(),String(n));
+  }
+  await filter(page,'discussions').click();
+  assert.deepEqual(await ids(page),['current','older']);
+  for (const run of state.runs) if (run.number>=24 && run.pullState!=='outdated') run.pullState='merged';
+  await role(page,'Refresh state').click();
+  await panel.getByText('No current PR reviews').waitFor();
+  assert.equal(await reports(page).count(),0);
+  assert.deepEqual(calls,[{method:'GET',target:'/api/projects/p1/pull-status',data:null}]);
+});
+
 test('organization scope, latest success and earlier attempts agree with Reviews attention', async t => {
   const {page,calls} = await session(t,{state:history()});
   await link(queue(page),'3 PRs need a merge check or safeguard review').waitFor();
@@ -91,7 +223,7 @@ test('organization scope, latest success and earlier attempts agree with Reviews
   assert.ok(!(await queue(page).innerText()).includes('Lyra'));
   await filter(page,'high').focus();
   await page.keyboard.press('Space');
-  await queue(page).getByText(/This filter matches no retained PRs/).waitFor();
+  await queue(page).getByText(/This filter matches no PRs/).waitFor();
   assert.equal(await reports(page).count(),0);
   await page.getByLabel('Organization').selectOption('Lyra');
   await queue(page).getByText('6 of 7 PRs').waitFor();
@@ -173,7 +305,8 @@ test('queue remains readable and keyboard accessible with long names and dense o
   const longName = 'Lyra/' + 'merchant-service-'.repeat(5);
   state.projects[0].repo=longName;
   for (const item of state.runs) if (item.projectId === 'p1') item.repo = longName;
-  Object.assign(state.runs.find(r=>r.number===23),{supplyChain:[previous],status:'partial'});
+  Object.assign(state.runs.find(r=>r.number===23),{supplyChain:[previous],status:'partial',
+    githubReport:{threadFailure:true,syncedAt:new Date().toISOString(),threads:[{index:0},{index:1,resolved:true,outdated:true}]}});
   const {page,calls} = await session(t,{state});
   await page.evaluate(axe.source);
   for (const width of [320,390,560,768,1024,1360]) {

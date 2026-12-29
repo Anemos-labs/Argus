@@ -323,3 +323,15 @@ func TestRestrictedVariantsOnlyChangeSelectedInput(t *testing.T) {
 		t.Fatal("changed more than map formatting")
 	}
 }
+
+func TestBatchMapIncludesOnlyIncidentEdges(t *testing.T) {
+	m := codemap.Report{Links: []codemap.Link{
+		{From: "caller", To: "assigned", Kind: "uses"}, {From: "assigned", To: "direct", Kind: "imports"},
+		{From: "unrelated", To: "other", Kind: "imports"},
+	}, ChangedPaths: []string{"unrelated"}}
+	d := changes.Diff{Files: []changes.File{{Path: "assigned"}}}
+	got := assignmentMap(m, d)
+	if strings.Contains(got, "unrelated") || !strings.Contains(got, "caller") || !strings.Contains(got, "direct") || len(m.Links) != 3 || assignmentMap(m, changes.Diff{}) != "" {
+		t.Fatal("assignment hints lost relevant edges, retained unrelated links or mutated the saved graph")
+	}
+}

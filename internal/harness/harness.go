@@ -29,18 +29,36 @@ type Config struct {
 	// ordinary checkout also skip recon, but keep the ordinary tools.
 	EvidenceOnly bool
 	Team         int
+	Slots        int `json:"-"` // Concurrent children for a larger queue of restricted assignments.
 	Depth        string
 	Image        string
 	Budget       float64
+	// Progress runs inline on each process's output reader. A receiver must
+	// return promptly and be safe to call concurrently from different groups.
+	Progress func(Activity) `json:"-"`
 }
 
 // Deliberately narrow subset of Docker image references. Require a tag
 // or content digest, even for images that have been preloaded.
 var imageRef = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?/)?([a-z0-9][a-z0-9._-]*/)*[a-z0-9][a-z0-9._-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}(@sha256:[a-f0-9]{64})?|@sha256:[a-f0-9]{64})$`)
 
-func (c Config) Validate() error {
-	if c.Team < 8 || c.Team > 32 {
-		return errors.New("harness requires 8 to 32 review workers")
+// MaxTeam bounds the total delegated workers across all roster entries.
+// The subscription and independent panel profiles keep their own limit.
+func MaxTeam(mixed bool) int {
+	if mixed {
+		return 256
+	}
+	return 32
+}
+
+func (c Config) Validate() error { return c.validate(false, 8) }
+
+// ValidateMixed checks the paid profile before it can start any sessions.
+func (c Config) ValidateMixed() error { return c.validate(true, 8) }
+
+func (c Config) validate(mixed bool, minimum int) error {
+	if limit := MaxTeam(mixed); c.Team < minimum || c.Team > limit {
+		return errors.New("harness requires " + strconv.Itoa(minimum) + " to " + strconv.Itoa(limit) + " review workers")
 	}
 	switch c.Depth {
 	case "survey", "standard", "deep":
@@ -91,7 +109,7 @@ func (c Config) runArgs(goal, model, effort string) []string {
 		args = append(args, "--effort", effort)
 	}
 	args = append(args,
-		"--agents-max", strconv.Itoa(c.Team), "--agents-depth", "1",
+		"--agents-max", strconv.Itoa(c.slotCount()), "--agents-depth", "1",
 		"--review", "any", "--git", "local", "--sandbox", "docker="+image,
 		"--no-mcp", "--no-web", "--no-memory", "--mode", "plan",
 	)
@@ -103,4 +121,11 @@ func (c Config) runArgs(goal, model, effort string) []string {
 	}
 	// Sleipnir accepts interspersed flags. End flag parsing explicitly.
 	return append(args, "--", goal)
+}
+
+func (c Config) slotCount() int {
+	if c.Slots > 0 && c.EvidenceOnly && c.FileOnly {
+		return min(c.Team, c.Slots)
+	}
+	return c.Team
 }

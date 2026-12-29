@@ -1,7 +1,7 @@
 import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, field, select, table,
   muted, hash, capitalize, date, relative, fmt, formDialog, modal, fileOnlyInfo} from './ui.js';
 import {feedbackSummary} from './feedback.js';
-import {previewReview} from './revision.js';
+import {previewReview, restrictedReportHelp, validFixturePaths} from './revision.js';
 import {setup, registrationButton} from './registration.js';
 import {managedProviders, providerAction} from './providers.js';
 import {automationFields, readAutomation, automaticUsage, automaticQuotaLabel, commandStatus, startUsage, mapStatus} from './automation.js';
@@ -56,6 +56,21 @@ export function reviewNotice(ctx, project) {
 
 function workersAt(team, count, index) {
   return Math.floor(team/count) + (index < team % count ? 1 : 0);
+}
+
+const workerLimit = external => external ? 256 : 32;
+function workerError(total, external) {
+  const limit = workerLimit(external);
+  if (Number.isInteger(total) && total >= 8 && total <= limit) return '';
+  return (external ? 'Heimdallm' : 'Astra') + ' supports 8–' + limit +
+    ' workers. Enter a whole number in this range before saving.';
+}
+
+function readWorkers(data) {
+  const total = Number(data.get('team'));
+  const error = workerError(total,data.get('provider') === 'heimdallm');
+  if (error) throw new Error(error);
+  return total;
 }
 
 export function modelList(p) {
@@ -155,7 +170,7 @@ async function pickModels(ctx, existing, choose) {
   search.focus();
 }
 
-function providers(ctx, project, team) {
+function providers(ctx, project, team, range) {
   const provider = select('Review provider',
     [['astra','Astra 6.3 · Medium (ChatGPT)'],['heimdallm','Heimdallm · custom models']],
     project.models?.length ? 'heimdallm' : 'astra', update, {name:'provider'});
@@ -176,15 +191,18 @@ function providers(ctx, project, team) {
         first?.focus();
       });
     }, 'search','small');
+  const allocation = h('small', {id:'worker-allocation',role:'status','aria-atomic':'true'});
   const subscription = h('div', 'model-settings',
     (!ctx.system.engine || ctx.system.offline) && note(providerHelp(ctx,'astra',true),'amber'),
     h('small', '', 'All workers use Astra 6.3 at medium effort. The timeout limits subscription use. Dollar caps do not apply.'));
   const external = h('div', 'model-settings',
     (!ctx.system.heimdallm || ctx.system.offline) && note(providerHelp(ctx,'heimdallm',true),'amber'),
     note('Heimdallm receives review context, including code and eligible memories. Model usage can incur external charges.', 'amber'),
-    h('small', '', 'Add 1–8 unique model IDs. Each model has a coordinator and uses its default effort. Workers are split evenly, with extras assigned from the top.'),
+    h('small', '', 'Add 1–8 unique model IDs. Each model uses its default effort. Workers split evenly, with extras assigned from the top.'),
+    h('small', '', 'On restricted file-only reviews this sets concurrent slots. Each free slot takes the next assignment. Small changes may need fewer workers. All models share one timeout and one budget per review. Larger teams can spend the budget faster.'),
     rows, actions(add,browse));
   const input = team.querySelector('input');
+  input.setAttribute('aria-describedby',range.id+' '+allocation.id);
   function update() {
     const selected = provider.value === 'heimdallm';
     subscription.hidden = selected;
@@ -192,6 +210,18 @@ function providers(ctx, project, team) {
     if (selected && !rows.childElementCount) append('');
     const size = rows.childElementCount;
     const total = input.valueAsNumber;
+    // Changing provider changes validity only. Keep the operator's requested
+    // total intact until they explicitly edit it or restore the roster.
+    input.max = String(workerLimit(selected));
+    const error = workerError(total,selected);
+    input.setAttribute('aria-invalid',String(Boolean(error)));
+    range.textContent = (selected ? 'Heimdallm' : 'Astra') + ' · 8–' + input.max + ' total';
+    range.className = allocation.className = error ? 'red' : '';
+    const description = error || (selected ? fmt(total)+' workers '+
+      (size === 1 ? 'on one model' : 'across '+size+' models') : '');
+    allocation.hidden = !error && !selected;
+    // Editing an ID also updates availability. Announce only a changed split.
+    if (allocation.textContent !== description) allocation.textContent = description;
     for (const [index, row] of [...rows.children].entries()) {
       row.querySelector('input').disabled = !selected;
       row.querySelector('button').disabled = size === 1;
@@ -216,7 +246,7 @@ function providers(ctx, project, team) {
   input.addEventListener('input', update);
   rows.addEventListener('input', update);
   update();
-  return h('div', 'model-settings', field('Review provider',provider), subscription, external);
+  return h('div', 'model-settings', field('Review provider',provider), allocation, subscription, external);
 }
 
 function readModels(ctx, project, data) {
@@ -401,9 +431,14 @@ export function runDialog(ctx, project, map = false, number = null, previous = n
       h('p', '', map ? 'Index the default branch and check memory evidence at its current commit. No PR comments are posted.' :
         selected.team + ' workers · ' + selected.timeoutMinutes + ' min timeout'));
     if (!map) summary.append(modelList(selected), h('small', '', selected.models?.length ?
-      'External processing through Heimdallm · $' + fmt(selected.budget) + ' budget' :
+      'External processing through Heimdallm · All models share the timeout and $' + fmt(selected.budget) + ' budget.' :
       'ChatGPT subscription · dollar caps do not apply'));
     if (!map && ctx.system.runtime === 'file-only') summary.append(h('small','', 'File-only · ',fileOnlyInfo));
+    if (!map && ctx.system.githubReports && selected.githubReports) {
+      summary.append(h('small','',ctx.system.githubThreads ?
+        'Approving a restricted review also authorizes a GitHub summary and inline discussions.' :
+        'Manually approved restricted reviews also update a report on the GitHub PR.'));
+    }
   }
   summarize();
   const dialog = formDialog(map ? 'Build code map' : 'Run review', [
@@ -473,11 +508,132 @@ async function discover(ctx) {
   });
 }
 
+// Discovery supplies a preview only. A refresh can never register a replacement
+// project or copy policy defaults from an installation inventory.
+async function refreshProject(ctx, project) {
+  const connected = () => {
+    const system = ctx.currentSystem();
+    return system?.github === true && system.offline === false;
+  };
+  if (ctx.demo || !connected()) return;
+  const route = location.hash;
+  const content = h('div','dialog-content',h('p',{role:'status'},'Checking GitHub App access…'));
+  const controls = h('div','dialog-actions');
+  const dialog = modal('Refresh from GitHub',h('div','',content,controls));
+  const close = button('Cancel',() => dialog.close());
+  controls.append(close);
+  const leave = () => { if (!dialog.hasAttribute('aria-busy')) dialog.close(); };
+  window.addEventListener('hashchange',leave);
+  window.addEventListener('pagehide',leave);
+  dialog.addEventListener('close',() => {
+    window.removeEventListener('hashchange',leave);
+    window.removeEventListener('pagehide',leave);
+  },{once:true});
+  const current = () => dialog.open && location.hash === route && connected();
+  const unavailable = 'Argus could not verify this repository through its saved installation. Check GitHub App access and whether the repository was renamed, archived or moved.';
+  const stale = 'The project, installation or settings changed, or a job is active. Close this dialog, refresh the dashboard and check again.';
+  function finish(message, failed = true) {
+    if (!dialog.open) return;
+    close.textContent = 'Close';
+    controls.replaceChildren(close);
+    content.replaceChildren(h('strong','',h('bdi','',project.repo)),
+      h('div',{role:failed ? 'alert' : 'status'},note(message,failed ? 'amber' : 'blue')));
+    close.focus();
+  }
+
+  let inventory;
+  try {
+    inventory = (await ctx.post('discover',{})).projects;
+  } catch {
+    return finish('Could not read the GitHub App installations. Check the connection and repository access in Settings. No project changes were requested.');
+  }
+  if (!current()) return finish(stale);
+  const matches = Array.isArray(inventory) ? inventory.filter(item => item?.id === project.id) : [];
+  const remote = matches[0];
+  if (matches.length !== 1 || remote.installation !== project.installation || remote.repositoryId !== project.repositoryId ||
+      typeof remote.repo !== 'string' || remote.repo.toLowerCase() !== project.repo.toLowerCase() ||
+      typeof remote.branch !== 'string' || !remote.branch.trim() || typeof remote.private !== 'boolean') {
+    return finish(unavailable + ' No project changes were requested.');
+  }
+  const branchChanged = remote.branch !== project.branch;
+  const visibilityChanged = remote.private !== project.private;
+  if (!branchChanged && !visibilityChanged) return finish('The saved default branch and visibility match GitHub. No changes needed.',false);
+
+  const visibility = privateRepo => privateRepo ? 'Private' : 'Public';
+  content.replaceChildren(h('strong','',h('bdi','',project.repo)),
+    h('dl','run-info',setting('Saved branch',h('bdi','',project.branch)),
+      setting('GitHub branch',h('bdi','',remote.branch)),setting('Saved visibility',visibility(project.private)),
+      setting('GitHub visibility',visibility(remote.private))),
+    h('p','','Only Argus changes. Review history, project memories and unrelated settings stay in place.'));
+  if (branchChanged) content.append(note('Changing the default branch clears the saved code map. Build a new map to recheck memory evidence.'));
+  if (project.polling && remote.private) content.append(note('Outbound checks will record a fresh baseline and skip PRs already open at that check.'));
+  const confirm = h('input',{type:'checkbox',autocomplete:'off',required:true});
+  const apply = button('Apply changes',save,'check','primary');
+  if (visibilityChanged) {
+    content.append(
+      note('Restricted GitHub reports will turn off. ' + (remote.private ?
+        'You can enable private automation in Edit settings after the refresh.' :
+        'Automatic reviews, signed review commands and daily map checks will turn off.'),'amber'),
+      h('label','check-field',confirm,h('strong','','I confirm the visibility change from ' +
+        visibility(project.private) + ' to ' + visibility(remote.private) + ' in Argus.')));
+    apply.disabled = true;
+    confirm.addEventListener('change',() => { apply.disabled = !confirm.checked; });
+  }
+  controls.append(apply);
+  (visibilityChanged ? confirm : close).focus({preventScroll:true});
+
+  async function save() {
+    if (!apply.isConnected || dialog.hasAttribute('aria-busy') || visibilityChanged && !confirm.checked) return;
+    if (!current()) return finish(stale);
+    dialog.setAttribute('aria-busy','true');
+    close.disabled = confirm.disabled = apply.disabled = true;
+    try {
+      await ctx.change(projectPath(project)+'/refresh',{
+        policyRevision:project.policyRevision,branch:remote.branch,private:remote.private
+      },'Project refreshed');
+      dialog.close();
+    } catch (err) {
+      close.disabled = false;
+      if ([403,404,422,502].includes(err.status)) return finish(unavailable);
+      if (err.status === 409) return finish(stale);
+      finish('Could not confirm the update. Refresh the dashboard and check the saved project before trying again.');
+    } finally {
+      dialog.removeAttribute('aria-busy');
+    }
+  }
+}
+
 const gates = [
   ['off','Off'],
   ['high','Critical and high findings'],
   ['all','Any confirmed finding']
 ];
+
+const canSetFixtures = system => system?.fixturePaths === true && system.runtime === 'file-only' && system.offline === false;
+
+function fixtureEditor(project) {
+  const title = 'Synthetic fixture directories';
+  return field(title,h('textarea',{name:'fixturePaths',rows:3,class:'mono',autocomplete:'off',autocapitalize:'off',
+    spellcheck:'false','aria-label':title,'aria-describedby':'fixture-help',placeholder:'benchmarks/*/*/head/**'},
+    (project.fixturePaths || []).join('\n')),
+    h('span',{id:'fixture-help',class:'stack'},
+      h('span','','Leave blank to exclude nothing. List only intentional examples. Matching files are excluded from model coverage only for manually approved restricted reviews. The full inventory, project rules and supply-chain checks still apply.'),
+      h('span','','One pattern per line, up to 16. Start with a literal folder, use ',h('code','','*'),
+        ' for one subfolder and end with ',h('code','','/**'),'. GitHub reports omit these patterns.')));
+}
+
+function readFixturePaths(ctx,project,data) {
+  if (!data.has('fixturePaths')) return {};
+  const fixturePaths = data.get('fixturePaths').split(/\r?\n/).filter(line=>line.trim());
+  if (!fixturePaths.length && !project.fixturePaths?.length) return {};
+  if (!canSetFixtures(ctx.currentSystem())) {
+    throw new Error('Fixture exclusions require a live file-only worker. Refresh the dashboard and check the project settings.');
+  }
+  if (!validFixturePaths(fixturePaths)) {
+    throw new Error('Use up to 16 fixture patterns of 256 characters each. Use letters A–Z or a–z, digits, dots, underscores and hyphens in folder names. Start with a literal folder, use * for a whole subfolder and end with /**.');
+  }
+  return {fixturePaths};
+}
 
 function ruleEditor(project) {
   const rows = h('div', 'rule-list');
@@ -660,11 +816,12 @@ function modeCell(ctx, project) {
 }
 
 function editProject(ctx, project) {
-  const team = numberField('Workers per review', 'team', project.team, 8, 32);
+  const team = numberField('Workers per review', 'team', project.team, 8, workerLimit(Boolean(project.models?.length)));
+  const range = h('small',{id:'worker-range'});
   const depth = select('Review depth', [['survey','Survey'],['standard','Standard'],['deep','Deep']],
     project.depth, null, {name:'depth'});
   const initial = h('div', {class:'inline', tabindex:-1}, icon('projects'), h('strong', '', project.repo));
-  const models = providers(ctx, project, team);
+  const models = providers(ctx, project, team, range);
   const independent = checkbox('panel', 'Independent reviewer sessions', '', Boolean(project.panel));
   const panelToggle = independent.querySelector('input');
   const sessionHelp = independent.querySelector('small');
@@ -693,20 +850,31 @@ function editProject(ctx, project) {
     reviewMode(ctx,project), automation.element,
     h('div', 'fields',
       field('Review depth', depth),
-      team,
+      h('div','stack',team,range),
       numberField('Heimdallm budget (USD)', 'budget', project.budget, 0.1, 100, 0.01),
       numberField('Timeout (minutes)', 'timeoutMinutes', project.timeoutMinutes, 1, 240),
       numberField('Memory life (days)', 'memoryDays', project.memoryDays, 1, 90)),
-    h('small', '', 'Choose 8–32 workers, a 1–240 minute timeout and a 1–90 day memory lifetime. The $0.10–100 budget applies to Heimdallm reviews only.'),
+    h('small', '', 'Choose a 1–240 minute timeout and a 1–90 day memory lifetime. The $0.10–100 budget applies to Heimdallm reviews only.'),
     models, independent, check,
     h('p', 'policy-help', 'Enabled checks fail on incomplete reviews, safeguard failures and confirmed findings at the selected severity. Give the App Checks write permission and require ', h('strong', '', 'Argus / review'), ' in GitHub branch rules to enforce the result.'),
+    ctx.system.githubReports && h('label','check-field',
+      h('input',{name:'githubReports',type:'checkbox',checked:project.githubReports === true,autocomplete:'off',
+        'aria-labelledby':'report-title','aria-describedby':'report-help'}),
+      h('span','',h('strong',{id:'report-title'},'Publish restricted review reports on GitHub'),
+        h('small',{id:'report-help'},'Each restricted review still requires manual approval and excludes project memory. ',
+          restrictedReportHelp(ctx.system.githubThreads),project.private === true ? ' Other private reviews are unchanged.' :
+            ' Anyone can read reports on public PRs.'))),
+    canSetFixtures(ctx.system) && fixtureEditor(project),
     ruleEditor(project)
   ], 'Save settings', data => ctx.change(projectPath(project) + '/settings', {
     enabled: data.has('enabled'), ...readMode(ctx,project,data), ...readAutomation(ctx,project,data), depth: data.get('depth'),
-    team: Number(data.get('team')), budget: Number(data.get('budget')),
+    team: readWorkers(data), budget: Number(data.get('budget')),
     timeoutMinutes: Number(data.get('timeoutMinutes')), memoryDays: Number(data.get('memoryDays')),
     gate: data.get('gate'), rules: readRules(data), models:readModels(ctx,project,data),
+    ...readFixturePaths(ctx,project,data),
     ...(data.has('panel') || project.panel ? {panel:data.has('panel')} : {}),
+    ...(ctx.system.githubReports && (data.has('githubReports') || project.githubReports)
+      ? {githubReports:data.has('githubReports')} : {}),
     // Keep the revision from when the editor opened. The server checks it
     // atomically and returns refresh guidance on a conflicting save.
     ...(project.policyRevision != null ? {policyRevision:project.policyRevision} : {})
@@ -761,8 +929,8 @@ function projectDetail(ctx, p) {
   const goTo = target => { ctx.go(target + '/' + encodeURIComponent(p.id)); };
   return [
     anchor('projects', 'Projects', 'back', 'left'),
-    heading(p.repo, h('span', 'inline', icon('branch', 14), p.branch || 'Default branch',
-      p.private && badge('Private', 'neutral', false)),
+    heading(p.repo, h('span', 'inline', icon('branch', 14), h('bdi','',p.branch || 'Default branch'),
+      typeof p.private === 'boolean' && badge(p.private ? 'Private' : 'Public','neutral',false)),
       !ctx.demo && button('Edit settings', () => editProject(ctx, p), 'settings'), runControl(ctx, p)),
     reviewNotice(ctx,p),
     savedMode(p) === 'polling' && watchSummary(ctx,p),
@@ -777,6 +945,10 @@ function projectDetail(ctx, p) {
           p.models?.length ? setting('Budget per review', '$' + fmt(p.budget)) : setting('Billing', 'ChatGPT subscription'),
           setting('Timeout', p.timeoutMinutes + ' min'),
           setting('Memory lifetime', p.memoryDays + ' days'),
+          ctx.system.githubReports && setting('Restricted reviews', !p.githubReports ? 'Local findings' :
+            ctx.system.githubThreads ? 'Summary and inline discussions' : 'GitHub report'),
+          canSetFixtures(ctx.system) && p.fixturePaths?.length > 0 &&
+            setting('Fixture exclusions', fmt(p.fixturePaths.length)+(p.fixturePaths.length===1?' pattern':' patterns')),
           setting('Merge check', gates.find(([id]) => id === p.gate)?.[1] || 'Off'))),
       panel('Project context', null, mapStatus(ctx,p), h('dl', 'settings-list',
         setting('Last PR review', recent ? anchor('reviews/' + encodeURIComponent(recent.id), '#' + recent.number, 'text-link') : 'No reviews'),
@@ -789,7 +961,12 @@ function projectDetail(ctx, p) {
       ])) : h('p', 'panel-copy', 'No path rules configured. Use review settings to require companion changes.')),
     feedbackSummary(p,runs),
     panel('GitHub installation', null, h('dl', 'settings-list',
-      setting('Installation ID', String(p.installation)), setting('Repository ID', String(p.repositoryId)))),
+      setting('Installation ID', String(p.installation)), setting('Repository ID', String(p.repositoryId))),
+      !ctx.demo && ctx.system.github && !ctx.system.offline && h('div','panel-actions',
+        guarded('Refresh from GitHub','refresh',() => refreshProject(ctx,p),
+          active.length ? 'Wait for this project’s jobs to finish.' :
+          !p.policyRevision ? 'Refresh the dashboard to load current project settings.' : '', 'small'),
+        muted('Check the default branch and visibility.'))),
     !ctx.demo && h('section', 'memory-info',
       h('div', 'stack', h('strong', '', 'Remove this project'),
         active.length ? muted('Cancel active jobs first. ', anchor('reviews/' + encodeURIComponent(active[0].id), 'View active run', 'text-link')) :

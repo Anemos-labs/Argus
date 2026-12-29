@@ -323,7 +323,8 @@ func (r *Report) actionable() (out []Finding, withheld int) {
 	// Repeated guard lines can be identical in separate functions. Assign
 	// each a stable ordinal in source order, then rank findings for display.
 	// This keeps the original fingerprint for the first occurrence and
-	// collapses repeated observations of the same line to the highest severity.
+	// collapses repeated claims to the highest severity. Two different
+	// outcomes on one source line can each require a separate fix.
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i].at(), out[j].at()
 		if a.File != b.File {
@@ -332,19 +333,25 @@ func (r *Report) actionable() (out []Finding, withheld int) {
 		if a.Line != b.Line {
 			return a.Line < b.Line
 		}
+		if x, y := oneLine(out[i].Claim), oneLine(out[j].Claim); x != y {
+			return x < y
+		}
 		return rank(out[i].Severity) < rank(out[j].Severity)
 	})
-	type occurrence struct{ line, count int }
+	type occurrence struct {
+		line, count int
+		claim       string
+	}
 	seen := make(map[string]occurrence)
 	n := 0
 	for _, f := range out {
 		key, line := Fingerprint(f), f.at().Line
 		prev := seen[key]
-		if prev.count > 0 && prev.line == line {
+		if prev.count > 0 && prev.line == line && prev.claim == oneLine(f.Claim) {
 			continue
 		}
 		f.occurrence = prev.count
-		seen[key] = occurrence{line, prev.count + 1}
+		seen[key] = occurrence{line, prev.count + 1, oneLine(f.Claim)}
 		out[n] = f
 		n++
 	}
@@ -383,9 +390,12 @@ var (
 )
 
 func validCite(c Cite) bool {
-	return c.Line > 0 && c.Line < 1<<30 && len(c.File) <= 512 && c.File != "." &&
-		fs.ValidPath(c.File) && !strings.ContainsAny(c.File, "\\:") &&
-		strings.IndexFunc(c.File, unsafeRune) < 0 && !sensitive.MatchString(c.File)
+	return c.Line > 0 && c.Line < 1<<30 && validCitePath(c.File)
+}
+
+func validCitePath(path string) bool {
+	return len(path) <= 512 && path != "." && fs.ValidPath(path) && !strings.ContainsAny(path, "\\:") &&
+		strings.IndexFunc(path, unsafeRune) < 0 && !sensitive.MatchString(path)
 }
 
 // Link builds a GitHub permalink or returns an empty string for unsafe locations.

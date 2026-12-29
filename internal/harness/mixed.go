@@ -107,7 +107,7 @@ func (s Stats) CheckMixed(team int) error {
 	if s.Plan || s.CostUSD < 0 || math.IsNaN(s.CostUSD) || math.IsInf(s.CostUSD, 0) {
 		return errors.New("unexpected billing route for Heimdallm review")
 	}
-	return s.checkWorkers(team, 8)
+	return s.checkWorkers(team, 8, true)
 }
 
 var perspectives = [...]string{
@@ -145,11 +145,84 @@ func GroupSize(team, models, i int) int {
 }
 
 type group struct {
+	batch   *batchEvidence
+	index   int
 	config  Config
 	model   string
 	goal    string
 	answers map[string]string
 	stats   Stats
+}
+
+type groupFailure struct {
+	number int
+	reason string
+	cause  error
+}
+
+func (e *groupFailure) Error() string {
+	return fmt.Sprintf("Heimdallm group %d failed. %s", e.number, e.reason)
+}
+func (e *groupFailure) Unwrap() error { return e.cause }
+
+// GroupFailure returns a fixed operator-facing diagnosis for the first
+// failing process. Never interpolate subprocess errors, prompts or paths.
+func GroupFailure(err error) string {
+	var failure *groupFailure
+	if errors.As(err, &failure) {
+		return failure.Error()
+	}
+	return "A Heimdallm reviewer group failed. Check the models, sandbox and provider budget."
+}
+
+func (g *group) failure(err error) error {
+	reason := "Sleipnir did not return a complete result."
+	switch {
+	case errors.Is(err, errBatchFormat):
+		reason = "A worker record had missing or unexpected fields."
+	case errors.Is(err, errBatchOrder):
+		reason = "A worker sent duplicate or out-of-order completion records."
+	case errors.Is(err, errBatchIdentity):
+		reason = "The worker identity or task index did not match the roster."
+	case errors.Is(err, errBatchProtocol):
+		reason = "The restricted launcher emitted an unsupported record type."
+	case errors.Is(err, errBatchLedger):
+		reason = "The final assignment list did not match the dispatched workers."
+	case errors.Is(err, errBatchExit):
+		reason = "The worker process ended without a final usage report. Further automatic retries stopped."
+	case errors.Is(err, errBatchStop):
+		reason = "A worker reported a refusal or an unsupported response type."
+	case errors.Is(err, errBatchUsage):
+		reason = "The provider returned invalid token counts."
+	case errors.Is(err, errNoBatchReplies):
+		reason = "No worker produced a complete answer. The provider returned failed, empty or truncated responses."
+	case errors.Is(err, errDrift):
+		reason = "The reported model did not match the roster."
+	case errors.Is(err, errStream):
+		reason = "Sleipnir reported an error or returned an invalid event stream."
+	case g.stats.Plan:
+		reason = "The provider reported an unexpected billing route."
+	case g.stats.CostUSD > g.config.Budget:
+		reason = "The group exceeded its allocated provider budget."
+	case g.stats.Workers < g.config.Team && g.stats.InputTokens > 0:
+		reason = fmt.Sprintf("%d of %d required workers returned a finished response.", g.stats.Workers, g.config.Team)
+	case g.stats.Workers >= g.config.Team:
+		reason = "The group did not produce a usable set of answers."
+	}
+	return &groupFailure{number: g.index + 1, reason: reason, cause: err}
+}
+
+// BatchFailure exposes only fixed diagnoses. Batch uses one process per model,
+// so the caller supplies the model index from the enclosing roster.
+func BatchFailure(err error) string {
+	var failure *groupFailure
+	if errors.As(err, &failure) {
+		return failure.reason
+	}
+	if errors.Is(err, errBatchInput) {
+		return "The packaged assignments exceeded the input limits or were invalid."
+	}
+	return "The worker batch could not be validated."
 }
 
 // Mixed runs one Sleipnir process per Heimdallm model with a separate
@@ -159,7 +232,7 @@ type group struct {
 func Mixed(ctx context.Context, cfg Config, binary, keyFile, src, parent string, models []string,
 	prompt func(workerCount int, perspective string) string) (map[string]string, Stats, error) {
 	failed := Stats{Error: true}
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.ValidateMixed(); err != nil {
 		return nil, failed, err
 	}
 	if err := ValidateModels(models); err != nil {
@@ -177,24 +250,7 @@ func Mixed(ctx context.Context, cfg Config, binary, keyFile, src, parent string,
 	if share <= 0 || math.IsInf(share, 0) {
 		return nil, failed, errors.New("a mixed review requires a positive budget per model")
 	}
-	if err := CheckCheckout(src); err != nil {
-		return nil, failed, err
-	}
-	if !outside(src, parent) || !outside(src, keyFile) || !filepath.IsAbs(keyFile) {
-		return nil, failed, errors.New("review state and provider credentials must reside outside the checkout")
-	}
-	if !filepath.IsAbs(binary) && filepath.Base(binary) != binary {
-		return nil, failed, errors.New("mixed review requires a trusted Sleipnir executable")
-	}
-	path, err := exec.LookPath(binary)
-	if err != nil || !outside(src, path) {
-		return nil, failed, errors.New("mixed review requires a trusted Sleipnir executable")
-	}
-	cli, err := Preflight(ctx, path)
-	if err != nil {
-		return nil, failed, err
-	}
-	key, err := readKey(keyFile)
+	path, key, err := prepareMixed(ctx, binary, keyFile, src, parent)
 	if err != nil {
 		return nil, failed, err
 	}
@@ -208,15 +264,15 @@ func Mixed(ctx context.Context, cfg Config, binary, keyFile, src, parent string,
 		if len(goal) > 8<<20 || strings.TrimSpace(goal) == "" || !utf8.ValidString(goal) || strings.ContainsRune(goal, 0) {
 			return nil, failed, errors.New("invalid mixed review prompt")
 		}
-		groups[i] = group{config: c, model: model, goal: goal}
+		groups[i] = group{index: i, config: c, model: model, goal: goal}
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var wg sync.WaitGroup
 	for i := range groups {
 		wg.Go(func() {
-			if err := groups[i].run(ctx, cli.Binary, key, src, parent); err != nil {
-				cancel(fmt.Errorf("review group %d: %w", i+1, err))
+			if err := groups[i].run(ctx, path, key, src, parent); err != nil {
+				cancel(groups[i].failure(err))
 			}
 		})
 	}
@@ -241,6 +297,33 @@ func Mixed(ctx context.Context, cfg Config, binary, keyFile, src, parent string,
 		return nil, total, err
 	}
 	return all, total, nil
+}
+
+// prepareMixed validates the checkout and pinned CLI before reading the
+// dedicated provider key. The caller must clear the returned bytes.
+func prepareMixed(ctx context.Context, binary, keyFile, src, parent string) (string, []byte, error) {
+	if err := CheckCheckout(src); err != nil {
+		return "", nil, err
+	}
+	if !outside(src, parent) || !outside(src, keyFile) || !filepath.IsAbs(keyFile) {
+		return "", nil, errors.New("review state and provider credentials must reside outside the checkout")
+	}
+	if !filepath.IsAbs(binary) && filepath.Base(binary) != binary {
+		return "", nil, errors.New("mixed review requires a trusted Sleipnir executable")
+	}
+	path, err := exec.LookPath(binary)
+	if err != nil || !outside(src, path) {
+		return "", nil, errors.New("mixed review requires a trusted Sleipnir executable")
+	}
+	cli, err := Preflight(ctx, path)
+	if err != nil {
+		return "", nil, err
+	}
+	key, err := readKey(keyFile)
+	if err != nil {
+		return "", nil, err
+	}
+	return cli.Binary, key, nil
 }
 
 func outside(root, candidate string) bool {
@@ -274,7 +357,8 @@ func (g *group) run(ctx context.Context, binary string, key []byte, src, parent 
 	defer os.RemoveAll(home)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stream := &Stream{mixedModel: g.model, Abort: cancel}
+	stream := &Stream{mixedModel: g.model, mixedWorkers: g.config.Team, batch: g.batch,
+		Abort: cancel, Progress: g.config.Progress, activity: Activity{Group: g.index}}
 	cmd := g.config.Command(ctx, binary, g.config.runArgs("-", g.model, ""))
 	cmd.Dir = src
 	cmd.Env = append(Env(home), "HEIMDALLM_API_KEY="+string(key))
@@ -283,21 +367,43 @@ func (g *group) run(ctx context.Context, binary string, key []byte, src, parent 
 	cmd.WaitDelay = 5 * time.Second
 	runErr := cmd.Run()
 	cmd.Env = nil
-	g.stats, err = stream.Summary()
+	return g.accept(stream, key, runErr)
+}
+
+func (g *group) accept(stream *Stream, key []byte, runErr error) error {
+	var err error
+	g.stats, err = stream.summarize()
 	if err != nil {
 		return err
 	}
 	if runErr != nil {
 		return errors.New("Sleipnir did not complete")
 	}
-	if err := g.stats.checkWorkers(g.config.Team, 1); err != nil {
+	expected := g.config.Team
+	if g.batch != nil {
+		expected -= g.batch.missing
+		if expected < 1 {
+			return errNoBatchReplies
+		}
+	}
+	// A native queue may contain more assignments than concurrent slots.
+	// The exact answer and worker counts are checked against the roster below.
+	required := expected
+	if g.batch != nil && g.batch.native {
+		required = min(required, MaxTeam(true))
+	}
+	if err := g.stats.checkWorkers(required, 1, true); err != nil {
 		return err
 	}
 	if g.stats.Plan || g.stats.CostUSD > g.config.Budget {
 		return errors.New("unexpected billing route or provider budget exceeded")
 	}
 	answers := stream.Answers()
-	if len(answers) < g.config.Team+1 || strings.TrimSpace(answers["main"]) == "" {
+	if g.batch != nil {
+		if len(answers) != expected || g.stats.Workers != expected {
+			return errStream
+		}
+	} else if len(answers) < g.config.Team+1 || strings.TrimSpace(answers["main"]) == "" {
 		return errors.New("incomplete group answer set")
 	}
 	for _, text := range answers {
@@ -306,13 +412,17 @@ func (g *group) run(ctx context.Context, binary string, key []byte, src, parent 
 		}
 	}
 	g.answers = answers
+	if expected == g.config.Team {
+		stream.completeActivity(false)
+	}
 	return nil
 }
 
 func (s *Stats) add(other Stats) error {
 	if other.Workers > math.MaxInt-s.Workers || other.Steps > math.MaxInt-s.Steps ||
 		other.InputTokens > math.MaxInt-s.InputTokens || other.OutputTokens > math.MaxInt-s.OutputTokens ||
-		other.CacheReads > math.MaxInt-s.CacheReads || math.IsInf(s.CostUSD+other.CostUSD, 0) ||
+		other.ReasoningTokens > math.MaxInt-s.ReasoningTokens || other.ProviderTurns > math.MaxInt-s.ProviderTurns ||
+		other.Cutoffs > math.MaxInt-s.Cutoffs || other.CacheReads > math.MaxInt-s.CacheReads || math.IsInf(s.CostUSD+other.CostUSD, 0) ||
 		math.IsInf(s.ListUSD+other.ListUSD, 0) {
 		return errors.New("invalid aggregate usage")
 	}
@@ -321,6 +431,9 @@ func (s *Stats) add(other Stats) error {
 	s.InputTokens += other.InputTokens
 	s.CacheReads += other.CacheReads
 	s.OutputTokens += other.OutputTokens
+	s.ReasoningTokens += other.ReasoningTokens
+	s.ProviderTurns += other.ProviderTurns
+	s.Cutoffs += other.Cutoffs
 	s.CostUSD += other.CostUSD
 	s.ListUSD += other.ListUSD
 	s.Error = s.Error || other.Error

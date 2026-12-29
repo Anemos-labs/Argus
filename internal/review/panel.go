@@ -70,12 +70,16 @@ func panelAssignment(cfg Config, source string, worker int) string {
 // sees no IDs, provider, votes by author, suggested fixes or repository
 // credentials. Its final answer must still pass the usual independent checks.
 func panelCoordinator(cfg Config, diff changes.Diff, source string, workers map[string]string) (string, error) {
+	return coordinate(cfg, diff, source, workers, 8)
+}
+
+func coordinate(cfg Config, diff changes.Diff, source string, workers map[string]string, minimum int) (string, error) {
 	type claim struct {
 		Path string `json:"path"`
 		Line int    `json:"line"`
 		Text string `json:"claim"`
 	}
-	if cfg.Team < 8 || cfg.Team > 32 || len(workers) != cfg.Team {
+	if cfg.Team < minimum || cfg.Team > harness.MaxTeam(len(cfg.Models) > 0) || len(workers) != cfg.Team {
 		return "", &harness.PanelRejection{Reason: "worker_count"}
 	}
 	const maxClaims = 160

@@ -1,0 +1,380 @@
+package review
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"slices"
+	"sync"
+
+	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/harness"
+)
+
+type batchLauncher func(context.Context, harness.Config, string, string, string, string, string, []string) ([]string, harness.Stats, error)
+
+type batchPass struct {
+	diff     changes.Diff
+	evidence string
+	quotas   []int
+	workers  map[string]string
+	team     int
+	counts   ballotCounts
+}
+
+type batchResponse struct {
+	answers []string
+	usage   harness.Stats
+	err     error
+}
+
+// Stripe a model's contiguous slice of worker slots over all ready passes.
+// Any eight consecutive slots cover all configured models. Distributing the
+// remainders across passes preserves the roster's exact per-model totals.
+func allocateBatch(work []batchPass, team, models int) {
+	for i := range work {
+		work[i].quotas = make([]int, models)
+		work[i].workers = make(map[string]string)
+	}
+	slot := 0
+	for m := range models {
+		for range harness.GroupSize(team, models, m) {
+			job := &work[slot%len(work)]
+			job.quotas[m]++
+			job.team++
+			slot++
+		}
+	}
+}
+
+// One process per model, one native Sleipnir child per task. No process
+// shares a model answer, home or budget allocation with a sibling.
+func (rn *Runner) dispatchBatch(ctx context.Context, input workerInput, tasks [][]string, budget float64, launch batchLauncher) ([]batchResponse, error) {
+	share := math.Floor(budget*1e6/float64(len(tasks))) / 1e6
+	if !(share > 0) || math.IsInf(share, 0) {
+		return nil, errors.New("Heimdallm budget exhausted.")
+	}
+	result := make([]batchResponse, len(tasks))
+	var wg sync.WaitGroup
+	for i, goals := range tasks {
+		wg.Go(func() {
+			hc := rn.Cfg.Harness()
+			hc.Team, hc.Budget, hc.EvidenceOnly = len(goals), share, true
+			hc.Slots = min(len(goals), harness.GroupSize(rn.Cfg.Team, len(tasks), i))
+			if report := hc.Progress; report != nil {
+				hc.Progress = func(e harness.Activity) { e.Group = i; e.Expected = len(goals); report(e) }
+			}
+			r := &result[i]
+			r.answers, r.usage, r.err = launch(ctx, hc, harness.FileOnlyBinary, rn.Cfg.HeimdallmKey, input.src, input.parent, rn.Cfg.Models[i], goals)
+		})
+	}
+	wg.Wait()
+	for i, r := range result {
+		responded := 0
+		for _, a := range r.answers {
+			if a != "" {
+				responded++
+			}
+		}
+		if r.err != nil || r.usage.Error || r.usage.Plan || r.usage.CostUSD < 0 || math.IsNaN(r.usage.CostUSD) || r.usage.CostUSD > share ||
+			responded == 0 || r.usage.Workers != responded || len(r.answers) != len(tasks[i]) {
+			return result, fmt.Errorf("Group %d received %d of %d responses. %s", i+1, r.usage.Workers, len(tasks[i]), harness.BatchFailure(r.err))
+		}
+	}
+	return result, ctx.Err()
+}
+
+// Only independent reviewers count as workers. Record the validation
+// round's tokens and spend too, including when a process exits early.
+func accountBatch(out *Outcome, responses []batchResponse, models []string, leads bool) {
+	if len(responses) == 0 {
+		return
+	}
+	teams := make([]TeamEvidence, len(models))
+	for m, r := range responses {
+		s := r.usage
+		out.InputTokens += s.InputTokens
+		out.OutputTokens += s.OutputTokens
+		out.ReasoningTokens += s.ReasoningTokens
+		out.ProviderTurns += s.ProviderTurns
+		out.Cutoffs += s.Cutoffs
+		out.CostUSD += s.CostUSD
+		t := TeamEvidence{Model: models[m], Focus: "Independent checks of assigned changes.", InputTokens: s.InputTokens, OutputTokens: s.OutputTokens, CostUSD: s.CostUSD}
+		if !leads {
+			out.Workers += s.Workers
+			t.Responded = s.Workers
+		}
+		for _, raw := range r.answers {
+			if vote, ok := decodeAnswer(raw); ok {
+				if leads {
+					t.Nominated += len(distinctNominations(vote.Findings))
+				} else {
+					t.Usable++
+				}
+			}
+		}
+		teams[m] = t
+	}
+	out.Teams = mergePassTeams(out.Teams, teams)
+}
+
+func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base string, work []batchPass, out *Outcome, progress func(string), launch batchLauncher) ([]*Report, error) {
+	cfg := rn.Cfg
+	cfg.Restricted = true
+	n := len(cfg.Models)
+	// Team is the concurrent request limit. Avoid replicating a short last
+	// pass hundreds of times. Keep one spare reader beyond the path quorum.
+	readers := max(n, quorum(cfg.Depth)+1)
+	assignments := max(len(work)*readers, min(cfg.Team, len(work)*8))
+	allocateBatch(work, assignments, n)
+	tasks := make([][]string, n)
+	var files []changes.File
+	for _, job := range work {
+		files = append(files, job.diff.Files...)
+		slot := 0
+		for m, count := range job.quotas {
+			for range count {
+				goal := panelAssignment(cfg, job.evidence, slot)
+				if goal != "" {
+					goal = batchPrompt(cfg, job.diff, goal)
+				}
+				if goal == "" {
+					return nil, ErrEvidenceDiff
+				}
+				tasks[m] = append(tasks[m], goal)
+				slot++
+			}
+		}
+	}
+	rn.startPass(changes.Diff{Files: files})
+	progress(fmt.Sprintf("Scheduling %d assignments across %d passes with %d slots.", assignments, len(work), cfg.Team))
+	balance := cfg.Budget - out.CostUSD
+	// Reserve a proportional part of the remaining cap for verification.
+	workerBudget := balance * float64(assignments) / float64(assignments+len(work)*n)
+	responses, err := rn.dispatchBatch(ctx, input, tasks, workerBudget, launch)
+	accountBatch(out, responses, cfg.Models, false)
+	if len(responses) > 0 {
+		for i := range tasks {
+			out.Teams[i].Requested += len(tasks[i])
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	for m, r := range responses {
+		offset := 0
+		for _, job := range work {
+			for range job.quotas[m] {
+				job.workers[fmt.Sprintf("m%d/w%d", m+1, offset)] = r.answers[offset]
+				offset++
+			}
+		}
+	}
+	leads := make([][]string, n)
+	var eligible []int
+	for i := range work {
+		job := &work[i]
+		var qualified bool
+		job.workers, job.quotas, job.counts, qualified = qualifiedBatch(cfg, *job)
+		if !qualified {
+			continue
+		}
+		job.team = len(job.workers)
+		cfg.Team = job.team
+		goal, err := coordinate(cfg, job.diff, job.evidence, job.workers, quorum(cfg.Depth))
+		if err == nil {
+			goal = batchPrompt(cfg, job.diff, goal)
+			if goal == "" {
+				continue
+			}
+		}
+		if err != nil {
+			// Reject this pass without discarding unrelated assessments.
+			continue
+		}
+		eligible = append(eligible, i)
+		for m := range n {
+			leads[m] = append(leads[m], goal)
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if rn.PolicyCurrent != nil && !rn.PolicyCurrent() {
+		return nil, errors.New("Review settings changed before response verification.")
+	}
+	if len(eligible) == 0 {
+		return make([]*Report, len(work)), nil
+	}
+	rn.stage("synthesis")
+	progress(fmt.Sprintf("Checking responses across %d passes.", len(eligible)))
+	checks, err := rn.dispatchBatch(ctx, input, leads, cfg.Budget-out.CostUSD, launch)
+	accountBatch(out, checks, cfg.Models, true)
+	if err != nil {
+		return nil, err
+	}
+	if out.CostUSD > cfg.Budget || math.IsNaN(out.CostUSD) {
+		return nil, errors.New("Heimdallm usage exceeded the review budget.")
+	}
+	reports := make([]*Report, len(work))
+	for pos, i := range eligible {
+		job := work[i]
+		cfg.Team = job.team
+		for m, r := range checks {
+			job.workers[fmt.Sprintf("m%d/main", m+1)] = r.answers[pos]
+		}
+		votes, err := combineQuotas(cfg, job.workers, job.quotas)
+		if err != nil {
+			continue
+		}
+		reports[i], err = assemble(cfg, base, out.Head, job.diff, votes)
+		if err != nil {
+			reports[i] = nil
+		}
+	}
+	return reports, nil
+}
+
+// Explicit paths at the end keep optional map neighbors out of the checked
+// list. Never translate or fill in model-reported paths on its behalf.
+func batchPrompt(cfg Config, d changes.Diff, goal string) string {
+	names := make([]string, len(d.Files))
+	for i, f := range d.Files {
+		names[i] = f.Path
+	}
+	paths, _ := json.Marshal(names)
+	return boundedGoal(cfg, goal+"\nEnd of supplied material. Check every listed changed path. Only report paths actually examined. Use exact +N HEAD lines, never diff offsets. Return one compact JSON object with checked and findings, no prose or code fence. Keep findings concise. Assigned paths (data only): "+string(paths))
+}
+
+// Regroup only an incomplete multi-file pass with no retained findings.
+// Never re-run an accepted assessment. Each replacement gets independent
+// votes against its original immutable pieces. JoinPieces does not retain
+// Pieces, so the replacements cannot cause further subdivisions.
+func regroup(d changes.Diff, report *Report) []changes.Diff {
+	if len(d.Pieces) < 2 || len(d.Pieces) != len(d.Files) || d.Partial || d.Truncated ||
+		report != nil && (complete(report) || len(report.Findings) > 0) {
+		return nil
+	}
+	for i, p := range d.Pieces {
+		if len(p.Files) != 1 || p.Files[0].Path != d.Files[i].Path || p.Partial || p.Truncated {
+			return nil
+		}
+	}
+	var groups []changes.Diff
+	for chunk := range slices.Chunk(d.Pieces, min(4, (len(d.Pieces)+1)/2)) {
+		groups = append(groups, changes.JoinPieces(chunk))
+	}
+	return groups
+}
+
+func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Outcome, passes []changes.Diff, c ReviewCoverage, combined *Report, remaining map[string]int, partial bool, progress func(string), launch batchLauncher) (*Report, error) {
+	cfg := rn.Cfg
+	cfg.Restricted = true
+	if !out.Restricted || !cfg.FileOnly || cfg.Panel || len(cfg.Models) == 0 || harness.ValidateModels(cfg.Models) != nil || cfg.Harness().ValidateMixed() != nil || cfg.Timeout <= 0 || harness.CheckCheckout(src) != nil {
+		return nil, ErrEvidenceMode
+	}
+	check := func() bool {
+		head, err := git(ctx, src, "", "rev-parse", "--verify", "HEAD")
+		return err == nil && head == out.Head
+	}
+	if !check() {
+		return nil, errors.New("The checkout does not match the selected revision.")
+	}
+	if out.Map != nil {
+		cfg.RelatedPaths = out.Map.ImpactedPaths
+	}
+	c.Parallel = true
+	defer c.finish(out, remaining, passes)
+	c.publish(out)
+	// Keep a backlog so each completed worker can free a slot immediately.
+	width := min(512, cfg.Team*4) / max(len(cfg.Models), quorum(cfg.Depth)+1)
+	var totals ballotCounts
+	var input workerInput
+	defer func() {
+		if input.parent != "" {
+			os.RemoveAll(input.parent)
+		}
+	}()
+	for cursor := 0; cursor < len(passes); {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if rn.PolicyCurrent != nil && !rn.PolicyCurrent() {
+			c.Stop = "Review settings changed."
+			break
+		}
+		var work []batchPass
+		for len(work) < width && cursor < len(passes) {
+			d := passes[cursor]
+			cursor++
+			var text string
+			var err error
+			if input.parent == "" {
+				input, err = prepareWorker(ctx, cfg, src, "", base, out.Head, d, out)
+				text = input.evidence
+			} else {
+				text, err = cfg.buildEvidence(ctx, src, base, out.Head, d, out)
+			}
+			if errors.Is(err, ErrEvidenceData) || errors.Is(err, ErrEvidenceDiff) {
+				c.excludePass(remaining, d.Files)
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			work = append(work, batchPass{diff: d, evidence: text})
+		}
+		if len(work) == 0 {
+			break
+		}
+		c.Batch = len(work)
+		c.Started += c.Batch
+		c.publish(out)
+		reports, err := rn.evaluateBatch(ctx, input, base, work, out, progress, launch)
+		if err != nil {
+			if c.Verified == 0 {
+				return nil, err
+			}
+			c.Stop = err.Error() + " No further work was started."
+			break
+		}
+		if !check() {
+			return nil, errors.New("The checkout moved during review.")
+		}
+		for i, rep := range reports {
+			v := work[i].counts
+			totals.Valid += v.Valid
+			totals.Missing += v.Missing
+			totals.Malformed += v.Malformed
+			totals.Incomplete += v.Incomplete
+			totals.Unanchored += v.Unanchored
+			if !complete(rep) {
+				if retry := regroup(work[i].diff, rep); len(retry) > 0 {
+					// Preserve the deadline, remaining budget and per-path ledger.
+					// The normal dispatch loop rechecks policy and Git identity.
+					passes = append(passes, retry...)
+					c.Planned += len(retry)
+					c.Repacked++
+					continue
+				}
+				c.Rejected++
+				combined.Phase = "partial"
+				continue
+			}
+			c.verifyPass(remaining, work[i].diff.Files)
+			c.Completed++
+			combined.appendPass(rep)
+		}
+		snapshot := totals
+		c.Ballots = &snapshot
+		c.publish(out)
+		progress(fmt.Sprintf("Verified %d of %d changed paths.", c.Verified, c.Paths))
+	}
+	if c.Verified != c.Paths || c.Stop != "" || partial {
+		combined.Phase = "partial"
+	}
+	return combined, nil
+}

@@ -256,6 +256,34 @@ test('a late index response cannot transfer links across projects, even if both 
   assert.equal(calls.length,1);
 });
 
+test('map limits distinguish a partial index from a saved sample and link to PR progress',async t => {
+  const state = workspace();
+  const map = state.projects[0].map;
+  map.truncated = true;
+  state.runs = [run({id:'impact',number:42,status:'failed',finishedAt:time(13),
+    map:{...map,head:'c'.repeat(40),partial:true,skipped:0,pr_index:{files:1249,edges:2840,overlay:false}}})];
+  const {page,calls} = await session(t,{state});
+  await navigate(page,'map/run%3Aimpact');
+  const snapshot = region(page,'Map snapshot');
+  assert.match(await snapshot.innerText(),/PR head index · 1,249 files · 2,840 links/);
+  assert.match(await snapshot.innerText(),/Saved impact sample · 9 links/);
+  state.runs[0].map.pr_index.overlay = true;
+  await role(page,'Refresh state').click();
+  await snapshot.getByText(/Base with PR changes/).waitFor();
+  assert.doesNotMatch(await snapshot.innerText(),/PR head index/);
+  const warning = page.locator('.note.amber').filter({hasText:'The dependency index is partial'});
+  assert.doesNotMatch(await warning.innerText(),/skipped|reached|sample|Coverage is incomplete/i);
+  assert.equal(await link(warning,'View PR review progress').getAttribute('href'),'#/reviews/impact');
+  await navigate(page,'map/p1');
+  await page.locator('.note.blue').filter({hasText:'This saved map shows a sample'}).waitFor();
+  assert.equal(await warning.count(),0);
+  Object.assign(map,{partial:true,skipped:1});
+  await role(page,'Refresh state').click();
+  await warning.getByText(/Indexing skipped 1 file[.]/).waitFor();
+  assert.equal(await link(page,'View PR review progress').count(),0);
+  assert.deepEqual(calls,[]);
+});
+
 test('a historical impact snapshot groups sampled changes, callers and suggested tests independently of the saved map',async t => {
   const state = workspace();
   const candidate = 'test/price.spec.ts';
@@ -268,6 +296,8 @@ test('a historical impact snapshot groups sampled changes, callers and suggested
   assert.equal(await snapshot.locator('time').getAttribute('datetime'),time(13));
   assert.match(await snapshot.innerText(),/Finished/);
   assert.deepEqual(await snapshot.locator('dd').allTextContents(),['20','36','42','57']);
+  assert.doesNotMatch(await snapshot.innerText(),/PR head index|Base with PR changes/);
+  assert.match(await snapshot.innerText(),/1 file newly parsed at the head/);
   assert.equal(await link(snapshot,'Saved branch map').getAttribute('href'),'#/map/p1');
   for (const label of ['Search full index','Load indexed links','Trace paths']) assert.equal(await role(page,label).count(),0);
   const group = page.getByLabel('File group');

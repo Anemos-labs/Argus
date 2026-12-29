@@ -13,13 +13,18 @@ func splitEvidence(header, body string, f File, quotes map[int]string) []Diff {
 	var result []Diff
 	var b strings.Builder
 	var listed map[int]string
+	var changed bool
+	section := f
+	section.Lines = nil
 	flush := func() {
 		if b.Len() == 0 {
 			return
 		}
-		result = append(result, Diff{InventoryComplete: true, Files: []File{f}, Context: header + b.String(), quotes: map[string]map[int]string{f.Path: listed}})
+		result = append(result, Diff{InventoryComplete: true, Files: []File{section}, ContextOnly: !changed && len(listed) == 0, Context: header + b.String(), quotes: map[string]map[int]string{f.Path: listed}})
 		b.Reset()
 		listed = nil
+		section.Lines = nil
+		changed = false
 	}
 	for line := range strings.Lines(body) {
 		if len(header)+len(line) > maxPrompt {
@@ -29,6 +34,7 @@ func splitEvidence(header, body string, f File, quotes map[int]string) []Diff {
 			flush()
 		}
 		b.WriteString(line)
+		changed = changed || line[0] == '+' || line[0] == '-'
 		if line[0] != '+' && line[0] != ' ' {
 			continue
 		}
@@ -45,6 +51,7 @@ func splitEvidence(header, body string, f File, quotes map[int]string) []Diff {
 				listed = make(map[int]string)
 			}
 			listed[n] = text
+			section.anchor(n, n)
 		}
 	}
 	flush()

@@ -15,6 +15,52 @@ const posts = calls => calls.filter(c => c.method === 'POST').map(c => [c.target
 const preview = '/api/projects/p1/preview';
 const run = '/api/projects/p1/run';
 
+test('an open Astra picker cannot approve a newer paid provider profile', async t => {
+  const state = fixture();
+  const project = state.projects[0];
+  project.policyRevision = 'displayed-astra';
+  state.system.heimdallm = true;
+  const {page,calls} = await session(t,{state,respond:call => {
+    if (call.target === preview) return {json:revision(31,{policyRevision:project.policyRevision})};
+  }});
+  await role(page,'Run review').click();
+  const picker = page.getByRole('dialog',{name:'Run review'});
+  await picker.getByText(/ChatGPT subscription/).first().waitFor();
+  await picker.getByLabel('Pull request number').fill('31');
+  // Simulate another editor saving before the preview request. The PR and
+  // both commits remain unchanged, but the displayed cost no longer applies.
+  Object.assign(project,{models:['heimdallm/lyra/slot-1'],budget:7.25,policyRevision:'paid-profile'});
+  await role(picker,'Preview revision').click();
+  await picker.getByRole('alert').filter({hasText:/Project settings changed/}).waitFor();
+  assert.equal(await page.getByRole('dialog',{name:'Confirm review'}).count(),0);
+  assert.deepEqual(posts(calls),[[preview,{number:31}]]);
+
+  await role(picker,'Cancel').click();
+  await page.reload();
+  const dialog = await confirmReview(page);
+  await dialog.getByText(/Heimdallm automatically runs as many passes as needed/).waitFor();
+  assert.equal(await role(dialog,'Start review').isDisabled(),true);
+  assert.deepEqual(posts(calls),[[preview,{number:31}],[preview,{number:31}]]);
+});
+
+test('a refreshed preview must still match the displayed project settings', async t => {
+  const state = fixture();
+  const project = state.projects[0];
+  project.policyRevision = 'displayed-team';
+  const {page,calls} = await session(t,{state,respond:call => {
+    if (call.target === preview) return {json:revision(31,{policyRevision:project.policyRevision,passes:call.data.passes})};
+  }});
+  const dialog = await confirmReview(page);
+  await dialog.getByLabel(/I approve reviewing PR/).check();
+  await dialog.getByRole('spinbutton',{name:'Maximum review passes'}).fill('3');
+  Object.assign(project,{team:16,policyRevision:'larger-team'});
+  await role(dialog,'Refresh preview').click();
+  await dialog.getByRole('alert').filter({hasText:/Project settings changed/}).waitFor();
+  assert.equal(await role(dialog,'Start review').count(),0);
+  assert.equal(await dialog.getByLabel(/I approve reviewing PR/).isChecked(),false);
+  assert.deepEqual(posts(calls),[[preview,{number:31}],[preview,{number:31,passes:3}]]);
+});
+
 test('editing Astra passes retires the approval and checklist until a matching preview', async t => {
   const state = fixture();
   const prior = revision(31,{supplyRun:'prior',supplyChecks:['full_diff','publishers','versions_integrity']});

@@ -183,6 +183,9 @@ func TestMergeBaseFiltersTargetBranchChanges(t *testing.T) {
 	head := r.commit(map[string]string{"lib.ts": "export const x=3;"})
 	r.req.Base, r.req.Head, r.req.MergeBase = base, head, fork
 	got := readReport(t, r.req)
+	if got.PRIndex == nil || *got.PRIndex != (IndexTotals{Files: 3, Edges: 1, Overlay: true}) {
+		t.Fatal("changes on an advanced base must be labeled as an overlay")
+	}
 	if !slices.Equal(got.ChangedPaths, []string{"lib.ts"}) || !slices.Equal(got.ImpactedPaths, []string{"latest-consumer.ts"}) {
 		t.Fatalf("PR on old branch %+v", got)
 	}
