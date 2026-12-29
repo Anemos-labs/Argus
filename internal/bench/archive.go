@@ -22,6 +22,7 @@ type attempt struct {
 	score
 	harness.Stats
 	Diagnostics   *diagnostics `json:"diagnostics,omitempty"`
+	PanelStop     *panelStop   `json:"panel_stop,omitempty"`
 	StartedAt     time.Time    `json:"started_at"`
 	Seconds       float64      `json:"seconds"`
 	Failure       string       `json:"failure,omitempty"`
@@ -132,6 +133,9 @@ func (a archive) validateCounters() error {
 			return invalid
 		}
 		for i, x := range trials {
+			if x.PanelStop != nil && (x.Failure != "panel_session" || !(*harness.PanelFailure)(x.PanelStop).Valid()) {
+				return invalid
+			}
 			if x.MapLimited && (!p.Restricted || !t.arm.Impact) {
 				return invalid
 			}

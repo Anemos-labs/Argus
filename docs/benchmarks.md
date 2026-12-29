@@ -205,7 +205,7 @@ The cases were chosen by hand. Related examples, incomplete families and selecti
 | `workers` | Fewer than eight distinct workers returned usable response events |
 | `worker_answers` | Workers responded but too few returned valid structured assessments. Check `usable_workers` in the attempt |
 | `coordinator_answer` | The final coordinator answer did not meet the structured response contract |
-| `panel_session` | An independent worker or coordinator process or event stream did not finish correctly |
+| `panel_session` | An independent worker or coordinator process or event stream did not finish correctly. See the private session breakdown below |
 | `panel_evidence` | A panel session lacked valid evidence of the requested route, response or distinct session identity |
 | `panel_workers` | The independent workers’ proposed observations could not be validated for the coordinator |
 | `evidence_mode` | Required file-only confinement was unavailable for a restricted assessment |
@@ -220,3 +220,9 @@ The cases were chosen by hand. Related examples, incomplete families and selecti
 | `run` | An older checkpoint or unclassified failure. External error text is never persisted |
 
 Recheck the [harness prerequisites](harness.md), then retry only the failed cells. A high error rate is an operational result even when surviving trials score well.
+
+## Panel session failures
+
+New `panel_session` failures can record a `panel_stop` object in private `results.json` with three fixed labels. They identify the worker or coordinator role, the stage (setup, process, stream or result) and a reason such as `no_output` or `missing_result`. The labels describe an observation. They cannot establish why a process stopped. A failure may cancel peers before any accepted votes arrive.
+
+The **Panel session failures** table in `report.md` counts the first observed failure in each failed attempt, including attempts followed by a successful retry. Older failures without detail appear as unclassified. No process output, session ID or provider message is stored in these annotations. Imported dashboard summaries keep the aggregate `panel_session` count.

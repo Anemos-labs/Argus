@@ -239,6 +239,9 @@ func execute(parent context.Context, o Options, t task, c fixture) (result attem
 		if result.Failure != "" {
 			result.score = score{}
 			result.Diagnostics = nil
+			if result.Failure != "panel_session" {
+				result.PanelStop = nil
+			}
 			if result.Failure != "worker_answers" {
 				result.UsableWorkers = nil
 			}
@@ -272,6 +275,9 @@ func execute(parent context.Context, o Options, t task, c fixture) (result attem
 	result.Stats = stats
 	result.UsageKnown = stats.Steps > 0 && stats.InputTokens > 0 && stats.OutputTokens > 0 && !stats.Error
 	result.Failure, result.UsableWorkers = classifyFailure(err, stats, cfg.Team)
+	if result.Failure == "panel_session" {
+		result.PanelStop = panelStopFrom(err)
+	}
 	if result.Failure != "" {
 		return
 	}

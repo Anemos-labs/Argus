@@ -40,6 +40,7 @@ var reportFields = map[string]map[string]reportField{
 	"breakdown":   reportKeys[Breakdown](),
 	"comparisons": reportKeys[Comparison](),
 	"diagnostics": reportKeys[diagnostics](),
+	"panel_stop":  reportKeys[panelStop](),
 }
 
 var rowLimits = map[string]int{"configs": len(arms), "breakdown": maxStrata * len(arms), "comparisons": pairCount(len(arms))}

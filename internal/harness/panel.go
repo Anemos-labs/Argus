@@ -69,11 +69,11 @@ func Panel(ctx context.Context, cfg Config, binary, chatGPTFile, src, parent str
 		return nil, failed, err
 	}
 	if !filepath.IsAbs(binary) && filepath.Base(binary) != binary {
-		return nil, failed, ErrPanelSession
+		return nil, failed, panelSessionFailure("worker", "executable")
 	}
 	path, err := exec.LookPath(binary)
 	if err != nil || !outside(src, path) {
-		return nil, failed, ErrPanelSession
+		return nil, failed, panelSessionFailure("worker", "executable")
 	}
 	cli, err := Preflight(ctx, path)
 	if err != nil {
@@ -97,7 +97,7 @@ func Panel(ctx context.Context, cfg Config, binary, chatGPTFile, src, parent str
 	var wg sync.WaitGroup
 	for i := range workers {
 		wg.Go(func() {
-			workers[i] = runner.run(workerCtx, goals[i])
+			workers[i] = runner.run(workerCtx, "worker", goals[i])
 			if workers[i].err != nil {
 				stop(fmt.Errorf("reviewer %02d: %w", i+1, workers[i].err))
 			}
@@ -144,7 +144,7 @@ func Panel(ctx context.Context, cfg Config, binary, chatGPTFile, src, parent str
 	if err != nil || !validPanelGoal(goal) {
 		return fail(ErrPanelWorkers)
 	}
-	main := runner.run(ctx, goal)
+	main := runner.run(ctx, "coordinator", goal)
 	total.Plan = total.Plan && main.stats.Plan
 	if err := total.add(main.stats); err != nil {
 		return fail(ErrPanelEvidence)
@@ -196,7 +196,7 @@ type panelReply struct {
 	err     error
 }
 
-func (r panelRunner) run(ctx context.Context, goal string) (reply panelReply) {
+func (r panelRunner) run(ctx context.Context, role PanelRole, goal string) (reply panelReply) {
 	select {
 	case panelSlots <- struct{}{}:
 		defer func() { <-panelSlots }()
@@ -209,12 +209,12 @@ func (r panelRunner) run(ctx context.Context, goal string) (reply panelReply) {
 		return
 	}
 	if err := CheckCheckout(r.src); err != nil {
-		reply.err = ErrPanelSession
+		reply.err = panelSessionFailure(role, "checkout")
 		return
 	}
 	home, err := NewHome(r.parent, r.auth)
 	if err != nil {
-		reply.err = ErrPanelSession
+		reply.err = panelSessionFailure(role, "home")
 		return
 	}
 	defer os.RemoveAll(home)
@@ -242,7 +242,12 @@ func (r panelRunner) run(ctx context.Context, goal string) (reply panelReply) {
 	case errors.Is(err, ErrPanelEvidence), errors.Is(err, errDrift):
 		reply.err = ErrPanelEvidence
 	case err != nil, runErr != nil:
-		reply.err = ErrPanelSession
+		// The first failed reviewer owns the cancellation cause. A peer
+		// stopped by that cause did not suffer a separate session failure.
+		reply.err = ctx.Err()
+		if reply.err == nil {
+			reply.err = panelSessionFailure(role, output.failureReason(err, cmd.ProcessState))
+		}
 	case !reply.stats.Plan, reply.stats.CostUSD != 0, reply.stats.Workers != 0, reply.stats.Steps < 1,
 		reply.stats.InputTokens < 1, reply.stats.OutputTokens < 1, !evidence.final, !evidence.identified:
 		reply.err = ErrPanelEvidence
@@ -277,6 +282,7 @@ type panelEvidence struct {
 	session           [sha256.Size]byte
 	final, identified bool
 	observed          Stats
+	terminal          PanelReason
 }
 
 // observe runs only for panel streams. Check agent identity even on events
@@ -313,11 +319,26 @@ func (p *panelEvidence) observe(kind string, line []byte) bool {
 		return !p.final && h.Agent == "main" && h.Name != "agent"
 	case "result":
 		var terminal struct {
-			Session string `json:"session"`
-			Text    string `json:"text"`
+			Session    string           `json:"session"`
+			Text       string           `json:"text"`
+			Error      panelStatusField `json:"error"`
+			Unfinished panelStatusField `json:"unfinished"`
 		}
 		if json.Unmarshal(line, &terminal) != nil {
 			return false
+		}
+		// Record only the category. Stream still owns result validation.
+		switch {
+		case terminal.Error == panelAbsent:
+			p.terminal = "invalid_result"
+		case terminal.Error == panelNonempty:
+			p.terminal = "reported_error"
+		case terminal.Unfinished == panelNonempty:
+			p.terminal = "unfinished"
+		case h.Usage.Output == 0:
+			p.terminal = "empty_usage"
+		case h.Stop != "" && h.Stop != "end_turn":
+			p.terminal = "unexpected_stop"
 		}
 		id := terminal.Session
 		if len(id) > 0 && len(id) <= 256 && strings.TrimSpace(id) == id && strings.TrimSpace(terminal.Text) != "" {
