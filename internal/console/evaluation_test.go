@@ -18,16 +18,15 @@ import (
 
 // No live runner is used in these tests. Use the actual planner on a local
 // toy pair, with no model calls, attempts, worker counts, or invented scores.
-func evaluationFixture(t testing.TB) *Evaluator {
+func writeEvaluationPair(t testing.TB, corpus, split, prefix string) {
 	t.Helper()
-	corpus := t.TempDir()
 	for _, name := range []string{"short", "long"} {
 		expect := "[]"
 		if name == "short" {
 			expect = `[{"path":"word.go","start":2,"end":2,"category":"length","description":"Word must have four letters.","pattern":"length"}]`
 		}
-		info := `{"id":"` + name + `","suite":"correctness","split":"dev","language":"go","title":"Rename word","pair":"rename","expected":` + expect + `}`
-		dir := filepath.Join(corpus, name)
+		info := `{"id":"` + prefix + name + `","suite":"correctness","split":"` + split + `","language":"go","title":"Rename word","pair":"` + prefix + `rename","expected":` + expect + `}`
+		dir := filepath.Join(corpus, prefix+name)
 		for folder, word := range map[string]string{"base": "word", "head": map[string]string{"short": "one", "long": "four"}[name]} {
 			if err := os.MkdirAll(filepath.Join(dir, folder), 0o700); err != nil {
 				t.Fatal(err)
@@ -41,6 +40,12 @@ func evaluationFixture(t testing.TB) *Evaluator {
 			t.Fatal(err)
 		}
 	}
+}
+
+func evaluationFixture(t testing.TB) *Evaluator {
+	t.Helper()
+	corpus := t.TempDir()
+	writeEvaluationPair(t, corpus, "dev", "")
 	cfg := review.Config{Work: t.TempDir(), Sleipnir: "not-installed", ChatGPTFile: "unused", Budget: 2, Timeout: time.Hour}
 	e := NewEvaluator(t.TempDir(), corpus, cfg, true)
 	t.Cleanup(e.Close)
@@ -162,7 +167,8 @@ func TestEvaluatorExclusionAndCancellation(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("evaluation did not start")
 	}
-	if available, running, msg, summary := e.Status(); !available || !running || !strings.Contains(msg, "8 trials") || summary != nil {
+	if available, running, msg, summary := e.Status(); !available || !running || !strings.Contains(msg, "8 trials") ||
+		!strings.Contains(msg, "fixtures (Docker)") || summary != nil {
 		t.Fatal("incorrect status before a trial settles")
 	}
 
@@ -183,6 +189,9 @@ func TestEvaluatorExclusionAndCancellation(t *testing.T) {
 
 	if !e.Cancel() || e.Cancel() {
 		t.Fatal("cancellation was not idempotent")
+	}
+	if _, running, msg, _ := e.Status(); !running || !strings.Contains(msg, "fixtures (Docker)") {
+		t.Fatal("cancellation lost the active selection")
 	}
 	select {
 	case <-draining:

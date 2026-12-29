@@ -48,10 +48,13 @@ LABEL org.opencontainers.image.revision="${ARGUS_VERSION}"
 RUN apk add --no-cache git ca-certificates && mkdir -p /usr/local/share/licenses/sleipnir
 COPY --from=binaries --chmod=0555 /out/reviewer /usr/local/bin/
 COPY benchmarks/fixtures /usr/share/argus/fixtures
+COPY benchmarks/challenge /usr/share/argus/challenge
+COPY benchmarks/selfreview /usr/share/argus/selfreview
+COPY benchmarks/constraints /usr/share/argus/constraints
 # A private build context can have a restrictive umask. Only the synthetic
 # fixtures need to be readable by the unprivileged service.
-RUN find /usr/share/argus/fixtures -type d -exec chmod 0555 {} + \
-    && find /usr/share/argus/fixtures -type f -exec chmod 0444 {} +
+RUN find /usr/share/argus -type d -exec chmod 0555 {} + \
+    && find /usr/share/argus -type f -exec chmod 0444 {} +
 ENV HOME=/tmp SLEIPNIR_BIN=/usr/local/bin/sleipnir REVIEWER_BENCH_CORPUS=/usr/share/argus/fixtures
 ENTRYPOINT ["/usr/local/bin/reviewer"]
 

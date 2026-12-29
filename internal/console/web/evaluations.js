@@ -1,5 +1,5 @@
 import {h, svg, anchor, button, formDialog, field, heading, panel, badge, empty, note, table, select, muted, hash,
-  capitalize, date, fmt, pct, duration, tokensPer, runtimeLabel, fileOnlyInfo} from './ui.js';
+  capitalize, date, fmt, pct, duration, tokensPer, runtimeBadge, fileOnlyInfo} from './ui.js';
 
 import {historyPage} from './history.js';
 
@@ -14,6 +14,17 @@ const label = config => h('div', 'arm', h('strong', '', config.id),
 const panelArchitecture = 'E uses standard depth and an impact map. Eight independent Astra 6.3 Medium worker sessions run before a separate coordinator session.';
 const panelDetails = panelArchitecture + ' ' +
   'Up to 4 KiB of extra source context can include affected callers, so comparisons with D also reflect differences in evidence.';
+const evidenceOnlyInfo = 'Workers receive supplied change evidence in an empty workspace, without a repository checkout or project notes. Clipped changes make the trial unavailable.';
+const corpora = [
+  {id:'fixtures',label:'Core fixtures',max:8},
+  {id:'challenge',label:'Challenge',max:12,focus:'Multi-file changes checked against written policies.'},
+  {id:'selfreview',label:'Argus self-review',max:12,focus:'Synthetic Go changes to Argus itself.'},
+  {id:'constraints',label:'Constraints',max:8,focus:'Supported input ranges and closely matched controls.'}
+];
+
+function availableCorpora({corpora: offered = ['fixtures']}) {
+  return corpora.filter(({id}) => Array.isArray(offered) && offered.includes(id));
+}
 
 // Keep a common zero baseline. Report undefined rates separately so a
 // configuration with no completed trials never appears to have scored zero.
@@ -104,36 +115,67 @@ function breakdown(ctx, rows) {
       empty('search', 'No matching benchmarks', 'Try a different language, suite or split.'));
 }
 
-function runMatrix(ctx) {
+function runMatrix(ctx, available) {
   const options = [['A','Survey'], ['B','Standard'], ['C','Deep'], ['D','Standard with impact map'], ['E','Independent panel']];
   const count = h('small', {role:'status'});
   const inputs = options.map(([value]) => h('input', {type:'checkbox', name:'arm', value, checked:['A','B','C'].includes(value), onchange:update}));
-  const panelInfo = h('small','',panelDetails,' All nine sessions share the trial budget.');
-  const limit = select('Cases per configuration', [[2,'2 cases'],[4,'4 cases'],[6,'6 cases'],[8,'8 cases'],[0,'All cases']], 2, update, {name:'limit'});
+  const panelInfo = h('small','');
+  const restricted = ctx.system.runtime === 'file-only' && h('input', {type:'checkbox',name:'restricted',
+    'aria-label':'Evidence-only review','aria-describedby':'runtime-detail',onchange:update});
+  const runtime = h('small', {id:'runtime-detail'});
+  const corpus = select('Corpus', available.map(item => [item.id,item.label]), available[0].id, configureCorpus,
+    {name:'corpus',disabled:available.length === 1});
+  let fixtureSplit = 'dev';
+  const split = select('Split', [['dev','Development'],['holdout','Holdout']], fixtureSplit,
+    () => { fixtureSplit = split.value; }, {name:'split'});
+  const limit = select('Cases per configuration', [], null, update, {name:'limit'});
+  const holdout = h('small', '');
+  function configureCorpus() {
+    const item = available[corpus.selectedIndex];
+    const core = item.id === 'fixtures';
+    split.disabled = !core;
+    split.value = core ? fixtureSplit : 'holdout';
+    holdout.hidden = core;
+    holdout.textContent = core ? '' : item.max + ' cases · Holdout only. ' + item.focus;
+    const sizes = Array.from({length:item.max/2}, (_,i) => (i+1)*2);
+    sizes.push(0);
+    const requested = limit.value || '2';
+    limit.replaceChildren(...sizes.map(size => h('option', {value:size}, size ? size + ' cases' : 'All cases')));
+    limit.value = sizes.includes(Number(requested)) ? requested : '2';
+    update();
+  }
   function update() {
     const selected = inputs.filter(input => input.checked).length;
+    const cases = Number(limit.value) || (corpus.value === 'fixtures' ? 0 : available[corpus.selectedIndex].max);
+    if (restricted) runtime.textContent = restricted.checked ? evidenceOnlyInfo :
+      'File-only · ' + fileOnlyInfo + ' Select evidence-only to omit checkout and project notes.';
     panelInfo.hidden = !inputs.some(input => input.value === 'E' && input.checked);
-    count.textContent = !selected ? 'Choose at least one configuration.' : limit.value === '0' ?
+    panelInfo.textContent = (restricted && restricted.checked ? panelArchitecture + ' D and E receive the same evidence.' : panelDetails) +
+      ' All nine sessions share the trial budget.';
+    count.textContent = !selected ? 'Choose at least one configuration.' : !cases ?
       'All available cases for ' + selected + (selected === 1 ? ' configuration.' : ' configurations.') :
-      selected * Number(limit.value) + ' planned trials, one at a time.';
+      selected * cases + ' planned trials, one at a time.';
   }
-  update();
+  configureCorpus();
   formDialog('Start evaluation', [
+    h('div', 'stack', h('div', 'evaluation-options', field('Corpus', corpus), field('Split', split),
+      field('Cases per configuration', limit)), holdout),
     h('fieldset', 'matrix', h('legend', '', 'Configurations'),
       options.map(([id, label],i) => h('label', 'check-field', inputs[i],
         h('span','inline',id + ' · ' + label, id === 'E' && badge('Experimental','amber',false)))),
       panelInfo),
-    h('div', 'fields', field('Split', select('Split', [['dev','Development'],['holdout','Holdout']], 'dev', null, {name:'split'})),
-      field('Cases per configuration', limit)),
-    count,
-    ctx.system.runtime === 'file-only' && h('small','', 'File-only · ', fileOnlyInfo),
-    h('small', '', 'Each trial uses eight Astra 6.3 Medium workers. Matching incomplete evaluations resume. Repeating a completed evaluation starts a new run.'),
+    restricted && h('label', 'check-field', restricted, h('span', '', h('strong', '', 'Evidence-only review'), runtime)),
+    h('div', 'stack trial-count', count, h('small', '', 'Each trial uses eight Astra 6.3 Medium workers. Matching incomplete evaluations resume. Repeating a completed evaluation starts a new run.')),
     note('This uses live model capacity. Subscription usage has no effective dollar cap. Trials have a 20-minute limit and the entire evaluation stops after two hours.', 'amber')
   ], 'Start evaluation', data => {
     if (!data.has('arm')) throw new Error('Choose at least one configuration.');
-    return ctx.change('evaluations/run', {configs:data.getAll('arm').join(','), split:data.get('split'), limit:Number(data.get('limit'))},
-      'Evaluation requested');
-  });
+    // Disabled controls are absent from FormData. Read the locked values
+    // directly and retain the original payload for default fixture runs.
+    const request = {configs:data.getAll('arm').join(','), split:split.value, limit:Number(data.get('limit'))};
+    if (corpus.value !== 'fixtures') request.corpus = corpus.value;
+    if (data.has('restricted')) request.restricted = true;
+    return ctx.change('evaluations/run', request, 'Evaluation requested');
+  }, {cls:'evaluation-dialog'});
 }
 
 function stopMatrix(ctx) {
@@ -145,10 +187,12 @@ export function evaluations(ctx, route) {
   if (route === 'history' && !ctx.demo) return historyPage(ctx,reportPanel);
   const summary = ctx.data.evaluations;
   const {benchmark, benchmarkRunning, benchmarkStatus} = ctx.system;
+  const available = availableCorpora(ctx.system);
   const title = [heading('Evaluations', 'Compare review configurations on the same benchmark cases.',
     !ctx.demo && anchor('evaluations/history','History','button','clock'),
     !ctx.demo && (benchmarkRunning ? button('Cancel evaluation', () => stopMatrix(ctx), 'stop', 'danger') :
-      benchmark && button('Start evaluation', () => runMatrix(ctx), 'play', 'primary'))),
+      benchmark && available.length > 0 && button('Start evaluation', () => runMatrix(ctx,available), 'play', 'primary'))),
+    !ctx.demo && benchmark && !benchmarkRunning && !available.length && note('No supported benchmark corpus is available.', 'amber'),
     !ctx.demo && benchmarkStatus && note(benchmarkStatus, benchmarkRunning ? 'blue' : 'neutral')];
   const configs = summary?.configs || [];
   if (!summary || !configs.length) return [title, panel(null,null,
@@ -169,12 +213,12 @@ function reportPanel(ctx,summary) {
     panel('Benchmark run', complete ? badge('Complete','green') : badge('Incomplete','amber'),
       h('div', 'bench-meta', h('div', 'stack', h('strong', '', summary.model || '—'),
         muted(capitalize(summary.effort) + ' effort · ' + (summary.sleipnir_version || 'Sleipnir')),
-        h('small','',runtimeLabel(summary.runtime || 'docker') + ' runtime')),
+        runtimeBadge(summary.runtime || 'docker')),
         h('div', 'stack', h('strong', '', fmt(summary.completed) + ' / ' + fmt(summary.planned) + ' completed'),
           muted(fmt(summary.failed) + ' failed · ' + fmt(summary.retries) + ' retries')),
         h('div', 'stack', date(summary.generated_at), muted('Corpus ', hash(summary.corpus)))),
       summary.runtime === 'file-only' && h('p','panel-copy',fileOnlyInfo),
-      summary.runtime === 'evidence-only' && h('p','panel-copy','Workers receive supplied change evidence in an empty workspace, without a repository checkout or remembered project hints. D and E both receive map context.'),
+      summary.runtime === 'evidence-only' && h('p','panel-copy',evidenceOnlyInfo,' D and E both receive map context.'),
       configs.some(c => c.id === 'E') && h('p','panel-copy',badge('Experimental','amber',false),' ',
         summary.runtime === 'evidence-only' ? panelArchitecture : panelDetails)),
     !complete && note('Results are incomplete. Quality metrics use completed trials. Recall floor includes missed labels on failed and unstarted trials.', 'amber'),

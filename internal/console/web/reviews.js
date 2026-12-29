@@ -58,7 +58,7 @@ function reviewTable(runs) {
       h('div', 'run-label', h('span', 'mini-icon', icon(run.number ? 'reviews' : 'map')),
         h('div', 'stack',
           anchor(runPath(run), run.repo + ' ' + runName(run), 'row-link'),
-          h('small', 'inline', run.number ? capitalize(run.depth) : 'Index',
+          h('small', 'inline', run.number ? (run.panel ? 'Panel' : capitalize(run.depth)) : 'Index',
             run.head && h('span', 'inline', icon('commit', 13), hash(run.head))))),
       runState(run),
       worst ? badge(fmt(findings.length) + ' · ' + capitalize(worst), tone[worst], false) :
@@ -329,7 +329,7 @@ export function reviewDetail(ctx, id) {
     h('div', 'split',
       panel('Run details', null, h('dl', 'settings-list',
         item('Trigger', run.reason || '—'), item('Started', date(run.startedAt)), item('Finished', date(run.finishedAt)),
-        item('Duration', runDuration(run)), run.number > 0 && item('Review policy', capitalize(run.depth) + ' · ' + run.team + ' agents'))),
+        item('Duration', runDuration(run)), run.number > 0 && item('Review policy', (run.panel ? 'Independent panel' : capitalize(run.depth)) + ' · ' + run.team + ' agents'))),
       panel('Code context', run.map && anchor('map/' + encodeURIComponent('run:' + run.id), 'Explore map', 'text-link'),
         h('dl', 'settings-list', run.baseRef && item('Base branch', h('bdi','',run.baseRef)),
           item('Base', hash(run.base || run.map?.base)), item('Head', hash(run.head || run.map?.head)),

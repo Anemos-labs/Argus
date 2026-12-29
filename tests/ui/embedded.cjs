@@ -113,9 +113,19 @@ test('embedded Argus serves fonts, exchanges a session and saves offline setup',
   assert.deepEqual(problems,[]);
 });
 
-test('importing a synthetic preview persists one unverified report separately from the latest run', {timeout:90000}, async t => {
+test('imported synthetic previews retain their runtime and corpus separately from the latest run', {timeout:90000}, async t => {
   const {page, problems} = await openService(t);
-  const buffer = execFileSync('go', ['run','./tests/ui/testdata/summary.go'], {cwd:resolve(__dirname,'../..')});
+  const plan = (...args) => execFileSync('go', ['run','./tests/ui/testdata/summary.go',...args], {cwd:resolve(__dirname,'../..')});
+  async function importReport(buffer) {
+    await page.getByRole('button',{name:'Import report'}).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel(/Report file/).setInputFiles({name:'summary.json',mimeType:'application/json',buffer});
+    await dialog.getByRole('button',{name:'Import report'}).click();
+    await page.getByRole('heading',{name:'Saved evaluation'}).waitFor();
+    await page.getByText(/origin and execution are unverified/).waitFor();
+    await page.locator('.compare-row').getByText('Independent panel').waitFor();
+  }
+  const buffer = plan();
   const preview = JSON.parse(buffer);
   assert.equal(preview.completed,0);
   assert.equal(preview.runtime,'file-only');
@@ -124,13 +134,7 @@ test('importing a synthetic preview persists one unverified report separately fr
   await page.getByRole('link',{name:'History',exact:true}).click();
   await page.getByText('No saved reports').waitFor();
   for (let i=0; i<2; i++) {
-    await page.getByRole('button',{name:'Import report'}).click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByLabel(/Report file/).setInputFiles({name:'summary.json',mimeType:'application/json',buffer});
-    await dialog.getByRole('button',{name:'Import report'}).click();
-    await page.getByRole('heading',{name:'Saved evaluation'}).waitFor();
-    await page.getByText(/origin and execution are unverified/).waitFor();
-    await page.locator('.compare-row').getByText('Independent panel').waitFor();
+    await importReport(buffer);
     await page.getByText('File-only runtime').waitFor();
     await page.reload();
     await page.getByText('Operator import',{exact:true}).waitFor();
@@ -139,6 +143,23 @@ test('importing a synthetic preview persists one unverified report separately fr
     assert.equal(await page.locator('.history-table tbody tr').count(),1);
     await page.getByText('Incomplete',{exact:true}).waitFor();
   }
+  const challenge = plan('-challenge');
+  const heldOut = JSON.parse(challenge);
+  assert.equal(heldOut.runtime,'evidence-only');
+  assert.equal(heldOut.completed,0);
+  assert.equal(heldOut.planned,60);
+  assert.notEqual(heldOut.corpus,preview.corpus);
+  await importReport(challenge);
+  await page.getByText('Evidence-only runtime').waitFor();
+  await page.getByText(/Clipped changes make the trial unavailable/).waitFor();
+  await page.getByRole('button',{name:'Compare this run'}).click();
+  const selectors = page.locator('.history-choices');
+  await selectors.getByText('File-only runtime').waitFor();
+  await selectors.getByText('Evidence-only runtime').waitFor();
+  await selectors.getByText('holdout · Corpus ' + heldOut.corpus.slice(0,8)).waitFor();
+  await selectors.getByText('dev · Corpus ' + preview.corpus.slice(0,8)).waitFor();
+  await page.getByText(/requires two complete evaluations/).waitFor();
+  assert.equal(await page.locator('.history-table tbody tr').count(),2);
   await page.getByRole('link',{name:'Current evaluation'}).click();
   await page.getByText('No benchmark results yet').waitFor();
   assert.deepEqual(problems,[]);

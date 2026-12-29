@@ -18,6 +18,9 @@
 !deploy/sandbox/**/*.go
 **/*_test.go
 !benchmarks/fixtures/**
+!benchmarks/challenge/**
+!benchmarks/selfreview/**
+!benchmarks/constraints/**
 **/.env*
 **/.git
 **/.sleipnir

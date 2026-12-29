@@ -579,11 +579,109 @@ test('evaluation start defaults to A/B/C and a small development split; missing 
   await navigate(page,'evaluations');
   assert.equal((await page.locator('.score').innerText()).trim(),'—');
   await role(page,'Start evaluation').click();
+  const dialog = page.getByRole('dialog');
+  assert.equal(await dialog.getByLabel('Corpus').inputValue(),'fixtures');
+  assert.equal(await dialog.getByLabel('Corpus').isDisabled(),true);
+  assert.equal(await dialog.getByLabel('Evidence-only review').count(),0);
   await submit(page,'Start evaluation');
   assert.deepEqual(last(calls),{target:'/api/evaluations/run',method:'POST',data:{configs:'A,B,C',split:'dev',limit:2}});
   await role(page,'Cancel evaluation').click();
   await submit(page,'Cancel evaluation');
   assert.equal(last(calls).target,'/api/evaluations/cancel');
+});
+
+test('matrix choices lock held-out corpora and require explicit opt-in for evidence-only runs', async t => {
+  const state = fixture();
+  Object.assign(state.system,{benchmark:true,runtime:'file-only',
+    corpora:['selfreview','fixtures','challenge','challenge','constraints','unsupported']});
+  const {page,calls} = await session(t,{state,width:320});
+  await navigate(page,'evaluations');
+  await role(page,'Start evaluation').click();
+  const dialog = page.getByRole('dialog');
+  const corpus = dialog.getByLabel('Corpus');
+  const split = dialog.getByLabel('Split');
+  const limit = dialog.getByLabel('Cases per configuration');
+  const restricted = dialog.getByLabel('Evidence-only review');
+  const choices = select => select.locator('option').evaluateAll(options => options.map(o => o.value));
+  assert.deepEqual(await choices(corpus),['fixtures','challenge','selfreview','constraints']);
+  assert.equal(await corpus.inputValue(),'fixtures');
+  assert.equal(await split.inputValue(),'dev');
+  assert.equal(await restricted.isChecked(),false);
+  assert.deepEqual(await choices(limit),['2','4','6','8','0']);
+  await corpus.selectOption('challenge');
+  assert.equal(await split.inputValue(),'holdout');
+  assert.equal(await split.isDisabled(),true);
+  assert.deepEqual(await choices(limit),['2','4','6','8','10','12','0']);
+  await limit.selectOption('10');
+  await dialog.getByText('30 planned trials, one at a time.').waitFor();
+  await corpus.selectOption('fixtures');
+  assert.equal(await split.isDisabled(),false);
+  assert.equal(await split.inputValue(),'dev');
+  assert.equal(await limit.inputValue(),'2');
+  await split.selectOption('holdout');
+  await corpus.selectOption('selfreview');
+  await corpus.selectOption('fixtures');
+  assert.equal(await split.inputValue(),'holdout');
+  await corpus.selectOption('selfreview');
+  await limit.selectOption('0');
+  await dialog.getByText('36 planned trials, one at a time.').waitFor();
+  await dialog.getByRole('checkbox',{name:/Independent panel/}).check();
+  await dialog.getByText(/4 KiB of extra/).waitFor();
+  await restricted.check();
+  await dialog.getByText(/D and E receive the same evidence/).waitFor();
+  await dialog.getByText(/Clipped changes make the trial unavailable/).waitFor();
+  assert.equal(await dialog.getByText(/4 KiB of extra/).count(),0);
+  await dialog.getByText('48 planned trials, one at a time.').waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.equal(calls.length,0);
+  await submit(page,'Start evaluation');
+  assert.deepEqual(last(calls),{target:'/api/evaluations/run',method:'POST',
+    data:{configs:'A,B,C,E',split:'holdout',limit:0,corpus:'selfreview',restricted:true}});
+  await role(page,'Start evaluation').click();
+  assert.equal(await restricted.isChecked(),false);
+  assert.equal(await corpus.inputValue(),'fixtures');
+  await corpus.selectOption('challenge');
+  await limit.selectOption('12');
+  await submit(page,'Start evaluation');
+  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'holdout',limit:12,corpus:'challenge'});
+  await role(page,'Start evaluation').click();
+  await corpus.selectOption('challenge');
+  await limit.selectOption('12');
+  await corpus.selectOption('constraints');
+  assert.equal(await split.isDisabled(),true);
+  assert.equal(await split.inputValue(),'holdout');
+  assert.equal(await limit.inputValue(),'2');
+  assert.deepEqual(await choices(limit),['2','4','6','8','0']);
+  await dialog.getByText(/8 cases · Holdout only.*Supported input/).waitFor();
+  await limit.selectOption('0');
+  await dialog.getByText('24 planned trials, one at a time.').waitFor();
+  await restricted.check();
+  await submit(page,'Start evaluation');
+  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'holdout',limit:0,corpus:'constraints',restricted:true});
+  await role(page,'Start evaluation').click();
+  await restricted.check();
+  await submit(page,'Start evaluation');
+  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'dev',limit:2,restricted:true});
+});
+
+test('an unavailable corpus never falls back silently to a different benchmark', async t => {
+  const state = fixture();
+  Object.assign(state.system,{benchmark:true,corpora:['challenge']});
+  const {page,calls} = await session(t,{state});
+  await navigate(page,'evaluations');
+  await role(page,'Start evaluation').click();
+  const dialog = page.getByRole('dialog');
+  assert.equal(await dialog.getByLabel('Corpus').inputValue(),'challenge');
+  assert.equal(await dialog.getByLabel('Corpus').isDisabled(),true);
+  assert.equal(await dialog.getByLabel('Split').isDisabled(),true);
+  assert.equal(await dialog.getByLabel('Evidence-only review').count(),0);
+  state.system.corpora = [];
+  await submit(page,'Start evaluation');
+  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'holdout',limit:2,corpus:'challenge'});
+  await page.getByText('No supported benchmark corpus is available.').waitFor();
+  assert.equal(await role(page,'Start evaluation').count(),0);
+  assert.equal(calls.length,1);
 });
 
 test('experimental independent panels are explicit evaluation choices only and stay distinct from standard impact reviews', async t => {
@@ -1054,7 +1152,11 @@ test('evidence-only comparisons require matching evidence-only reports', async t
   await navigate(page,'evaluations/history');
   await page.locator('.comparison-table').getByText('+10 pp').first().waitFor();
   assert.equal(await page.locator('.history-table').getByText('Evidence-only runtime').count(),2);
+  const selectors = page.locator('.history-choices');
+  assert.equal(await selectors.locator('.badge').getByText('Evidence-only runtime').count(),2);
+  assert.equal(await selectors.getByText(/dev · Corpus/).count(),2);
   await page.getByLabel('Reference evaluation').selectOption(rows[2].id);
+  await selectors.getByText('File-only runtime').waitFor();
   await page.getByText(/hidden because.*runtime/).waitFor();
   await role(page,'Inspect').first().click();
   await page.getByText(/supplied change evidence in an empty workspace/).waitFor();
@@ -1206,4 +1308,64 @@ test('memory health and ranked test paths link to inspectable context without ru
   await role(page.locator('.test-options'),'src/handler_test.go').click();
   await heading(page,'src/handler_test.go').waitFor();
   assert.equal(calls.length,0);
+});
+
+test('independent sessions require the standard Astra profile and can be switched off', async t => {
+  const state = fixture();
+  const {page,calls} = await session(t,{state});
+  await navigate(page,'projects/p1');
+  await role(page,'Edit settings').click();
+  const dialog = page.getByRole('dialog');
+  const panel = dialog.getByLabel(/Independent reviewer sessions/);
+  assert.equal(await panel.isChecked(),false);
+  await panel.check();
+  await dialog.getByLabel('Review depth').selectOption('survey');
+  assert.equal(await panel.isDisabled(),true);
+  assert.equal(await panel.isChecked(),false);
+  await dialog.getByLabel('Review depth').selectOption('standard');
+  await panel.check();
+  await dialog.getByLabel('Review provider').selectOption('heimdallm');
+  assert.equal(await panel.isDisabled(),true);
+  assert.equal(await panel.isChecked(),false);
+  await dialog.getByLabel('Review provider').selectOption('astra');
+  await panel.check();
+  await submit(page,'Save settings');
+  assert.equal(last(calls).data.panel,true);
+  assert.deepEqual(last(calls).data.models,[]);
+  state.projects[0].panel = true;
+  await page.reload();
+  await page.getByText('Independent panel',{exact:true}).waitFor();
+  await role(page,'Edit settings').click();
+  assert.equal(await panel.isChecked(),true);
+  await panel.uncheck();
+  await submit(page,'Save settings');
+  assert.equal(last(calls).data.panel,false);
+});
+
+test('dependency changes use text, distinguish partial results and stay separate from approval', async t => {
+  const {state,preview} = supplyFixture();
+  state.runs[0].dependencies = {total:3,partial:true,changes:[
+    {path:'package-lock.json',package:'@sample/library',section:'packages',before:'1.2.3',after:'1.2.4',
+      checksumChanged:true,registryChanged:true,count:2},
+    {path:'go.mod',package:'<b data-plain>not-markup</b>',section:'require',before:'',after:'v1.2.3',count:1}]};
+  const {page} = await session(t,{state,width:360,respond:call => {
+    if (call.target.endsWith('/preview')) return {json:preview};
+  }});
+  await navigate(page,'reviews/prior');
+  const table = page.getByRole('table').filter({hasText:'@sample/library'});
+  await table.getByText('Registry changed').waitFor();
+  await table.getByText('Checksum changed').waitFor();
+  await table.getByText('2 entries').waitFor();
+  assert.equal(await page.locator('[data-plain]').count(),0);
+  await page.getByText(/Partial list/).waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await role(page,'Run again').click();
+  assert.equal(await page.getByLabel('Pull request number').inputValue(),'81');
+  await role(page,'Preview revision').click();
+  const dialog = page.getByRole('dialog',{name:'Confirm review'});
+  await dialog.getByText('1.2.4',{exact:true}).waitFor();
+  assert.equal(await dialog.getByLabel(/I independently verified/).isChecked(),false);
+  assert.equal(await dialog.getByLabel(/I approve reviewing PR/).isChecked(),false);
+  assert.deepEqual(await auditLayout(page),[]);
 });

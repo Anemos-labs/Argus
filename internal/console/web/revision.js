@@ -1,4 +1,4 @@
-import {h, icon, anchor, button, badge, modal, note, panel, fmt} from './ui.js';
+import {h, icon, anchor, button, badge, modal, note, panel, fmt, table} from './ui.js';
 
 const commit = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
 const endpoint = project => 'projects/' + encodeURIComponent(project.id);
@@ -18,6 +18,26 @@ function safeguards(rows) {
     h('div','stack',h('strong','',row.name),h('code','',row.path),h('p','',row.reason)))));
 }
 
+function dependencyChanges(result) {
+  if (!result) return null;
+  const rows = result.changes ?? [];
+  return h('section','dependency-delta',
+    h('strong','inline',icon('branch'),'Dependency changes',badge(fmt(rows.length) + ' shown','neutral',false)),
+    h('p','panel-copy','Selected npm and Go declarations from the compared commits. Filenames omit directory names. Verify each package against an independent source before confirming.'),
+    result.partial && note('Partial list. Some declarations could not be displayed. Inspect the complete change independently.', 'amber'),
+    rows.length ? table(['Package','Before','After','File and evidence'],rows.map(change => [
+      h('div','stack',h('code','',change.package),h('small','',change.section)),
+      change.before ? h('code','',change.before) : 'Added',
+      change.after ? h('code','',change.after) : 'Removed',
+      h('div','stack',h('code','',change.path),
+        change.checksumChanged && badge('Checksum changed','amber',false),
+        change.registryChanged && badge('Registry changed','amber',false),
+        change.count > 1 && h('small','',fmt(change.count) + ' entries'))
+    ]), 'delta-table') :
+      h('p','panel-copy','No version details to display. The manual check still applies.')
+  );
+}
+
 export function reviewSafety(ctx, run) {
   const rows = run.supplyChain || [];
   if (!run.restricted && !run.supplyReviewed && !rows.length) return null;
@@ -30,7 +50,7 @@ export function reviewSafety(ctx, run) {
     rows.length > 0 && h('div','',h('p','panel-copy',fmt(rows.length) +
       (rows.length === 1 ? ' supply-chain finding' : ' supply-chain findings') +
       (pendingSupply(run) ? '. Independently check provenance, source, publisher and lockfile before recording verification. An enabled merge check requires action until verified. Other checks still apply.' : '.')),
-      safeguards(rows)));
+      safeguards(rows)), dependencyChanges(run.dependencies));
 }
 
 async function requestPreview(ctx,project,number) {
@@ -89,7 +109,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
       allowed && !restricted && note('This review uses the displayed commits and can publish comments on GitHub. Eligible project memories may be included.'),
       allowed && project.models?.length > 0 && note('Heimdallm will receive source context. External charges may apply.','amber'),
       allowed && preview.supplyRun && (prior ? h('div','supply-approval',
-        h('strong','inline','Previous supply-chain findings',badge('Optional','neutral',false)),safeguards(prior.supplyChain),
+        h('strong','inline','Previous supply-chain findings',badge('Optional','neutral',false)),safeguards(prior.supplyChain),dependencyChanges(prior.dependencies),
         h('label','check-field',verify,h('span','',
           h('strong','','I independently verified provenance, source, publisher and lockfile for these exact commits.'),
           h('small','','Optional. Leave unchecked to review without recording verification for run ',h('code','',prior.id),'.')))) :

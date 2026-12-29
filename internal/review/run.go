@@ -15,6 +15,7 @@ import (
 	"github.com/anemos-labs/argus/internal/harness"
 	"github.com/anemos-labs/argus/internal/memory"
 	"github.com/anemos-labs/argus/internal/policy"
+	"github.com/anemos-labs/argus/internal/supply"
 	"github.com/anemos-labs/argus/internal/webhook"
 )
 
@@ -42,6 +43,7 @@ func (c Config) Harness() harness.Config {
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
 // traces, command output and credentials never go into the job history.
 type Outcome struct {
+	Dependencies   *supply.Summary  `json:"dependencies,omitempty"`
 	Restricted     bool             `json:"restricted,omitempty"`
 	SupplyChain    []policy.Failure `json:"supplyChain,omitempty"`
 	SupplyReviewed string           `json:"supplyReviewed,omitempty"`

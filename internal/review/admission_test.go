@@ -159,6 +159,14 @@ func TestSupplyChainRequiresIndependentConfirmation(t *testing.T) {
 		if !r.requirements(t.Context(), h.origin, base, j, &out) || !out.supplyPending() || len(out.SupplyChain) != 1 || out.SupplyChain[0].Path != "package.json" {
 			t.Fatal("missing built-in supply rule for add or rename")
 		}
+		if out.Dependencies == nil || out.Dependencies.Partial || out.Dependencies.Total != 1 || len(out.Dependencies.Changes) != 1 {
+			t.Fatal("missing version change evidence")
+		}
+		change := out.Dependencies.Changes[0]
+		if change.Package != "example" || (head == prior && (change.After != "1.2.3" || change.Before != "")) ||
+			(head == after && (change.Before != "1.2.3" || change.After != "")) {
+			t.Fatal("version evidence did not match the exact commits")
+		}
 		check := func(want string) {
 			t.Helper()
 			if got, text := gateResult("high", out); got != want || strings.Contains(text, "package.json") || strings.Contains(text, "independent-run") {

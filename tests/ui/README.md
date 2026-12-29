@@ -15,9 +15,11 @@ The first suite intercepts all browser requests and serves local assets with a r
 
 The suite checks five viewport widths and flags serious or critical axe findings. These automated checks complement manual keyboard, screen reader and visual testing.
 
+Evaluation checks simulate deployments with different sets of benchmark corpora. They verify compatibility with legacy fixture requests, holdout-only splits and case limits for Challenge, Argus self-review and Constraints, explicit selection of evidence-only runs, and separate runtime and corpus labels in comparisons.
+
 Revision checks use synthetic PR metadata. They verify that previews and queueing are separate actions, stale or consumed approvals require a fresh preview, and restricted reviews require the file-only runtime. The tests also cover opt-in supply verification for matching commits and comparisons across Docker, file-only and evidence-only reports.
 
-The embedded suite builds the Go command once. Each test starts a fresh offline loopback server with a temporary state directory, throwaway credentials and a separate browser context. The history check calls `bench.Preview` on the synthetic fixtures in this repository with A–E, including the experimental independent panel. It imports the unstarted file-only plan twice to check runtime labels and deduplication. Another test saves, changes and clears a private rating on a synthetic review and verifies that no memory was created. The suite needs no existing deployment, GitHub installation or model access.
+The embedded suite builds the Go command once. Each test starts a fresh offline loopback server with a temporary state directory, throwaway credentials and a separate browser context. The history check calls `bench.Preview` on the synthetic fixtures in this repository with A–E, including the experimental independent panel. It imports the unstarted file-only plan twice to check deduplication and compares its metadata with an unstarted evidence-only Challenge plan. Another test saves, changes and clears a private rating on a synthetic review and verifies that no memory was created. The suite needs no existing deployment, GitHub installation or model access.
 
 To exercise the same checks in Firefox and WebKit, install the corresponding Playwright browsers and their platform libraries, then run
 

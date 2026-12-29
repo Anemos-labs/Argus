@@ -135,6 +135,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		"appName": s.appName, "bot": s.cfg.Review.Bot, "webhook": s.cfg.Live && s.hook != nil, "offline": !s.cfg.Live, "setupLocked": s.cfg.Credentials != nil, "heimdallm": s.heimdallm}
 	s.mu.Unlock()
 	available, running, status, summary := s.eval.Status()
+	system["corpora"] = s.eval.Corpora()
 	system["benchmark"], system["benchmarkRunning"], system["benchmarkStatus"] = available, running, status
 	type view struct {
 		Project
@@ -341,7 +342,7 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
 		cfg.Gate = "off"
 	}
 	if !cfg.valid() {
-		reject(w, 400, "Check the review limits, model IDs, file rules and gate.")
+		reject(w, 400, "Check review limits, model IDs, path rules and the gate. Independent panels require Astra at standard depth.")
 		return
 	}
 	s.mu.Lock()
@@ -506,9 +507,11 @@ func (s *Service) evaluate(w http.ResponseWriter, r *http.Request) {
 	switch r.PathValue("action") {
 	case "run":
 		var req struct {
-			Configs string `json:"configs"`
-			Split   string `json:"split"`
-			Limit   *int   `json:"limit"`
+			Configs    string `json:"configs"`
+			Corpus     string `json:"corpus"`
+			Restricted bool   `json:"restricted"`
+			Split      string `json:"split"`
+			Limit      *int   `json:"limit"`
 		}
 		if !body(w, r, &req) {
 			return
@@ -517,7 +520,7 @@ func (s *Service) evaluate(w http.ResponseWriter, r *http.Request) {
 			reject(w, 400, "Choose a number of cases.")
 			return
 		}
-		if err := s.eval.Start(req.Configs, req.Split, *req.Limit); err != nil {
+		if err := s.eval.StartMatrix(req.Configs, req.Split, *req.Limit, req.Corpus, req.Restricted); err != nil {
 			if errors.Is(err, ErrEvaluationOptions) {
 				reject(w, 400, err.Error())
 			} else {

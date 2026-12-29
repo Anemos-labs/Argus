@@ -1,6 +1,6 @@
 # Synthetic pull requests
 
-Argus has 24 small, original pull requests in Go, Python and JavaScript. Each of 12 pairs starts from a byte-identical base. One head preserves the required behavior and one introduces a regression. Both heads change the implementation. This lets us distinguish a reviewer that understands a change from one that objects to every refactor.
+The core suite has 24 original pull requests in Go, Python and JavaScript. Each of 12 pairs starts from a byte-identical base. One head preserves the required behavior and one introduces a regression. Both heads change the implementation. This lets us distinguish a reviewer that understands a change from one that objects to every refactor.
 
 | Suite | Development pairs | Holdout pairs | What the cases exercise |
 | --- | ---: | ---: | --- |
@@ -9,6 +9,8 @@ Argus has 24 small, original pull requests in Go, Python and JavaScript. Each of
 | Correctness | 2 | 2 | Arithmetic, tie-breaking, valid zeroes and two independent errors in a single pull request |
 
 Each language has eight cases. The development split contains 16 cases with eight expected findings. The holdout split contains eight cases with five expected findings. One holdout pair checks whether a reviewer can report two independent problems on separate lines in different files. The exercises use small, in-memory objects and require no external data or services.
+
+Three separate holdouts add 32 pull requests. [Challenge](challenge/README.md) exercises multi-file policy changes. [Self-review](selfreview/README.md) covers behavior a review service must preserve. [Constraints](constraints/README.md) makes the supported input domains explicit. Use the console corpus selector or pass `-corpus benchmarks/<name> -split holdout` to the CLI. Report the sets separately.
 
 ## Check the ground truth
 
@@ -23,6 +25,9 @@ Run the behavioral checks on a trusted checkout with Python 3.10+, Go 1.22+ and 
 ```sh
 python3 benchmarks/fixtures/verify.py --split dev
 python3 benchmarks/fixtures/verify.py
+python3 benchmarks/challenge/verify.py
+python3 benchmarks/selfreview/verify.py
+python3 benchmarks/constraints/verify.py
 ```
 
 Each pair has a shared reference test under [`.proofs/`](fixtures/.proofs/). The script checks the same inputs against both bases and both heads. The bases and the control must agree with the reference for every input. Each seeded regression must disagree on at least one input. A crash fails verification. A fraction such as `22/108` counts input mismatches for one seeded head. A passing run witnesses 13 regressions across 48 snapshots. These are fixture checks, separate from reviewer scores.

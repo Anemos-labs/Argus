@@ -1,0 +1,18 @@
+{
+  "id": "larch-64",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "javascript",
+  "title": "Generate numbered pick tags from a compact bin tally",
+  "pair": "tag-sequence",
+  "expected": [
+    {
+      "path": "grouping.js",
+      "start": 10,
+      "end": 10,
+      "category": "first-bin",
+      "pattern": "(?i)first[ -](?:seen|appearance|occurrence|encounter)|insertion[ -]order|(?:numeric|integer|index).{0,40}(?:sort|order|enumerat|before)|(?:order|enumerat|sort).{0,40}(?:numeric|integer|index)|(?:object\\.keys|bin|tag).{0,42}(?:reorder|wrong order|out of order|wrong (?:number|tag|serial))",
+      "description": "Integer-like property names are enumerated before other keys in numeric order. This changes first appearance order and assigns the wrong tag numbers."
+    }
+  ]
+}

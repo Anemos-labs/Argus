@@ -17,7 +17,7 @@ import (
 var (
 	ErrEvaluationDisabled = errors.New("live evaluations are unavailable")
 	ErrEvaluationRunning  = errors.New("an evaluation is already running")
-	ErrEvaluationOptions  = errors.New("choose unique configurations A, B, C, D or E, a dev or holdout split, and 0, 2, 4, 6 or 8 cases")
+	ErrEvaluationOptions  = errors.New("choose unique configurations A–E, a supported corpus and split, and zero or an even case count within the corpus limit. Evidence-only runs require file-only workers")
 )
 
 // Evaluator owns one serial matrix. Only a caller with live readiness can
@@ -25,6 +25,7 @@ var (
 type Evaluator struct {
 	dir      string
 	defaults bench.Options
+	bundles  []evaluationBundle
 	run      func(context.Context, bench.Options) (bench.Summary, error)
 
 	mu        sync.Mutex
@@ -40,6 +41,7 @@ type Evaluator struct {
 type evaluation struct {
 	cancel   context.CancelFunc
 	done     chan struct{}
+	label    string
 	stopping bool
 	prepared bool
 }
@@ -69,12 +71,16 @@ func NewEvaluator(stateDir, corpus string, cfg review.Config, available bool) *E
 		o.Out = filepath.Join(dir, "console")
 	}
 	available = available && dir != "" && strings.TrimSpace(corpus) != ""
+	var bundles []evaluationBundle
 	if available {
 		info, err := os.Stat(corpus)
 		available = err == nil && info.IsDir()
+		if available {
+			bundles = evaluationBundles(corpus, "/usr/share/argus")
+		}
 	}
 	return &Evaluator{
-		dir: dir, defaults: o, available: available,
+		dir: dir, defaults: o, available: available, bundles: bundles,
 		run: func(ctx context.Context, opts bench.Options) (bench.Summary, error) {
 			return bench.Run(ctx, opts, nil)
 		},
@@ -141,7 +147,16 @@ func (e *Evaluator) Status() (available, running bool, message string, summary *
 }
 
 func (e *Evaluator) Start(configs, split string, limit int) error {
-	if len(configs) > 32 || split != "dev" && split != "holdout" || limit < 0 || limit > 8 || limit%2 != 0 {
+	return e.StartMatrix(configs, split, limit, "fixtures", false)
+}
+
+// StartMatrix accepts stable corpus IDs only. Each invocation gets its own
+// options so an evidence-only request cannot change subsequent defaults.
+func (e *Evaluator) StartMatrix(configs, split string, limit int, corpus string, restricted bool) error {
+	if corpus == "" {
+		corpus = "fixtures"
+	}
+	if len(configs) > 32 || !validCorpusSelection(corpus, split, limit) || restricted && !e.defaults.FileOnly {
 		return ErrEvaluationOptions
 	}
 	ids := strings.Split(configs, ",")
@@ -156,19 +171,26 @@ func (e *Evaluator) Start(configs, split string, limit int) error {
 	}
 	o := e.defaults
 	o.Configs, o.Split, o.Limit = strings.Join(ids, ","), split, limit
+	o.Corpus, o.Restricted = e.corpusPath(corpus), restricted
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.available {
+	if !e.available || o.Corpus == "" {
 		return ErrEvaluationDisabled
 	}
 	if e.active != nil {
 		return ErrEvaluationRunning
 	}
+	runtime := "Docker"
+	if o.Restricted {
+		runtime = bench.EvidenceOnlyRuntime
+	} else if o.FileOnly {
+		runtime = bench.FileOnlyRuntime
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), o.WallTimeout)
-	job := &evaluation{cancel: cancel, done: make(chan struct{})}
+	job := &evaluation{cancel: cancel, done: make(chan struct{}), label: fmt.Sprintf("%s (%s)", corpus, runtime)}
 	e.active = job
-	e.message = "Validating the selected cases."
+	e.message = "Validating cases for " + job.label + "."
 	go e.evaluate(ctx, job, o)
 	return nil
 }
@@ -223,7 +245,7 @@ func (e *Evaluator) evaluate(ctx context.Context, job *evaluation, o bench.Optio
 		return
 	}
 	job.prepared = true
-	e.message = fmt.Sprintf("Running %d trials with %s on the %s split.", preview.Planned, o.Configs, o.Split)
+	e.message = fmt.Sprintf("Running %d trials with %s on the %s split of %s.", preview.Planned, o.Configs, o.Split, job.label)
 	e.mu.Unlock()
 
 	s, err := e.run(ctx, o)
@@ -323,7 +345,7 @@ func (e *Evaluator) Cancel() bool {
 		return false
 	}
 	e.active.stopping = true
-	e.message = "Stopping the evaluation."
+	e.message = "Stopping the evaluation for " + e.active.label + "."
 	e.active.cancel()
 	return true
 }

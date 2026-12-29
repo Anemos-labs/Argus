@@ -1,0 +1,9 @@
+{
+  "id": "torch-81",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "python",
+  "title": "Derive the fader limits from the display width",
+  "pair": "trim-range",
+  "expected": []
+}

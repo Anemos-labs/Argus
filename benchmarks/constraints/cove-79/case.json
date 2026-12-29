@@ -1,0 +1,18 @@
+{
+  "id": "cove-79",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "javascript",
+  "title": "Compute reservation deposits with a single division",
+  "pair": "booking-fee",
+  "expected": [
+    {
+      "path": "deposit.js",
+      "start": 7,
+      "end": 7,
+      "category": "half-cent",
+      "pattern": "(?i)\\bhalf(?:[ -]?cent|way|\\b)|(?:exact|fraction|remainder|round).{0,36}(?:\\.5|50|49)|(?:49|50).{0,36}(?:round|down|bias|cent|offset)|round.{0,24}tie|\\.5.{0,24}(?:down|cent|round)",
+      "description": "An offset of 49 rounds exact half cents down, charging one cent too little today and one cent too much later."
+    }
+  ]
+}

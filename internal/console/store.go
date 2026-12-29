@@ -32,6 +32,7 @@ const (
 type Policy struct {
 	Gate   string        `json:"gate"`
 	Models []string      `json:"models"`
+	Panel  bool          `json:"panel,omitempty"`
 	Rules  []policy.Rule `json:"rules"`
 
 	Enabled        bool    `json:"enabled"`
@@ -43,7 +44,14 @@ type Policy struct {
 	MemoryDays     int     `json:"memoryDays"`
 }
 
+func panelAllowed(depth string, models []string) bool {
+	return depth == "standard" && len(models) == 0
+}
+
 func (p Policy) valid() bool {
+	if p.Panel && !panelAllowed(p.Depth, p.Models) {
+		return false
+	}
 	return harness.ValidateModels(p.Models) == nil && policy.Validate(p.Rules) == nil && (p.Gate == "off" || p.Gate == "all" || p.Gate == "high") && p.Team >= 8 && p.Team <= 32 && (p.Depth == "survey" || p.Depth == "standard" || p.Depth == "deep") &&
 		p.TimeoutMinutes >= 1 && p.TimeoutMinutes <= 240 && p.MemoryDays >= 1 && p.MemoryDays <= 90 &&
 		p.Budget >= 0.1 && p.Budget <= 100 && math.Abs(p.Budget*100-math.Round(p.Budget*100)) < 1e-6
@@ -70,6 +78,7 @@ func projectID(installation, id int64) string { return fmt.Sprintf("%d-%d", inst
 type Run struct {
 	Feedback   []FindingFeedback `json:"feedback,omitempty"`
 	Models     []string          `json:"models"`
+	Panel      bool              `json:"panel,omitempty"`
 	ID         string            `json:"id"`
 	ProjectID  string            `json:"projectId"`
 	Repo       string            `json:"repo"`
@@ -168,7 +177,8 @@ func load(dir string) (catalog, error) {
 	}
 	for i := range db.Runs {
 		r := &db.Runs[i]
-		if !ids[r.ProjectID] || r.ID == "" || ids[r.ID] || !validFeedback(*r) {
+		if !ids[r.ProjectID] || r.ID == "" || ids[r.ID] || !validFeedback(*r) ||
+			r.Panel && (r.Number <= 0 || !panelAllowed(r.Depth, r.Models)) {
 			return catalog{}, errors.New("invalid review history")
 		}
 		ids[r.ID] = true

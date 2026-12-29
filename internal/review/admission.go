@@ -2,11 +2,13 @@ package review
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/anemos-labs/argus/internal/changes"
 	"github.com/anemos-labs/argus/internal/github"
 	"github.com/anemos-labs/argus/internal/policy"
+	"github.com/anemos-labs/argus/internal/supply"
 	"github.com/anemos-labs/argus/internal/webhook"
 )
 
@@ -39,6 +41,7 @@ func admitted(j webhook.Job, pr *github.PullRequest, repo *github.Repository, fi
 // rule. Missing coverage remains a separate, blocking outcome.
 func (rn *Runner) requirements(ctx context.Context, src, base string, j webhook.Job, out *Outcome) bool {
 	out.SupplyReviewed = ""
+	out.Dependencies = nil
 	diff, err := changes.Read(ctx, src, base, out.Head)
 	if err != nil {
 		return false
@@ -51,6 +54,9 @@ func (rn *Runner) requirements(ctx context.Context, src, base string, j webhook.
 		}
 	}
 	out.SupplyChain = policy.SupplyChain(paths)
+	if len(out.SupplyChain) != 0 && slices.ContainsFunc(paths, supply.Supported) {
+		out.Dependencies = dependencyChanges(ctx, src, base, out.Head)
+	}
 	out.PolicyFailures = policy.EvaluateWithEvidence(rn.Cfg.Rules, paths, evidence)
 	if diff.Partial || len(paths) == 0 {
 		return false
@@ -63,3 +69,22 @@ func (rn *Runner) requirements(ctx context.Context, src, base string, j webhook.
 }
 
 func (o Outcome) supplyPending() bool { return len(o.SupplyChain) > 0 && o.SupplyReviewed == "" }
+
+// This is an aid for the operator. Even a fully parsed change is never
+// evidence of origin, a reason to skip a check or permission to install.
+func dependencyChanges(ctx context.Context, src, base, head string) *supply.Summary {
+	inputs, partial, err := changes.Snapshots(ctx, src, base, head, supply.Supported)
+	result := &supply.Summary{Changes: []supply.Delta{}, Partial: partial || err != nil || len(inputs) == 0}
+	for _, input := range inputs {
+		if ctx.Err() != nil {
+			result.Partial = true
+			break
+		}
+		s := supply.Compare(input.Path, input.Before, input.After)
+		result.Total += s.Total
+		result.Partial = result.Partial || s.Partial || result.Total > supply.MaxChanges
+		room := supply.MaxChanges - len(result.Changes)
+		result.Changes = append(result.Changes, s.Changes[:min(room, len(s.Changes))]...)
+	}
+	return result
+}

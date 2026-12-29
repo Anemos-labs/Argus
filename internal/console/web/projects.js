@@ -313,7 +313,7 @@ export function runDialog(ctx, project, map = false, number = null, previous = n
     const selected = options.find(p => p.id === choose.value);
     if (!selected) return;
     summary.replaceChildren(
-      h('strong', 'inline', icon(map ? 'branch' : 'engine'), map ? selected.branch : capitalize(selected.depth) + ' review'),
+      h('strong', 'inline', icon(map ? 'branch' : 'engine'), map ? selected.branch : selected.panel ? 'Independent panel review' : capitalize(selected.depth) + ' review'),
       h('p', '', map ? 'Index the default branch and check memory evidence at its current commit. No PR comments are posted.' :
         selected.team + ' workers · ' + selected.timeoutMinutes + ' min timeout'));
     if (!map) summary.append(modelList(selected), h('small', '', selected.models?.length ?
@@ -469,6 +469,21 @@ function editProject(ctx, project) {
     project.depth, null, {name:'depth'});
   const initial = h('div', {class:'inline', tabindex:-1}, icon('projects'), h('strong', '', project.repo));
   const models = providers(ctx, project, team);
+  const independent = checkbox('panel', 'Independent reviewer sessions', '', Boolean(project.panel));
+  const panelToggle = independent.querySelector('input');
+  const sessionHelp = independent.querySelector('small');
+  const provider = models.querySelector('select[name=provider]');
+  function explainSessions() {
+    const eligible = provider.value === 'astra' && depth.value === 'standard';
+    panelToggle.disabled = !eligible;
+    if (!eligible) panelToggle.checked = false;
+    sessionHelp.textContent = eligible
+      ? 'Experimental. Run up to eight sessions at once, then a separate coordinator. Each worker gets its own review focus and selected code excerpts.'
+      : 'Available only with Astra at standard depth. The current settings use delegated workers.';
+  }
+  depth.addEventListener('change', explainSessions);
+  provider.addEventListener('change', explainSessions);
+  explainSessions();
   const check = field('GitHub merge check', select('GitHub merge check', gates, project.gate || 'off', null, {name:'gate'}));
   const dialog = formDialog('Review settings', [
     initial,
@@ -481,14 +496,15 @@ function editProject(ctx, project) {
       numberField('Timeout (minutes)', 'timeoutMinutes', project.timeoutMinutes, 1, 240),
       numberField('Memory life (days)', 'memoryDays', project.memoryDays, 1, 90)),
     h('small', '', 'Choose 8–32 workers, $0.10–100 per review, a 1–240 minute timeout and a 1–90 day memory lifetime.'),
-    models, check,
+    models, independent, check,
     h('p', 'policy-help', 'Enabled checks fail on incomplete reviews, safeguard failures and confirmed findings at the selected severity. Give the App Checks write permission and require ', h('strong', '', 'Argus / review'), ' in GitHub branch rules to enforce the result.'),
     ruleEditor(project)
   ], 'Save settings', data => ctx.change(projectPath(project) + '/settings', {
     enabled: data.has('enabled'), automatic: data.has('automatic'), depth: data.get('depth'),
     team: Number(data.get('team')), budget: Number(data.get('budget')),
     timeoutMinutes: Number(data.get('timeoutMinutes')), memoryDays: Number(data.get('memoryDays')),
-    gate: data.get('gate'), rules: readRules(data), models:readModels(ctx,data)
+    gate: data.get('gate'), rules: readRules(data), models:readModels(ctx,data),
+    ...(data.has('panel') || project.panel ? {panel:data.has('panel')} : {})
   }, 'Review settings saved'), {cls:'policy-dialog'});
   const jump = (text, target) => button(text, () => {
     const focus = target.querySelector('select') || target;
@@ -530,6 +546,7 @@ function projectDetail(ctx, p) {
       panel('Review policy', ready(p.enabled, 'Enabled', 'Paused'),
         h('dl', 'settings-list', setting('Automatic reviews', p.automatic ? 'On' : 'Off'),
           setting('Review depth', capitalize(p.depth)), setting('Workers', fmt(p.team)),
+          setting('Sessions', p.panel ? 'Independent panel' : 'Delegated'),
           setting('Models', modelList(p)),
           setting('Budget per review', '$' + fmt(p.budget)), setting('Timeout', p.timeoutMinutes + ' min'),
           setting('Memory lifetime', p.memoryDays + ' days'),

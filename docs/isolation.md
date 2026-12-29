@@ -114,6 +114,18 @@ The [overlay](../deploy/isolated/fileonly.yml) sets `ARGUS_WORKER_MODE=file-only
 
 The [worker launcher](../deploy/fileonly/main_linux_amd64.go) grants read-only access to the current job's source files, write access to a private session directory, and only the selected provider's authentication. It allows the pinned static executable and CA bundle. Network requests use the same private loopback proxy. The worker cannot run a shell or project tests. Its findings can cite inspected files, with no claim of execution. The trusted executable shares the reviewer's container and may still observe some filesystem metadata.
 
+#### Verify a running file-only deployment
+
+Run [verify-fileonly.sh](../deploy/isolated/verify-fileonly.sh) on the Linux Docker host as the service account, with the same `ARGUS_HOME` used for startup. The verifier uses Python 3 with the standard library. Add `--heimdallm` only if that provider was enabled at startup.
+
+```sh
+deploy/isolated/verify-fileonly.sh
+```
+
+The verifier selects the three `argus-guarded` containers by project and data directory labels. It checks their identities, resource limits, dropped privileges, exact mounts, network namespaces, proxy settings, public IPv4 pin lists and private socket permissions. It requires a healthy bridge, requests `/healthz` through the admin Unix socket and runs the packaged worker's synthetic isolation check. A mismatch, failed check or container replacement exits with a nonzero status. The verifier leaves the services running.
+
+No login, key, pin file or service log is opened. The check makes no DNS queries, provider calls, webhook deliveries or LAN probes. It validates the configured addresses against the broker's public IPv4 rules. Confirm the ownership and routing of the approved addresses separately. The verifier relies on the broker's startup proof and bridge health status for firewall readiness. It does not reread the kernel rules or verify a real model session.
+
 ### Linux namespace filtering
 
 The [kernel launcher](../deploy/isolated/kernel.sh) adds a firewall only inside a fresh broker network namespace. It uses Docker's existing bridge and requires no custom host firewall rules or pre-provisioned network. Use a local Linux Engine, Docker Compose with [`!reset` support](https://docs.docker.com/reference/compose-file/merge/#reset-value), normal UID mapping, seccomp, and a kernel with nftables and connection tracking. The Docker daemon and specified images must be trusted.

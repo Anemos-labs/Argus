@@ -1,0 +1,9 @@
+{
+  "id": "cove-32",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "javascript",
+  "title": "Compute reservation deposits with a single division",
+  "pair": "booking-fee",
+  "expected": []
+}

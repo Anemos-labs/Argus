@@ -461,6 +461,7 @@ summary:hover {color:var(--gold)}
 .language-list,.bench-meta {display:flex;align-items:center;flex-wrap:wrap;gap:16px 32px;padding:0 var(--pad) 18px;font-size:13px}
 .bench-meta {justify-content:space-between}
 .bench-meta .muted {font-size:12px}
+.bench-meta .badge {align-self:flex-start;margin-top:3px}
 .arm {display:flex;gap:12px;align-items:center;color:var(--text);white-space:nowrap}
 .arm>strong {display:grid;place-items:center;width:29px;height:29px;font:600 13px var(--mono);border:1px solid #4d4332;color:var(--gold);background:var(--gold-bg);border-radius:7px}
 .score {display:grid;gap:4px}
@@ -593,6 +594,22 @@ summary:hover {color:var(--gold)}
 .rule,.matrix {display:grid;gap:12px;min-width:0;margin:0;padding:14px 16px;border-radius:10px;border:1px solid var(--border);background:#131821}
 .rule {margin-top:13px}
 .rule legend,.matrix legend {color:var(--muted);font-size:12px}
+.evaluation-dialog {width:620px;scroll-padding-block:76px 16px}
+.evaluation-dialog .dialog-content {gap:16px}
+.evaluation-options {display:grid;grid-template-columns:1.1fr .95fr 1fr;gap:12px;align-items:end}
+.evaluation-options select:disabled {opacity:1;color:var(--muted);background-color:var(--panel)}
+.evaluation-dialog .trial-count [role=status] {color:var(--text);font-size:13px;font-weight:550}
+@media(min-width:610px) {
+  .matrix {grid-template-columns:1fr 1.3fr}
+  .matrix>label:last-of-type,.matrix>small {grid-column:1/-1}
+}
+@media(max-width:609px) {
+  .evaluation-options {grid-template-columns:1fr 1fr}
+  .evaluation-options>.field:first-child {grid-column:1/-1}
+}
+@media(min-height:620px) {
+  .evaluation-dialog>.dialog-heading {position:sticky;top:0;background:var(--panel);z-index:1}
+}
 .rule>.button {justify-self:end}
 .policy-help {font-size:13px}
 .map-search {display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:9px}
@@ -675,6 +692,8 @@ select:not([size]) {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .history-page,.comparison-result {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap)}
 .history-page>.button {justify-self:start}
 .history-choices {padding:0 var(--pad) var(--pad)}
+.history-choices>.stack {gap:9px}
+.history-choices .muted {font-size:12px}
 .comparison-result {gap:0}
 .comparison-result .note {margin:0 var(--pad) var(--pad)}
 .history-table td .stack {max-width:290px;white-space:normal;align-items:flex-start}
@@ -697,3 +716,11 @@ select:not([size]) {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
   .team-table tbody td .stack {min-width:0;max-width:none}
   .history-table tbody td:last-child {grid-column:2;grid-row:1;justify-self:end;align-self:center}
 }
+
+.dependency-delta { min-width: 0; margin-top: 1rem; }
+.dependency-delta .table-scroll { max-height: 28rem; }
+.dependency-delta code { overflow-wrap: anywhere; white-space: normal; }
+.delta-table { width: 100%; }
+.delta-table td { vertical-align: top; }
+.delta-table .badge { justify-self: start; }
+.supply-approval .dependency-delta { margin-top: .35rem; max-width: 100%; }

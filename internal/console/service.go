@@ -212,13 +212,35 @@ func (s *Service) admit(j webhook.Job) bool {
 	return s.enqueue(*p, j)
 }
 
+// Recheck the selected provider at dispatch. A queued automatic request may
+// have switched profiles since admission. Map jobs need no review engine.
+func (s *Service) canStart(p Project, number int) bool {
+	if s.app == nil || !s.cfg.Live || !p.Enabled || number < 0 {
+		return false
+	}
+	if number == 0 {
+		return true
+	}
+	if p.Panel && !panelAllowed(p.Depth, p.Models) {
+		return false
+	}
+	if len(p.Models) == 0 {
+		return s.engine
+	}
+	return s.heimdallm
+}
+
 func (s *Service) enqueue(p Project, j webhook.Job) bool {
-	if s.app == nil || !s.cfg.Live || !p.Enabled || j.Number > 0 && (len(p.Models) == 0 && !s.engine || len(p.Models) > 0 && !s.heimdallm) {
+	if !s.canStart(p, j.Number) {
 		return false
 	}
 	j.ID = rand.Text()
 	j.Repo = p.Repo
-	run := Run{Models: p.Models, ID: j.ID, ProjectID: p.ID, Repo: p.Repo, Number: j.Number, Reason: j.Reason, CreatedAt: time.Now().UTC(), Team: p.Team, Depth: p.Depth, Outcome: review.Outcome{Status: "queued", Head: j.Head, Message: "Waiting for an available worker.", Findings: []review.Summary{}}}
+	run := Run{
+		ID: j.ID, ProjectID: p.ID, Repo: p.Repo, Number: j.Number, Reason: j.Reason, CreatedAt: time.Now().UTC(),
+		Models: p.Models, Panel: j.Number > 0 && p.Panel, Team: p.Team, Depth: p.Depth,
+		Outcome: review.Outcome{Status: "queued", Head: j.Head, Message: "Waiting for an available worker.", Findings: []review.Summary{}},
+	}
 	if j.Number == 0 {
 		run.Team = 0
 		run.Depth = "index"
@@ -289,7 +311,7 @@ func (s *Service) currentPolicy(p Project, job string) bool {
 	if live == nil || !live.Enabled || live.Private != p.Private || live.scope() != p.scope() || live.Branch != p.Branch || run == nil || run.ProjectID != p.ID || run.FinishedAt != nil {
 		return false
 	}
-	return live.Gate == p.Gate && live.Depth == p.Depth && live.Team == p.Team &&
+	return live.Gate == p.Gate && live.Depth == p.Depth && live.Team == p.Team && live.Panel == p.Panel &&
 		live.Budget == p.Budget && live.TimeoutMinutes == p.TimeoutMinutes &&
 		slices.Equal(live.Models, p.Models) && slices.Equal(live.Rules, p.Rules)
 }
@@ -298,7 +320,8 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 	s.mu.Lock()
 	id := projectID(j.Installation, j.RepositoryID)
 	project, run := s.db.project(id), s.db.run(j.ID)
-	if run == nil || run.FinishedAt != nil || project == nil || !project.Enabled || !strings.EqualFold(project.Repo, j.Repo) || ctx.Err() != nil {
+	if run == nil || run.FinishedAt != nil || project == nil || !s.canStart(*project, j.Number) || !strings.EqualFold(project.Repo, j.Repo) || ctx.Err() != nil {
+		delete(s.approvedJobs, j.Approval)
 		s.db.finish(j.ID, "canceled", "Project access or request changed before execution.")
 		s.persist()
 		s.mu.Unlock()
@@ -323,7 +346,8 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 	}
 	cfg := s.cfg.Review
 	cfg.Gate, cfg.Models, cfg.Rules = p.Gate, p.Models, p.Rules
-	run.Models = p.Models
+	cfg.Panel = j.Number > 0 && p.Panel
+	run.Models, run.Panel = p.Models, cfg.Panel
 	cfg.Depth, cfg.Team, cfg.Budget, cfg.Timeout = p.Depth, p.Team, p.Budget, time.Duration(p.TimeoutMinutes)*time.Minute
 	now := time.Now().UTC()
 	run.StartedAt, run.Status, run.Message = &now, "running", "Checking repository access."

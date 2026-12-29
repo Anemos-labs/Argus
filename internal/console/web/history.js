@@ -1,5 +1,5 @@
 import {h, anchor, button, heading, panel, badge, empty, note, field, select, table, muted, hash,
-  date, fmt, pct, formDialog, toast, tokensPer, runtimeLabel} from './ui.js';
+  date, fmt, pct, formDialog, toast, tokensPer, runtimeLabel, runtimeBadge} from './ui.js';
 
 const sourceNames = {console:'Console', pilot:'Pilot', previous:'Previous', archive:'Archive', import:'Operator import'};
 const source = item => sourceNames[item.source] || 'Unknown source';
@@ -8,8 +8,8 @@ const splits = item => [...(item.splits || [])].sort().join(' + ');
 const hasPanel = item => item.configs?.some(c => c.id === 'E');
 // The original report format predates the runtime field and used Docker.
 const runtime = item => item.runtime || 'docker';
-const caption = item => date(item.generated_at) + ' · ' + source(item) + ' · ' + runtimeLabel(runtime(item)) +
-  (hasPanel(item) ? ' · E experimental' : '') + ' · ' + item.id.slice(0,8);
+const caption = item => date(item.generated_at) + ' · ' + item.id.slice(0,8) + ' · ' + source(item) + ' · ' +
+  runtimeLabel(runtime(item)) + (hasPanel(item) ? ' · E experimental' : '');
 const imported = item => item.source === 'import';
 const warning = () => note('Operator-supplied report. Its structure and arithmetic were checked. Its origin and execution are unverified.', 'amber');
 const signed = n => (n > 0 ? '+' : '') + fmt(n);
@@ -75,16 +75,24 @@ function comparison(state, running) {
   const result = h('div', 'comparison-result');
   const before = select('Reference evaluation',options,reference.id,render);
   const after = select('Candidate evaluation',options,candidate.id,render);
+  const beforeInfo = h('div', 'inline');
+  const afterInfo = h('div', 'inline');
+  function describe(target, item) {
+    target.replaceChildren(runtimeBadge(runtime(item)), muted(splits(item) || '—', ' · Corpus ', hash(item.corpus)));
+  }
   function render() {
     state.reference = before.value;
     state.candidate = after.value;
     const a = items.find(item => item.id === state.reference);
     const b = items.find(item => item.id === state.candidate);
+    describe(beforeInfo, a);
+    describe(afterInfo, b);
     result.replaceChildren(h('div', 'comparison-result', (imported(a) || imported(b)) && warning(), compare(a,b,running)));
   }
   render();
   return panel('Compare reports', null,
-    h('div','fields history-choices',field('Reference',before),field('Candidate',after)),result);
+    h('div','fields history-choices',
+      h('div','stack',field('Reference',before),beforeInfo),h('div','stack',field('Candidate',after),afterInfo)),result);
 }
 
 function importDialog(ctx, state, refresh) {
@@ -124,7 +132,7 @@ function historyTable(state, inspect, running) {
       h('div', 'stack', h('span', imported(item) ? 'amber' : '', source(item)),
         h('small','',imported(item) ? 'Origin unverified' : item.retained ? 'Retained' : 'Current snapshot')),
       h('div', 'stack', item.model, h('small','', item.effort + ' · ' + (item.assessment || '—')),
-        h('small','', runtimeLabel(runtime(item)) + ' runtime')),
+        runtimeBadge(runtime(item))),
       h('div', 'stack', (item.configs || []).map(arm => arm.id).join(' / '), muted(splits(item) || '—'),
         hasPanel(item) && h('small','amber','E · Experimental panel')),
       h('div', 'stack', active ? badge('Running','blue') : complete(item) ? badge('Complete','green') : badge('Incomplete','amber'),
