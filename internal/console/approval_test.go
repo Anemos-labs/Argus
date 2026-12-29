@@ -697,6 +697,9 @@ func TestReclassifiedTestRemovalsRetireOldChecklist(t *testing.T) {
 			// An unrelated dependency still gets its own checklist.
 			f.s.mu.Lock()
 			mixed := f.s.db.run(fresh.job.ID)
+			// The new categories must stand on their own, even if the
+			// classifier no longer reports a test removal.
+			mixed.RemovedTestCount = 0
 			mixed.SupplyChain = policy.SupplyChain([]string{"go.mod"})
 			f.s.mu.Unlock()
 			if status == "partial" {

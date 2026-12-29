@@ -76,6 +76,7 @@ type GitHubReport struct {
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
 // traces, command output and credentials never go into the job history.
 type Outcome struct {
+	DiscussionGate   *DiscussionGate  `json:"discussionGate,omitempty"`
 	GitHubReport     *GitHubReport    `json:"githubReport,omitempty"`
 	Coverage         *ReviewCoverage  `json:"coverage,omitempty"`
 	Dependencies     *supply.Summary  `json:"dependencies,omitempty"`
@@ -185,11 +186,14 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	var gh *github.Client
 	var walk int64
 	var report *Report
-	var check *github.Client
+	var check, metadata *github.Client
 	var checkID int64
 	defer func() {
 		if checkID == 0 {
 			return
+		}
+		if out.Status == "completed" {
+			out.DiscussionGate = verifyDiscussions(ctx, metadata, j.Repo, j.Number, out, rn.Cfg.GitHubReports)
 		}
 		finishCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer stop()
@@ -234,7 +238,6 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	// Do not obtain a write grant, start Git, or contact a model while the
 	// provenance and revision of a PR are still unverified.
 	var err error
-	var metadata *github.Client
 	if j.Number == 0 {
 		metadata, err = rn.App.ReadOnlyClientFor(ctx, j.Installation, j.Repo)
 	} else {
@@ -513,7 +516,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 
 // publishRestrictedReport runs only after final verification. The project
 // can opt into a bounded summary and inline threads for an approved revision.
-// Failure to publish must not change the review or its gate.
+// The discussion gate also checks the publication receipt before passing.
 func (rn *Runner) publishRestrictedReport(ctx context.Context, j webhook.Job, pr *github.PullRequest, repo *github.Repository, out *Outcome) {
 	if !rn.Cfg.GitHubReports || repo == nil || repo.Private != rn.Cfg.ReportPrivate || !rn.Cfg.FileOnly || !out.Restricted || j.Reason != "manual" ||
 		j.Approval == nil || !j.Approval.Restricted || !admitted(j, pr, repo, rn.Cfg.FileOnly) ||

@@ -116,9 +116,28 @@ disclosure needs human review.
 ### Replying to a finding
 
 Choose **Open discussion** on a linked finding or open **Files changed** on
-GitHub. Reply in the thread. The PR author or a user with write access can
+GitHub. With the merge check enabled, every inline thread started by the
+installed Argus App requires an explanation from a GitHub user classified
+as an owner, member or collaborator. Start a reply **in that thread** with
+one of these decisions and give evidence in your own words.
+
+- `Fixed: Added a regression test and guarded the redirect in the linked commit.`
+- `False positive: The caller validates the branch before dispatch.`
+- `Intentional: The product spec requires newest items first.`
+- `Not applicable: This release no longer includes that adapter.`
+
+Use at least three distinct explanatory words. A link, an acknowledgement
+or a code excerpt alone is insufficient. Argus checks the reply format and
+author association. Maintainers still need to verify the explanation.
+
+After checking the evidence, the PR author or a user with write access can
 choose [**Resolve conversation**](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/commenting-on-a-pull-request#resolving-conversations).
-Argus never resolves discussions automatically or sends model replies.
+Then **run the review again**. Argus checks all revisions, including outdated
+threads, even if the new review has no findings. A reply cannot override
+a required rule, a severity threshold or a missing supply-chain check.
+The check reflects the discussion state when the review finished. Rerun
+after editing or deleting an explanation. Argus never resolves discussions
+automatically or sends model replies.
 
 Use **Sync discussions** to refresh reply counts, resolution and outdated
 status. When **Open discussion** takes you to another tab, Argus also
@@ -172,6 +191,8 @@ not verify artifact signatures or validate the operator's evidence. Other
    [successful check within the past seven days](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks).
 3. In GitHub **Settings → Branches**, [edit or add a classic protection rule](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/managing-a-branch-protection-rule)
    targeting each intended base branch. Require pull requests, enable
+   **Require conversation resolution before merging** for live open threads,
+   enable
    **Require status checks to pass before merging**, add **Argus / review**
    and select the installed Argus App as the [expected source](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging).
    For strict coverage, require up-to-date branches and disallow bypasses,
@@ -195,6 +216,7 @@ For checks that started, Argus applies these outcomes in order.
 | Pending supply-chain verification | `action_required` |
 | Confirmed finding at the selected threshold | `failure` |
 | Unresolved concern at that threshold | `action_required` |
+| Open Argus thread, missing reason or unverifiable discussion state | `action_required` |
 | No condition above applies | `success` |
 
 The check targets the PR head. If no review starts, a required check can

@@ -35,7 +35,7 @@ func githubDiscussionKey(repo string, number int, f Summary) string {
 const (
 	threadCounts = "**Finding details** · %d shown · %d withheld.\n\n"
 	threadIndex  = "Open [**Files changed**](https://github.com/%s/pull/%d/files) to see eligible findings inline. Argus reuses existing threads, which GitHub may mark as outdated after a push.\n\n" +
-		"Choose **Reply** to discuss a finding. Once the issue is addressed, choose **Resolve conversation** on that thread.\n\n" +
+		"Choose **Reply** on each finding. " + discussionInstructions + " Use **Resolve conversation** on the thread.\n\n" +
 		"<details>\n<summary>Reviewed files with findings · %d</summary>\n\n" +
 		"| File at reviewed head | Highest severity | Findings | Discussion |\n|---|---|---:|---|\n"
 	threadRow         = "| [`%s`](%s) | %s | %d | %s |\n"
@@ -89,7 +89,7 @@ func GitHubThreadPlan(repo string, number int, out Outcome) (plan ThreadPlan, er
 		}
 		remaining -= size
 		body := fmt.Sprintf("<!-- argus:discussion:v1:%s -->\n**%s · %s**\n\n[`%s:%d`](%s) · %d independent confirmations", key, severity(f.Severity), markdown(f.Title, 480), f.Path, f.Line, link, f.Confirms)
-		plan.Threads = append(plan.Threads, ThreadDraft{Index: row.index, Path: f.Path, Line: f.Line, Body: body, Key: key})
+		plan.Threads = append(plan.Threads, ThreadDraft{Index: row.index, Path: f.Path, Line: f.Line, Body: body + "\n\n" + discussionInstructions, Key: key})
 		if file == nil {
 			file = &fileGroup{path: f.Path, link: link, severity: severity(f.Severity)}
 			byPath[f.Path] = file

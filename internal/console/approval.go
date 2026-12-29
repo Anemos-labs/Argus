@@ -155,15 +155,16 @@ func (a permit) supplySource(db *catalog) *Run {
 			r.FinishedAt == nil || (r.Status != "completed" && r.Status != "partial") {
 			continue
 		}
+		// Skip legacy records that carry no supply evidence. Once a run
+		// has classified these commits, never revive an older checklist.
+		if len(r.SupplyChain) == 0 && r.RemovedTestCount == 0 && !r.SupplyInventory && r.Dependencies == nil {
+			continue
+		}
 		if (r.Status == "completed" || r.SupplyInventory) && len(r.SupplyChain) > 0 &&
 			r.ID != "" && len(r.ID) <= 128 && r.SupplyReviewed == "" && len(r.SupplyChecks) == 0 {
 			return r
 		}
-		// Even a mixed reclassification supersedes the earlier categories.
-		// If the new inventory is ineligible, require a fresh review.
-		if r.RemovedTestCount > 0 {
-			return nil
-		}
+		return nil
 	}
 	return nil
 }
