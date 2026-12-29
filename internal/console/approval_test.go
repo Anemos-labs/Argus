@@ -664,3 +664,53 @@ func TestPartialChecklistRequiresARevalidatedInventory(t *testing.T) {
 		t.Fatal("missing inventory proof still offered")
 	}
 }
+
+func TestReclassifiedTestRemovalsRetireOldChecklist(t *testing.T) {
+	for _, status := range []string{"completed", "partial"} {
+		t.Run(status, func(t *testing.T) {
+			f := trustConsole(t, true, false)
+			f.register(71, "Atlas/Library", 200)
+			f.manual(libraryAPI, 8)
+			old := f.next()
+			a := old.job.Approval
+			const path = "tests/ui/package.json"
+			old.result <- review.Outcome{Status: "completed", Restricted: true, Head: a.Head, Base: a.Base, BaseRef: a.BaseRef,
+				SupplyChain: policy.SupplyChainWithScripts([]string{path}, nil, map[string]policy.ScriptEdit{path: policy.ScriptAutomation})}
+			f.idle()
+			v := f.preview(libraryAPI, 8)
+			if v.SupplyRun != old.job.ID || len(v.SupplyChecks) == 0 {
+				t.Fatal("missing original automation checklist")
+			}
+
+			// Another tab reruns these commits with the corrected classifier.
+			f.manual(libraryAPI, 8)
+			fresh := f.next()
+			fresh.result <- review.Outcome{Status: status, Restricted: true, Head: a.Head, Base: a.Base, BaseRef: a.BaseRef, RemovedTestCount: 5}
+			f.idle()
+			if next := f.preview(libraryAPI, 8); next.SupplyRun != "" || len(next.SupplyChecks) != 0 {
+				t.Fatal("preview brought back a superseded checklist")
+			}
+			req := approvedRun(v)
+			req["supplyRun"], req["supplyChecks"] = v.SupplyRun, v.SupplyChecks
+			f.call(libraryAPI+"run", req, 409)
+
+			// An unrelated dependency still gets its own checklist.
+			f.s.mu.Lock()
+			mixed := f.s.db.run(fresh.job.ID)
+			mixed.SupplyInventory = true
+			mixed.SupplyChain = policy.SupplyChain([]string{"go.mod"})
+			f.s.mu.Unlock()
+			if next := f.preview(libraryAPI, 8); next.SupplyRun != fresh.job.ID || !slices.Contains(next.SupplyChecks, "versions_integrity") {
+				t.Fatal("lost the current dependency checklist")
+			}
+
+			// Reclassification on another commit must not affect this one.
+			f.s.mu.Lock()
+			f.s.db.run(fresh.job.ID).Base = strings.Repeat("f", 40)
+			f.s.mu.Unlock()
+			if next := f.preview(libraryAPI, 8); next.SupplyRun != old.job.ID {
+				t.Fatal("another revision suppressed the original checklist")
+			}
+		})
+	}
+}

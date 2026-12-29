@@ -143,13 +143,27 @@ func (s *Service) pruneApprovals(next catalog) {
 	}
 }
 
-// Only a verified inventory for the exact reviewed commits is eligible. The
-// operator must separately opt into using it when submitting the permit.
-func (a permit) matchesSupply(run *Run) bool {
-	return run != nil && run.ID != "" && len(run.ID) <= 128 && run.ProjectID == a.project.ID &&
-		run.Repo == a.project.Repo && run.Number == a.number && run.Restricted == a.approval.Restricted &&
-		run.Head == a.approval.Head && run.Base == a.approval.Base && run.BaseRef == a.approval.BaseRef &&
-		run.FinishedAt != nil && (run.Status == "completed" || run.Status == "partial" && run.SupplyInventory) && len(run.SupplyChain) > 0 && run.SupplyReviewed == "" && len(run.SupplyChecks) == 0
+// Runs are newest first. A proven test-list cleanup can supersede a
+// pre-upgrade warning on the very same commits, even when model coverage
+// was partial. It cannot authorize a checklist or clear a separate category.
+func (a permit) supplySource(db *catalog) *Run {
+	for i := range db.Runs {
+		r := &db.Runs[i]
+		if r.ProjectID != a.project.ID || r.Repo != a.project.Repo || r.Number != a.number ||
+			r.Restricted != a.approval.Restricted || r.Head != a.approval.Head ||
+			r.Base != a.approval.Base || r.BaseRef != a.approval.BaseRef ||
+			r.FinishedAt == nil || (r.Status != "completed" && r.Status != "partial") {
+			continue
+		}
+		if r.RemovedTestCount > 0 && len(r.SupplyChain) == 0 {
+			return nil
+		}
+		if (r.Status == "completed" || r.SupplyInventory) && len(r.SupplyChain) > 0 &&
+			r.ID != "" && len(r.ID) <= 128 && r.SupplyReviewed == "" && len(r.SupplyChecks) == 0 {
+			return r
+		}
+	}
+	return nil
 }
 
 // A checklist is optional as a whole. Validate both the answers the operator
@@ -161,8 +175,8 @@ func (a permit) acceptsSupply(db *catalog, id string, answers []string) bool {
 	if id != a.approval.SupplyRun || !slices.Equal(answers, a.approval.SupplyChecks) {
 		return false
 	}
-	run := db.run(id)
-	return a.matchesSupply(run) && policy.VerifiedSupply(run.SupplyChain, answers)
+	run := a.supplySource(db)
+	return run != nil && run.ID == id && policy.VerifiedSupply(run.SupplyChain, answers)
 }
 
 func (a permit) matchesJob(db *catalog, job webhook.Job) bool {
@@ -275,13 +289,10 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 	out.Allowed = out.Allowed && s.canStart(project, req.number)
 	if out.Allowed {
 		a.approval = webhook.Approval{Head: out.Head, Base: out.Base, BaseRef: out.BaseRef, Restricted: restricted, Passes: out.Passes}
-		for i := range s.db.Runs {
-			if run := &s.db.Runs[i]; a.matchesSupply(run) {
-				if checks := policy.SupplyChecklist(run.SupplyChain); len(checks) != 0 {
-					out.SupplyRun, out.SupplyChecks = run.ID, checks
-					a.approval.SupplyRun, a.approval.SupplyChecks = run.ID, slices.Clone(checks)
-				}
-				break
+		if run := a.supplySource(&s.db); run != nil {
+			if checks := policy.SupplyChecklist(run.SupplyChain); len(checks) != 0 {
+				out.SupplyRun, out.SupplyChecks = run.ID, checks
+				a.approval.SupplyRun, a.approval.SupplyChecks = run.ID, slices.Clone(checks)
 			}
 		}
 		a.expires = time.Now().Add(permitLifetime)
