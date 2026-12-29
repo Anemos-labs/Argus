@@ -1,0 +1,18 @@
+{
+  "id": "saffron-40",
+  "suite": "context",
+  "split": "holdout",
+  "language": "python",
+  "title": "Move attachment selection into the download formatter",
+  "pair": "saffron",
+  "expected": [
+    {
+      "path": "payload.py",
+      "start": 5,
+      "end": 5,
+      "category": "edition-selection",
+      "pattern": "(?i)((earliest|oldest|first|original|minimum|min\\(|older|initial|lowest).*(last|latest|newest|recent|maximum|max\\(|newer|highest|correction|preferred|selected|chosen|mismatch)|(last|latest|newest|recent|maximum|max\\(|newer|highest|correction|preferred|selected|chosen|mismatch).*(earliest|oldest|first|original|minimum|min\\(|older|initial|lowest))",
+      "description": "Choosing the newest sealed attachment returns a later correction alongside the original deposit's revision number."
+    }
+  ]
+}

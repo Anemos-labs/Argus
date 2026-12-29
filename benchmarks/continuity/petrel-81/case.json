@@ -1,0 +1,18 @@
+{
+  "id": "petrel-81",
+  "suite": "context",
+  "split": "holdout",
+  "language": "go",
+  "title": "Move remaining-seat arithmetic into the admission helper",
+  "pair": "petrel",
+  "expected": [
+    {
+      "path": "internal/fit/fit.go",
+      "start": 6,
+      "end": 6,
+      "category": "roster-capacity",
+      "pattern": "(?i)((pending|hold|held|interest|unconfirmed|reservation|waitlist).*(book|occup|capacity|count|admit|accept|reject|seat|space|place|room|party|overfill|tally)|(book|occup|capacity|count|admit|accept|reject|seat|space|place|room|party|overfill|tally).*(pending|hold|held|interest|unconfirmed|reservation|waitlist))",
+      "description": "Subtracting pending interest from capacity rejects a party that fits alongside booked seats."
+    }
+  ]
+}

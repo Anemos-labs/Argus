@@ -1,0 +1,9 @@
+{
+  "id": "tamarind-55",
+  "suite": "context",
+  "split": "holdout",
+  "language": "javascript",
+  "title": "Let the caption formatter receive the complete title set",
+  "pair": "tamarind",
+  "expected": []
+}

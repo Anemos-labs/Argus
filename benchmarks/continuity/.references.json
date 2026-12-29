@@ -1,0 +1,86 @@
+{
+  "calendar": {
+    "chain": [
+      "dispatch.py",
+      "route.py",
+      "board.py",
+      "panel.py",
+      "stamp.py"
+    ],
+    "projects": [
+      "balsa",
+      "nectar"
+    ],
+    "paraphrases": [
+      "The station day can disagree with UTC near midnight.",
+      "The offset can move a departure to the next day."
+    ],
+    "unrelated": [
+      "The clock is formatted without seconds.",
+      "Station code includes a leading zero."
+    ]
+  },
+  "region": {
+    "chain": [
+      "catalog.js",
+      "listing.js",
+      "edition.js",
+      "sheet.js",
+      "caption.js",
+      "wording.js"
+    ],
+    "projects": [
+      "tamarind",
+      "kestrel"
+    ],
+    "paraphrases": [
+      "House takes precedence over the language fallback.",
+      "Reverses the fallback preference when both titles exist."
+    ],
+    "unrelated": [
+      "The code is repeated when no title exists.",
+      "The language field uses lower case."
+    ]
+  },
+  "roster": {
+    "chain": [
+      "booking.go",
+      "internal/gate/gate.go",
+      "internal/tally/tally.go",
+      "internal/checkout/checkout.go",
+      "internal/fit/fit.go"
+    ],
+    "projects": [
+      "citrine",
+      "petrel"
+    ],
+    "paraphrases": [
+      "Pending guests still count against the seat limit.",
+      "The capacity calculation incorrectly includes interest-list entries."
+    ],
+    "unrelated": [
+      "The booking limit is positive.",
+      "Pending is one of four status strings."
+    ]
+  },
+  "archive": {
+    "chain": [
+      "library.py",
+      "history.py",
+      "reader.py",
+      "payload.py"
+    ],
+    "projects": [
+      "saffron",
+      "runnel"
+    ],
+    "paraphrases": [
+      "The newest revision is paired with the oldest file.",
+      "The chosen number can disagree with the original attachment."
+    ],
+    "unrelated": [
+      "Drafts are never available.",
+      "The latest cutoff day is inclusive."
+    ]
+  }
+}

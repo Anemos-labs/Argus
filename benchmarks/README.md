@@ -10,7 +10,7 @@ The core suite has 24 original pull requests in Go, Python and JavaScript. Each 
 
 Each language has eight cases. The development split contains 16 cases with eight expected findings. The holdout split contains eight cases with five expected findings. One holdout pair checks whether a reviewer can report two independent problems on separate lines in different files. The exercises use small, in-memory objects and require no external data or services.
 
-Three separate holdouts add 32 pull requests. [Challenge](challenge/README.md) exercises multi-file policy changes. [Self-review](selfreview/README.md) covers behavior a review service must preserve. [Constraints](constraints/README.md) makes the supported input domains explicit. Use the console corpus selector or pass `-corpus benchmarks/<name> -split holdout` to the CLI. Report the sets separately.
+Four separate holdouts add 48 pull requests. [Challenge](challenge/README.md) exercises multi-file policy changes. [Self-review](selfreview/README.md) covers behavior a review service must preserve. [Constraints](constraints/README.md) makes the supported input domains explicit. [Continuity](continuity/README.md) pairs identical patches across projects with different requirements. Use the console corpus selector or pass `-corpus benchmarks/<name> -split holdout` to the CLI. Report the sets separately. Run all 16 Continuity cases together to keep opposite-project blocks intact.
 
 ## Check the ground truth
 
@@ -28,6 +28,7 @@ python3 benchmarks/fixtures/verify.py
 python3 benchmarks/challenge/verify.py
 python3 benchmarks/selfreview/verify.py
 python3 benchmarks/constraints/verify.py
+python3 -B -S benchmarks/continuity/verify.py
 ```
 
 Each pair has a shared reference test under [`.proofs/`](fixtures/.proofs/). The script checks the same inputs against both bases and both heads. The bases and the control must agree with the reference for every input. Each seeded regression must disagree on at least one input. A crash fails verification. A fraction such as `22/108` counts input mismatches for one seeded head. A passing run witnesses 13 regressions across 48 snapshots. These are fixture checks, separate from reviewer scores.
