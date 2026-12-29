@@ -1,0 +1,18 @@
+{
+  "id": "arc-71",
+  "suite": "context",
+  "split": "holdout",
+  "language": "go",
+  "title": "Use roster boundaries to size each group",
+  "pair": "allocation",
+  "expected": [
+    {
+      "path": "internal/harness/boundary.go",
+      "start": 6,
+      "end": 6,
+      "category": "roster-order",
+      "pattern": "(?i)remainder|leftover|spare|(?:last|later|final|first|earlier|leading|trailing) (?:group|model|entr|roster)|extra (?:slot|position|worker|agent)",
+      "description": "The boundary gives spare workers to the last groups instead of the first roster entries."
+    }
+  ]
+}

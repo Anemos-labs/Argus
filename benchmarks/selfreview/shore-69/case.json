@@ -1,0 +1,9 @@
+{
+  "id": "shore-69",
+  "suite": "context",
+  "split": "holdout",
+  "language": "go",
+  "title": "Split direct path hits from the remaining neighbors",
+  "pair": "search",
+  "expected": []
+}

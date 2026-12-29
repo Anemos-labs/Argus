@@ -1,0 +1,40 @@
+{
+  "cases": {
+    "arc-26": "532d7de81192ddccd5b54ae24d7181040a860e4d2206ada03dad0bf8d5b3847e",
+    "arc-71": "0bfb4fbd80a419cebfb78015470c7f62460dec4f25ee411d6646c78a08eff66c",
+    "brass-47": "b7ee161864d63742ad3df9ec91b7fd534e85fc7687c7ec2e6df47f9a9915dbdf",
+    "brass-83": "e5fd5882f15b0bc0b369e1222654dd541a2fdc3d46337da20e17b140ec2a8e10",
+    "copper-15": "82f390482c4c1f7b036c6846ffaa9725bc329d089ad3dbdcdd28fbee6e93b792",
+    "copper-78": "666250b59669004fe00d384e23357ea1af9938919eb3b681a98bff3a46672d7a",
+    "fern-32": "7732b6624d45e95c7ca568eab58128a84093c71cdef85f71eb1ee4656d0ef562",
+    "fern-58": "65b508297b14c3f2ce46955091393538166b3edf4940b6bf0333902c9111fbe0",
+    "iris-45": "ba38168cdba16dc9988f0d9c3d472a18032a16bf0a4ba2ee238186207cdbb749",
+    "iris-68": "d68e09ac273c241788fc12299c2ebf2eeb6dfb2a3f83696cbd5a8077062ae30c",
+    "shore-12": "0f7e86abf9a0872732e9bc8d0e7b5c1d12617f1d7d39b3ed821fc15930b62248",
+    "shore-69": "57c09ad5d7b355d159eea5f9da0b5af1c391ed3aa5b2ee48e412c227243e5209"
+  },
+  "commit": "0b66e01f0d2daf1f9cef0d4a1870813ead131f0a",
+  "sources": {
+    "go.mod": "518aba6a2d1edc97f5127150828b55d5cddd0629e82a66ef5b9d7fd92efd53f8",
+    "internal/bench/archive.go": "58cf6bca829f1419cceb9a71432a6edc38d01e3c68198f7c114d8a5007c095ad",
+    "internal/bench/corpus.go": "a7c1a349347ca14cd8de010b62dae2279bc8c9574f74f08814ade8ee0abb5fe6",
+    "internal/bench/plan.go": "4a37bae60060d300938c0dd12f96621ca58ba46e592423ca47bb9422d6e74ee9",
+    "internal/bench/report.go": "76d94e6409f60a853dc84ebbeaa70f66420a0a90292bd54e4759ce2a381b6231",
+    "internal/bench/score.go": "c8b113ce6361e7a8b7365b8bc896959b4e6fbccd1ca3fdc8af2a450f1c5678df",
+    "internal/bench/uncertainty.go": "be4edfe3f3d398d504187e2a08cc0bd8d9b8d02b24b594c62771f3a112bbe77d",
+    "internal/codemap/analyze.go": "78189ed5a7d77e1c118a38b71b752e14604a593dfaef6904a59486ae7f191abf",
+    "internal/codemap/cache.go": "af8ba0ee66cf345700fd109b4cd6f294df26cb2a8efe0051d9b2662264e3292d",
+    "internal/codemap/lookup.go": "82318c495968f147b8d5480d9a8ed37566c0847b9040fa500a2b549001385111",
+    "internal/codemap/parser.go": "19fa70043fd311af3bd9ff27a8dcc8451ac714b258e2bad85ffd2d9b34831ae2",
+    "internal/codemap/resolve.go": "73bd3478c74827c37b03fef7dbd5d69698286f4a19c5636fe26fa743a8b399d8",
+    "internal/harness/harness.go": "46d76c295a00c9aa7f98f6fedcfd890c1c626fb2ea8782b5404829150adbce59",
+    "internal/harness/mixed.go": "0cb3d5df5e0be3b08af82aca211856071f160c08f2feb88a2f6c65e7f7f1fd3f",
+    "internal/harness/stream.go": "ba1aa51cac1d62356f73e97381327e7078bf6d9143ad1d4c06fcdde6e045b119",
+    "internal/queue/queue.go": "650f11c9170cedc66e7c53207edce309f7cbc82b5f1e38e19f42374c3a3d9d7f",
+    "internal/review/assess.go": "3d61ab94cadcf7df21abc306b2abd09984a84aa071d9287f7b0076375bca674e",
+    "internal/review/format.go": "4654ab949a1ff7afd90e8b1eac593b80f4b6330fa8fdd5f04cae9899fe2f06ea",
+    "internal/review/run.go": "e0c1ffd7c570c1cbdbd0fa889e1f75d593c17af5bce1c55288379e0b85e1a23c",
+    "internal/review/teams.go": "e2c6b3abf4cfee68ab50b300e6cb9c4d90768dc5d6d13da9bed9240d413da4d0",
+    "internal/webhook/webhook.go": "6feb6ae1e31fbb55676abfcd01b5ac1363c94f682a3ed05a3f1813654b345a44"
+  }
+}

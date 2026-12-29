@@ -1,0 +1,18 @@
+{
+  "id": "brass-83",
+  "suite": "context",
+  "split": "holdout",
+  "language": "go",
+  "title": "Extract installation lane selection from queue rotation",
+  "pair": "turns",
+  "expected": [
+    {
+      "path": "internal/queue/ready.go",
+      "start": 7,
+      "end": 7,
+      "category": "lane-progress",
+      "pattern": "(?i)(?:head|front|first|earliest|oldest).{0,44}(?:block|running|busy|successor|item|job|request)|(?:block|skip|starv|stall|delay|miss|prevent).{0,44}(?:job|lane|later|ready|queue|runnable|behind|request)|head[ -]of[ -]line|early return|premature",
+      "description": "A busy successor at the front blocks later runnable jobs in its installation."
+    }
+  ]
+}

@@ -39,10 +39,12 @@ jobs:
           node-version: 22
       - run: python3 benchmarks/fixtures/verify.py
       - run: python3 benchmarks/challenge/verify.py
+      - run: python3 benchmarks/selfreview/verify.py
       - name: Validate review matrices without model access
         run: |
-          go run ./cmd/argus-bench -split all -configs A,B,C,D
-          go run ./cmd/argus-bench -corpus benchmarks/challenge -split holdout -configs A,B,C,D
+          go run ./cmd/argus-bench -split all -configs A,B,C,D,E
+          go run ./cmd/argus-bench -corpus benchmarks/challenge -split holdout -configs A,B,C,D,E
+          go run ./cmd/argus-bench -corpus benchmarks/selfreview -split holdout -configs A,B,C,D,E
   browser:
     # This Playwright release packages Chromium for Ubuntu 24.04.
     runs-on: ubuntu-24.04

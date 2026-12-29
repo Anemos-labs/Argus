@@ -1,0 +1,18 @@
+{
+  "id": "iris-45",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "go",
+  "title": "Factor repeated family observations into a merge operation",
+  "pair": "families",
+  "expected": [
+    {
+      "path": "internal/bench/merge.go",
+      "start": 6,
+      "end": 6,
+      "category": "incomplete-family",
+      "pattern": "(?i)incomplete|partially (?:observed|complete)|missing (?:trial|round|case|observ|repe|result|arm)|denominator|premature|all (?:missing|failed|repeats?|rounds?|trials?)|(?:failed|pending|unfinished|unstarted).{0,44}(?:count|observ|family|round|trial)",
+      "description": "A single successful trial can now put an incomplete family into the denominator."
+    }
+  ]
+}
