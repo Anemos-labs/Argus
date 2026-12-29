@@ -76,19 +76,21 @@ type GitHubReport struct {
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
 // traces, command output and credentials never go into the job history.
 type Outcome struct {
-	GitHubReport    *GitHubReport    `json:"githubReport,omitempty"`
-	Coverage        *ReviewCoverage  `json:"coverage,omitempty"`
-	Dependencies    *supply.Summary  `json:"dependencies,omitempty"`
-	Restricted      bool             `json:"restricted,omitempty"`
-	SupplyInventory bool             `json:"supplyInventory,omitempty"`
-	ScriptOnlyCount int              `json:"scriptOnlyCount,omitempty"`
-	SupplyChain     []policy.Failure `json:"supplyChain,omitempty"`
-	SupplyReviewed  string           `json:"supplyReviewed,omitempty"`
-	SupplyChecks    []string         `json:"supplyChecks,omitempty"`
-	BaseRef         string           `json:"baseRef,omitempty"`
-	CostUSD         float64          `json:"costUsd"`
-	GateConclusion  string           `json:"gateConclusion,omitempty"`
-	PolicyFailures  []policy.Failure `json:"policyFailures"`
+	DiscussionGate   *DiscussionGate  `json:"discussionGate,omitempty"`
+	GitHubReport     *GitHubReport    `json:"githubReport,omitempty"`
+	Coverage         *ReviewCoverage  `json:"coverage,omitempty"`
+	Dependencies     *supply.Summary  `json:"dependencies,omitempty"`
+	Restricted       bool             `json:"restricted,omitempty"`
+	SupplyInventory  bool             `json:"supplyInventory,omitempty"`
+	RemovedTestCount int              `json:"removedTestCount,omitempty"`
+	ScriptOnlyCount  int              `json:"scriptOnlyCount,omitempty"`
+	SupplyChain      []policy.Failure `json:"supplyChain,omitempty"`
+	SupplyReviewed   string           `json:"supplyReviewed,omitempty"`
+	SupplyChecks     []string         `json:"supplyChecks,omitempty"`
+	BaseRef          string           `json:"baseRef,omitempty"`
+	CostUSD          float64          `json:"costUsd"`
+	GateConclusion   string           `json:"gateConclusion,omitempty"`
+	PolicyFailures   []policy.Failure `json:"policyFailures"`
 
 	Status  string          `json:"status"`
 	Message string          `json:"message"`
@@ -98,15 +100,16 @@ type Outcome struct {
 	Memory  memory.Result   `json:"memory"`
 	// A map can have partial source coverage while every live memory
 	// was checked against the exact trusted default-branch commit.
-	MemoryVerified  bool           `json:"memoryVerified,omitempty"`
-	Teams           []TeamEvidence `json:"teams,omitempty"`
-	Unresolved      int            `json:"unresolved"`
-	UnresolvedHigh  int            `json:"unresolvedHigh"`
-	UnsavedFindings int            `json:"unsavedFindings,omitempty"`
-	Findings        []Summary      `json:"findings"`
-	Workers         int            `json:"workers"`
-	InputTokens     int            `json:"inputTokens"`
-	OutputTokens    int            `json:"outputTokens"`
+	MemoryVerified  bool              `json:"memoryVerified,omitempty"`
+	Teams           []TeamEvidence    `json:"teams,omitempty"`
+	Unresolved      int               `json:"unresolved"`
+	UnresolvedHigh  int               `json:"unresolvedHigh"`
+	Unconfirmed     []ConcernLocation `json:"unconfirmed,omitempty"`
+	UnsavedFindings int               `json:"unsavedFindings,omitempty"`
+	Findings        []Summary         `json:"findings"`
+	Workers         int               `json:"workers"`
+	InputTokens     int               `json:"inputTokens"`
+	OutputTokens    int               `json:"outputTokens"`
 	// ProviderTurns counts native requests with usage, including failed and
 	// retried assignments. Reported reasoning is included in OutputTokens.
 	ReasoningTokens int `json:"reasoningTokens,omitempty"`
@@ -159,6 +162,9 @@ func (rn *Runner) stage(name string) {
 func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	ctx, cancel := context.WithTimeout(parent, rn.Cfg.Timeout)
 	defer cancel()
+	// A queue cancellation closes the parent before it propagates to the
+	// timeout context. Check both at the publication boundary.
+	interrupted := func() bool { return parent.Err() != nil || ctx.Err() != nil }
 	maintenance := j.Reason == "map_refresh" || rn.MaintenanceBranch != ""
 	defaultBranch := rn.MaintenanceBranch
 	out = Outcome{Status: "running", Head: j.Head, Findings: []Summary{}}
@@ -183,11 +189,14 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	var gh *github.Client
 	var walk int64
 	var report *Report
-	var check *github.Client
+	var check, metadata *github.Client
 	var checkID int64
 	defer func() {
 		if checkID == 0 {
 			return
+		}
+		if out.Status == "completed" {
+			out.DiscussionGate = verifyDiscussions(ctx, metadata, j.Repo, j.Number, out, rn.Cfg.GitHubReports)
 		}
 		finishCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer stop()
@@ -200,17 +209,17 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		out.GateConclusion = conclusion
 	}()
 	defer func() {
-		interrupted := ctx.Err() != nil
-		if maintenance && (interrupted || !out.MemoryVerified) {
+		stopped := interrupted()
+		if maintenance && (stopped || !out.MemoryVerified) {
 			out.Map, out.Memory, out.MemoryVerified = nil, memory.Result{}, false
 		}
-		if interrupted && (maintenance || out.Status != "completed") {
+		if stopped && (maintenance || out.Status != "completed") {
 			out.SupplyInventory = false
 			if parent.Err() != nil {
 				out.Findings = nil
 				out.UnsavedFindings = 0
 				out.SummaryComplete = false
-				out.Unresolved, out.UnresolvedHigh = 0, 0
+				out.Unresolved, out.UnresolvedHigh, out.Unconfirmed = 0, 0, nil
 				out = finish("canceled", "The review was canceled or superseded.")
 			} else {
 				out = finish("partial", "The job reached its time limit. Coverage is incomplete.")
@@ -232,7 +241,6 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	// Do not obtain a write grant, start Git, or contact a model while the
 	// provenance and revision of a PR are still unverified.
 	var err error
-	var metadata *github.Client
 	if j.Number == 0 {
 		metadata, err = rn.App.ReadOnlyClientFor(ctx, j.Installation, j.Repo)
 	} else {
@@ -399,7 +407,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	rn.stage("verify")
 	items, withheld := report.actionable()
 	progress("Rechecking the pull request and project before completing the review.")
-	if ctx.Err() != nil {
+	if interrupted() {
 		return finish("canceled", "The review was canceled before final verification.")
 	}
 	latest, err := readPR(ctx, j.Repo, j.Number)
@@ -433,7 +441,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if rn.PolicyCurrent != nil && !rn.PolicyCurrent() {
 		return finish("skipped", "Review policy changed. Run again under the current settings.")
 	}
-	if ctx.Err() != nil {
+	if interrupted() {
 		return finish("canceled", "The review stopped before its findings could be verified.")
 	}
 	// Only attach finding summaries after the final revision and note checks.
@@ -442,6 +450,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	out.Teams = append([]TeamEvidence(nil), out.Teams...)
 	out.Unresolved = report.Counts.Unproven
 	for _, f := range report.Unproven() {
+		out.recordConcern(diff, f)
 		if f.Severity == "high" || f.Severity == "critical" {
 			out.UnresolvedHigh++
 		}
@@ -478,6 +487,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		return out
 	}
 	rn.stage("publish")
+	if interrupted() {
+		return finish("canceled", "The review was canceled before publication.")
+	}
 	out.Posted, err = rn.post(ctx, gh, latest, report)
 	if err != nil {
 		return fail("GitHub did not accept the review. Check permissions and retry.")
@@ -510,7 +522,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 
 // publishRestrictedReport runs only after final verification. The project
 // can opt into a bounded summary and inline threads for an approved revision.
-// Failure to publish must not change the review or its gate.
+// The discussion gate also checks the publication receipt before passing.
 func (rn *Runner) publishRestrictedReport(ctx context.Context, j webhook.Job, pr *github.PullRequest, repo *github.Repository, out *Outcome) {
 	if !rn.Cfg.GitHubReports || repo == nil || repo.Private != rn.Cfg.ReportPrivate || !rn.Cfg.FileOnly || !out.Restricted || j.Reason != "manual" ||
 		j.Approval == nil || !j.Approval.Restricted || !admitted(j, pr, repo, rn.Cfg.FileOnly) ||

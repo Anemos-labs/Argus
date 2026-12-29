@@ -11,7 +11,7 @@ func TestScriptOnlyClassificationRetainsOtherSupplyChecks(t *testing.T) {
 	const vendored = "vendor/ui/package.json"
 	const lock = "apps/web/package-lock.json"
 	paths := []string{script, vendored, lock, "nested/package.json", ".npmrc"}
-	proofs := map[string]bool{script: true, vendored: true, lock: true}
+	proofs := map[string]ScriptEdit{script: ScriptAutomation, vendored: ScriptAutomation, lock: ScriptAutomation}
 	before := maps.Clone(proofs)
 	got := SupplyChainWithScripts(paths, nil, proofs)
 	want := []struct{ category, path string }{
@@ -37,21 +37,42 @@ func TestScriptOnlyClassificationRetainsOtherSupplyChecks(t *testing.T) {
 func TestScriptOnlyClassificationRequiresExactManifestProof(t *testing.T) {
 	const manifest = "ui/package.json"
 	names := []string{manifest}
-	proofs := map[string]bool{manifest: true, "ui/Package.json": true, "ui/go.mod": true}
+	proofs := map[string]ScriptEdit{manifest: ScriptAutomation, "ui/Package.json": ScriptAutomation, "ui/go.mod": ScriptAutomation}
 	original := SupplyChainWithGitlinks(names, nil)
 	rows := SupplyChainWithScripts(names, nil, proofs)
 	if !slices.Equal(SupplyChecklist(rows), []string{"full_diff", "build_sources"}) ||
 		VerifiedSupply(rows, SupplyChecklist(original)) || VerifiedSupply(original, SupplyChecklist(rows)) {
 		t.Fatal("script changes need an independent build review")
 	}
-	if !slices.Equal(original, SupplyChainWithScripts(names, nil, map[string]bool{manifest: false})) {
+	if !slices.Equal(original, SupplyChainWithScripts(names, nil, map[string]ScriptEdit{manifest: 0})) {
 		t.Fatal("false proof changed the required checks")
 	}
 	other := []string{"other/package.json", "ui/Package.json", "ui/go.mod", "../bad"}
 	if !slices.Equal(SupplyChain(other), SupplyChainWithScripts(other, nil, proofs)) {
 		t.Fatal("non-matching paths changed classification")
 	}
-	if !slices.Equal(SupplyChainWithGitlinks(names, names), SupplyChainWithScripts(names, names, proofs)) || !proofs[manifest] {
+	if !slices.Equal(SupplyChainWithGitlinks(names, names), SupplyChainWithScripts(names, names, proofs)) || proofs[manifest] != ScriptAutomation {
 		t.Fatal("a gitlink was treated as a regular script edit or the proof set was modified")
+	}
+}
+
+func TestRemovedTestInputsDoNotClearOtherRequirements(t *testing.T) {
+	const ui = "tests/ui/package.json"
+	const pipeline = ".github/actions/check/package.json"
+	const vendored = "vendor/tests/package.json"
+	const lock = "tests/ui/package-lock.json"
+	proofs := map[string]ScriptEdit{ui: RemovedTestInputs, pipeline: RemovedTestInputs, vendored: RemovedTestInputs, lock: RemovedTestInputs}
+	if got := SupplyChainWithScripts([]string{ui}, nil, proofs); len(got) != 0 {
+		t.Fatalf("unexpected flags %+v", got)
+	}
+	rows := SupplyChainWithScripts([]string{ui, pipeline, vendored, lock}, nil, proofs)
+	if len(rows) != 3 || rows[0].Path != lock || rows[1].Path != pipeline || rows[2].Path != vendored {
+		t.Fatalf("lost independent checks %+v", rows)
+	}
+	if rows := SupplyChainWithScripts([]string{ui}, []string{ui}, proofs); !slices.Equal(rows, SupplyChainWithGitlinks([]string{ui}, []string{ui})) {
+		t.Fatal("unexpected gitlink exemption")
+	}
+	if rows := SupplyChainWithScripts([]string{ui}, nil, map[string]ScriptEdit{ui: 99}); !slices.Equal(rows, SupplyChain([]string{ui})) {
+		t.Fatal("unknown classification accepted")
 	}
 }

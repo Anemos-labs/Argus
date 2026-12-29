@@ -5,10 +5,19 @@ import (
 	"strings"
 )
 
+// MaxDeletionBytes includes the 8 KiB normally reserved for optional HEAD
+// excerpts. A removed file has no HEAD excerpt of its own.
+const MaxDeletionBytes = maxPrompt + (8 << 10)
+
 // splitEvidence partitions the complete numbered rendering only between
 // lines. No shortened line or guessed anchor is eligible. Each fragment
 // can cite only HEAD lines actually supplied in that fragment.
 func splitEvidence(header, body string, f File, quotes map[int]string) []Diff {
+	// Prefer one complete assignment when a deletion fits without the
+	// optional excerpt. Never recover an oversized line by shortening it.
+	if size := len(header) + len(body); f.Deleted && !f.Gitlink && size > maxPrompt && size <= MaxDeletionBytes {
+		return []Diff{{InventoryComplete: true, Files: []File{f}, Context: header + body}}
+	}
 	header += "[One section of this file. Check only the numbered changes below.]\n"
 	var result []Diff
 	var b strings.Builder
@@ -16,6 +25,7 @@ func splitEvidence(header, body string, f File, quotes map[int]string) []Diff {
 	var changed bool
 	section := f
 	section.Lines = nil
+	section.DeletionAnchors = nil
 	flush := func() {
 		if b.Len() == 0 {
 			return
@@ -24,6 +34,7 @@ func splitEvidence(header, body string, f File, quotes map[int]string) []Diff {
 		b.Reset()
 		listed = nil
 		section.Lines = nil
+		section.DeletionAnchors = nil
 		changed = false
 	}
 	for line := range strings.Lines(body) {
@@ -52,6 +63,9 @@ func splitEvidence(header, body string, f File, quotes map[int]string) []Diff {
 			}
 			listed[n] = text
 			section.anchor(n, n)
+			if line[0] == ' ' {
+				section.DeletionAnchors = append(section.DeletionAnchors, n)
+			}
 		}
 	}
 	flush()

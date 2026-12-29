@@ -147,3 +147,26 @@ func TestSummaryBoundsAndOptOut(t *testing.T) {
 		})
 	}
 }
+
+func TestConcernLocationIsBoundToGitAndLocalOnly(t *testing.T) {
+	d, _, _, _ := optionalContextDiff(t, "old();\n", "newCall();\n")
+	o := savedReportExample()
+	before, _, _, err := GitHubReportBody("o/r", 3, o, "summary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := Finding{Status: "unproven", Severity: "medium", Confirms: 1, Title: "private idea", Claim: "private claim", Anchor: &Cite{File: "widget.js", Line: 1, Quote: "newCall();"}}
+	o.recordConcern(d, f)
+	f.Anchor.Quote = "unverified();"
+	o.recordConcern(d, f)
+	f.Anchor.Quote = "newCall();"
+	f.Status = "confirmed"
+	o.recordConcern(d, f)
+	if len(o.Unconfirmed) != 1 || o.Unconfirmed[0] != (ConcernLocation{Path: "widget.js", Line: 1, Severity: "medium", Confirms: 1}) {
+		t.Fatal("unverified location stored or lost")
+	}
+	after, _, _, err := GitHubReportBody("o/r", 3, o, "summary")
+	if err != nil || before != after {
+		t.Fatal("local concern metadata changed public output")
+	}
+}

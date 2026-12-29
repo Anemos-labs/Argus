@@ -48,6 +48,7 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	api.HandleFunc("GET /api/licenses/sleipnir", s.sleipnirLicense)
 	api.HandleFunc("GET /api/models/heimdallm", s.heimdallmModels)
 	api.HandleFunc("POST /api/setup", s.setup)
+	api.HandleFunc("POST /api/github/install", s.installGuide)
 	api.HandleFunc("POST /api/discover", s.discover)
 	api.HandleFunc("POST /api/projects", s.register)
 	api.HandleFunc("POST /api/projects/{id}/settings", s.settings)
@@ -374,6 +375,35 @@ func (s *Service) liveApp(w http.ResponseWriter) *github.App {
 func (s *Service) candidate(repo github.Repository) Project {
 	c := s.cfg.Review
 	return Project{ID: projectID(repo.Installation, repo.ID), PolicyRevision: rand.Text(), Installation: repo.Installation, RepositoryID: repo.ID, Repo: repo.FullName, Private: repo.Private, Branch: repo.DefaultBranch, Policy: Policy{Enabled: true, Automatic: false, Depth: c.Depth, Team: c.Team, Budget: c.Budget, TimeoutMinutes: max(1, int(c.Timeout/time.Minute)), MemoryDays: 30, Gate: "off", Models: []string{}}}
+}
+
+// installGuide looks up the connected App on demand. Only the GitHub
+// account owner can grant access. A lookup never enrolls a project.
+func (s *Service) installGuide(w http.ResponseWriter, r *http.Request) {
+	if !body(w, r, &struct{}{}) {
+		return
+	}
+	app := s.liveApp(w)
+	if app == nil {
+		return
+	}
+	if app.API != "https://api.github.com" {
+		reject(w, 409, "Use your GitHub server to install this App, then refresh repositories in Argus.")
+		return
+	}
+	guide, err := app.InstallationGuide(r.Context())
+	if err != nil {
+		reject(w, 502, "GitHub could not verify the connected App. Check the connection and try again.")
+		return
+	}
+	s.mu.Lock()
+	changed := s.app != app || s.closing
+	s.mu.Unlock()
+	if changed {
+		reject(w, 409, "The GitHub connection changed. Reopen Add organization.")
+		return
+	}
+	response(w, 200, guide)
 }
 
 func (s *Service) discover(w http.ResponseWriter, r *http.Request) {

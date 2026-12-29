@@ -577,10 +577,11 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 }
 
 func withholdUnverifiedResults(o *review.Outcome) {
+	o.DiscussionGate = nil
 	o.Findings = nil
 	o.UnsavedFindings = 0
 	o.SupplyInventory = false
-	o.Unresolved, o.UnresolvedHigh = 0, 0
+	o.Unresolved, o.UnresolvedHigh, o.Unconfirmed = 0, 0, nil
 	o.SummaryComplete = false
 	o.SupplyReviewed, o.SupplyChecks = "", nil
 }

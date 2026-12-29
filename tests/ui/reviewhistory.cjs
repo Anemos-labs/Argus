@@ -184,3 +184,72 @@ test('coverage distinguishes trimmed surrounding lines from changed lines', asyn
   }
   assert.deepEqual(calls,[]);
 });
+
+test('the PR discussion check keeps overlapping blockers across revisions separate from synced findings', async t=>{
+  const state=history(run('blocked',42,1,{
+    gateConclusion:'failure',discussionGate:{total:3,open:2,missingReasons:2},
+    findings:[{title:'Missing case',path:'src/input.go',line:1,severity:'medium',category:'correctness'}],
+    githubReport:{mode:'threads',shown:1,withheld:0,syncedAt:new Date().toISOString(),threads:[
+      {index:0,url:'https://github.com/Lyra/merchant/pull/42#discussion_r100',resolved:true,replies:1}
+    ]}
+  }));
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'reviews/blocked');
+  const gate=page.getByRole('region',{name:'PR discussion requirements'});
+  await gate.getByText('Blocked',{exact:true}).waitFor();
+  const text=await gate.innerText();
+  assert.match(text,/3 threads across all revisions at check time · 2 open · 2 missing a valid reason/);
+  assert.match(text,/can count in both groups/);
+  assert.match(text,/repository owner, member or collaborator must reply in the same thread/);
+  assert.deepEqual(await gate.locator('code').allTextContents(),['Fixed:','Intentional:','False positive:','Not applicable:']);
+  assert.match(text,/at least three meaningful words/);
+  assert.match(text,/Resolve each open thread and run the review again/);
+  const files=link(gate,'View changed files on GitHub');
+  assert.equal(await files.getAttribute('href'),'https://github.com/Lyra/merchant/pull/42/files');
+  assert.equal(await files.getAttribute('rel'),'noopener noreferrer');
+  assert.equal(await files.getAttribute('target'),'_blank');
+  const delivery=page.getByRole('region',{name:'GitHub delivery'});
+  await delivery.getByText('0 open',{exact:true}).waitFor();
+  await delivery.getByText('1 resolved',{exact:true}).waitFor();
+  assert.equal(await link(delivery,'View changed files on GitHub').count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('unavailable discussion checks block, cleared checks pass and older reports omit the check', async t=>{
+  const clear={total:2,open:0,missingReasons:0};
+  const state=history(
+    run('unavailable',21,1,{discussionGate:{...clear,unavailable:true}}),
+    run('open',22,2,{discussionGate:{...clear,open:1}}),
+    run('missing',23,3,{discussionGate:{...clear,missingReasons:1}}),
+    run('clear',24,4,{discussionGate:clear}),
+    run('none',25,5,{discussionGate:{...clear,total:0}}),
+    run('invalid',26,6,{repo:'Lyra/..',discussionGate:{open:0}}),
+    run('legacy',27,7,{gateConclusion:'success'}));
+  const {page,calls}=await session(t,{state});
+  const gate=page.getByRole('region',{name:'PR discussion requirements'});
+  const files=link(gate,'View changed files on GitHub');
+  for (const id of ['unavailable','open','missing']) {
+    await navigate(page,'reviews/'+id);
+    await gate.getByText('Blocked',{exact:true}).waitFor();
+    assert.equal(await files.count(),1);
+    assert.doesNotMatch(await gate.innerText(),/both groups/);
+    if (id==='unavailable') {
+      assert.match(await gate.innerText(),/could not verify.*Check GitHub access and run the review again/);
+      assert.doesNotMatch(await gate.innerText(),/0 open|Passed/);
+    }
+  }
+  for (const id of ['clear','none']) {
+    await navigate(page,'reviews/'+id);
+    await gate.getByText('Passed',{exact:true}).waitFor();
+    assert.match(await gate.innerText(),/0 open · 0 missing a valid reason/);
+    assert.equal(await files.count(),0);
+  }
+  await navigate(page,'reviews/invalid');
+  await gate.getByText('Blocked',{exact:true}).waitFor();
+  assert.equal(await files.count(),0);
+  assert.equal(await link(page,'GitHub').count(),0);
+  await navigate(page,'reviews/legacy');
+  assert.equal(await gate.count(),0);
+  await heading(page,'Merge check').waitFor();
+  assert.deepEqual(calls,[]);
+});

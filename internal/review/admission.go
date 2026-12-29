@@ -49,7 +49,7 @@ func (rn *Runner) requirements(ctx context.Context, src, base string, j webhook.
 	out.SupplyReviewed, out.SupplyChecks = "", nil
 	out.SupplyChain = nil
 	out.Dependencies = nil
-	out.ScriptOnlyCount = 0
+	out.ScriptOnlyCount, out.RemovedTestCount = 0, 0
 	diff, err := changes.Read(ctx, src, base, out.Head)
 	if err != nil {
 		return false
@@ -67,13 +67,17 @@ func (rn *Runner) checkRequirements(ctx context.Context, src, base string, j web
 	}
 	gitlinks := diff.Gitlinks()
 	out.SupplyChain = policy.SupplyChainWithGitlinks(paths, gitlinks)
-	out.ScriptOnlyCount = 0
+	out.ScriptOnlyCount, out.RemovedTestCount = 0, 0
 	if len(out.SupplyChain) != 0 && slices.ContainsFunc(paths, supply.Supported) {
-		var scriptOnly map[string]bool
-		out.Dependencies, scriptOnly = dependencyEvidence(ctx, src, base, out.Head)
-		if len(scriptOnly) != 0 {
-			out.SupplyChain = policy.SupplyChainWithScripts(paths, gitlinks, scriptOnly)
-			out.ScriptOnlyCount = len(scriptOnly)
+		var scripts map[string]policy.ScriptEdit
+		out.Dependencies, scripts, out.RemovedTestCount = dependencyEvidence(ctx, src, base, out.Head, diff)
+		if len(scripts) != 0 {
+			out.SupplyChain = policy.SupplyChainWithScripts(paths, gitlinks, scripts)
+			for _, kind := range scripts {
+				if kind == policy.ScriptAutomation {
+					out.ScriptOnlyCount++
+				}
+			}
 		}
 	}
 	out.PolicyFailures = policy.EvaluateWithEvidence(rn.Cfg.Rules, paths, evidence)
@@ -123,31 +127,64 @@ func (o *Outcome) retainCompletedSupply() {
 // This is an aid for the operator. Even a fully parsed change is never
 // evidence of origin, a reason to skip a check or permission to install.
 func dependencyChanges(ctx context.Context, src, base, head string) *supply.Summary {
-	summary, _ := dependencyEvidence(ctx, src, base, head)
+	summary, _, _ := dependencyEvidence(ctx, src, base, head, changes.Diff{})
 	return summary
 }
 
 // Derive both results from the same immutable blob pairs. A zero-row version
 // summary alone cannot establish that only scripts changed.
-func dependencyEvidence(ctx context.Context, src, base, head string) (*supply.Summary, map[string]bool) {
+func dependencyEvidence(ctx context.Context, src, base, head string, diff changes.Diff) (*supply.Summary, map[string]policy.ScriptEdit, int) {
 	inputs, partial, err := changes.Snapshots(ctx, src, base, head, supply.Supported)
 	result := &supply.Summary{Changes: []supply.Delta{}, Partial: partial || err != nil || len(inputs) == 0}
-	scriptOnly := make(map[string]bool)
+	scripts := make(map[string]policy.ScriptEdit)
+	removedTests := make(map[string]struct{})
+	var changed map[string]changes.File
+	if diff.InventoryComplete && !diff.Partial && !partial && err == nil {
+		changed = make(map[string]changes.File, len(diff.Files))
+		for _, f := range diff.Files {
+			changed[f.Path] = f
+		}
+	}
 	for _, input := range inputs {
 		if ctx.Err() != nil {
 			result.Partial = true
 			break
 		}
 		s := supply.Compare(input.Path, input.Before, input.After)
-		// An unchanged workspace spec can make the display partial.
-		// ScriptOnly independently compares every other manifest field.
-		if path.Base(input.Path) == "package.json" && s.Total == 0 && supply.ScriptOnly(input.Before, input.After) {
-			scriptOnly[input.Path] = true
+		// Only an exact comparison of both manifests can establish a
+		// script-only change. A zero version count is insufficient.
+		if path.Base(input.Path) == "package.json" && s.Total == 0 {
+			only, removed := supply.InspectScripts(input.Before, input.After)
+			file, known := changed[input.Path]
+			switch {
+			case only && len(removed) > 0 && !s.Partial && known && !file.ModeChanged && !file.Gitlink &&
+				allTestsDeleted(input.Path, removed, changed):
+				scripts[input.Path] = policy.RemovedTestInputs
+				// Root and workspace test scripts can name the same file.
+				for _, name := range removed {
+					removedTests[path.Join(path.Dir(input.Path), name)] = struct{}{}
+				}
+			case only:
+				scripts[input.Path] = policy.ScriptAutomation
+			}
 		}
 		result.Total += s.Total
 		result.Partial = result.Partial || s.Partial || result.Total > supply.MaxChanges
 		room := supply.MaxChanges - len(result.Changes)
 		result.Changes = append(result.Changes, s.Changes[:min(room, len(s.Changes))]...)
 	}
-	return result, scriptOnly
+	return result, scripts, len(removedTests)
+}
+
+// A test omitted from a command may still exist. Only a regular file
+// deletion in the same commit pair proves that its old path is gone.
+func allTestsDeleted(manifest string, names []string, changed map[string]changes.File) bool {
+	dir := path.Dir(manifest)
+	for _, name := range names {
+		f := changed[path.Join(dir, name)]
+		if !f.Deleted || f.Gitlink {
+			return false
+		}
+	}
+	return true
 }

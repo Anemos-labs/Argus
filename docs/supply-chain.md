@@ -25,7 +25,11 @@ The Git reader retains changed paths of at most 1,024 bytes each within the meta
 
 ## Script changes and coverage
 
-A supported `package.json` edit can change a test command without changing any dependencies. Argus compares both Git blobs, validates the script maps and requires every other field to be unchanged. Proven script-only edits require a build automation check. Missing, malformed or ambiguous snapshots keep the dependency warning. Other changed manifests and directory rules still apply independently. A parser returning zero version changes does not settle any of these decisions.
+A supported `package.json` edit can change a test command without changing any dependencies. Argus compares both Git blobs, validates the script maps and requires every other field to be unchanged. Script-only edits normally require a build automation check. Missing, malformed or ambiguous snapshots keep the dependency warning. Other changed manifests and directory rules still apply independently. A parser returning zero version changes does not settle any of these decisions.
+
+Argus reports a test coverage change when the only edit to a manifest removes references to deleted JavaScript test files from `scripts.test`. Both commands must use `node --test` with the same optional `--test-concurrency=N` flag and explicit filenames. At least one filename must remain, in the original order. Argus checks each removed path relative to the package directory against regular file deletions in the same Git comparison. It does not run either command.
+
+If a named test still exists, a hook is present, a command or flag changes, or the inventory is incomplete, the manual check stays in place. Project rules and checks for other files apply independently. No operator approval is recorded for a coverage note.
 
 A run can finish all model passes and still have partial coverage. The coverage details name omitted paths where available. See [supply-chain evidence](review-trust.md#supply-chain-evidence) for the separate operator checklist.
 

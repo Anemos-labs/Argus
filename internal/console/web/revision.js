@@ -13,6 +13,7 @@ export function restrictedReportHelp(threads) {
 }
 const archived = new Map([['merged','PR merged'],['closed','PR closed'],['outdated','Earlier revision']]);
 const hasCategories = run => Array.isArray(run.supplyChain) && run.supplyChain.length > 0;
+const hasRemovedTests = run => Number.isSafeInteger(run.removedTestCount) && run.removedTestCount > 0;
 export const pendingSupply = run => !archived.has(run.pullState) && hasCategories(run) && !run.supplyReviewed;
 // A completed set of passes can still leave unsupplied files.
 export function finishedWithGaps(run) {
@@ -48,18 +49,50 @@ export function coverageOmissions(run) {
       items.map(item => h('li','',h('code','',item.path),h('span','',omissionReasons.get(item.reason))))));
 }
 
+function sameRevision(r,project,revision) {
+  return r.projectId === project.id && r.repo === project.repo && r.number === revision.number &&
+    r.head === revision.head && r.base === revision.base && r.baseRef === revision.baseRef &&
+    (r.restricted === undefined || typeof r.restricted === 'boolean') &&
+    (revision.restricted === undefined || typeof revision.restricted === 'boolean') &&
+    Boolean(r.restricted) === Boolean(revision.restricted);
+}
+
+const validRunId = id => typeof id === 'string' && id && id.trim() === id && new TextEncoder().encode(id).length <= 128;
+const emptyList = value => value == null || (Array.isArray(value) && value.length === 0);
+
 function supplyReport(runs,id,project,revision) {
-  if (typeof id !== 'string' || !id || id.trim() !== id || new TextEncoder().encode(id).length > 128 || !revision.baseRef) return null;
+  if (!validRunId(id) || !revision.baseRef) return null;
   const candidates = runs.filter(r => r.id === id);
   if (candidates.length !== 1) return null;
   const r = candidates[0];
-  if (r.projectId !== project.id || r.repo !== project.repo || r.number !== revision.number ||
-      r.head !== revision.head || r.base !== revision.base || r.baseRef !== revision.baseRef ||
-      (r.restricted !== undefined && typeof r.restricted !== 'boolean') ||
-      Boolean(r.restricted) !== Boolean(revision.restricted) || !inventoryReady(r) ||
+  if (!sameRevision(r,project,revision) || !inventoryReady(r) ||
       typeof r.finishedAt !== 'string' || !Number.isFinite(Date.parse(r.finishedAt)) || !hasCategories(r) || r.supplyReviewed ||
-      (r.supplyChecks != null && (!Array.isArray(r.supplyChecks) || r.supplyChecks.length))) return null;
+      !emptyList(r.supplyChecks)) return null;
   return r;
+}
+
+// The latest report must itself explain why no categories remain. A partial
+// review can establish deleted tests without offering a supply checklist.
+function replacementReport(runs,run) {
+  if (!pendingSupply(run) || !run.projectId || !run.repo || !run.baseRef || !Number.isSafeInteger(run.number) ||
+      run.number < 1 || !commit.test(run.base) || !commit.test(run.head) || typeof run.finishedAt !== 'string') return null;
+  const project = {id:run.projectId,repo:run.repo};
+  let latest = Date.parse(run.finishedAt), replacement = null;
+  if (!Number.isFinite(latest)) return null;
+  for (const r of runs) {
+    if (r.id === run.id || !sameRevision(r,project,run) || !['completed','partial'].includes(r.status) ||
+        typeof r.finishedAt !== 'string') continue;
+    const finished = Date.parse(r.finishedAt);
+    if (!Number.isFinite(finished) || finished < latest) continue;
+    // Neither array order nor a tied timestamp proves which report is newer.
+    replacement = finished > latest ? r : null;
+    latest = finished;
+  }
+  if (!replacement || !validRunId(replacement.id) || !hasRemovedTests(replacement) ||
+      !emptyList(replacement.supplyChain) || !emptyList(replacement.supplyChecks) ||
+      replacement.supplyReviewed || replacement.scriptOnlyCount > 0 ||
+      runs.filter(r => r.id === replacement.id).length !== 1) return null;
+  return replacement;
 }
 
 function safeguards(rows,historical = false) {
@@ -88,16 +121,31 @@ function declarationRows(rows) {
     ]);
 }
 
+// A test reference counts only when its deletion was confirmed in the same
+// commits. Other script changes and their checks are reported separately.
+function removedTestNote(run,ctx,history = archived.has(run.pullState)) {
+  if (!hasRemovedTests(run)) return null;
+  const count = run.removedTestCount;
+  const current = !history;
+  return h('p','panel-copy revision-scripts',
+    'The npm test script changed only to remove references to ' + fmt(count) +
+      (count === 1 ? ' deleted JavaScript test file.' : ' deleted JavaScript test files.'),
+    current && ' Review the lost test coverage. ',
+    current && ctx && !pendingSupply(run) && revisionDiff(ctx,run));
+}
+
 function declarationSummary(run) {
   const result = run.dependencies;
   const count = run.scriptOnlyCount;
   const messages = [];
   if (Number.isSafeInteger(count) && count > 0) {
-    messages.push('Only npm scripts changed in ' + fmt(count) + (count === 1 ? ' package.json file.' : ' package.json files.') +
-      ' These changes count as build automation.');
+    const files = fmt(count) + (count === 1 ? ' package.json file' : ' package.json files');
+    messages.push(hasRemovedTests(run) ? 'Other npm script edits in ' + files + ' count as build automation.' :
+      'Only npm scripts changed in ' + files + '. These changes count as build automation.');
   }
   if (result && !result.changes?.length) {
-    messages.push(result.total > 0 ? 'No version details to display.' : 'No dependency version changes were parsed.');
+    if (result.total > 0) messages.push('No version details to display.');
+    else if (!hasRemovedTests(run)) messages.push('No dependency version changes were parsed.');
     if (result.partial) messages.push('Some declarations could not be compared.');
   }
   return messages.length ? h('p','panel-copy revision-scripts',messages.join(' ')) : null;
@@ -141,7 +189,7 @@ function categoryList(rows) {
       h('p','',row.reason?.replace(/^Human review required[.] /,'')))));
 }
 
-function declarationDetails(ctx,run) {
+function declarationDetails(ctx,run,historical = false) {
   const result=run.dependencies;
   const rows=Array.isArray(result?.changes) ? result.changes : [];
   if (!rows.length) return declarationSummary(run);
@@ -158,7 +206,7 @@ function declarationDetails(ctx,run) {
   const open=limit && ctx.view.expandedDependencies===run.id;
   const body=h('div',{hidden:limit && !open},
     table(['Dependency','Before','After','File label and changes'],declarationRows(sorted),'delta-table'),
-    !archived.has(run.pullState) && declarationHelp(sorted));
+    !historical && declarationHelp(sorted));
   const toggle=limit && button(open?'Hide changes':'Show changes',()=>{
     body.hidden=!body.hidden;
     toggle.textContent=body.hidden?'Show changes':'Hide changes';
@@ -195,10 +243,11 @@ function reportNotice(report) {
 
 export function reviewSafety(ctx, run) {
   const rows = run.supplyChain || [];
-  if (!run.restricted && !run.supplyReviewed && !rows.length) return null;
+  if (!run.restricted && !run.supplyReviewed && !rows.length && !hasRemovedTests(run)) return null;
   const previous = supplyReport(ctx.runs,run.supplyReviewed,{id:run.projectId,repo:run.repo},run);
-  const pending=pendingSupply(run);
-  const history=archived.get(run.pullState);
+  const replacement = replacementReport(ctx.runs,run);
+  const pending = pendingSupply(run) && !replacement;
+  const history = archived.get(run.pullState) || (replacement && 'Checklist retired');
   const status=history ? badge('Historical · '+history,'neutral',false) :
     pending ? badge('Manual verification','amber',false) :
     run.supplyReviewed ? badge('Verification recorded','neutral',false) : null;
@@ -206,6 +255,8 @@ export function reviewSafety(ctx, run) {
     h('strong','inline',icon('shield',15),'Restricted review'),
     h('span','','File-only access. Project memory is excluded. ',reportNotice(run.githubReport)));
   return panel('Review safeguards',status,
+    replacement && h('p','panel-copy','A newer review of these commits confirmed the test deletions and found no supply-chain categories to verify. ',
+      anchor('reviews/' + encodeURIComponent(replacement.id),'View newer review','text-link')),
     pending && h('div','revision-summary revision-next',
       h('div','stack',h('strong','','Verify '+fmt(rows.length)+(rows.length===1?' supply-chain category':' supply-chain categories')),
         h('p','',verificationNext(run)),
@@ -217,8 +268,8 @@ export function reviewSafety(ctx, run) {
       previous ? anchor('reviews/' + encodeURIComponent(previous.id),'View prior review','text-link') :
         h('span','','Prior run ',h('code','',run.supplyReviewed)),recordedChecks(run)),
     !pending && rows.length>0 && h('details','discussion-details',
-      h('summary','','Original categories and examples'),safeguards(rows,true),history && declarationDetails(ctx,run)),
-    !history && declarationDetails(ctx,run), mode);
+      h('summary','','Original categories and examples'),safeguards(rows,true),history && declarationDetails(ctx,run,true)),
+    removedTestNote(run,ctx,history), !history && declarationDetails(ctx,run), mode);
 }
 
 export function validFixturePaths(paths) {
@@ -288,7 +339,8 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
       required:true,inputmode:'numeric',autocomplete:'off','aria-label':'Maximum review passes',
       'aria-describedby':'revision-pass-hint',oninput:editPasses,onchange:editPasses});
     const prior = allowed && restricted === preview.restricted && supplyReport(ctx.runs,preview.supplyRun,project,preview);
-    const verification = prior && !archived.has(prior.pullState) && verificationChecklist(prior,preview.supplyChecks,update);
+    const replacement = prior && replacementReport(ctx.runs,prior);
+    const verification = prior && !replacement && !archived.has(prior.pullState) && verificationChecklist(prior,preview.supplyChecks,update);
     const offered = preview.supplyRun != null || preview.supplyChecks != null;
     const status = h('div',{class:'form-error',role:'alert',hidden:true});
     const revision = h('div','revision-details',
@@ -314,12 +366,13 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
         'Large changes are split by evidence size. Heimdallm automatically runs as many passes as needed. All passes share the project’s dollar budget and time limit.','amber'),
       limit && field('Maximum review passes',limit,h('span',{id:'revision-pass-hint'},
         'Choose a whole number from 1 to 1,000. Large changes are split by evidence size. Reviews stop at the project time limit. Astra uses quota per pass and has no dollar limit.')),
-      allowed && offered && (verification ? h('div','supply-approval',
+      replacement && note('A newer review of these commits confirmed the test deletions. The earlier checklist has been retired.'),
+      allowed && offered && !replacement && (verification ? h('div','supply-approval',
         h('strong','inline','Previous supply-chain findings',badge('Verification optional','neutral',false)),
         h('p','supply-scope','Run ',h('code','',prior.id),' shows at most one example per category. Verify every relevant file independently. ',
           prior.status === 'partial' && 'The file inventory is complete. Coverage remains partial even after verification. ',
           'Verification applies only to these commits and categories. Other checks still apply.'),
-        safeguards(prior.supplyChain),dependencyChanges(prior),verification.fields) :
+        safeguards(prior.supplyChain),removedTestNote(prior),dependencyChanges(prior),verification.fields) :
         note('The prior supply-chain report is unavailable or its checklist does not match. You can review without verification. Refresh the dashboard before recording a decision.','amber')));
     // Keep the required approval next to Start, even when the optional
     // verification and its evidence extend beyond the first screen.

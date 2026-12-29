@@ -1,6 +1,6 @@
 import {h, icon, button, anchor, heading, panel, badge, note, muted, date, fmt,
   runtimeLabel, fileOnlyInfo} from './ui.js';
-import {connectButton, setup, reviewerAvailable} from './projects.js';
+import {connectButton, organizationButton, setup, reviewerAvailable} from './projects.js';
 import {registrationButton} from './registration.js';
 import {emergencyPause} from './pause.js';
 import {reviewProviders, managedProviders} from './providers.js';
@@ -50,13 +50,15 @@ function application(ctx) {
       h('div','actions',
         !s.github && editable && [connectButton(ctx),registrationButton(ctx)],
         s.github && editable && button('Replace credentials',()=>setup(ctx),'key'),
+        organizationButton(ctx),
         s.github && !ctx.demo && live(s) && connectButton(ctx,'outline'))),
     guide(ctx, 'app-guide', 'GitHub App setup guide',
       'A GitHub admin creates an App with read access to Metadata and Contents, plus read and write access to Pull requests.',
       'Grant Issues write access for command reactions and Checks write access for merge checks. To enforce a check, require Argus / review in the branch rules.',
       'Clear Active under Webhook on GitHub. No webhook URL or secret is needed for outbound checks. Generate an RSA private key and install the App on selected repositories.',
-      s.setupLocked ? 'The App credentials for this installation are read-only. Use an existing installation to add a repository.' :
+      s.setupLocked ? 'The App credentials for this installation are read-only.' :
         'Use Connect GitHub to save the App ID, PEM key and delivery option. Argus stores these credentials in a private, unencrypted file.',
+      'For another organization, choose Add organization to install the connected App on selected repositories.',
       'With the live profile enabled, choose Add project in Projects. Confirm the repository and build its first code map.'));
 }
 

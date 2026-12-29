@@ -431,6 +431,8 @@ func location(repo, commit string, c Cite) string {
 	return fmt.Sprintf("[`%s`](%s)", label, link)
 }
 
+const discussionInstructions = "Reply in this thread with `Fixed:`, `Intentional:`, `False positive:` or `Not applicable:` and explain why in at least three meaningful words. Then resolve the thread and rerun Argus."
+
 // Comment links to the reviewed revision without copying source into a PR.
 func Comment(repo, commit, bot string, f Finding) string {
 	var b strings.Builder
@@ -478,6 +480,7 @@ func Comment(repo, commit, bot string, f Finding) string {
 	if botRE.MatchString(bot) && !sensitive.MatchString(bot) {
 		w("<sub>Comment `@%s review` after the fix to run another review.</sub>\n", bot)
 	}
+	w("%s\n\n", discussionInstructions)
 	w(findingMarker+"\n", Fingerprint(f))
 	return b.String()
 }

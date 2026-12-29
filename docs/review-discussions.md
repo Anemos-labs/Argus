@@ -16,7 +16,7 @@ Argus updates one summary and submits new comments together in a GitHub `COMMENT
 
 ### A worked example
 
-A PR changes how a list is sorted. Argus posts a finding that equal scores lose their original order. The author replies that the product requires newest first and links to the spec. The team can resolve the discussion even if no code changes. An administrator can separately mark the finding incorrect. Neither action should change how other repositories are reviewed.
+A PR changes how a list is sorted. Argus posts a finding that equal scores lose their original order. A maintainer replies `Intentional: The product requires newest items first.` and links to the spec. The team can resolve the discussion even if no code changes. An administrator can separately mark the finding incorrect. Neither action should change how other repositories are reviewed.
 
 If the author instead pushes a fix, GitHub may label the old line outdated. A reviewer can read the reply and latest diff before resolving it. With restricted reviews, a maintainer still approves the new head and base. Until that review finishes, the old coverage describes only the old revision.
 
@@ -74,6 +74,7 @@ Resolution can be reversed. An outdated discussion can remain open. A reply does
 | Thirty eligible findings on thirty lines | One review, thirty independently addressable roots, one summary with thirty discussion links |
 | An operator repeats the exact publication | No second review and no duplicate roots |
 | A person replies or closes one thread | Only that thread's metadata changes on sync. Coverage, local ratings and checks stay intact. |
+| A review finishes, including a clean rerun | Reconcile the App's roots, replies and resolution state across the PR. Require [a reason](review-trust.md#replying-to-a-finding) and resolution for every Argus thread. Keep counts only. |
 | A later push moves a line | Reuse the thread only when GitHub still maps it and the finding matches. Outdated or ambiguous coordinates deserve separate attention. |
 | A batch is accepted but the response is lost | Reconcile against GitHub before retrying. Do not fan out into single-comment retries. |
 | A new revision arrives between preview and publish | Stop the stale publication. Require a fresh review of the changed revision. |

@@ -486,10 +486,23 @@ func TestApprovalSupplyEvidence(t *testing.T) {
 	if unchecked.job.Approval == nil || unchecked.job.Approval.SupplyRun != "" || unchecked.job.Approval.SupplyChecks != nil {
 		t.Fatal("supply verification was implicitly granted")
 	}
-	unchecked.result <- review.Outcome{Status: "completed", Head: v.Head, Base: v.Base, BaseRef: v.BaseRef}
+	unchecked.result <- review.Outcome{Status: "completed", Head: v.Head, Base: v.Base, BaseRef: v.BaseRef, Restricted: v.Restricted}
 	f.idle()
 
+	// A complete new classification with zero categories supersedes
+	// the old inventory, even without test removal or dependency metadata.
+	if fresh := f.preview(atlasAPI, 13); fresh.SupplyRun != "" || len(fresh.SupplyChecks) > 0 {
+		t.Fatal("a complete, empty inventory revived a stale checklist")
+	}
+	// Model a failed refresh for the remaining checks. A failed attempt
+	// has no classification and cannot replace the prior evidence.
+	f.s.mu.Lock()
+	f.s.db.run(unchecked.job.ID).Status = "failed"
+	f.s.mu.Unlock()
 	v = f.preview(atlasAPI, 13)
+	if v.SupplyRun != evidence.ID {
+		t.Fatal("failed attempt removed valid evidence")
+	}
 	request := approvedRun(v)
 	request["supplyRun"] = unchecked.job.ID
 	request["supplyChecks"] = checks
@@ -662,5 +675,108 @@ func TestPartialChecklistRequiresARevalidatedInventory(t *testing.T) {
 	f.call(libraryAPI+"run", request, 409)
 	if fresh := f.preview(libraryAPI, 4); fresh.SupplyRun != "" || len(fresh.SupplyChecks) != 0 {
 		t.Fatal("missing inventory proof still offered")
+	}
+}
+
+func TestMatchingPartialPreservesOnlyTheSameVerifiedInventory(t *testing.T) {
+	f := trustConsole(t, true, false)
+	f.register(71, "Atlas/Library", 200)
+	f.manual(libraryAPI, 8)
+	original := f.next()
+	a := original.job.Approval
+	supply := policy.SupplyChain([]string{"go.mod"})
+	original.result <- review.Outcome{Status: "completed", Restricted: true, Head: a.Head, Base: a.Base, BaseRef: a.BaseRef, SupplyChain: supply}
+	f.idle()
+	f.manual(libraryAPI, 8)
+	attempt := f.next()
+	attempt.result <- review.Outcome{Status: "partial", Restricted: true, Head: a.Head, Base: a.Base, BaseRef: a.BaseRef, SupplyChain: slices.Clone(supply)}
+	f.idle()
+	v := f.preview(libraryAPI, 8)
+	if v.SupplyRun != original.job.ID || len(v.SupplyChecks) == 0 {
+		t.Fatal("incomplete attempt hid identical completed evidence")
+	}
+	// A mixed change can drop old test names AND change a dependency.
+	// Preserve the dependency checklist only for the same classification.
+	f.s.mu.Lock()
+	f.s.db.run(attempt.job.ID).RemovedTestCount = 5
+	f.s.mu.Unlock()
+	if f.preview(libraryAPI, 8).SupplyRun != "" {
+		t.Fatal("different removal counts retained an old checklist")
+	}
+	f.s.mu.Lock()
+	f.s.db.run(original.job.ID).RemovedTestCount = 5
+	f.s.mu.Unlock()
+	if f.preview(libraryAPI, 8).SupplyRun != original.job.ID {
+		t.Fatal("identical test removals hid an unrelated dependency checklist")
+	}
+
+	f.s.mu.Lock()
+	f.s.db.run(attempt.job.ID).SupplyChain = policy.SupplyChain([]string{"package-lock.json"})
+	f.s.mu.Unlock()
+	if f.preview(libraryAPI, 8).SupplyRun != "" {
+		t.Fatal("similar categories for a different file reused old evidence")
+	}
+	req := approvedRun(v)
+	req["supplyRun"], req["supplyChecks"] = v.SupplyRun, v.SupplyChecks
+	f.call(libraryAPI+"run", req, 409)
+}
+
+func TestReclassifiedTestRemovalsRetireOldChecklist(t *testing.T) {
+	for _, status := range []string{"completed", "partial"} {
+		t.Run(status, func(t *testing.T) {
+			f := trustConsole(t, true, false)
+			f.register(71, "Atlas/Library", 200)
+			f.manual(libraryAPI, 8)
+			old := f.next()
+			a := old.job.Approval
+			const path = "tests/ui/package.json"
+			old.result <- review.Outcome{Status: "completed", Restricted: true, Head: a.Head, Base: a.Base, BaseRef: a.BaseRef,
+				SupplyChain: policy.SupplyChainWithScripts([]string{path}, nil, map[string]policy.ScriptEdit{path: policy.ScriptAutomation})}
+			f.idle()
+			v := f.preview(libraryAPI, 8)
+			if v.SupplyRun != old.job.ID || len(v.SupplyChecks) == 0 {
+				t.Fatal("missing original automation checklist")
+			}
+
+			// Another tab reruns these commits with the corrected classifier.
+			f.manual(libraryAPI, 8)
+			fresh := f.next()
+			fresh.result <- review.Outcome{Status: status, Restricted: true, Head: a.Head, Base: a.Base, BaseRef: a.BaseRef, RemovedTestCount: 5}
+			f.idle()
+			if next := f.preview(libraryAPI, 8); next.SupplyRun != "" || len(next.SupplyChecks) != 0 {
+				t.Fatal("preview brought back a superseded checklist")
+			}
+			req := approvedRun(v)
+			req["supplyRun"], req["supplyChecks"] = v.SupplyRun, v.SupplyChecks
+			f.call(libraryAPI+"run", req, 409)
+
+			// An unrelated dependency still gets its own checklist.
+			f.s.mu.Lock()
+			mixed := f.s.db.run(fresh.job.ID)
+			// The new categories must stand on their own, even if the
+			// classifier no longer reports a test removal.
+			mixed.RemovedTestCount = 0
+			mixed.SupplyChain = policy.SupplyChain([]string{"go.mod"})
+			f.s.mu.Unlock()
+			if status == "partial" {
+				if next := f.preview(libraryAPI, 8); next.SupplyRun != "" || len(next.SupplyChecks) != 0 {
+					t.Fatal("an incomplete mixed inventory revived the obsolete automation checklist")
+				}
+				f.s.mu.Lock()
+				f.s.db.run(fresh.job.ID).SupplyInventory = true
+				f.s.mu.Unlock()
+			}
+			if next := f.preview(libraryAPI, 8); next.SupplyRun != fresh.job.ID || !slices.Contains(next.SupplyChecks, "versions_integrity") {
+				t.Fatal("lost the current dependency checklist")
+			}
+
+			// Reclassification on another commit must not affect this one.
+			f.s.mu.Lock()
+			f.s.db.run(fresh.job.ID).Base = strings.Repeat("f", 40)
+			f.s.mu.Unlock()
+			if next := f.preview(libraryAPI, 8); next.SupplyRun != old.job.ID {
+				t.Fatal("another revision suppressed the original checklist")
+			}
+		})
 	}
 }

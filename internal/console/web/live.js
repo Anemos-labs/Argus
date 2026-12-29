@@ -8,6 +8,23 @@ const stages = {
 };
 const preparing = stage => ['access','fetch','map','inventory'].includes(stage);
 const count = value => Number.isSafeInteger(value) && value >= 0;
+// A replacement retires one scheduled pass. Its replacement work is
+// already in planned. Older runs have splits but no deletionRetries.
+export function replacementPasses(coverage) {
+  const {planned, repacked = 0, deletionRetries = 0, completed = 0} = coverage || {};
+  const unavailable = {effective:null, splits:0, deletionLabel:''};
+  if (!count(planned) || !count(repacked) || repacked > planned) return unavailable;
+  const effective = planned - repacked;
+  if (!count(completed) || completed > effective) return unavailable;
+
+  // A missing breakdown must not invalidate an independently known total.
+  if (!count(deletionRetries) || deletionRetries > repacked) {
+    return {effective, splits:0, deletionLabel:''};
+  }
+  const deletionLabel = deletionRetries === 0 ? '' :
+    fmt(deletionRetries) + (deletionRetries === 1 ? ' deletion retry' : ' deletion retries');
+  return {effective, splits:repacked - deletionRetries, deletionLabel};
+}
 const ratio = (n, total) => fmt(n) + ' of ' + fmt(total);
 const path = run => 'reviews/' + encodeURIComponent(run.id);
 
@@ -109,6 +126,7 @@ function job(ctx, run, detail, first, current) {
   const live = !queued && run.live || {};
   const groups = Array.isArray(live.groups) ? live.groups.filter(Boolean) : [];
   const {started,planned,binary,excluded,batch} = run.coverage || {};
+  const {splits,deletionLabel} = replacementPasses(run.coverage);
   const parallel = !queued && run.coverage?.parallel === true;
   const leads = live.stage === 'synthesis';
   const tally = groupTally(groups,parallel);
@@ -151,9 +169,10 @@ function job(ctx, run, detail, first, current) {
     !parallel && run.number > 0 && !groups.length && preparing(live.stage) &&
       h('p','live-hint','Review activity is pending while Argus prepares the changes.'),
     run.coverage?.fixtures>0 && h('p','live-hint',fmt(run.coverage.fixtures)+' fixture paths outside model scope'),
-    parallel && run.coverage.repacked>0 && h('p','live-hint',
-      fmt(run.coverage.repacked)+(run.coverage.repacked===1?' incomplete pass was':' incomplete passes were')+
+    parallel && splits>0 && h('p','live-hint',
+      fmt(splits)+(splits===1?' incomplete pass was':' incomplete passes were')+
       ' split into smaller groups. Each still requires independent checks.'),
+    parallel && deletionLabel && h('p','live-hint',deletionLabel+'. Each inconclusive single-file deletion gets at most one more review.'),
     parallel && dispatchStats(tally,live,leads),
     !queued && stats(run,statsSoFar,groups,detail,!parallel && tally,leads),
     oneModel && h('div','pool-owner',

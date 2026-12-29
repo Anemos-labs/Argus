@@ -10,7 +10,7 @@ The service fetches the selected Git objects without materializing the pull requ
 
 | Input | Limit | Handling |
 | --- | --- | --- |
-| Numbered change | 24,000 bytes per pass | All changed text is required. The formatter normally includes up to two surrounding lines. |
+| Numbered change | 24,000 bytes per pass, plus up to 8 KiB in place of optional excerpts for a complete single-file deletion | All changed text is required. The formatter normally includes up to two surrounding lines. |
 | Dependency map | 12 KiB | Optional path and edge hints from the typed map for this HEAD. The target tip can be newer than the merge base. |
 | Source excerpts | 8 KiB total | Filtered HEAD records and, for independent panels, optional matching merge-base records. Up to 48 records, each at most 4 KiB. |
 | Combined evidence | 48 KiB | Includes revision IDs and explanatory text. |
@@ -23,6 +23,14 @@ When the filter matches a restricted diff, Argus removes optional unchanged line
 Argus inventories the full revision once before starting the model. It evaluates project rules and dependency categories across that inventory, including late paths. Git object, path, byte, line and process limits still protect the service. An unreadable inventory cannot authorize review. There is no fixed changed-file count limit.
 
 The service groups numbered changes by evidence size. Larger files can span passes at complete line boundaries. A restricted reviewer receives only the screened text for its pass, with anchors confined to those lines. Every section must pass before a path counts as verified. Binary content, unsupported encodings, an unsplittable line, hidden line endings or a mandatory text filter match leave the affected file unverified. The review remains partial even if every eligible pass succeeds. Argus saves confirmed observations from finished passes after checking the revision and policy. An authorized [GitHub report](review-trust.md#github-reports-for-restricted-reviews) can share those results when at least one path was verified. It labels partial coverage explicitly. An incomplete review cannot pass a merge check.
+
+When a change only removes lines, the surviving HEAD line immediately after the removal can support a finding. At the end of a file, Argus uses the last surviving line. Batch reviewers and the final reviewer see these line numbers when the quotes are usable and fit the prompt. Deleted files have no HEAD line to cite. A reviewer who sees a concrete problem without a usable citation should leave the affected path unchecked.
+
+The HEAD map cannot show an implementation that the PR deletes. A batch can therefore include up to 1 KiB of names of other deleted files in the same directories, drawn from screened assignments. A deleted file can also receive up to 1 KiB of screened filenames showing where changed lines added or removed a relative reference to it. These are literal matches, so they cannot establish whether the caller still works. Argus omits both lists for reduced-context passes. These names cannot add an assignment or authorize a quote. A removal finding needs evidence of a broken caller, requirement or compatibility promise that still applies.
+
+If a single deleted file receives invalid responses and no report, a batch may retry that path once. This uses the same evidence, budget, deadline and voting rules. An explicit abstention or a retained report cannot trigger this retry. The dashboard distinguishes deletion retries from split batches and counts the resulting verified pass once.
+
+The local **Review teams** section can show locations for unconfirmed concerns. It records up to 100 validated file and line references, severity and confirmation counts, without saving the proposed text or code. These locations are excluded from the GitHub report.
 
 Heimdallm uses the remaining project dollar budget across sequential passes. All passes share the original job deadline. Each Astra pass uses subscription quota. A single pass is the default. In **Confirm review**, set **Maximum review passes** and refresh the preview to approve additional Astra passes for that revision. The automatic Astra workflow retains a single pass. A fresh run starts from the beginning.
 

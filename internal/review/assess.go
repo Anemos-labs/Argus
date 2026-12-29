@@ -295,6 +295,13 @@ func quorum(depth string) int {
 	return 2
 }
 
+// Keep prompt hints, worker eligibility and final evidence on the same
+// HEAD quote rules. An unchanged row is valid only when Git anchored it.
+func findingQuote(d changes.Diff, path string, line int) (string, bool) {
+	q, ok := d.Quote(path, line)
+	return q, ok && len(q) <= 2048 && strings.TrimSpace(q) != ""
+}
+
 func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]string) (*Report, error) {
 	main, ok := decodeAnswer(answers["main"])
 	if !ok {
@@ -353,8 +360,8 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 		r.Map.Nodes = append(r.Map.Nodes, Node{ID: fmt.Sprintf("file-%d", len(r.Map.Nodes)+1), Label: file.Path, Kind: "shard", Summary: fmt.Sprintf("%d independent reviewers reported checking this file.", readers)})
 	}
 	for i, v := range main.Findings {
-		quote, ok := d.Quote(v.Path, v.Line)
-		if !ok || strings.TrimSpace(quote) == "" || len(quote) > 2048 {
+		quote, ok := findingQuote(d, v.Path, v.Line)
+		if !ok {
 			r.Phase = "partial"
 			r.Counts.Open++
 			continue

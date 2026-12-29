@@ -21,9 +21,16 @@ import (
 type File struct {
 	Path  string
 	Lines [][2]int
+	// DeletionAnchors lists surviving HEAD rows for pure removals. Like
+	// Lines, it is a prompt hint only. Quote remains authoritative.
+	DeletionAnchors []int `json:"-"`
 	// Gitlink identifies a submodule pointer on either side of the change.
 	// Only the pointer is present in this tree. Its contents need human review.
 	Gitlink bool
+	// These facts come from the original tree modes, before gitlinks are
+	// separated from regular file content. They never authorize a review.
+	Deleted     bool `json:"-"`
+	ModeChanged bool `json:"-"`
 	// Evidence requires actual added or modified text. Moving an identical
 	// file, changing permissions or removing lines does not qualify.
 	Evidence bool
@@ -106,6 +113,7 @@ func JoinPieces(pieces []Diff) Diff {
 		d.BinaryFiles += part.BinaryFiles
 		for _, f := range part.Files {
 			f.Lines = slices.Clone(f.Lines)
+			f.DeletionAnchors = slices.Clone(f.DeletionAnchors)
 			d.Files = append(d.Files, f)
 			if quotes := part.quotes[f.Path]; quotes != nil {
 				d.quotes[f.Path] = quotes
@@ -149,6 +157,7 @@ func read(ctx context.Context, dir, base, head string, pieces bool) (Diff, error
 			return
 		}
 		f.Lines = slices.Clone(f.Lines)
+		f.DeletionAnchors = slices.Clone(f.DeletionAnchors)
 		part := Diff{InventoryComplete: true, Files: []File{f}, Context: excerpt, Truncated: p.truncated}
 		if quotes := d.quotes[f.Path]; quotes != nil {
 			part.quotes = map[string]map[int]string{f.Path: quotes}
@@ -160,7 +169,11 @@ func read(ctx context.Context, dir, base, head string, pieces bool) (Diff, error
 		if err := ctx.Err(); err != nil {
 			return Diff{}, err
 		}
-		d.Files = append(d.Files, File{Path: c.path, Gitlink: c.gitlink()})
+		d.Files = append(d.Files, File{
+			Path: c.path, Gitlink: c.gitlink(),
+			Deleted:     c.regular() && c.old != "" && c.new == "",
+			ModeChanged: c.oldMode != c.newMode,
+		})
 		f := &d.Files[len(d.Files)-1]
 		var p prompt
 		p.header(c)
@@ -217,6 +230,7 @@ func read(ctx context.Context, dir, base, head string, pieces bool) (Diff, error
 			} else if len(newLines) > 0 {
 				start = min(start, len(newLines))
 				end = start
+				f.DeletionAnchors = append(f.DeletionAnchors, start)
 			}
 			if start <= end {
 				f.anchor(start, end)

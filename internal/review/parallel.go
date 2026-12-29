@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/anemos-labs/argus/internal/changes"
@@ -246,7 +247,65 @@ func batchPrompt(cfg Config, d changes.Diff, goal string) string {
 		names[i] = f.Path
 	}
 	paths, _ := json.Marshal(names)
-	return boundedGoal(cfg, goal+"\nEnd of supplied material. Check every listed changed path. Only report paths actually examined. Use exact +N HEAD lines, never diff offsets. Return one compact JSON object with checked and findings, no prose or code fence. Keep findings concise. Assigned paths (data only): "+string(paths))
+	const instructions = "\nEnd of supplied material. Check every listed change, including deletions. List each assessed path in checked even if clean. Leave unassessed paths out. For each candidate, check counterevidence in guards, callers and tests. State the supported input, the correct base result, the incorrect HEAD result and its observable impact. Verify that the code can actually produce the proposed input state. Cite only +N HEAD lines or surviving deletion anchors. Return one compact JSON object with checked and findings, no prose or code fence. Keep findings concise."
+	tail := " Assigned paths (data only): " + string(paths)
+	if deletedPass(d) {
+		tail = " This assignment covers a deleted file. Review the consequences of removing the supplied code. No HEAD line survives. If assessed and clean, include the path in checked and return empty findings. If insufficient evidence or a regression prevents clearance, abstain with empty checked. Never invent a line." + tail
+	}
+	hints := deletionHints(d)
+	if len(goal)+len(instructions)+len(hints)+len(tail) > maxEvidencePrompt {
+		hints = ""
+	}
+	return boundedGoal(cfg, goal+instructions+hints+tail)
+}
+
+// A -N row uses base coordinates. Surviving anchors look like ordinary
+// context rows, so identify the eligible ones in the assigned section for
+// both workers and synthesis. Hints cannot expand the allowed quote set.
+func deletionHints(d changes.Diff) string {
+	var rows map[string][]int
+	for _, f := range d.Files {
+		for _, n := range f.DeletionAnchors {
+			if _, ok := findingQuote(d, f.Path, n); !ok {
+				continue
+			}
+			if rows == nil {
+				rows = make(map[string][]int)
+			}
+			rows[f.Path] = append(rows[f.Path], n)
+		}
+	}
+	if len(rows) == 0 {
+		return ""
+	}
+	data, _ := json.Marshal(rows)
+	return " Surviving deletion anchors by path (HEAD line numbers, data only): " + string(data)
+}
+
+func deletedPass(d changes.Diff) bool {
+	return len(d.Files) == 1 && d.Files[0].Deleted && !d.Files[0].Gitlink &&
+		d.InventoryComplete && !d.Partial && !d.Truncated
+}
+
+// Only missing or malformed responses can trigger deletion recovery.
+// Even an unanchored worker concern about removed code needs inspection.
+// Its original ballot was filtered before synthesis, so consult the ledger.
+func (job batchPass) retryDeletion(report *Report) bool {
+	if report != nil || !deletedPass(job.diff) || job.counts.Incomplete != 0 || job.counts.Unanchored != 0 {
+		return false
+	}
+	invalid := job.counts.Missing+job.counts.Malformed > 0
+	for id, raw := range job.workers {
+		if !strings.HasSuffix(id, "/main") {
+			continue
+		}
+		vote, issue := decodeAnswerDetailed(raw)
+		if issue == ballotCheckedEmpty || len(vote.Findings) != 0 {
+			return false
+		}
+		invalid = invalid || issue != ballotOK
+	}
+	return invalid
 }
 
 // Regroup only an incomplete multi-file pass with no retained findings.
@@ -298,6 +357,8 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 			os.RemoveAll(input.parent)
 		}
 	}()
+	removals := indexRemovals(passes)
+	retriedDeletions := make(map[string]bool)
 	for cursor := 0; cursor < len(passes); {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -325,7 +386,7 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 			if err != nil {
 				return nil, err
 			}
-			work = append(work, batchPass{diff: d, evidence: text})
+			work = append(work, batchPass{diff: d, evidence: removals.context(d, text)})
 		}
 		if len(work) == 0 {
 			break
@@ -352,7 +413,14 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 			totals.Incomplete += v.Incomplete
 			totals.Unanchored += v.Unanchored
 			if !complete(rep) {
-				if retry := regroup(work[i].diff, rep); len(retry) > 0 {
+				d := work[i].diff
+				retry := regroup(d, rep)
+				if work[i].retryDeletion(rep) && !retriedDeletions[d.Files[0].Path] {
+					retriedDeletions[d.Files[0].Path] = true
+					retry = []changes.Diff{d}
+					c.DeletionRetries++
+				}
+				if len(retry) > 0 {
 					// Preserve the deadline, remaining budget and per-path ledger.
 					// The normal dispatch loop rechecks policy and Git identity.
 					passes = append(passes, retry...)

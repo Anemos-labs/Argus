@@ -6,7 +6,7 @@ import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
 import {reviewSafety, pendingSupply, finishedWithGaps, coverageOmissions} from './revision.js';
 import {latestReviews} from './triage.js';
-import {runProgress} from './live.js';
+import {replacementPasses, runProgress} from './live.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
   critical:'red', high:'orange', medium:'amber', low:'blue'};
@@ -183,6 +183,12 @@ function teams(run) {
   const rows = run.teams || [];
   if (!rows.length) return null;
   return panel('Review teams', run.unresolved > 0 ? badge(fmt(run.unresolved) + ' unresolved','amber') : null,
+    run.unconfirmed?.length > 0 && h('details','discussion-details',
+      h('summary','','Unconfirmed locations · '+fmt(run.unconfirmed.length)+' shown'),
+      h('p','panel-copy','These concerns lack independent agreement. Check the cited lines in the reviewed revision.'),
+      h('ul',{class:'revision-categories','aria-label':'Unconfirmed locations'},
+        run.unconfirmed.map(item=>h('li','',h('code','',item.path+':'+item.line),
+          h('span','',capitalize(item.severity)+' · '+fmt(item.confirms)+(item.confirms===1?' confirmation':' confirmations')))))),
     table(['Model and focus','Requested','Responded','Usable','Nominated','Corroborated','Input tokens','Response tokens','Cost'],
       rows.map(team => [
         h('div', 'stack', h('code','',team.model), h('small','',team.focus)),
@@ -309,9 +315,10 @@ function reviewProgressSummary(run) {
   const teams=run.teams||[];
   const sum=key=>teams.reduce((n,t)=>n+(t[key]||0),0);
   const b=c.ballots;
+  const {effective,splits,deletionLabel}=replacementPasses(c);
   const metric=(label,value)=>h('div','',h('dt','',label),h('dd','',value));
   const blocked=run.status==='failed' || run.status==='partial';
-  const partial=run.status==='partial' && c.completed>0 && c.completed===c.planned-(c.repacked||0);
+  const partial=run.status==='partial' && c.completed>0 && c.completed===effective;
   const title=partial?'Partial coverage':blocked?'Review incomplete':run.status==='completed'?'Review complete':'Review stopped';
   const ratio=(n,total)=>fmt(n)+' / '+fmt(total);
   return h('section',{class:'review-result panel','aria-label':'Review coverage'},
@@ -319,15 +326,17 @@ function reviewProgressSummary(run) {
       h('span','',runDuration(run))),
     h('dl','result-numbers',
       metric(c.fixtures?'Verified in scope':'Verified paths',ratio(c.verified,c.paths)),
-      metric(b?'Passes verified':'Passes started',ratio(b?c.completed||0:c.started,b?c.planned-(c.repacked||0):c.planned)),
+      b ? metric('Passes verified', effective===null ? 'Unavailable' : ratio(c.completed??0,effective)) :
+        metric('Passes started',ratio(c.started,c.planned)),
       teams.length>0 && metric('Worker replies',ratio(sum('responded'),sum('requested'))),
       teams.length>0 && metric(b?'Validated answers':'Parsed answers',fmt(b?.valid??sum('usable')))),
     h('progress',{'aria-label':'Verified paths',value:c.verified,max:c.paths||1}),
     trimmed && h('p','result-reasons',trimmed),
     c.fixtures>0 && h('p','result-reasons',fmt(c.paths+c.fixtures)+' changed paths · '+fmt(c.fixtures)+' fixture paths outside model scope'),
+    (splits>0 || deletionLabel) && h('p','result-reasons',
+      [splits>0 && fmt(splits)+(splits===1?' pass split':' passes split')+' for a second review',deletionLabel].filter(Boolean).join(' · ')),
     b && h('p','result-reasons',
-      [c.repacked && fmt(c.repacked)+(c.repacked===1?' pass split':' passes split')+' for a second review',
-        c.rejected && fmt(c.rejected)+(c.rejected===1?' pass':' passes')+' below requirements', b.missing && fmt(b.missing)+' missing answers',
+      [c.rejected && fmt(c.rejected)+(c.rejected===1?' pass':' passes')+' below requirements', b.missing && fmt(b.missing)+' missing answers',
         b.malformed && fmt(b.malformed)+' invalid formats',b.unanchored && fmt(b.unanchored)+' invalid line references',
         b.incomplete && fmt(b.incomplete)+' without assigned paths', c.binary && fmt(c.binary)+' binary paths',
         c.excluded && fmt(c.excluded)+' excluded changes'].filter(Boolean).join(' · ')),
@@ -337,6 +346,36 @@ function reviewProgressSummary(run) {
 const reportModes = [['findings','Findings and counts'],['summary','Counts only']];
 const validCount = value => Number.isSafeInteger(value) && value >= 0;
 const validRevision = sha => typeof sha === 'string' && /^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(sha);
+
+function pullURL({repo,number}) {
+  if (typeof repo!=='string' || !/^[a-z0-9_-]+\/[a-z0-9_.-]+$/i.test(repo) ||
+      ['.','..'].includes(repo.split('/')[1]) || !validCount(number) || number===0) return null;
+  return 'https://github.com/'+repo+'/pull/'+number;
+}
+
+// This check covers the whole PR at review time. Syncing the individual
+// discussions linked to this run's findings cannot update its verdict.
+function discussionRequirements(run,url) {
+  const gate=run.discussionGate;
+  if (!gate) return null;
+  const {total,open,missingReasons}=gate;
+  const unavailable=gate.unavailable || ![total,open,missingReasons].every(validCount) ||
+    open>total || missingReasons>total;
+  const blocked=unavailable || open>0 || missingReasons>0;
+  return h('section',{class:'panel stack','aria-label':'PR discussion requirements'},
+    h('div','inline',h('h2','','PR discussion requirements'),badge(blocked?'Blocked':'Passed',blocked?'red':'green')),
+    h('p','panel-copy',unavailable ?
+      'Argus could not verify all GitHub review threads across all revisions at check time. Check GitHub access and run the review again.' :
+      fmt(total)+(total===1?' thread':' threads')+' across all revisions at check time · '+fmt(open)+' open · '+
+        fmt(missingReasons)+' missing a valid reason.'+(open && missingReasons?' A thread can count in both groups.':'')),
+    blocked && h('p','panel-copy','This blocks the Argus merge check. ',
+      !unavailable && ['For each missing reason, a repository owner, member or collaborator must reply in the same thread. ',
+        'Start with exactly one of ',h('code','','Fixed:'),', ',h('code','','Intentional:'),', ',
+        h('code','','False positive:'),' or ',h('code','','Not applicable:'),
+        ' followed by at least three meaningful words. Resolve each open thread and run the review again.']),
+    blocked && url && h('a',{href:url+'/files',target:'_blank',rel:'noopener noreferrer',class:'text-link'},
+      'View changed files on GitHub',icon('external',14)));
+}
 
 function reportLink(run,url,discussion=false) {
   if (typeof url!=='string') return null;
@@ -607,8 +646,8 @@ export function reviewDetail(ctx, id) {
   const canRerun = !closedPR(run) && !ctx.demo && ctx.system.github && !ctx.system.offline && project?.enabled && (!run.number || reviewerAvailable(ctx.system,project));
   const canReport=!archived(run) && !ctx.demo && ctx.system.github && ctx.system.githubReports && !ctx.system.offline && project?.enabled &&
     run.restricted && run.number>0 && run.coverage?.verified>0 && run.reason==='manual' && ['completed','partial'].includes(run.status);
-  const gitLink = run.number > 0 && /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(run.repo) &&
-    h('a', {href:'https://github.com/' + run.repo + '/pull/' + run.number, target:'_blank', rel:'noopener noreferrer', class:'button'}, 'GitHub', icon('external'));
+  const url = !ctx.demo && pullURL(run);
+  const gitLink = url && h('a', {href:url, target:'_blank', rel:'noopener noreferrer', class:'button'}, 'GitHub', icon('external'));
   // Feedback addresses the stored finding index, even when display order differs.
   const findings = (run.findings || []).map((finding,index) => ({finding,index}))
     .sort((a,b) => severity.indexOf(findingLevel(a.finding)) - severity.indexOf(findingLevel(b.finding)));
@@ -708,6 +747,7 @@ export function reviewDetail(ctx, id) {
     runProgress(ctx,run),
     reviewProgressSummary(run),
     !active && coverageOmissions(run),
+    run.number>0 && discussionRequirements(run,url),
     run.number>0 && reportDelivery(ctx,run,discussions,filter.jump),
     sections
   ];

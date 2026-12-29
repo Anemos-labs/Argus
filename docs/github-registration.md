@@ -30,6 +30,13 @@ provider. Both work without a public endpoint or webhook delivery.
    deliberately choose an App available to other accounts and
    [approve each installation](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party).
 
+## Add another organization
+
+1. Open **Projects → Add organization** or **Settings → GitHub App → Add organization**. Argus checks the connected App even when credentials are managed by the deployment. You can also start from **Add project**.
+2. If the App appears private, check **App settings → Advanced** on GitHub. A private App can only be installed on the owning account. [Making it public](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration#changing-the-visibility-of-a-github-app) lets anyone install it. GitHub prevents switching it back while other accounts have it installed. Argus never changes that setting.
+3. Choose **Install on GitHub**, select the second organization and choose the repositories. If approval is required, wait for the organization owner to approve the request.
+4. Return to Argus, choose **Refresh repositories** and add the desired project. Existing credentials and project policies stay in place. Review settings are per project and new projects start in manual mode.
+
 ## Connect and verify
 
 Generate a [private key](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps).

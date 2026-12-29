@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const axe = require('axe-core');
-const {role,project,fixture,revision,session,navigate,submit,auditLayout} = require('./browser.cjs');
+const {role,link,project,fixture,revision,session,navigate,submit,auditLayout} = require('./browser.cjs');
 
 const automatic = 'Check GitHub automatically';
 const signed = 'Signed webhooks';
@@ -97,6 +97,210 @@ test('registration explains private App scope and multi-organization setup befor
 });
 
 const discovery={method:'POST',target:'/api/discover',data:{}};
+const installationLookup={method:'POST',target:'/api/github/install',data:{}};
+const appIdentity={slug:'argus-test',owner:'Anemos-labs',ownerType:'Organization',visibility:'private'};
+const organizationDialog=page=>page.getByRole('dialog',{name:'Add organization',exact:true});
+const repositoryDialog=page=>page.getByRole('dialog',{name:'Add project',exact:true});
+
+// Inspect the destination without clicking through. The mock browser must
+// never open GitHub, even when the link would normally launch a new tab.
+async function checkAppLink(dialog,label,href) {
+  const item=link(dialog,label);
+  await item.waitFor();
+  assert.equal(await item.getAttribute('href'),href);
+  assert.equal(await item.getAttribute('target'),'_blank');
+  const rel=(await item.getAttribute('rel')||'').split(/\s+/);
+  assert.ok(rel.includes('noopener') && rel.includes('noreferrer'));
+}
+
+test('adding a second organization keeps the first project policy and requires explicit repository selection',async t=>{
+  const state=fixture();
+  Object.assign(state.system,{runtime:'file-only',setupLocked:true});
+  const existing={...project('Anemos-labs/merchant','p1'),automatic:true,team:12,gate:'high',policyRevision:'preserve'};
+  state.projects=[structuredClone(existing)];
+  const second={...project('Lyra/merchant','p2'),installation:82,repositoryId:201};
+  let installed=false;
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if (call.target===installationLookup.target) return {json:appIdentity};
+    if (call.target===discovery.target) return {json:{projects:installed?[existing,second]:[existing]}};
+    if (call.target==='/api/projects') state.projects.push(second);
+  }});
+  await navigate(page,'projects');
+  const scope=page.getByLabel('Organization',{exact:true});
+  await scope.selectOption('Anemos-labs');
+  await role(page.locator('main'),'Add organization').focus();
+  await page.keyboard.press('Enter');
+  const dialog=organizationDialog(page);
+  await checkAppLink(dialog,'Install on GitHub','https://github.com/apps/argus-test/installations/new');
+  await checkAppLink(dialog,'App settings','https://github.com/organizations/Anemos-labs/settings/apps/argus-test');
+  const copy=await dialog.innerText();
+  assert.match(copy,/Only the App owner/i);
+  assert.match(copy,/Advanced[\s\S]*Make public/i);
+  assert.match(copy,/anyone/i);
+  assert.match(copy,/Only select repositories/i);
+  assert.equal(await dialog.locator('input,textarea').count(),0);
+  assert.deepEqual(calls,[installationLookup]);
+
+  // Simulate granting the same App access in GitHub, then return to Argus.
+  installed=true;
+  await role(dialog,'Refresh repositories').click();
+  const add=repositoryDialog(page);
+  await role(add,'Add organization').waitFor();
+  const list=add.getByLabel(/GitHub repositories/);
+  await list.waitFor();
+  const repositories=await list.locator('option').allTextContents();
+  assert.equal(repositories.length,1);
+  assert.match(repositories[0],/^Lyra\/merchant\b/);
+  assert.deepEqual(calls,[installationLookup,discovery]);
+  await list.selectOption({index:0});
+  await submit(page,'Add project');
+  await page.getByRole('heading',{name:second.repo,exact:true}).waitFor();
+  assert.equal(new URL(page.url()).hash,'#/projects/p2');
+  assert.equal(await scope.inputValue(),'Lyra');
+  await role(page,'Edit settings').click();
+  const policy=page.getByRole('dialog',{name:'Review settings'});
+  assert.equal(await option(policy,manual).isChecked(),true);
+  await submit(page,'Cancel');
+  await scope.selectOption('Anemos-labs');
+  await navigate(page,'projects/p1');
+  await page.getByRole('heading',{name:existing.repo,exact:true}).waitFor();
+  await role(page,'Edit settings').click();
+  assert.equal(await option(policy,signed).isChecked(),true);
+  assert.equal(await policy.getByLabel('Workers per review').inputValue(),'12');
+  assert.equal(await policy.getByLabel('GitHub merge check').inputValue(),'high');
+  assert.deepEqual(state.projects,[existing,second]);
+  assert.deepEqual(calls,[installationLookup,discovery,
+    {method:'POST',target:'/api/projects',data:{installation:82,repo:'Lyra/merchant'}}]);
+});
+
+test('Settings and empty or failed discovery offer an installation path with read-only App credentials',async t=>{
+  const state=fixture();
+  state.system.setupLocked=true;
+  let metadata={...appIdentity,owner:'Helios',ownerType:'User',visibility:'public'};
+  let unavailable=false;
+  const {page,calls}=await session(t,{state,width:320,respond:call=>{
+    if (call.target===installationLookup.target) return {json:metadata};
+    if (call.target===discovery.target) return unavailable?{status:502,json:{error:'Unavailable'}}:{json:{projects:state.projects}};
+  }});
+  await navigate(page,'settings');
+  const app=page.getByRole('region',{name:'GitHub App',exact:true});
+  assert.equal(await role(app,'Replace credentials').count(),0);
+  await role(app,'Add organization').click();
+  const dialog=organizationDialog(page);
+  await checkAppLink(dialog,'Install on GitHub','https://github.com/apps/argus-test/installations/new');
+  await checkAppLink(dialog,'App settings','https://github.com/settings/apps/argus-test');
+  assert.doesNotMatch(await dialog.innerText(),/Only the App owner/i);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await submit(page,'Cancel');
+
+  metadata={slug:'argus-test',visibility:'unknown'};
+  await navigate(page,'projects');
+  await role(page,'Add project').click();
+  const empty=repositoryDialog(page);
+  await empty.getByText('No new repositories',{exact:true}).waitFor();
+  await role(empty,'Add organization').click();
+  await checkAppLink(dialog,'Install on GitHub','https://github.com/apps/argus-test/installations/new');
+  assert.match(await dialog.innerText(),/visibility/i);
+  assert.equal(await link(dialog,'App settings').count(),0);
+  assert.equal(await page.locator('dialog[open]').count(),1);
+  unavailable=true;
+  await role(dialog,'Refresh repositories').click();
+  const failed=page.getByRole('dialog',{name:'Discovery failed',exact:true});
+  await role(failed,'Add organization').click();
+  await checkAppLink(dialog,'Install on GitHub','https://github.com/apps/argus-test/installations/new');
+  await submit(page,'Cancel');
+  assert.deepEqual(calls,[installationLookup,discovery,installationLookup,discovery,installationLookup]);
+});
+
+test('unverified App identities expose no installation links and retry only on request',async t=>{
+  const responses=[
+    {status:502,json:{error:'sentinel-response https://fixture.invalid/unverified'}},
+    {json:{...appIdentity,slug:'../sentinel-response'}},
+    {json:{...appIdentity,slug:'https://fixture.invalid/sentinel-response'}},
+    {json:{...appIdentity,owner:'org?sentinel-response'}},
+    {json:{...appIdentity,ownerType:'sentinel-response'}},
+    {json:{...appIdentity,visibility:'sentinel-response'}}
+  ];
+  let next=0;
+  const {page,calls}=await session(t,{respond:call=>{
+    if (call.target===installationLookup.target) return responses[next++]||{json:appIdentity};
+  }});
+  await navigate(page,'projects');
+  const dialog=organizationDialog(page);
+  for (let i=0;i<responses.length;i++) {
+    const response=page.waitForResponse(r=>r.url().endsWith(installationLookup.target));
+    await (i===0?role(page,'Add organization'):role(dialog,'Try again')).click();
+    await (await response).finished();
+    await dialog.getByRole('alert').filter({hasText:/Could not verify the connected GitHub App/}).waitFor();
+    assert.doesNotMatch(await dialog.innerText(),/sentinel-response|fixture\.invalid/);
+    assert.equal(await dialog.locator('a[href]').count(),0);
+    assert.equal(await role(dialog,'Refresh repositories').count(),0);
+    assert.deepEqual(calls,Array(i+1).fill(installationLookup));
+  }
+  await role(dialog,'Try again').click();
+  await checkAppLink(dialog,'Install on GitHub','https://github.com/apps/argus-test/installations/new');
+  assert.equal(await role(dialog,'Try again').count(),0);
+  await submit(page,'Cancel');
+  assert.deepEqual(calls,Array(responses.length+1).fill(installationLookup));
+});
+
+test('cancel, navigation and a changed App retire pending installation lookups',async t=>{
+  let pending;
+  const {page,calls,state}=await session(t,{respond:call=>call.target===installationLookup.target?pending:undefined});
+  for (const leave of ['cancel','navigate','changed']) {
+    await navigate(page,'projects');
+    let release;
+    pending=new Promise(resolve=>{release=resolve;});
+    const request=page.waitForRequest(r=>r.url().endsWith(installationLookup.target));
+    const response=page.waitForResponse(r=>r.url().endsWith(installationLookup.target));
+    await role(page,'Add organization').click();
+    await request;
+    const dialog=organizationDialog(page);
+    await dialog.waitFor();
+    if (leave==='cancel') await submit(page,'Close dialog');
+    else if (leave==='navigate') await navigate(page,'settings');
+    else {
+      state.system.appName='Replacement App';
+      await poll(page);
+    }
+    if (leave!=='changed') await dialog.waitFor({state:'hidden'});
+    release({json:appIdentity});
+    await (await response).finished();
+    await dialog.waitFor({state:'hidden'});
+    await poll(page);
+    assert.equal(await dialog.count(),0);
+    assert.equal(await link(page,'Install on GitHub').count(),0);
+  }
+  assert.deepEqual(calls,Array(3).fill(installationLookup));
+});
+
+test('disconnected, offline and sample pages do not offer organization installation',async t=>{
+  const state=fixture();
+  state.projects=[];
+  state.system.github=false;
+  const {page,calls}=await session(t,{state});
+  async function hidden() {
+    for (const route of ['projects','settings']) {
+      await navigate(page,route);
+      assert.equal(await role(page,'Add organization').count(),0);
+      assert.equal(await link(page,'Install on GitHub').count(),0);
+    }
+  }
+  await hidden();
+  Object.assign(state.system,{github:true,offline:true,runtime:'offline'});
+  await poll(page);
+  await hidden();
+  Object.assign(state.system,{offline:false,runtime:'docker'});
+  await poll(page);
+  await role(page,'Add organization').waitFor();
+  await navigate(page,'overview');
+  await role(page.locator('main'),'Explore sample data').click();
+  await page.locator('.banner.sample').waitFor();
+  await hidden();
+  assert.deepEqual(calls,[]);
+});
+
 const refreshTarget='/api/projects/p1/refresh';
 const refreshLabel='Refresh from GitHub';
 const refreshDialog=page=>page.getByRole('dialog',{name:refreshLabel,exact:true});

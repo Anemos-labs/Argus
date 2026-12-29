@@ -28,7 +28,9 @@ func TestPublicationAndCheckPrecedence(t *testing.T) {
 		{"gate disabled", "off", high, false, false, false, "completed", "", 1},
 		{"no finding", "all", ballots{}, false, false, false, "completed", "success", 0},
 		{"confirmed high", "high", high, false, false, false, "completed", "failure", 1},
-		{"low below threshold", "high", low, false, false, false, "completed", "success", 1},
+		// Severity alone permits this finding. Every open discussion
+		// independently blocks until a maintainer explains and resolves it.
+		{"open low finding below threshold", "high", low, false, false, false, "completed", "action_required", 1},
 		{"low meets threshold", "all", low, false, false, false, "completed", "failure", 1},
 		{"unresolved high", "high", ballots{severity: "high", split: true}, false, false, false, "completed", "action_required", 0},
 		{"unresolved medium", "all", ballots{severity: "medium", split: true}, false, false, false, "completed", "action_required", 0},
@@ -52,6 +54,12 @@ func TestPublicationAndCheckPrecedence(t *testing.T) {
 			}
 			out := f.runner.Run(t.Context(), f.job)
 			f.api.verify(t, out, tc.status, tc.check, tc.posted)
+			if tc.status == "completed" && tc.gate != "off" {
+				g := out.DiscussionGate
+				if g == nil || g.Unavailable || g.Total != tc.posted || g.Open != tc.posted || g.MissingReasons != tc.posted {
+					t.Fatal("published findings must each require an explanation and resolution")
+				}
+			}
 			if out.Restricted || out.Workers != 8 || (out.Unresolved > 0) != tc.votes.split || len(out.Findings) != tc.posted ||
 				(len(out.PolicyFailures) > 0) != tc.rule || (len(out.SupplyChain) > 0) != tc.supply || (out.SupplyReviewed != "") != tc.verified ||
 				policy.VerifiedSupply(out.SupplyChain, out.SupplyChecks) != tc.verified {
@@ -59,6 +67,25 @@ func TestPublicationAndCheckPrecedence(t *testing.T) {
 			}
 			if len(f.api.walks) != 2 || !slices.Contains(f.api.grants, "pull_requests:write") || f.api.repoReads < 1 || f.api.prReads < 1 {
 				t.Fatal("ordinary review omitted the initial and final status or the repository checks")
+			}
+		})
+	}
+}
+
+// Compare the open low finding above with the same observation once
+// addressed. Resolving it cannot waive a stricter severity policy.
+func TestExplainedAndResolvedLowFinding(t *testing.T) {
+	h := generate(t)
+	for _, tc := range []struct{ policy, verdict string }{{"high", "success"}, {"all", "failure"}} {
+		t.Run(tc.policy, func(t *testing.T) {
+			f := h.trial(t, false, ballots{severity: "low"})
+			f.runner.Cfg.Gate = tc.policy
+			f.api.answered = true
+			out := f.runner.Run(t.Context(), f.job)
+			f.api.verify(t, out, "completed", tc.verdict, 1)
+			g := out.DiscussionGate
+			if g == nil || g.Unavailable || g.Total != 1 || g.Open != 0 || g.MissingReasons != 0 {
+				t.Fatal("verified explanation and resolution were lost")
 			}
 		})
 	}

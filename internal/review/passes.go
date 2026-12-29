@@ -26,22 +26,23 @@ const maxReviewOmissions = 100
 // ReviewCoverage counts each path once. Only a complete, independently
 // reviewed pass contributes verified files. No model-supplied text is stored.
 type ReviewCoverage struct {
-	Completed      int              `json:"completed,omitempty"`
-	Repacked       int              `json:"repacked,omitempty"`
-	Rejected       int              `json:"rejected,omitempty"`
-	Ballots        *ballotCounts    `json:"ballots,omitempty"`
-	Parallel       bool             `json:"parallel,omitempty"`
-	Batch          int              `json:"batch,omitempty"`
-	Fixtures       int              `json:"fixtures,omitempty"`
-	Paths          int              `json:"paths"`
-	Verified       int              `json:"verified"`
-	Binary         int              `json:"binary"`
-	Excluded       int              `json:"excluded"`
-	ContextTrimmed int              `json:"contextTrimmed,omitempty"`
-	Planned        int              `json:"planned"`
-	Started        int              `json:"started"`
-	Stop           string           `json:"stop,omitempty"`
-	Omissions      []ReviewOmission `json:"omissions,omitempty"`
+	Completed       int              `json:"completed,omitempty"`
+	Repacked        int              `json:"repacked,omitempty"` // superseded passes, including deletion retries
+	DeletionRetries int              `json:"deletionRetries,omitempty"`
+	Rejected        int              `json:"rejected,omitempty"`
+	Ballots         *ballotCounts    `json:"ballots,omitempty"`
+	Parallel        bool             `json:"parallel,omitempty"`
+	Batch           int              `json:"batch,omitempty"`
+	Fixtures        int              `json:"fixtures,omitempty"`
+	Paths           int              `json:"paths"`
+	Verified        int              `json:"verified"`
+	Binary          int              `json:"binary"`
+	Excluded        int              `json:"excluded"`
+	ContextTrimmed  int              `json:"contextTrimmed,omitempty"`
+	Planned         int              `json:"planned"`
+	Started         int              `json:"started"`
+	Stop            string           `json:"stop,omitempty"`
+	Omissions       []ReviewOmission `json:"omissions,omitempty"`
 }
 
 func (c *ReviewCoverage) omit(path, reason string) {

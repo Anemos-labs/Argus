@@ -306,6 +306,34 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"repository_selection": "selected", "repositories": []any{map[string]any{"full_name": pipelineRepo}}})
 		return
 	}
+	oldThread := strings.HasPrefix(a.tc.change, "old-thread-")
+	answered := a.tc.change == "old-thread-answered"
+	if r.Method == "POST" && r.URL.Path == "/graphql" {
+		if auth != "Bearer "+pipelineToken+"inbox" || !strings.Contains(string(b), "ArgusReviewThreads") {
+			a.t.Error("unexpected thread query or grant")
+			w.WriteHeader(403)
+			return
+		}
+		nodes := []any{}
+		if oldThread || len(a.reviews) > 0 {
+			count := 1
+			if answered {
+				count++
+			}
+			nodes = append(nodes, map[string]any{
+				"id": "thread", "isResolved": oldThread, "isOutdated": oldThread,
+				"comments": map[string]any{"totalCount": count, "nodes": []any{map[string]any{"fullDatabaseId": 101, "replyTo": nil}}},
+			})
+		}
+		respond(map[string]any{"data": map[string]any{"repository": map[string]any{
+			"id": "repo", "nameWithOwner": pipelineRepo, "pullRequest": map[string]any{
+				"id": "pr", "number": a.tc.number, "reviewThreads": map[string]any{
+					"totalCount": len(nodes), "nodes": nodes, "pageInfo": map[string]bool{"hasNextPage": false},
+				},
+			},
+		}}})
+		return
+	}
 	if !strings.HasPrefix(r.URL.Path, "/repos/"+pipelineRepo) {
 		a.t.Error("request outside the selected repository")
 		w.WriteHeader(404)
@@ -320,6 +348,20 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		want = "checks"
 	case suffix == "/branches/main" || a.tc.number == 0:
 		want = "contents"
+	case r.Method == "GET" && suffix == pr+"/comments" && auth == "Bearer "+pipelineToken+"inbox":
+		if a.tc.change == "discussions-unavailable" {
+			w.WriteHeader(403)
+			return
+		}
+		comments := []any{}
+		if oldThread || len(a.reviews) > 0 {
+			comments = append(comments, map[string]any{"id": 101, "user": map[string]string{"type": "Bot"}, "performed_via_github_app": map[string]int{"id": 3}})
+		}
+		if answered {
+			comments = append(comments, map[string]any{"id": 102, "in_reply_to_id": 101, "user": map[string]any{"id": 13, "login": "maintainer", "type": "User"}, "author_association": "MEMBER", "body": "Fixed: Added a regression test for quota checks."})
+		}
+		respond(comments)
+		return
 	case r.Method == "GET" && (suffix == "" || suffix == pr):
 		want = "inbox"
 	}
@@ -576,6 +618,18 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 			t.Fatal("the review did not revalidate notes against the current default branch")
 		}
 	}
+	if tc.gate != "off" && tc.number != 0 && out.Status == "completed" {
+		gate := out.DiscussionGate
+		if gate == nil || gate.Unavailable != (tc.change == "discussions-unavailable") {
+			t.Fatal("unexpected discussion visibility")
+		}
+		if tc.publish && (gate.Total != 1 || gate.Open != 1 || gate.MissingReasons != 1) {
+			t.Fatal("published thread didn't require a reply and resolution")
+		}
+		if strings.HasPrefix(tc.change, "old-thread-") && (gate.Total != 1 || gate.Open != 0 || (gate.MissingReasons == 0) != (tc.change == "old-thread-answered")) {
+			t.Fatal("did not check the reason for an outdated thread")
+		}
+	}
 	if tc.publish {
 		if a.prs < 2 || len(a.reviews) != 1 || out.Posted != 1 || len(out.Findings) != 1 || out.Findings[0].Line != 2 {
 			t.Fatalf("expected one confirmed review after a recheck, got %d reviews, %d posted, %d summaries", len(a.reviews), out.Posted, len(out.Findings))
@@ -621,7 +675,10 @@ func TestRunnerLocalPipeline(t *testing.T) {
 	key := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)})
 	for _, tc := range []pipelineCase{
 		{"default-map", "high", 0, "", "completed", "", false},
-		{"verified", "high", 7, "", "completed", "success", true},
+		{"verified", "high", 7, "", "completed", "action_required", true},
+		{"closed-without-reply", "all", 9, "old-thread-unanswered", "completed", "action_required", false},
+		{"closed-with-reply", "all", 9, "old-thread-answered", "completed", "success", false},
+		{"thread-access-failed", "all", 9, "discussions-unavailable", "completed", "action_required", false},
 		{"stricter-project", "all", 7, "", "completed", "failure", true},
 		{"policy-needs-new-tests", "high", 8, "", "completed", "failure", true},
 		{"actual-test-change", "all", 9, "", "completed", "success", false},
