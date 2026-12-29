@@ -22,13 +22,14 @@ const (
 // Base and Head must be full commit IDs. Omit Head for a baseline-only scan.
 // CacheDir is service-owned storage separate from all clones and agent mounts.
 type Request struct {
-	Dir, CacheDir string
-	Installation  int64
-	RepositoryID  int64 // optional stable GitHub repository ID
-	Repo          string
-	Base, Head    string
-	MergeBase     string // optional PR fork point, distinct from the trusted tip
-	Rebuild       bool
+	Dir, CacheDir    string
+	Installation     int64
+	RepositoryID     int64 // optional stable GitHub repository ID
+	Repo             string
+	Base, Head       string
+	MergeBase        string // optional PR fork point, distinct from the trusted tip
+	Rebuild          bool
+	SupportingInputs bool `json:"-"` // opt-in, in-memory offline replay hints
 }
 
 // Report gives totals for the baseline and bounded samples for the UI and
@@ -53,6 +54,7 @@ type Report struct {
 	ImpactedPaths []string       `json:"impacted_paths,omitempty"`
 	Partial       bool           `json:"partial"`
 	Truncated     bool           `json:"truncated"`
+	supporting    *supportingIndex
 }
 
 // Link is a directed local source dependency. Kind describes the evidence.
@@ -192,6 +194,9 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		report.Partial = report.Partial || after.partial || report.Skipped != 0
 		callers := report.impact(delta, before, after)
 		report.selectTests(delta, callers, base.Files, newFiles.files)
+		if req.SupportingInputs && fork == req.Base && !report.Partial && !report.Truncated {
+			report.supporting = report.indexSupporting(base, newFiles.files, after)
+		}
 	}
 	report.Truncated = report.Truncated || report.Partial
 	return report, ctx.Err()

@@ -89,6 +89,13 @@ func replaySnapshots(t *testing.T, pair replayPair, id string) (replaySnapshot, 
 // global Git config, user identity, fixture labels, or original history.
 func replayHistory(t *testing.T, before, after replaySnapshot) (dir, base, head string) {
 	t.Helper()
+	dir, base, head, _ = replayHistoryWithTarget(t, before, after, nil)
+	return
+}
+
+// An optional target tip and HEAD both descend from the first snapshot.
+func replayHistoryWithTarget(t *testing.T, before, after, target replaySnapshot) (dir, base, head, tip string) {
+	t.Helper()
 	dir = t.TempDir()
 	git := func(input string, args ...string) string {
 		t.Helper()
@@ -105,10 +112,17 @@ func replayHistory(t *testing.T, before, after replaySnapshot) (dir, base, head 
 	}
 	git("", "init", "--quiet", "--template=", "--initial-branch=main", "--object-format=sha1")
 	var stream strings.Builder
-	for i, files := range []replaySnapshot{before, after} {
-		message := []string{"Initial snapshot\n", "Update implementation\n"}[i]
-		fmt.Fprintf(&stream, "commit refs/heads/main\nmark :%d\ncommitter Fixture <fixture@example.invalid> 946684800 +0000\ndata %d\n%s\n", i+1, len(message), message)
-		if i == 1 {
+	for i, files := range []replaySnapshot{before, after, target} {
+		branch := "main"
+		if i == 2 {
+			if target == nil {
+				break
+			}
+			branch = "target"
+		}
+		message := []string{"Initial snapshot\n", "Update implementation\n", "Advance target\n"}[i]
+		fmt.Fprintf(&stream, "commit refs/heads/%s\nmark :%d\ncommitter Fixture <fixture@example.invalid> 946684800 +0000\ndata %d\n%s\n", branch, i+1, len(message), message)
+		if i > 0 {
 			stream.WriteString("from :1\n")
 		}
 		stream.WriteString("deleteall\n")
@@ -122,7 +136,11 @@ func replayHistory(t *testing.T, before, after replaySnapshot) (dir, base, head 
 	if len(ids) != 2 {
 		t.Fatal("missing synthetic history")
 	}
-	return dir, ids[0], ids[1]
+	tip = ids[0]
+	if target != nil {
+		tip = strings.TrimSpace(git("", "rev-parse", "refs/heads/target"))
+	}
+	return dir, ids[0], ids[1], tip
 }
 
 type replayCoverage struct{ total, hint, full, paired, prefix int }
@@ -271,6 +289,34 @@ func (c *replayCounts) measure(t *testing.T, panel bool, packet string, pair rep
 	}
 }
 
+func checkReplayPrompts(t *testing.T, cfg Config, base, head string, diff changes.Diff, packet string) {
+	t.Helper()
+	check := func(goal string) {
+		if len(goal) > maxEvidencePrompt || strings.Count(goal, packet) != 1 {
+			t.Fatal("worker did not receive exactly one complete packet")
+		}
+	}
+	if cfg.Panel {
+		checked := make([]string, len(diff.Files))
+		for j, f := range diff.Files {
+			checked[j] = f.Path
+		}
+		vote, _ := json.Marshal(ballot{Checked: checked, Findings: []observation{}})
+		votes := map[string]string{}
+		for j := range cfg.Team {
+			check(panelAssignment(cfg, packet, j))
+			votes[fmt.Sprint(j)] = string(vote)
+		}
+		goal, err := panelCoordinator(cfg, diff, packet, votes)
+		if err != nil {
+			t.Fatal("synthetic coordinator failed")
+		}
+		check(goal)
+	} else {
+		check(boundedGoal(cfg, delegatedPrompt(cfg, base, head, packet)))
+	}
+}
+
 func replayPacket(t *testing.T, pair replayPair, before, after replaySnapshot, counts *[3]replayCounts) {
 	t.Helper()
 	dir, base, head := replayHistory(t, before, after)
@@ -291,30 +337,7 @@ func replayPacket(t *testing.T, pair replayPair, before, after replaySnapshot, c
 		if err != nil {
 			t.Fatal("packet preparation failed")
 		}
-		check := func(goal string) {
-			if len(goal) > maxEvidencePrompt || strings.Count(goal, input.evidence) != 1 {
-				t.Fatal("worker did not receive exactly one complete packet")
-			}
-		}
-		if cfg.Panel {
-			checked := make([]string, len(diff.Files))
-			for j, f := range diff.Files {
-				checked[j] = f.Path
-			}
-			vote, _ := json.Marshal(ballot{Checked: checked, Findings: []observation{}})
-			votes := map[string]string{}
-			for j := range cfg.Team {
-				check(panelAssignment(cfg, input.evidence, j))
-				votes[fmt.Sprint(j)] = string(vote)
-			}
-			goal, err := panelCoordinator(cfg, diff, input.evidence, votes)
-			if err != nil {
-				t.Fatal("synthetic coordinator failed")
-			}
-			check(goal)
-		} else {
-			check(boundedGoal(cfg, delegatedPrompt(cfg, base, head, input.evidence)))
-		}
+		checkReplayPrompts(t, cfg, base, head, diff, input.evidence)
 		counts[i].measure(t, cfg.Panel, input.evidence, pair, diff, before, after)
 	}
 }
