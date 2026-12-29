@@ -22,7 +22,7 @@ type reportField struct {
 }
 
 // Derive the exact field names and presence rules once. The optional runtime
-// field can be absent in Docker reports. Zero and null metrics stay required.
+// and map diagnostics can be absent in older reports. Core metrics remain required.
 func reportKeys[T any]() map[string]reportField {
 	fields := map[string]reportField{}
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[T]()) {
@@ -98,7 +98,7 @@ func summaryShape(raw []byte) bool {
 				if err != nil {
 					return false
 				}
-				if key == "runtime" && token != FileOnlyRuntime {
+				if key == "runtime" && token != FileOnlyRuntime && token != EvidenceOnlyRuntime {
 					return false
 				}
 				switch v := token.(type) {
@@ -154,7 +154,7 @@ func DecodeSummary(b []byte) (Summary, error) {
 	var planned, completed, failed, retries int
 	byID := make(map[string]Metrics)
 	for _, m := range s.Configs {
-		if err := m.validate(); err != nil {
+		if err := m.validate(s.Runtime == EvidenceOnlyRuntime); err != nil {
 			return Summary{}, err
 		}
 		if _, seen := byID[m.ID]; seen || m.Planned*len(s.Configs) != s.Planned {
@@ -214,13 +214,16 @@ func (c Comparison) validFor(left, right Metrics) bool {
 	return sum <= float64(c.Wins)+1e-9 && -sum <= float64(c.Losses)+1e-9
 }
 
-func (m Metrics) validate() error {
+func (m Metrics) validate(restricted bool) error {
 	if !slices.Contains(arms, m.arm) || m.Planned < 1 || m.Planned > maxTrials ||
 		min(m.Completed, m.Failed, m.Retries, m.Attempts) < 0 ||
 		max(m.Completed, m.Failed, m.Retries, m.Attempts) > maxAttempts*m.Planned ||
 		m.Completed+m.Failed > m.Planned || m.Attempts > maxAttempts*(m.Completed+m.Failed) ||
 		m.Attempts != m.Completed+m.Failed+m.Retries {
 		return errors.New("invalid benchmark coverage")
+	}
+	if m.LimitedMaps < 0 || m.LimitedMaps > m.Attempts || m.LimitedMaps > 0 && (!restricted || !m.Impact) {
+		return errors.New("invalid map coverage")
 	}
 	if m.Completed > 0 && (m.WorkerMin < m.Team || m.WorkerMin > 1000 || m.panel() && m.WorkerMin != m.Team) || m.Completed == 0 && m.WorkerMin != 0 {
 		return errors.New("invalid benchmark worker count")
@@ -232,7 +235,7 @@ func (m Metrics) validate() error {
 	}
 	var failed int
 	for k, n := range m.Failures {
-		if !m.arm.validFailure(k) || n < 1 || n > m.Attempts {
+		if !m.arm.validFailure(k, restricted) || n < 1 || n > m.Attempts {
 			return errors.New("invalid benchmark failure counter")
 		}
 		failed += n
@@ -280,7 +283,7 @@ func (s Summary) breakdownOK(byID map[string]Metrics) bool {
 	coverage := map[stratum][2]int{}
 	sums := map[string]*Metrics{}
 	for _, row := range s.Breakdown {
-		if row.Metrics.validate() != nil || byID[row.ID].ID == "" ||
+		if row.Metrics.validate(s.Runtime == EvidenceOnlyRuntime) != nil || byID[row.ID].ID == "" ||
 			!validStratum(row.Split, row.Suite, row.Language) {
 			return false
 		}
@@ -310,6 +313,7 @@ func (s Summary) breakdownOK(byID map[string]Metrics) bool {
 		m.CompleteTwins += row.CompleteTwins
 		m.PassingTwins += row.PassingTwins
 		m.MissingUsage += row.MissingUsage
+		m.LimitedMaps += row.LimitedMaps
 		m.InputTokens += row.InputTokens
 		m.OutputTokens += row.OutputTokens
 		m.CostUSD += row.CostUSD
@@ -332,7 +336,7 @@ func (s Summary) breakdownOK(byID map[string]Metrics) bool {
 		if v == nil || v.score != m.score || v.Planned != m.Planned || v.PlannedLabels != m.PlannedLabels ||
 			v.Completed != m.Completed || v.Failed != m.Failed || v.Retries != m.Retries || v.ControlCases != m.ControlCases ||
 			v.FalseAlarms != m.FalseAlarms || v.CompleteTwins != m.CompleteTwins || v.PassingTwins != m.PassingTwins ||
-			v.MissingUsage != m.MissingUsage || v.InputTokens != m.InputTokens || v.OutputTokens != m.OutputTokens ||
+			v.MissingUsage != m.MissingUsage || v.LimitedMaps != m.LimitedMaps || v.InputTokens != m.InputTokens || v.OutputTokens != m.OutputTokens ||
 			v.WorkerMin != m.WorkerMin || !maps.Equal(v.Failures, m.Failures) || !near(v.CostUSD, m.CostUSD) || !near(v.ListUSD, m.ListUSD) {
 			return false
 		}

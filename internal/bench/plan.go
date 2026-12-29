@@ -21,16 +21,20 @@ const defaultBinary = "sleipnir"
 // Omitting runtime retains the historical Docker report format and IDs.
 const FileOnlyRuntime = "file-only"
 
+// EvidenceOnlyRuntime marks restricted file-only workers that receive a
+// bounded evidence package in an empty workspace.
+const EvidenceOnlyRuntime = "evidence-only"
+
 // Options describe one immutable benchmark matrix. A second invocation with
 // the same matrix resumes it. A changed protocol or corpus needs a fresh Out.
 type Options struct {
-	Corpus, Out, Work, Binary, ChatGPTFile, Image string
-	Split, Suite, Cases, Configs                  string
-	Repeat, Limit, Parallel, StopAfterFailures    int
-	Timeout, WallTimeout                          time.Duration
-	BudgetUSD                                     float64
-	Live, Report, RetryFailed, FileOnly           bool
-	Gate                                          Gate
+	Corpus, Out, Work, Binary, ChatGPTFile, Image   string
+	Split, Suite, Cases, Configs                    string
+	Repeat, Limit, Parallel, StopAfterFailures      int
+	Timeout, WallTimeout                            time.Duration
+	BudgetUSD                                       float64
+	Live, Report, RetryFailed, FileOnly, Restricted bool
+	Gate                                            Gate
 }
 
 // Gate checks quality, latency and efficiency after checking coverage.
@@ -100,9 +104,13 @@ type plan struct {
 	BudgetUSD  float64       `json:"budget_usd"`
 	Timeout    time.Duration `json:"timeout_ns"`
 	FileOnly   bool          `json:"file_only,omitempty"`
+	Restricted bool          `json:"restricted,omitempty"`
 }
 
 func (p plan) runtime() string {
+	if p.Restricted {
+		return EvidenceOnlyRuntime
+	}
 	if p.FileOnly {
 		return FileOnlyRuntime
 	}
@@ -146,6 +154,9 @@ func (o Options) validate() error {
 	if o.Out == "" || o.Corpus == "" || o.Binary == "" {
 		return errors.New("output, corpus and binary cannot be empty")
 	}
+	if o.Restricted && !o.FileOnly {
+		return errors.New("restricted evidence-only reviews require -file-only")
+	}
 	if o.FileOnly {
 		if o.Image != "" {
 			return errors.New("file-only workers cannot select a Docker image")
@@ -180,7 +191,7 @@ func (o Options) validate() error {
 	if !slices.Contains([]string{"dev", "holdout", "all"}, o.Split) {
 		return errors.New("split must be dev, holdout or all")
 	}
-	if err := (harness.Config{Team: 8, Depth: "standard", Image: o.Image, FileOnly: o.FileOnly}).Validate(); err != nil {
+	if err := (harness.Config{Team: 8, Depth: "standard", Image: o.Image, FileOnly: o.FileOnly, NoRecon: o.Restricted}).Validate(); err != nil {
 		return err
 	}
 	return nil
@@ -260,7 +271,7 @@ func (o Options) prepareMatrix() (plan, []fixture, error) {
 }
 
 func (o Options) matrix(cases []fixture) (plan, error) {
-	p := plan{Assessment: review.AssessmentVersion, Protocol: protocol, Model: harness.Model, Effort: harness.Effort, Version: harness.Version, Repeat: o.Repeat, BudgetUSD: o.BudgetUSD, Timeout: o.Timeout, FileOnly: o.FileOnly}
+	p := plan{Assessment: review.AssessmentVersion, Protocol: protocol, Model: harness.Model, Effort: harness.Effort, Version: harness.Version, Repeat: o.Repeat, BudgetUSD: o.BudgetUSD, Timeout: o.Timeout, FileOnly: o.FileOnly, Restricted: o.Restricted}
 	for _, part := range strings.Split(o.Configs, ",") {
 		id := strings.TrimSpace(part)
 		idx := slices.IndexFunc(arms, func(a arm) bool { return a.ID == id })

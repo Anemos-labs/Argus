@@ -130,3 +130,28 @@ func TestFileOnlyFlagIsExplicit(t *testing.T) {
 		}
 	}
 }
+
+func TestRestrictedFlagIsExplicit(t *testing.T) {
+	for _, tc := range []struct {
+		args  []string
+		valid bool
+	}{
+		{[]string{"-restricted"}, false},
+		{[]string{"-restricted", "-file-only", "-image", "node:22"}, false},
+		{[]string{"-restricted", "-file-only", "-sleipnir", "different"}, false},
+		{[]string{"-restricted", "-file-only"}, true},
+	} {
+		var stdout, stderr bytes.Buffer
+		args := []string{"-corpus", "../../benchmarks/fixtures", "-configs", "A,B,C,D,E", "-limit", "2"}
+		err := run(t.Context(), append(args, tc.args...), &stdout, &stderr)
+		if !tc.valid {
+			if err == nil {
+				t.Fatal("conflicting options accepted", tc.args)
+			}
+			continue
+		}
+		if err != nil || !strings.Contains(stdout.String(), "evidence-only") || !strings.Contains(stdout.String(), "10 planned reviews") || !strings.Contains(stdout.String(), "Validation only") {
+			t.Fatal("restricted validation drifted", err, stdout.String())
+		}
+	}
+}

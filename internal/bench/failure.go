@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/anemos-labs/argus/internal/harness"
+	"github.com/anemos-labs/argus/internal/review"
 )
 
 // Only emit stable, allowlisted codes. External errors can include model
@@ -17,6 +18,14 @@ func classifyFailure(err error, stats harness.Stats, team int) (string, *int) {
 		return "timeout", nil
 	case errors.Is(err, context.Canceled):
 		return "interrupted", nil
+	case errors.Is(err, review.ErrEvidenceMode):
+		return "evidence_mode", nil
+	case errors.Is(err, review.ErrEvidenceDiff):
+		return "evidence_diff", nil
+	case errors.Is(err, review.ErrEvidenceData):
+		return "evidence_data", nil
+	case errors.Is(err, review.ErrEvidenceJob):
+		return "evidence_job", nil
 	case errors.Is(err, harness.ErrPanelSession):
 		return "panel_session", nil
 	case errors.Is(err, harness.ErrPanelEvidence):

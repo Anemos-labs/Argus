@@ -26,6 +26,7 @@ type attempt struct {
 	Failure       string    `json:"failure,omitempty"`
 	UsageKnown    bool      `json:"usage_known"`
 	UsableWorkers *int      `json:"usable_workers,omitempty"`
+	MapLimited    bool      `json:"map_limited,omitempty"`
 }
 
 const maxAttempts = 3
@@ -52,10 +53,12 @@ var failures = []string{
 	"coordinator_answer", "worker_answers", "credentials", "cli", "missing_result", "model_drift", "unfinished", "diff",
 	"incomplete_report", "inconsistent_report", "cleanup",
 	"panel_session", "panel_evidence", "panel_workers",
+	"evidence_mode", "evidence_diff", "evidence_data", "evidence_job",
 }
 
-func (a arm) validFailure(code string) bool {
-	return slices.Contains(failures, code) && (a.panel() || !strings.HasPrefix(code, "panel_"))
+func (a arm) validFailure(code string, restricted bool) bool {
+	return slices.Contains(failures, code) && (a.panel() || !strings.HasPrefix(code, "panel_")) &&
+		(restricted || !strings.HasPrefix(code, "evidence_"))
 }
 
 func (a archive) validate() error {
@@ -85,7 +88,7 @@ func (a archive) validateCounters() error {
 	if !versionsOK(p.Assessment, p.Protocol, p.Version) || !metadataRE.MatchString(p.Model) || !metadataRE.MatchString(p.Effort) {
 		return invalid
 	}
-	if p.Corpus != digest(p.Samples) || len(p.Samples) < 1 || len(p.Samples) > maxCases ||
+	if p.Restricted && !p.FileOnly || p.Corpus != digest(p.Samples) || len(p.Samples) < 1 || len(p.Samples) > maxCases ||
 		len(p.Arms) < 1 || len(p.Arms) > len(arms) || p.Repeat < 1 || p.Repeat > 20 ||
 		p.Timeout < time.Second || p.Timeout > 6*time.Hour || !finite(p.BudgetUSD) || p.BudgetUSD <= 0 || p.BudgetUSD > 1000 ||
 		len(p.Samples)*len(p.Arms)*p.Repeat > maxTrials || a.Trials == nil {
@@ -128,6 +131,9 @@ func (a archive) validateCounters() error {
 			return invalid
 		}
 		for i, x := range trials {
+			if x.MapLimited && (!p.Restricted || !t.arm.Impact) {
+				return invalid
+			}
 			if x.UsableWorkers != nil && (x.Failure != "worker_answers" || *x.UsableWorkers < 0 || *x.UsableWorkers >= t.arm.Team) {
 				return invalid
 			}
@@ -140,7 +146,7 @@ func (a archive) validateCounters() error {
 			}
 			switch {
 			case x.Failure != "":
-				if !t.arm.validFailure(x.Failure) || x.score != (score{}) {
+				if !t.arm.validFailure(x.Failure, p.Restricted) || x.score != (score{}) {
 					return invalid
 				}
 			case t.arm.panel() && x.Workers != t.arm.Team:

@@ -217,7 +217,7 @@ func (a archive) settled(active map[string]bool) archive {
 
 func (t task) reviewConfig(o Options) review.Config {
 	return review.Config{
-		Sleipnir: o.binary(), Timeout: o.Timeout, ChatGPTFile: o.ChatGPTFile, FileOnly: o.FileOnly,
+		Sleipnir: o.binary(), Timeout: o.Timeout, ChatGPTFile: o.ChatGPTFile, FileOnly: o.FileOnly, Restricted: o.Restricted,
 		Team: t.arm.Team, Depth: t.arm.Depth, Panel: t.arm.panel(),
 		Image: t.sample.Image, Budget: o.BudgetUSD,
 	}
@@ -259,17 +259,15 @@ func execute(parent context.Context, o Options, t task, c fixture) (result attem
 		return
 	}
 	cfg := t.reviewConfig(o)
-	var hints string
-	if t.arm.Impact {
-		m, err := codemap.Analyze(ctx, codemap.Request{Dir: p.dir, CacheDir: filepath.Join(tmp, "cache"), Installation: 1, Repo: "synthetic/project", Base: p.base, Head: p.head})
-		if err != nil {
-			result.Failure = "map"
-			return
-		}
-		hints = m.Context(ImpactContextBytes)
-		cfg.RelatedPaths = m.ImpactedPaths
+	mapping, err := t.analyze(ctx, p, tmp)
+	if err != nil {
+		result.Failure = "map"
+		return
 	}
-	report, stats, err := review.Assess(ctx, cfg, p.dir, tmp, p.base, p.head, hints)
+	// Optional graph limits do not imply that mandatory change evidence
+	// was omitted. Record them independently of scoring and trial status.
+	result.MapLimited = cfg.Restricted && mapping != nil && (mapping.Partial || mapping.Truncated)
+	report, stats, err := assessTrial(ctx, cfg, p, tmp, mapping)
 	result.Stats = stats
 	result.UsageKnown = stats.Steps > 0 && stats.InputTokens > 0 && stats.OutputTokens > 0 && !stats.Error
 	result.Failure, result.UsableWorkers = classifyFailure(err, stats, cfg.Team)
@@ -282,4 +280,38 @@ func execute(parent context.Context, o Options, t task, c fixture) (result attem
 	}
 	result.score = evaluate(c, report)
 	return
+}
+
+// Worker prompts in restricted mode accept only the verified map. Trials use
+// a two-commit history, so the trusted base and merge base are the same object.
+func (t task) analyze(ctx context.Context, p checkout, parent string) (*codemap.Report, error) {
+	if !t.arm.Impact {
+		return nil, nil
+	}
+	m, err := codemap.Analyze(ctx, codemap.Request{
+		Dir: p.dir, CacheDir: filepath.Join(parent, "cache"), Installation: 1, Repo: "synthetic/project",
+		Base: p.base, MergeBase: p.base, Head: p.head,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+func assessTrial(ctx context.Context, cfg review.Config, p checkout, parent string, mapping *codemap.Report) (*review.Report, harness.Stats, error) {
+	if cfg.Restricted {
+		if !cfg.FileOnly || cfg.Image != "" || cfg.Sleipnir != harness.FileOnlyBinary {
+			return nil, harness.Stats{}, review.ErrEvidenceMode
+		}
+		if mapping != nil && (mapping.Base != p.base || mapping.Head != p.head) {
+			return nil, harness.Stats{}, review.ErrEvidenceData
+		}
+		return review.AssessRestricted(ctx, cfg, p.dir, parent, p.base, p.head, mapping)
+	}
+	var hints string
+	if mapping != nil {
+		hints = mapping.Context(ImpactContextBytes)
+		cfg.RelatedPaths = mapping.ImpactedPaths
+	}
+	return review.Assess(ctx, cfg, p.dir, parent, p.base, p.head, hints)
 }

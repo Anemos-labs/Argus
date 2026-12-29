@@ -125,7 +125,7 @@ func compareHistory(before, after archive) History {
 	changed("assessment", l.Assessment != r.Assessment)
 	changed("protocol", l.Protocol != r.Protocol)
 	changed("sleipnir_version", l.Version != r.Version)
-	changed("runtime", l.FileOnly != r.FileOnly)
+	changed("runtime", l.runtime() != r.runtime())
 	changed("model", l.Model != r.Model)
 	changed("effort", l.Effort != r.Effort)
 	changed("budget_usd", l.BudgetUSD != r.BudgetUSD)

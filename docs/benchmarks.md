@@ -2,7 +2,7 @@
 
 Start with **Evaluations → Start evaluation** in the operator console. A two-case development run pairs a seeded regression with a clean refactor. The default A/B/C selection runs six reviews. Add D to measure the impact map against B. Explicitly select E to test independent sessions and a short source briefing against D. Check completion and failed attempts before looking at the quality numbers.
 
-Each trial uses the same production read-only assessment path with [Sleipnir v1.22.2](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/docs/CLI.md), with a coordinator and eight review workers on `chatgpt/gpt-6.3-astra` at medium effort. The workers receive a synthetic change in a fresh Git repository. No GitHub token, actual pull request, labels, behavioral checks or review history enter the trial. The harness never posts the results.
+Each trial uses the same production read-only assessment path with [Sleipnir v1.22.2](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/docs/CLI.md), with a coordinator and eight review workers on `chatgpt/gpt-6.3-astra` at medium effort. Each trial builds a synthetic change in a fresh Git repository. Docker and ordinary file-only workers receive its checkout. Restricted workers receive a bounded evidence package in an empty workspace. No GitHub token, actual pull request, labels, behavioral checks or review history enter the trial. The harness never posts the results.
 
 | Configuration | Scope | Required agreement | Impact hints |
 | --- | --- | ---: | --- |
@@ -16,7 +16,7 @@ B and D isolate the effect of giving a standard review the map. Their checkout a
 
 E is an opt-in pilot. Eight independent, single-agent Sleipnir sessions review the same synthetic PR. A ninth session coordinates their answers after all eight workers finish. All nine use Astra 6.3 at medium effort with the same sandbox policy. One panel counts as one review. Its latency and token totals include the coordinator. Each session receives one ninth of the configured budget, rounded down to six decimal places. A zero share is invalid. Review trials still need eight usable worker assessments.
 
-D and E both build the impact map and get the same dependency hints. Only E adds a source briefing of at most 4 KiB from HEAD, which may include callers identified by the map. A difference between D and E therefore combines a change in orchestration with a change in evidence. This comparison cannot isolate either effect.
+D and E both build the impact map and get the same dependency hints. For workers with a checkout, only E adds a source briefing of at most 4 KiB from HEAD, which may include callers identified by the map. This D/E comparison combines a change in orchestration with a change in evidence. For evidence-only workers, D and E receive the same bounded source evidence.
 
 ## Validate offline
 
@@ -88,6 +88,27 @@ argus-bench -live -file-only -corpus /usr/share/argus/fixtures \
 
 Before starting pending live reviews the benchmark checks the launcher and executable, including the launcher's kernel capability probe. Failure stops the run without changing runtime or model. Offline validation, report regeneration and history comparison need no launcher.
 
+### Evidence-only workers
+
+Use `-file-only -restricted` to benchmark the production path for untrusted changes. Both flags are required. The benchmark still uses synthetic PRs. It verifies the changes in the trusted process and gives each worker an empty workspace with a bounded evidence package. The worker receives no checkout, free-form hints or remembered project text. Missing prerequisites stop the review without falling back to ordinary workers.
+
+```sh
+go run ./cmd/argus-bench -file-only -restricted -split all -configs A,B,C,D,E
+```
+
+This validates 120 planned reviews offline. For a live paired experiment, use the same fixture selection, round count, budget, timeout and concurrency as the ordinary file-only run. Give it a fresh output directory.
+
+```sh
+argus-bench -live -file-only -restricted -corpus /usr/share/argus/fixtures \
+  -configs D,E -limit 2 -parallel 1 -out argus-benchmark/panel-evidence
+```
+
+The mandatory change text must be complete and safe to supply. A partial, clipped, rejected or oversized change fails the trial before any score is assigned. A–C receive the change and optional HEAD excerpts. D and E also receive bounded context from a map built for the verified base and head. In each two-commit fixture, the base commit is also the merge base. An invalid map identity fails the trial.
+
+The **Evidence-only coverage** table separates rejected change evidence from limits on optional context. `evidence_diff` groups incomplete, clipped, unsafe or oversized required changes. It cannot identify which of those conditions occurred. The optional `limited_maps` counter covers D/E attempts whose dependency map flagged partial coverage or truncation. It includes retries and does not change the score. It does not measure every omission from bounded map text or source excerpts.
+
+The failure codes distinguish workspace and evidence preparation from worker failures. A trial with no usage event still contributes to the missing-usage count. Failed reviews never enter the clean-control or completed-review denominator. Their labels remain in the recall floor.
+
 ## Resume and inspect results
 
 Repeat a CLI command with the same output directory to run pending trials. Each reservation is recorded before launch. An interrupted reservation counts as a failure after restart. Add `-retry-failed` to retry failed cells once per invocation, up to three attempts per cell. All previous attempt counters remain in the checkpoint. Completed cells are never rerun in place. To measure a new sample, choose a fresh output directory or set the original repeat count before starting.
@@ -102,7 +123,7 @@ A changed fixture, label set, protocol, configuration, runtime, image reference,
 
 Output files use private permissions and atomic replacement. The temporary checkout, isolated runtime state and raw worker answers are discarded. The archive stores no generated claims, source, prompts or provider messages. It supports recomputing aggregates with the original scoring rules. A new label or matcher requires a fresh run. Protect local output from modification because a checksum of the plan cannot authenticate a result.
 
-File-only checkpoints include `plan.file_only=true` and an empty image for every sample. Their summaries and comparison identities include `runtime="file-only"`. Docker reports omit the runtime field, preserving earlier plan and summary identities. Regenerated reports always reflect the runtime saved in the checkpoint.
+Both file-only variants record `plan.file_only=true` with an empty image for every sample. Ordinary file-only reports carry `runtime="file-only"`. Restricted checkpoints also record `plan.restricted=true`, and reports and comparison identities carry `runtime="evidence-only"`. Docker reports omit the runtime field, preserving earlier plan and summary identities. Regenerated reports always reflect the runtime saved in the checkpoint.
 
 The console checks every field of a summary before import. It rejects unexpected, missing and duplicate keys, unrecognized labels, invalid timings and inconsistent totals across cohorts. An imported summary can describe an earlier numeric assessment, protocol or Sleipnir release. It must still identify the pinned model and effort. The offline `-report` command can rebuild a missing summary from compatible older checkpoints. Resuming live reviews requires the exact original runtime and matrix.
 
@@ -169,6 +190,10 @@ The cases were chosen by hand. Related examples, incomplete families and selecti
 | `panel_session` | An independent worker or coordinator process or event stream did not finish correctly |
 | `panel_evidence` | A panel session lacked valid evidence of the requested route, response or distinct session identity |
 | `panel_workers` | The independent workers’ proposed observations could not be validated for the coordinator |
+| `evidence_mode` | Required file-only confinement was unavailable for a restricted assessment |
+| `evidence_diff` | Required change evidence was incomplete, clipped, rejected or over budget |
+| `evidence_data` | The selected revision, map or accompanying evidence could not be verified |
+| `evidence_job` | The empty private worker workspace could not be prepared |
 | `missing_result`, `unfinished`, `stream`, `cli` | The process or its event stream was incomplete. Check runtime readiness, image availability and plan access |
 | `credentials`, `subscription`, `model_drift` | The dedicated profile or the requested route could not be verified. Check the profile and pinned CLI version |
 | `workspace`, `checkout`, `diff`, `map`, `cleanup` | The temporary checkout, Git evidence, dependency map or cleanup failed |

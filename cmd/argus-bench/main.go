@@ -38,6 +38,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	f.StringVar(&o.Corpus, "corpus", o.Corpus, "directory containing synthetic case pairs")
 	f.StringVar(&o.Out, "out", o.Out, "dedicated output and resume directory")
 	f.StringVar(&o.Work, "work", "", "temporary job parent, visible at the same path to Docker when used")
+	f.BoolVar(&o.Restricted, "restricted", false, "review supplied evidence in an empty worker workspace, requires -file-only")
 	f.BoolVar(&o.FileOnly, "file-only", false, "use the packaged file-only worker for all selected configurations, with no Docker image")
 	f.StringVar(&o.Binary, "sleipnir", o.Binary, "trusted Sleipnir binary, fixed to /usr/local/bin/sleipnir in file-only mode")
 	f.StringVar(&o.ChatGPTFile, "chatgpt-file", "", "absolute path to the dedicated login (REVIEWER_CHATGPT_FILE)")

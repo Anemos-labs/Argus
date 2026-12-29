@@ -57,6 +57,7 @@ type Metrics struct {
 	CostUSD             float64        `json:"cost_usd"`
 	ListUSD             float64        `json:"list_usd"`
 	MissingUsage        int            `json:"missing_usage"`
+	LimitedMaps         int            `json:"limited_maps,omitempty"`
 	InputTokens         int            `json:"input_tokens"`
 	OutputTokens        int            `json:"output_tokens"`
 	WorkerMin           int            `json:"worker_min"`
@@ -124,6 +125,9 @@ func (acc *accumulator) observe(t task, attempts []attempt) {
 		m.ListUSD += a.ListUSD
 		m.InputTokens += a.InputTokens
 		m.OutputTokens += a.OutputTokens
+		if a.MapLimited {
+			m.LimitedMaps++
+		}
 		if !a.UsageKnown {
 			m.MissingUsage++
 		}

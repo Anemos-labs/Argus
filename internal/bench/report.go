@@ -25,8 +25,8 @@ func (a archive) writeReports(root *os.Root) (Summary, error) {
 }
 
 func runtimeLabel(runtime string) string {
-	if runtime == FileOnlyRuntime {
-		return FileOnlyRuntime
+	if runtime == FileOnlyRuntime || runtime == EvidenceOnlyRuntime {
+		return runtime
 	}
 	return "Docker"
 }
@@ -60,7 +60,7 @@ func number(x *float64) string {
 	return fmt.Sprintf("%.2f", *x)
 }
 
-const panelNote = "E uses eight independent sessions followed by a separate coordinator. One trial covers all nine sessions. D and E use the same standard review depth and map. E also receives up to 4 KiB of HEAD source excerpts. Their difference combines orchestration and briefing effects.\n\n"
+const panelNote = "E uses eight independent sessions followed by a separate coordinator. One trial covers all nine sessions. D and E use the same standard review depth and map. With a checkout, E adds up to 4 KiB of HEAD excerpts. With evidence-only workers, D and E receive the same bounded source evidence.\n\n"
 
 func (s Summary) markdown(families string) string {
 	var b strings.Builder
@@ -91,6 +91,19 @@ func (s Summary) markdown(families string) string {
 		if m.panel() {
 			b.WriteString(panelNote)
 		}
+	}
+	if s.Runtime == EvidenceOnlyRuntime {
+		write("## Evidence-only coverage\n\n")
+		write("|Config|Attempts|Required change rejected|Supporting evidence rejected|Limited optional maps|\n")
+		write("|---|---:|---:|---:|---:|\n")
+		for _, m := range s.Configs {
+			maps := "—"
+			if m.Impact {
+				maps = fmt.Sprint(m.LimitedMaps)
+			}
+			write("|%s|%d|%d|%d|%s|\n", m.ID, m.Attempts, m.Failures["evidence_diff"], m.Failures["evidence_data"], maps)
+		}
+		write("\nCounts include retries. Required changes that were incomplete, clipped, unsafe or over budget failed the trial. A limited map means the optional dependency map reported partial coverage or truncation. That alone does not fail a review. Other optional excerpt omissions are unmeasured.\n\n")
 	}
 	b.WriteString(families)
 	write("## Resources\n\n")

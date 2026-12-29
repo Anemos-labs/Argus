@@ -82,7 +82,7 @@ func TestPanelFailureCodes(t *testing.T) {
 		harness.ErrPanelWorkers:  "panel_workers",
 	} {
 		got, usable := classifyFailure(fmt.Errorf("untrusted stderr: %w", sentinel), harness.Stats{Error: true}, 8)
-		if got != code || usable != nil || arms[3].validFailure(code) || !a.Plan.Arms[0].validFailure(code) {
+		if got != code || usable != nil || arms[3].validFailure(code, false) || !a.Plan.Arms[0].validFailure(code, false) {
 			t.Fatal("panel failure escaped its route or had the wrong code", code)
 		}
 		key := a.Plan.tasks()[0].key()
