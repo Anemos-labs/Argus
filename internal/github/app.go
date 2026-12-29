@@ -51,7 +51,7 @@ const (
 	publish                // pull requests and their comments
 	reaction               // reactions to command comments
 	checks                 // opt-in PR checks
-	inbox                  // open PR metadata only
+	inbox                  // read-only pull request queries
 	accessCount
 )
 

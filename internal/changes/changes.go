@@ -26,13 +26,15 @@ type File struct {
 	Evidence bool
 }
 
-// Partial flags incomplete source coverage. Context may be abbreviated even
-// when all changed line ranges were verified.
+// Partial flags incomplete source coverage. Truncated flags omitted paths,
+// shortened excerpts and line-ending changes hidden by the prompt format.
+// A context-only reader needs both flags to be false.
 type Diff struct {
-	Files   []File
-	Partial bool
-	Context string
-	quotes  map[string]map[int]string
+	Files     []File
+	Partial   bool
+	Truncated bool
+	Context   string
+	quotes    map[string]map[int]string
 }
 
 // Quote returns the exact anchored head line without its line terminator.
@@ -65,7 +67,9 @@ func Read(ctx context.Context, dir, base, head string) (Diff, error) {
 		return Diff{}, err
 	}
 	d := Diff{Partial: partial, quotes: make(map[string]map[int]string)}
-	var p prompt
+	// The path list may itself be abbreviated, with no header or marker
+	// available for the omitted entries.
+	p := prompt{truncated: partial}
 	linesLeft, bytesLeft := maxLines, maxTotal
 	for _, c := range edits {
 		if err := ctx.Err(); err != nil {
@@ -130,12 +134,16 @@ func Read(ctx context.Context, dir, base, head string) (Diff, error) {
 			}
 		}
 		d.quotes[c.path] = quotes
+		if !p.truncated && hiddenEndings(a, b, oldLines, newLines, hunks) {
+			p.truncated = true
+		}
 		p.render(oldLines, newLines, hunks)
 	}
 	if ctx.Err() != nil {
 		return Diff{}, ctx.Err()
 	}
 	d.Context = p.finish()
+	d.Truncated = p.truncated
 	return d, nil
 }
 
@@ -154,6 +162,54 @@ func split(b []byte) []string {
 		return nil
 	}
 	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+}
+
+// The renderer normalizes CRLF and omits Git's missing-newline markers.
+// Detect changes it cannot show, without rejecting ordinary edits in files
+// that consistently use CRLF or consistently omit their final newline.
+func hiddenEndings(a, b []byte, old, new []string, hunks []hunk) bool {
+	oldLF := len(a) > 0 && a[len(a)-1] == '\n'
+	newLF := len(b) > 0 && b[len(b)-1] == '\n'
+	if len(a) > 0 && len(b) > 0 && oldLF != newLF {
+		return true
+	}
+	for _, h := range hunks {
+		x, y := old[h.old:h.old+h.removed], new[h.new:h.new+h.added]
+		// A bare final CR is source text that line() silently removes.
+		// Other unterminated lines have no LF/CRLF style to compare.
+		if !oldLF && len(x) > 0 && h.old+len(x) == len(old) {
+			if strings.HasSuffix(x[len(x)-1], "\r") {
+				return true
+			}
+			x = x[:len(x)-1]
+		}
+		if !newLF && len(y) > 0 && h.new+len(y) == len(new) {
+			if strings.HasSuffix(y[len(y)-1], "\r") {
+				return true
+			}
+			y = y[:len(y)-1]
+		}
+		if len(x) == 0 || len(y) == 0 {
+			continue
+		}
+		crlf := func(s string) bool { return strings.HasSuffix(s, "\r") }
+		if len(x) == len(y) {
+			for i := range x {
+				if crlf(x[i]) != crlf(y[i]) {
+					return true
+				}
+			}
+			continue
+		}
+		// With unequal replacement lengths, mixed line endings cannot be
+		// aligned reliably. Require a consistent style across both sides.
+		want := crlf(x[0])
+		differs := func(s string) bool { return crlf(s) != want }
+		if slices.ContainsFunc(x, differs) || slices.ContainsFunc(y, differs) {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *File) anchor(start, end int) {
@@ -225,8 +281,9 @@ func (g git) hunks(c change, old, new []string) ([]hunk, error) {
 
 type prompt struct {
 	strings.Builder
-	files   []string
-	clipped bool
+	files     []string
+	clipped   bool // Current file reached the byte limit. Reset on flush.
+	truncated bool // Any loss, including earlier files and shortened lines.
 }
 
 const clipped = "[… diff clipped, read remaining files in checkout …]\n"
@@ -237,6 +294,7 @@ func (p *prompt) add(s string) {
 	}
 	if p.Len()+len(s)+len(clipped) > maxPrompt {
 		p.clipped = true
+		p.truncated = true
 		return
 	}
 	p.WriteString(s)
@@ -268,6 +326,7 @@ func (p *prompt) finish() string {
 	if total <= maxPrompt {
 		return strings.Join(p.files, "")
 	}
+	p.truncated = true
 	slices.Sort(lengths)
 	left := maxPrompt - len(clipped)
 	share := 0
@@ -320,6 +379,7 @@ func (p *prompt) header(c change) {
 func (p *prompt) line(mark byte, n int, s string) {
 	s = strings.TrimSuffix(s, "\r")
 	if len(s) > 512 {
+		p.truncated = true
 		i := 512
 		for !utf8.RuneStart(s[i]) {
 			i--

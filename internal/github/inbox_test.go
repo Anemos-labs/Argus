@@ -33,7 +33,7 @@ func inboxRow(n int) map[string]any {
 	}
 }
 
-func inboxFixture(t *testing.T, list func(http.ResponseWriter, int)) *Client {
+func inboxReadFixture(t *testing.T, read http.HandlerFunc) *Client {
 	t.Helper()
 	a := apiFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" && r.URL.Path == "/app/installations/7/access_tokens" {
@@ -53,6 +53,18 @@ func inboxFixture(t *testing.T, list func(http.ResponseWriter, int)) *Client {
 			w.WriteHeader(403)
 			return
 		}
+		read(w, r)
+	})
+	c, err := a.InboxClientFor(t.Context(), 7, inboxRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func inboxFixture(t *testing.T, list func(http.ResponseWriter, int)) *Client {
+	t.Helper()
+	return inboxReadFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repos/team/project":
 			_ = json.NewEncoder(w).Encode(Repository{ID: 11, FullName: inboxRepo, DefaultBranch: "main"})
@@ -70,11 +82,6 @@ func inboxFixture(t *testing.T, list func(http.ResponseWriter, int)) *Client {
 			w.WriteHeader(400)
 		}
 	})
-	c, err := a.InboxClientFor(t.Context(), 7, inboxRepo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c
 }
 
 func TestInboxReadOnlyContract(t *testing.T) {

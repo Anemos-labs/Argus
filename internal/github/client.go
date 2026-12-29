@@ -75,15 +75,16 @@ func (c *Client) request(ctx context.Context, repo string, need access, method, 
 
 // PullRequest is the part of a pull request the reviewer reads.
 type PullRequest struct {
-	Number int    `json:"number"`
-	Title  string `json:"title"`
-	Body   string `json:"body"`
-	State  string `json:"state"`
-	Draft  bool   `json:"draft"`
-	Head   Ref    `json:"head"`
-	Base   Ref    `json:"base"`
-	User   User   `json:"user"`
-	URL    string `json:"html_url"`
+	Number            int    `json:"number"`
+	Title             string `json:"title"`
+	Body              string `json:"body"`
+	State             string `json:"state"`
+	Draft             bool   `json:"draft"`
+	Head              Ref    `json:"head"`
+	Base              Ref    `json:"base"`
+	User              User   `json:"user"`
+	AuthorAssociation string `json:"author_association"`
+	URL               string `json:"html_url"`
 }
 
 // Ref is one side of a pull request.
@@ -109,11 +110,20 @@ var errInput = errors.New("invalid GitHub request parameters")
 
 // PR reads a pull request, checking its identity before its data can reach git.
 func (c *Client) PR(ctx context.Context, repo string, number int) (*PullRequest, error) {
+	return c.pullRequest(ctx, repo, number, publish)
+}
+
+// ReadPR uses the repository's InboxClientFor grant for admission decisions.
+func (c *Client) ReadPR(ctx context.Context, repo string, number int) (*PullRequest, error) {
+	return c.pullRequest(ctx, repo, number, inbox)
+}
+
+func (c *Client) pullRequest(ctx context.Context, repo string, number int, need access) (*PullRequest, error) {
 	if number < 1 {
 		return nil, errInput
 	}
 	var pr PullRequest
-	if err := c.request(ctx, repo, publish, http.MethodGet, fmt.Sprintf("/pulls/%d", number), nil, &pr); err != nil {
+	if err := c.request(ctx, repo, need, http.MethodGet, fmt.Sprintf("/pulls/%d", number), nil, &pr); err != nil {
 		return nil, err
 	}
 	if pr.Number != number || !ValidRepo(pr.Base.Repo.FullName) || !strings.EqualFold(pr.Base.Repo.FullName, repo) ||
@@ -122,6 +132,32 @@ func (c *Client) PR(ctx context.Context, repo string, number int) (*PullRequest,
 		return nil, errResponse
 	}
 	return &pr, nil
+}
+
+// NeedsApproval checks provenance using freshly resolved repository metadata.
+// The caller checks the project identity, PR state and revision separately.
+func (pr *PullRequest) NeedsApproval(repo *Repository) bool {
+	if pr == nil || repo == nil || !repo.Private || repo.Archived || repo.Disabled ||
+		repo.ID <= 0 || !ValidRepo(repo.FullName) {
+		return true
+	}
+	for _, ref := range [...]Ref{pr.Base, pr.Head} {
+		if ref.Repo.ID != repo.ID || !ValidRepo(ref.Repo.FullName) || !strings.EqualFold(ref.Repo.FullName, repo.FullName) {
+			return true
+		}
+	}
+	// A login must be a plain account name. App logins ending in [bot]
+	// cannot qualify even if the payload also says the account is a User.
+	if pr.User.Type != "User" || pr.User.ID <= 0 || !ownerPattern.MatchString(pr.User.Login) ||
+		strings.EqualFold(pr.User.Login, "ghost") {
+		return true
+	}
+	switch pr.AuthorAssociation {
+	case "MEMBER", "OWNER", "COLLABORATOR":
+		return false
+	default:
+		return true
+	}
 }
 
 // Comment is the common subset of issue comments, inline comments and review bodies.
