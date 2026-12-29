@@ -1,0 +1,93 @@
+// Pure geometry tests. No DOM, rendering context, network or credentials.
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {readFileSync}=require('node:fs');
+const {join}=require('node:path');
+
+// The embedded web modules are native ES modules. Load the dependency-free
+// layout as such without changing the CommonJS browser test package.
+const source=readFileSync(join(__dirname,'../../internal/console/web/topology.js'));
+const moduleReady=import('data:text/javascript;base64,'+source.toString('base64'));
+const distance=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]));
+const radial=([x,,z])=>Math.hypot(x,z);
+const pair=(from,to)=>({from,to,kind:'uses'});
+
+function neighborhood() {
+  const nodes=['hubA','hubB',...Array.from({length:8},(_,i)=>'src/item'+i)].map(path=>({path}));
+  const links=[pair('hubA','hubB'),...nodes.slice(2).map(({path},i)=>pair(path,i%2?'hubB':'hubA'))];
+  return {nodes,links};
+}
+
+test('cross-directory neighbors follow their actual hub and move when those links change',async()=>{
+  const {layoutTopology}=await moduleReady;
+  const {nodes,links}=neighborhood();
+  const before=layoutTopology(nodes,links);
+  for (let i=0;i<8;i++) {
+    const p=before.get('src/item'+i);
+    const a=distance(p,before.get('hubA')), b=distance(p,before.get('hubB'));
+    assert.ok(i%2 ? b<a : a<b);
+  }
+  links[1].to='hubB';
+  links[2].to='hubA';
+  const after=layoutTopology(nodes,links);
+  assert.deepEqual(after.get('hubA'),before.get('hubA'));
+  assert.deepEqual(after.get('hubB'),before.get('hubB'));
+  const moved=after.get('src/item0');
+  assert.ok(distance(moved,after.get('hubB'))<distance(moved,after.get('hubA')));
+});
+
+test('permutations, reciprocal edges, repeats, self links and missing endpoints do not change positions',async()=>{
+  const {layoutTopology}=await moduleReady;
+  const {nodes,links}=neighborhood();
+  const before=layoutTopology(nodes,links);
+  const other=links.slice().reverse().map(({from,to})=>({a:{path:to},b:{path:from}}));
+  other.push(...links.slice(1,4),pair('hubA','hubA'),pair('hubB','unknown'));
+  assert.deepEqual(layoutTopology([...nodes,nodes[0]].reverse(),other),before);
+  assert.equal(layoutTopology([],links).size,0);
+});
+
+test('unlinked paths have an outer belt and cannot displace a linked neighborhood',async()=>{
+  const {layoutTopology}=await moduleReady;
+  const {nodes,links}=neighborhood();
+  const before=layoutTopology(nodes,links);
+  const extras=Array.from({length:45},(_,i)=>({path:'archive/'+i}));
+  const after=layoutTopology([...nodes,...extras],[...links,pair('archive/2','archive/2')]);
+  for (const [path,p] of before) {
+    assert.deepEqual(after.get(path),p);
+    assert.ok(radial(p)<.94);
+  }
+  for (const {path} of extras) assert.ok(radial(after.get(path))>.96);
+});
+
+test('the scene signature caches topology across state refreshes without sharing paths across scenes',async()=>{
+  const {topologyCache}=await moduleReady;
+  const cache=topologyCache(), other=topologyCache();
+  const scene={...neighborhood(),signature:'first'};
+  const initial=cache(scene);
+  assert.equal(cache({...scene,nodes:scene.nodes.map(n=>({...n,changed:true})),selected:'hubA'}),initial);
+  assert.notEqual(other(scene),initial);
+  const next=cache({...scene,signature:'next',links:[]});
+  assert.notEqual(next,initial);
+  assert.ok(radial(next.get('hubA'))>.96);
+  assert.deepEqual(cache(scene),initial);
+  assert.equal(cache({nodes:[],links:[]}).size,0);
+});
+
+test('full snapshots, high-degree stars and dense networks stay finite and clear of the eye',async()=>{
+  const {layoutTopology}=await moduleReady;
+  const nodes=Array.from({length:900},(_,i)=>({path:'p/'+String(i).padStart(3,'0')}));
+  const dense=Array.from({length:2000},(_,i)=>pair(nodes[i%900].path,
+    nodes[(i+[1,37,173][Math.floor(i/900)])%900].path));
+  const star=nodes.slice(1).map(n=>pair(nodes[0].path,n.path));
+  for (const links of [dense,star,[]]) {
+    const points=layoutTopology(nodes,links);
+    assert.equal(points.size,900);
+    assert.equal(new Set([...points.values()].map(p=>p.join(','))).size,900);
+    for (const p of points.values()) {
+      assert.ok(p.every(Number.isFinite));
+      assert.ok(radial(p)>=.424 && radial(p)<=1.06);
+      assert.ok(Math.abs(p[1])<.41);
+    }
+    assert.deepEqual(layoutTopology(nodes.slice().reverse(),links.slice().reverse()),points);
+  }
+});

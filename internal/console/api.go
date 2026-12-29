@@ -223,6 +223,12 @@ func (s *Service) activityFeed(w http.ResponseWriter, r *http.Request) {
 		}
 		run := &s.db.Runs[i]
 		if live := s.liveForRun(run); live != nil {
+			// The completed graph is immutable outside the map stage.
+			// Clients already have it from the state snapshot for this stage.
+			if live.Stage != "map" && live.Graph != nil && live.Graph.Phase == "complete" {
+				live.Graph = nil
+				live.ReuseGraph = true
+			}
 			runs[run.ID] = live
 		}
 	}

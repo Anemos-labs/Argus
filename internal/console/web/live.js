@@ -3,8 +3,10 @@ import {activityScene} from './constellation.js';
 
 const stages = {
   access:'Checking access', fetch:'Fetching revisions', map:'Mapping code',
-  inventory:'Planning review', review:'Reviewing changes', verify:'Verifying results', publish:'Publishing results'
+  inventory:'Planning review', review:'Reviewing changes', synthesis:'Checking responses',
+  verify:'Verifying results', publish:'Publishing results'
 };
+const preparing = stage => ['access','fetch','map','inventory'].includes(stage);
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const ratio = (n, total) => fmt(n) + ' of ' + fmt(total);
 const path = run => 'reviews/' + encodeURIComponent(run.id);
@@ -32,46 +34,69 @@ function clock(iso, kind = 'elapsed') {
 
 const metric = (label, value, extra) => h('div','live-metric',h('dt','',label),h('dd','',value,extra));
 const observed = n => n > 0 ? fmt(n) : 'Pending';
+const verification = 'Across all passes, a path counts as verified once every piece has had a complete independent review. Indexed paths can still be pending.';
+const hasPaths = coverage => count(coverage?.paths) && coverage.paths > 0 &&
+  count(coverage.verified) && coverage.verified <= coverage.paths;
+const hasDispatch = group => count(group.started) && group.started <= group.expected &&
+  count(group.active) && group.active <= group.started && (!group.done || group.active === 0);
 
-function workerCount(group) {
+function workerCount(group, parallel) {
   const {workers,expected} = group;
   if (!count(expected) || !count(workers)) return '—';
-  if (!workers && !group.done) return fmt(expected) + ' expected';
+  if (!parallel && !workers && !group.done) return fmt(expected) + ' expected';
   return ratio(workers,expected);
 }
 
-function groupCard(group, detail) {
+// Count all groups, even those collapsed on the overview. Delegated reviewers
+// report participation only. A dispatch can finish without producing a reply.
+function groupTally(groups, parallel) {
+  const participants = groups.filter(g => g.expected > 0);
+  if (!participants.length || !participants.every(g => count(g.expected) && count(g.workers))) return null;
+  const sum = key => participants.reduce((total,g)=>total+g[key],0);
+  const dispatch = parallel && participants.every(hasDispatch);
+  return {expected:sum('expected'),workers:sum('workers'),done:participants.every(g=>g.done),
+    active:dispatch ? sum('active') : null,started:dispatch ? sum('started') : null};
+}
+
+function groupCard(group, detail, parallel, leads) {
   const age = clock(group.lastEvent,'age');
-  const reply = group.expected > 0 && h('span','',
-    group.workers || group.done ? workerCount(group) + (group.expected===1 ? ' worker' : ' workers') :
-      fmt(group.expected) + (group.expected===1 ? ' worker expected' : ' workers expected'));
+  const person = leads ? 'lead' : 'worker';
+  const unit = parallel ? (group.expected===1 ? 'reply' : 'replies') : person + (group.expected===1 ? '' : 's');
+  const reply = group.expected > 0 && h('span','',parallel || group.workers || group.done ?
+    workerCount(group,parallel) + ' ' + unit : fmt(group.expected) + ' ' + unit + ' expected');
+  const events = (parallel || detail) && group.events > 0;
   return h('li','live-group',
-    h('div','live-group-heading',h('bdi','',group.label || (group.expected === 0 ? 'Coordinator' : 'Worker group')),
+    h('div','live-group-heading',h('bdi','',group.label || (group.expected === 0 ? 'Coordinator' : leads ? 'Lead group' : 'Worker group')),
       group.done && h('span','live-finished',icon('check',13),'Finished')),
+    parallel && group.expected > 0 && hasDispatch(group) && h('div','live-group-numbers',
+      h('strong','',fmt(group.active)+' active'),h('span','',ratio(group.started,group.expected)+' dispatched')),
     h('div','live-group-numbers',reply,
       group.responses > 0 ? h('strong','',fmt(group.responses) + (group.responses === 1 ? ' turn' : ' turns')) :
         h('span','',group.done ? 'No turns reported' : 'Awaiting turns')),
-    (age || detail && group.events > 0) && h('small','live-group-numbers',
-      detail && group.events > 0 && h('span','',fmt(group.events) + (group.events === 1 ? ' event' : ' events')),
+    (age || events) && h('small','live-group-numbers',
+      events && h('span','',fmt(group.events) + (group.events === 1 ? ' event' : ' events')),
       age && h('span','','Last event ',age)));
 }
 
-function stats(run, live, groups, detail) {
+function dispatchStats(tally, live, leads) {
+  if (!tally && !preparing(live.stage) && live.stage !== 'review' && !leads) return null;
+  const reported = tally && count(tally.active);
+  return h('dl','live-stats live-dispatch',
+    metric(leads ? 'Active leads' : 'Active workers',reported ? fmt(tally.active) : 'Pending'),
+    metric(leads ? 'Leads dispatched' : 'Workers dispatched',reported ? ratio(tally.started,tally.expected) : 'Pending'),
+    metric(leads ? 'Lead replies' : 'Worker replies',tally ? workerCount(tally,true) : 'Pending'));
+}
+
+function stats(run, live, groups, detail, delegated, leads) {
   const coverage = run.coverage;
-  const verified = coverage?.paths > 0 && count(coverage.verified) && coverage.verified <= coverage.paths;
-  const workers = groups.filter(g => g.expected > 0);
-  const tally = workers.length > 0 && workers.every(g => count(g.workers) && count(g.expected)) && {
-    workers:workers.reduce((total,g)=>total+g.workers,0),
-    expected:workers.reduce((total,g)=>total+g.expected,0),
-    done:workers.every(g=>g.done)
-  };
+  const verified = hasPaths(coverage);
   const turns = groups.length > 0 || live.responses > 0 || live.inputTokens > 0 || live.outputTokens > 0;
   if (!verified && !turns && !live.events && !live.lastEvent) return null;
   return h('dl','live-stats',
     verified && metric('Paths verified',ratio(coverage.verified,coverage.paths),
-      h('progress',{value:coverage.verified,max:coverage.paths,'aria-label':'Paths verified',
+      h('progress',{value:coverage.verified,max:coverage.paths,'aria-label':'Paths verified','aria-description':verification,
         'aria-valuetext':ratio(coverage.verified,coverage.paths)})),
-    tally && metric('Worker replies',workerCount(tally)),
+    delegated && metric(leads ? 'Lead replies' : 'Worker replies',workerCount(delegated,false)),
     turns && metric('Provider turns',observed(live.responses)),
     (live.inputTokens > 0 || detail && turns) && metric('Input tokens',observed(live.inputTokens)),
     (live.outputTokens > 0 || detail && turns) && metric('Response tokens',observed(live.outputTokens)),
@@ -83,11 +108,14 @@ function job(ctx, run, detail, first) {
   const queued = run.status === 'queued';
   const live = !queued && run.live || {};
   const groups = Array.isArray(live.groups) ? live.groups.filter(Boolean) : [];
-  const {started,planned,binary,excluded} = run.coverage || {};
+  const {started,planned,binary,excluded,batch} = run.coverage || {};
+  const parallel = !queued && run.coverage?.parallel === true;
+  const leads = live.stage === 'synthesis';
+  const tally = groupTally(groups,parallel);
   const stage = queued ? 'Queued' : Object.hasOwn(stages,live.stage) ? stages[live.stage] : 'In progress';
   const title = run.repo + (run.number ? ' #' + run.number : ' · Code map');
   const pulse = !ctx.demo && !ctx.failure && !queued;
-  const pass = !queued && started > 0 && planned >= started;
+  const pass = !queued && count(started) && count(planned) && planned > 0 && planned >= started && (parallel || started > 0);
   const elapsed = clock(queued ? run.createdAt : run.startedAt);
   const since = clock(live.since);
   const deadline = detail && clock(live.deadline,'deadline');
@@ -97,19 +125,27 @@ function job(ctx, run, detail, first) {
       !detail && h('a',{class:'live-link',href:'#/'+path(run),'aria-label':'Open live run for '+title},
         icon(run.number ? 'reviews' : 'map',16),h('bdi','',title),icon('right',14)),
       h('strong','live-stage',h('span',{class:pulse ? 'live-dot pulsing' : 'live-dot','aria-hidden':'true'}),stage),
-      pass && h('span','live-pass','Pass '+ratio(started,planned)),
+      pass && h('span','live-pass',(parallel ? 'Passes started ' : 'Pass ')+ratio(started,planned)),
+      parallel && count(batch) && batch > 0 && h('span','live-wave',
+        fmt(batch)+(batch===1 ? ' pass' : ' passes')+' scheduled in this wave'),
       h('div','live-times',
         since && h('span','','Stage ',since),
         elapsed && h('span','',queued ? 'Waiting ' : 'Elapsed ',elapsed),
         deadline && h('span','','Deadline · ',deadline))),
     first && !queued && !ctx.demo && !ctx.failure && activityScene(run),
-    !queued && stats(run,live,groups,detail),
+    !parallel && run.number > 0 && !groups.length && preparing(live.stage) &&
+      h('p','live-hint','Review activity is pending while Argus prepares the changes.'),
+    parallel && dispatchStats(tally,live,leads),
+    !queued && stats(run,live,groups,detail,!parallel && tally,leads),
     groups.length > 0 && h('div','live-breakdown',
-      h('ul',{role:'list','aria-label':'Current pass groups',class:'live-groups'},shown.map(group=>groupCard(group,detail))),
+      h('ul',{role:'list','aria-label':parallel ? 'Current wave groups' : 'Current pass groups',class:'live-groups'},
+        shown.map(group=>groupCard(group,detail,parallel,leads))),
       groups.length > shown.length && anchor(path(run),'View all '+fmt(groups.length)+' groups','text-link')),
-    groups.length > 0 && h('p','live-hint',detail ?
-      'Activity covers the current pass. Worker replies count workers who finished a response. Provider turns include coordinator and tool activity. Path verification spans all passes.' :
-      'Activity covers the current pass. Path verification spans all passes.'),
+    tally && h('p','live-hint',parallel ?
+      (leads ? 'Leads check completed worker responses. ' : '')+'Active requests are dispatches awaiting a finished response in this wave.' :
+      'Replies count distinct participants observed in this pass with a finished response. They may have worked at different times.',
+      detail && ' Provider turns include coordinator and tool activity.'),
+    !queued && hasPaths(run.coverage) && h('p','live-hint live-verification',verification),
     detail && !queued && (binary > 0 || excluded > 0) && h('p','live-hint',
       [binary > 0 && fmt(binary)+' binary paths',excluded > 0 && fmt(excluded)+' excluded paths'].filter(Boolean).join(' · ')));
 }

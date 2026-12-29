@@ -50,14 +50,14 @@ func MaxTeam(mixed bool) int {
 	return 32
 }
 
-func (c Config) Validate() error { return c.validate(false) }
+func (c Config) Validate() error { return c.validate(false, 8) }
 
 // ValidateMixed checks the paid profile before it can start any sessions.
-func (c Config) ValidateMixed() error { return c.validate(true) }
+func (c Config) ValidateMixed() error { return c.validate(true, 8) }
 
-func (c Config) validate(mixed bool) error {
-	if limit := MaxTeam(mixed); c.Team < 8 || c.Team > limit {
-		return errors.New("harness requires 8 to " + strconv.Itoa(limit) + " review workers")
+func (c Config) validate(mixed bool, minimum int) error {
+	if limit := MaxTeam(mixed); c.Team < minimum || c.Team > limit {
+		return errors.New("harness requires " + strconv.Itoa(minimum) + " to " + strconv.Itoa(limit) + " review workers")
 	}
 	switch c.Depth {
 	case "survey", "standard", "deep":

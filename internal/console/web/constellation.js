@@ -17,7 +17,10 @@ export function activityScene(run, saved = false) {
   const plus = h('button',{'aria-label':'Zoom in'},'+');
   const minus = h('button',{'aria-label':'Zoom out'},'−');
   const camera = h('div','orbit-camera',minus,reset,plus);
-  const title = h('strong'), totals = h('span');
+  const title = h('strong'), totals = h('span'), scope = h('span');
+  const filter = h('button',{'aria-label':'Show linked files only'});
+  let linkedOnly=false, currentRun;
+  filter.onclick=()=>{linkedOnly=!linkedOnly;update(currentRun);};
   const motion = h('button', {'aria-label':'Pause map motion'});
   const expand = h('button', {'aria-label':'Expand map'});
   const select = h('select', {'aria-label':'Inspect a mapped file'});
@@ -25,10 +28,10 @@ export function activityScene(run, saved = false) {
   info.hidden = true;
   const roster = h('div',{class:'orbit-roster',tabindex:0,'aria-label':'Observed agent activity',role:'group'});
   const progress = h('div','orbit-progress');
-  const guide = h('div','orbit-guide','◇ Lead   ○ Worker   ● Replied   ·   Arcs point to dependencies');
+  const guide = h('div','orbit-guide','◇ Agent   ·   ● Replied   ·   Arcs point to dependencies');
   const key = h('div','orbit-key');
   const root = h('section',{class:'orbit','aria-label':'Dependency constellation'},
-    canvas,space,camera,roster,progress,guide,h('div','orbit-top',h('div','orbit-heading',title,totals),h('div','orbit-controls',motion,expand)),
+    canvas,space,camera,roster,progress,guide,h('div','orbit-top',h('div','orbit-heading',title,totals,scope,filter),h('div','orbit-controls',motion,expand)),
     h('div','orbit-base',key,select),info);
   const ctx = canvas.getContext('2d');
   let renderer;
@@ -67,14 +70,23 @@ export function activityScene(run, saved = false) {
     invalidate();
   }
   function update(next) {
+    currentRun=next;
     const live = saved ? {} : next.live || {};
     const map = live.graph || next.map || {};
     const changed = new Set(map.changedPaths || map.changed_paths || []);
     const targets = new Set(live.targets || []);
-    const links = (map.links || []).slice(0,160);
-    const files = new Set([...targets,...links.flatMap(e=>[e.from,e.to]),...changed,...(map.paths || [])]);
+    const links = (map.links || []).slice(0,2000);
+    const endpoints = new Set(links.flatMap(e=>[e.from,e.to]));
+    const all = new Set([...endpoints,...changed,...(map.paths || []),...targets]);
+    const unlinked=all.size-endpoints.size;
+    if (!unlinked || !links.length) linkedOnly=false;
+    const files = linkedOnly ? endpoints : all;
+    filter.hidden=!unlinked || !links.length;
+    filter.setAttribute('aria-pressed',String(linkedOnly));
+    filter.textContent=linkedOnly?'Show all sampled files':unlinked+' without visible links · Hide';
+    filter.title='A missing link in a sample does not prove a file has no dependencies.';
     const old = new Map(scene.nodes.map(node=>[node.path,node]));
-    const nodes = [...files].slice(0,200).map(path => ({
+    const nodes = [...files].slice(0,940).map(path => ({
       path, born:old.get(path)?.born ?? scene.time,
       target:targets.has(path), changed:changed.has(path), degree:0
     }));
@@ -127,14 +139,25 @@ export function activityScene(run, saved = false) {
     guide.hidden = !scene.groups.length;
     progress.textContent = '';
     if (!saved && Number.isInteger(map.parsed)) {
-      progress.textContent = [map.parsed+' parsed',map.reused+' reused',map.headParsed+' PR files',map.edges+' base links'].join('   /   ');
+      progress.textContent = [map.parsed+' parsed',map.reused+' reused',map.headParsed+' PR files parsed',map.edges+' base links'].join('   /   ');
     }
     if (saved && next.repo) progress.textContent = next.repo;
     scene.expanded = root.classList.contains('expanded');
-    title.textContent = saved?'Map snapshot':live.stage==='map' ? (map.phase || 'Mapping'):'Dependency map';
-    totals.textContent = nodes.length ? nodes.length+' files · '+scene.links.length+' links sampled' : 'Awaiting index';
+    const exact=map.phase==='complete' && Number.isInteger(map.nodesTotal);
+    const shown=nodes.length-targetsOutside(map, nodes);
+    const allLinks=exact && map.linksTotal===scene.links.length && shown===map.nodesTotal;
+    const kind=next.number?'PR':'Base';
+    title.textContent=(saved?'Saved ':live.stage==='map' && map.phase!=='complete'?(map.phase||'Indexing')+' · ':'')+kind+(allLinks?' graph':' sample');
+    totals.textContent=nodes.length ? nodes.length+' files · '+scene.links.length+' links shown':'Awaiting index';
+    scope.textContent=exact ? map.nodesTotal+' files · '+map.linksTotal+' links in index':
+      next.number && next.coverage?.paths ? next.coverage.paths+' changed paths' :
+      map.files!=null?map.files+' base files':'';
+    function targetsOutside(map,nodes) {
+      const indexed=new Set(map.paths || []);
+      return nodes.filter(n=>!indexed.has(n.path)).length;
+    }
     key.replaceChildren(h('span','','Indexed'),changed.size && h('span','delta','Changed') || '',
-      targets.size && h('span','focus','In pass') || '');
+      targets.size && h('span','focus',next.coverage?.parallel?'In batch':'In pass') || '');
     invalidate();
   }
   function controls() {

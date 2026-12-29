@@ -33,6 +33,7 @@ type liveActivity struct {
 	OutputTokens int               `json:"outputTokens"`
 	Groups       []liveGroup       `json:"groups"`
 	Deadline     time.Time         `json:"deadline"`
+	ReuseGraph   bool              `json:"reuseGraph,omitempty"`
 	Graph        *codemap.Activity `json:"graph,omitempty"`
 	Targets      []string          `json:"targets,omitempty"`
 }
@@ -40,6 +41,8 @@ type liveActivity struct {
 type liveGroup struct {
 	Label         string                  `json:"label"`
 	Expected      int                     `json:"expected"`
+	Started       int                     `json:"started"`
+	Active        int                     `json:"active"`
 	Workers       int                     `json:"workers"`
 	Responses     int                     `json:"responses"`
 	Events        int                     `json:"events"`
@@ -53,6 +56,7 @@ type liveGroup struct {
 // A state request can copy the small live view while holding Service.mu.
 type runActivity struct {
 	mu   sync.Mutex
+	team int
 	view liveActivity
 }
 
@@ -78,26 +82,35 @@ func newRunActivity(ctx context.Context, cfg review.Config, pr bool, start time.
 	default:
 		groups = append(groups, liveGroup{Label: "Astra 6.3", Expected: cfg.Team})
 	}
-	return &runActivity{view: liveActivity{Stage: "access", Since: start, Deadline: deadline, Groups: groups}}
+	return &runActivity{team: cfg.Team, view: liveActivity{Stage: "access", Since: start, Deadline: deadline, Groups: groups}}
 }
 
 func (a *runActivity) stage(stage string) {
 	switch stage {
-	case "access", "fetch", "map", "inventory", "review", "verify", "publish":
+	case "access", "fetch", "map", "inventory", "review", "synthesis", "verify", "publish":
 	default:
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	v := &a.view
-	if stage == "review" {
+	if stage == "review" || stage == "synthesis" {
 		// Successive passes may both be named review. Each creates new
 		// processes with fresh cumulative counters at the same group indexes.
 		for i, g := range v.Groups {
-			v.Groups[i] = liveGroup{Label: g.Label, Expected: g.Expected}
+			expected := g.Expected
+			if v.Stage == "synthesis" {
+				expected = harness.GroupSize(a.team, len(v.Groups), i)
+			}
+			if stage == "synthesis" {
+				expected = 0
+			}
+			v.Groups[i] = liveGroup{Label: g.Label, Expected: expected}
 		}
 		v.LastEvent = time.Time{}
-		v.Targets = nil
+		if stage == "review" {
+			v.Targets = nil
+		}
 	} else if stage == v.Stage {
 		return
 	}
@@ -108,7 +121,7 @@ func (a *runActivity) observe(event harness.Activity) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	v := &a.view
-	if v.Stage != "review" || event.Group < 0 || event.Group >= len(v.Groups) {
+	if v.Stage != "review" && v.Stage != "synthesis" || event.Group < 0 || event.Group >= len(v.Groups) {
 		return
 	}
 	g := &v.Groups[event.Group]
@@ -119,6 +132,10 @@ func (a *runActivity) observe(event harness.Activity) {
 	// A terminal snapshot can correct provisional token counts. Replace,
 	// never add, the previous sample for this process.
 	g.Events, g.Responses, g.Workers, g.Done = event.Events, event.Responses, event.Workers, event.Done
+	g.Started, g.Active = event.Started, event.Active
+	if v.Stage == "synthesis" {
+		g.Expected = event.Expected
+	}
 	g.input, g.output = event.InputTokens, event.OutputTokens
 	g.Agents = slices.Clone(event.Agents)
 	v.LastEvent = time.Now().UTC()

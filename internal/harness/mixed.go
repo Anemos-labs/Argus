@@ -145,6 +145,7 @@ func GroupSize(team, models, i int) int {
 }
 
 type group struct {
+	batch   *batchEvidence
 	index   int
 	config  Config
 	model   string
@@ -218,24 +219,7 @@ func Mixed(ctx context.Context, cfg Config, binary, keyFile, src, parent string,
 	if share <= 0 || math.IsInf(share, 0) {
 		return nil, failed, errors.New("a mixed review requires a positive budget per model")
 	}
-	if err := CheckCheckout(src); err != nil {
-		return nil, failed, err
-	}
-	if !outside(src, parent) || !outside(src, keyFile) || !filepath.IsAbs(keyFile) {
-		return nil, failed, errors.New("review state and provider credentials must reside outside the checkout")
-	}
-	if !filepath.IsAbs(binary) && filepath.Base(binary) != binary {
-		return nil, failed, errors.New("mixed review requires a trusted Sleipnir executable")
-	}
-	path, err := exec.LookPath(binary)
-	if err != nil || !outside(src, path) {
-		return nil, failed, errors.New("mixed review requires a trusted Sleipnir executable")
-	}
-	cli, err := Preflight(ctx, path)
-	if err != nil {
-		return nil, failed, err
-	}
-	key, err := readKey(keyFile)
+	path, key, err := prepareMixed(ctx, binary, keyFile, src, parent)
 	if err != nil {
 		return nil, failed, err
 	}
@@ -256,7 +240,7 @@ func Mixed(ctx context.Context, cfg Config, binary, keyFile, src, parent string,
 	var wg sync.WaitGroup
 	for i := range groups {
 		wg.Go(func() {
-			if err := groups[i].run(ctx, cli.Binary, key, src, parent); err != nil {
+			if err := groups[i].run(ctx, path, key, src, parent); err != nil {
 				cancel(groups[i].failure(err))
 			}
 		})
@@ -282,6 +266,33 @@ func Mixed(ctx context.Context, cfg Config, binary, keyFile, src, parent string,
 		return nil, total, err
 	}
 	return all, total, nil
+}
+
+// prepareMixed validates the checkout and pinned CLI before reading the
+// dedicated provider key. The caller must clear the returned bytes.
+func prepareMixed(ctx context.Context, binary, keyFile, src, parent string) (string, []byte, error) {
+	if err := CheckCheckout(src); err != nil {
+		return "", nil, err
+	}
+	if !outside(src, parent) || !outside(src, keyFile) || !filepath.IsAbs(keyFile) {
+		return "", nil, errors.New("review state and provider credentials must reside outside the checkout")
+	}
+	if !filepath.IsAbs(binary) && filepath.Base(binary) != binary {
+		return "", nil, errors.New("mixed review requires a trusted Sleipnir executable")
+	}
+	path, err := exec.LookPath(binary)
+	if err != nil || !outside(src, path) {
+		return "", nil, errors.New("mixed review requires a trusted Sleipnir executable")
+	}
+	cli, err := Preflight(ctx, path)
+	if err != nil {
+		return "", nil, err
+	}
+	key, err := readKey(keyFile)
+	if err != nil {
+		return "", nil, err
+	}
+	return cli.Binary, key, nil
 }
 
 func outside(root, candidate string) bool {
@@ -315,7 +326,8 @@ func (g *group) run(ctx context.Context, binary string, key []byte, src, parent 
 	defer os.RemoveAll(home)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stream := &Stream{mixedModel: g.model, mixedWorkers: g.config.Team, Abort: cancel, Progress: g.config.Progress, activity: Activity{Group: g.index}}
+	stream := &Stream{mixedModel: g.model, mixedWorkers: g.config.Team, batch: g.batch,
+		Abort: cancel, Progress: g.config.Progress, activity: Activity{Group: g.index}}
 	cmd := g.config.Command(ctx, binary, g.config.runArgs("-", g.model, ""))
 	cmd.Dir = src
 	cmd.Env = append(Env(home), "HEIMDALLM_API_KEY="+string(key))
@@ -324,6 +336,11 @@ func (g *group) run(ctx context.Context, binary string, key []byte, src, parent 
 	cmd.WaitDelay = 5 * time.Second
 	runErr := cmd.Run()
 	cmd.Env = nil
+	return g.accept(stream, key, runErr)
+}
+
+func (g *group) accept(stream *Stream, key []byte, runErr error) error {
+	var err error
 	g.stats, err = stream.summarize()
 	if err != nil {
 		return err
@@ -338,7 +355,11 @@ func (g *group) run(ctx context.Context, binary string, key []byte, src, parent 
 		return errors.New("unexpected billing route or provider budget exceeded")
 	}
 	answers := stream.Answers()
-	if len(answers) < g.config.Team+1 || strings.TrimSpace(answers["main"]) == "" {
+	if g.batch != nil {
+		if len(answers) != g.config.Team || g.stats.Workers != g.config.Team {
+			return errStream
+		}
+	} else if len(answers) < g.config.Team+1 || strings.TrimSpace(answers["main"]) == "" {
 		return errors.New("incomplete group answer set")
 	}
 	for _, text := range answers {

@@ -75,7 +75,7 @@ func panelCoordinator(cfg Config, diff changes.Diff, source string, workers map[
 		Line int    `json:"line"`
 		Text string `json:"claim"`
 	}
-	if cfg.Team < 8 || cfg.Team > 32 || len(workers) != cfg.Team {
+	if cfg.Team < 8 || cfg.Team > harness.MaxTeam(len(cfg.Models) > 0) || len(workers) != cfg.Team {
 		return "", &harness.PanelRejection{Reason: "worker_count"}
 	}
 	const maxClaims = 160

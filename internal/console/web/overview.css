@@ -131,10 +131,14 @@
   @keyframes live-pulse {0%,100% {box-shadow:0 0 0 2px #8fb8ff18} 52% {box-shadow:0 0 0 6px #8fb8ff24}}
 }
 .live-pass {padding:3px 8px;font:560 12px/1.4 var(--mono);border-radius:5px;background:var(--raised);color:var(--soft)}
+.live-wave {font-size:12px;color:var(--soft);font-variant-numeric:tabular-nums}
 .live-times {margin-left:auto;font-size:12px;gap:5px 15px;color:var(--muted)}
 .live-times:empty {display:none}
 .live-times [data-live-at] {font-weight:550;color:var(--soft);white-space:nowrap}
 .live-stats {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(114px,100%),1fr));gap:10px 14px}
+.live-stats.live-dispatch {grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:10px 12px;background:var(--rail);border:1px solid var(--border);border-radius:7px;font-variant-numeric:tabular-nums}
+.live-dispatch .live-metric:first-child dd {color:var(--blue)}
+.live-dispatch .live-metric+.live-metric {border-left:1px solid var(--border);padding-left:12px}
 .live-metric {display:grid;align-content:start;gap:3px;min-width:0}
 .live-metric dt {color:var(--muted);font-size:12px}
 .live-metric dd {font-size:16px;font-weight:620;letter-spacing:-.025em;line-height:1.35}
@@ -150,7 +154,8 @@
 .live-finished {color:var(--soft);font-size:11.5px;gap:4px}
 .live-group-numbers {color:var(--muted);margin-top:4px}
 .live-group-numbers strong {color:var(--blue);font-weight:550}
-.live-hint {font-size:12px;color:var(--muted)}
+.live-hint {font-size:12px;line-height:1.5;color:var(--muted)}
+.live-hint+.live-verification {margin-top:-8px}
 @media (min-width:775px) and (max-width:1170px) {
   .live-stats:has(.live-metric:nth-child(6)) {grid-template-columns:repeat(4,minmax(0,1fr))}
 }
@@ -161,4 +166,9 @@
   .live-stats {grid-template-columns:repeat(auto-fit,minmax(min(110px,100%),1fr));gap:12px}
   .live-metric dd {font-size:15px}
   .live-group {padding:8px 10px}
+}
+@media (max-width:480px) {
+  .live-stats.live-dispatch {grid-template-columns:minmax(0,1fr);gap:6px}
+  .live-dispatch .live-metric {display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between}
+  .live-dispatch .live-metric+.live-metric {border-left:none;padding-left:0}
 }

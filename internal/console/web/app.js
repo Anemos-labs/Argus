@@ -503,12 +503,17 @@ async function sampleActivity() {
     if (current !== sequence || result.unchanged || demo) return;
     const updates = result.data?.runs;
     if (!updates || Object.keys(updates).length !== active.length ||
-        active.some(r => !Object.hasOwn(updates,r.id) || !r.live || updates[r.id].since !== r.live.since)) {
+        active.some(r => !Object.hasOwn(updates,r.id) || !r.live || updates[r.id].since !== r.live.since ||
+          (updates[r.id].reuseGraph && r.live.graph?.phase !== 'complete'))) {
       poll();
       return;
     }
     activityTag = result.tag;
-    for (const run of active) run.live = updates[run.id];
+    for (const run of active) {
+      const update = updates[run.id];
+      if (update.reuseGraph) update.graph = run.live.graph;
+      run.live = update;
+    }
     if (document.querySelector('dialog[open]') || document.activeElement.matches('input,textarea,select:not(.orbit select)')) {
       pending = true;
     } else updateActivity();

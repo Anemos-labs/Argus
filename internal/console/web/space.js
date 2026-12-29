@@ -1,5 +1,6 @@
 import {skyShader} from './galaxy.js';
 import {irisShader} from './iris.js';
+import {topologyCache} from './topology.js';
 
 // World positions are rotated into camera coordinates once per frame. Use
 // the same pinhole projection for the picking and annotation layer as GL.
@@ -10,14 +11,7 @@ function unit(key) {
   h=Math.imul(h^(h>>>16),0x45d9f3b);
   return ((h^(h>>>16))>>>0)/4294967296;
 }
-function locate(n) {
-  const dir=n.path.split('/').slice(0,-1).join('/');
-  const a=(dir?unit(dir)*2*pi+(unit(n.path)-.5)*1.45:unit(n.path)*2*pi);
-  const r=.42+.59*unit('dist'+n.path);
-  const x=r*Math.cos(a), z=r*Math.sin(a);
-  const y=(unit('layer'+dir)-.5)*.33+(unit('height'+n.path)-.5)*.34;
-  return [x,y,z];
-}
+const ease=x=>x<=0?0:x>=1?1:x*x*(3-2*x);
 const quad = `#version 300 es
 precision highp float;
 out vec2 uv;
@@ -188,6 +182,43 @@ export function spaceRenderer(canvas) {
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   const backdrop=gl.createFramebuffer();
   let zoom=1,center=[0,0,0],previousTime=0;
+  const layout=topologyCache();
+  let positions,world=new Map(),moving=[],movedAt=0;
+  function positionFiles(s,paused) {
+    const next=layout(s);
+    if (next!==positions) {
+      const previous=world;
+      positions=next;
+      world=new Map(next);
+      moving=[];
+      movedAt=s.time;
+      // Interpolate around the eye instead of cutting through it. When a
+      // fresh snapshot interrupts a move, start at its visible position.
+      if (!paused) for (const [path,b] of next) {
+        const a=previous.get(path);
+        if (!a || (a[0]===b[0] && a[1]===b[1] && a[2]===b[2])) continue;
+        const output=[...a];
+        world.set(path,output);
+        const turn=Math.atan2(a[0]*b[2]-a[2]*b[0],a[0]*b[0]+a[2]*b[2]);
+        moving.push({output,angle:Math.atan2(a[2],a[0]),turn,start:Math.hypot(a[0],a[2]),
+          end:Math.hypot(b[0],b[2]),y:a[1],dy:b[1]-a[1]});
+      }
+    }
+    if (!moving.length) return;
+    const f=paused?1:ease((s.time-movedAt)*2.3);
+    if (f>=1) {
+      moving=[];
+      world=positions;
+      return;
+    }
+    for (const move of moving) {
+      const angle=move.angle+f*move.turn;
+      const radius=move.start+(move.end-move.start)*f;
+      move.output[0]=radius*Math.cos(angle);
+      move.output[1]=move.y+move.dy*f;
+      move.output[2]=radius*Math.sin(angle);
+    }
+  }
   let pixels=1850000,slowFrames=0;
   let sw=0,sh=0;
   const dispose=()=>gl.getExtension('WEBGL_lose_context')?.loseContext();
@@ -203,9 +234,10 @@ export function spaceRenderer(canvas) {
     const W=Math.round(w*ratio),H=Math.round(h*ratio);
     if (canvas.width!==W || canvas.height!==H) {canvas.width=W;canvas.height=H;}
     const sin=Math.sin(yaw),cos=Math.cos(yaw),sp=Math.sin(pitch),cp=Math.cos(pitch);
-    const chosen=nodes.find(n=>n.path===focus);
-    const destination=chosen?locate(chosen):[0,0,0];
-    const k=paused?1:1-Math.exp(-Math.min(.12,time-previousTime)*9);
+    positionFiles(s,paused);
+    const chosen=world.get(focus);
+    const destination=chosen || [0,0,0];
+    const k=paused?1:1-Math.exp(-Math.max(0,Math.min(.12,time-previousTime))*9);
     previousTime=time;
     center=center.map((v,i)=>v+(destination[i]-v)*k);
     zoom+=((chosen?1.72:1)*s.zoom-zoom)*k;
@@ -251,7 +283,13 @@ export function spaceRenderer(canvas) {
     gl.enable(gl.BLEND);
     const core=transform(0,0,0);
     const [cx,cy,scale]=screen(core);
-    const r=Math.min(h*.72, (w-left)*.43,scale*.30);
+    let r=Math.min(h*.72, (w-left)*.43,scale*.30);
+    if (chosen) {
+      // In an edge-on orbit a centred selection can line up exactly with
+      // the optical axis. Keep the selected file legible as the lens recedes.
+      const [fx,fy]=screen(transform(...chosen));
+      r=Math.min(r,Math.max(0,Math.hypot(fx-cx,fy-cy)-14));
+    }
     s.eye={x:cx,y:cy,r};
     const stars=[],points=[[],[]],edges=[];
     for(const [x,y,z,b,warm] of dust) {
@@ -262,9 +300,9 @@ export function spaceRenderer(canvas) {
     gl.blendFunc(gl.SRC_ALPHA,gl.ONE);
     use(files);drawPoints(stars);
     for(const n of nodes) {
-      const age=Math.max(0,time-n.born);
+      const age=Math.max(0,time-(n.born ?? -1));
       const f=paused?1:1-Math.max(0,1-age*1.05)**3;
-      n.world=locate(n).map(v=>v*f);
+      n.world=world.get(n.path);
       const p=transform(...n.world);
       n.pos=p;
       const [x,y,size]=screen(p);
@@ -275,16 +313,24 @@ export function spaceRenderer(canvas) {
       n.rgb=n.target?[.18,1,.68]:n.changed?[1,.58,.11]:[.18,.73,1];
       const bright=hot || n.target;
       n.size=(bright?46:25+Math.min(13,n.degree*2))*Math.max(.48,Math.min(1.75,size*2.35/focal));
-      n.occluded=p[2]<core[2] && Math.hypot(x-cx,y-cy)<r*.58;
-      points[Number(p[2]>=core[2])].push(n);
+      const clearance=Math.hypot(x-cx,y-cy)-r*.91-n.size*.14;
+      const visibility=n.path===focus || !r ? 1 : ease(clearance/10);
+      n.occluded=visibility<.1;
+      n.size*=visibility*f;
+      if (!n.occluded) points[Number(p[2]>=core[2])].push(n);
     }
-    for (const e of links) {
+    const density=Math.min(1,Math.sqrt(155/Math.max(1,links.length)));
+    for (let i=0;i<links.length;i++) {
+      const e=links[i];
       const {a,b}=e;
       const hot=highlighted && (a.path===highlighted || b.path===highlighted);
       if (hot) {a.rank+=150;b.rank+=150;}
-      const mid=a.world.map((v,i)=>(v+b.world[i])*.58);
-      mid[1]+=(unit(e.from+e.to)-.5)*.75;
-      edges.push(...a.pos,...transform(...mid),...b.pos,...a.rgb,unit(e.to+e.from),hot?2:highlighted?.12:a.target?1.6:.85);
+      const [x,y,z]=a.world,[X,Y,Z]=b.world;
+      const phase=(i*.618034)%1;
+      const lift=(phase-.5)*Math.min(.72,.12+Math.hypot(x-X,y-Y,z-Z)*.6);
+      const mid=transform((x+X)*.54,(y+Y)*.5+lift,(z+Z)*.54);
+      const intensity=hot?2:density*(highlighted?.12:a.target?1.6:.85);
+      edges.push(...a.pos,...mid,...b.pos,...a.rgb,phase,intensity);
     }
     // Each probe corresponds to one participant observed by the harness.
     // Its orbital plane is its model group, never a claim about file access.

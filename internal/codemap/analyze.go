@@ -165,6 +165,7 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		}
 	}
 	before := base.resolved
+	current := before
 	report.Edges = len(before.links)
 	report.Partial = before.partial
 	if !compare {
@@ -197,6 +198,8 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 			if err != nil {
 				return Report{}, err
 			}
+			// Even an empty overlay is authoritative after deleting all files.
+			current = after
 			break
 		}
 		for _, f := range newFiles.files {
@@ -213,7 +216,7 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 	}
 	report.Truncated = report.Truncated || report.Partial
 	if progress != nil && ctx.Err() == nil {
-		progress.complete(report)
+		progress.complete(report, current)
 	}
 	return report, ctx.Err()
 }

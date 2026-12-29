@@ -17,6 +17,8 @@ import (
 // ReviewCoverage counts each path once. Only a complete, independently
 // reviewed pass contributes verified files. No model-supplied text is stored.
 type ReviewCoverage struct {
+	Parallel bool   `json:"parallel,omitempty"`
+	Batch    int    `json:"batch,omitempty"`
 	Paths    int    `json:"paths"`
 	Verified int    `json:"verified"`
 	Binary   int    `json:"binary"`
@@ -152,6 +154,9 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 		for _, f := range batch.Files {
 			remaining[f.Path]++
 		}
+	}
+	if cfg.FileOnly && cfg.Restricted && len(cfg.Models) > 0 && !cfg.Panel {
+		return rn.parallelPasses(ctx, src, base, out, passes, c, combined, remaining, diff.Partial, progress, harness.Batch)
 	}
 	for i := range passes {
 		if i >= limit {

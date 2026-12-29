@@ -120,7 +120,7 @@ func resolveProgress(ctx context.Context, files map[string]*file, progress *acti
 			g.links = append(g.links, Link{From: p, To: to, Kind: deps[to]})
 		}
 		if progress != nil {
-			progress.linked(g.paths[:i+1], g.links)
+			progress.linked(g.paths[:i+1], g.links, len(g.paths))
 		}
 	}
 	g.partial = r.partial

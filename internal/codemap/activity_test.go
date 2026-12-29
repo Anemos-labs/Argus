@@ -38,12 +38,12 @@ func TestActivityCadenceAndIsolation(t *testing.T) {
 	}
 	paths := []string{"a.ts", "b.ts"}
 	links := []Link{{"a.ts", "b.ts", "imports"}}
-	tracker.linked(paths, links)
+	tracker.linked(paths, links, len(paths))
 	if len(got) != 3 {
 		t.Fatal("link update bypassed the rate limit")
 	}
 	now = now.Add(250 * time.Millisecond)
-	tracker.linked(paths, links)
+	tracker.linked(paths, links, len(paths))
 	links[0].To = "modified.ts"
 	if len(got) != 4 || got[3].Edges != 1 || len(got[3].Links) != 1 || got[3].Links[0].To != "b.ts" {
 		t.Fatal("link progress is missing or aliases the live graph")
@@ -51,14 +51,14 @@ func TestActivityCadenceAndIsolation(t *testing.T) {
 	tracker.overlay(1, tree{files: []entry{{path: "b.ts"}}})
 	tracker.indexed("b.ts", 1, 0)
 	now = now.Add(250 * time.Millisecond)
-	tracker.linked(paths, []Link{{"a.ts", "b.ts", "imports"}, {"c.ts", "d.ts", "imports"}})
+	tracker.linked(paths, []Link{{"a.ts", "b.ts", "imports"}, {"c.ts", "d.ts", "imports"}}, 4)
 	if len(got) != 6 || got[4].Phase != "overlay" || got[5].HeadParsed != 1 ||
-		got[5].Files != 2 || got[5].Edges != 1 || len(got[5].Links) != 1 || got[5].Links[0].To != "b.ts" {
+		got[5].Files != 2 || got[5].Edges != 1 || got[5].NodesTotal != 4 || got[5].LinksTotal != 2 || len(got[5].Links) != 1 || got[5].Links[0].To != "b.ts" {
 		t.Fatal("overlay lost baseline counts or surfaced unrelated links")
 	}
 	report := Report{Files: 2, Edges: 1, Parsed: 1, Reused: 1, HeadParsed: 1, Paths: paths,
 		Links: []Link{{"a.ts", "b.ts", "imports"}}, ChangedPaths: []string{"b.ts"}}
-	tracker.complete(report)
+	tracker.complete(report, graph{paths: report.Paths, links: report.Links})
 	if len(got) != 7 || got[6].Phase != "complete" {
 		t.Fatal("final event was throttled")
 	}
@@ -69,7 +69,7 @@ func TestActivityCadenceAndIsolation(t *testing.T) {
 }
 
 func TestActivityBoundsAndWireFields(t *testing.T) {
-	a := Activity{Phase: "complete"}
+	a := Activity{Phase: "linking"}
 	for i := range 200 {
 		a.Paths = append(a.Paths, fmt.Sprintf("unrelated/%03d.ts", i))
 		a.ChangedPaths = append(a.ChangedPaths, fmt.Sprintf("change/%03d.ts", i))
@@ -93,10 +93,10 @@ func TestActivityBoundsAndWireFields(t *testing.T) {
 	}
 	data, err := json.Marshal(Activity{Phase: "indexing"}.sample())
 	var fields map[string]json.RawMessage
-	if err != nil || json.Unmarshal(data, &fields) != nil || len(fields) != 9 {
+	if err != nil || json.Unmarshal(data, &fields) != nil || len(fields) != 11 {
 		t.Fatal("unexpected activity wire shape")
 	}
-	for _, key := range []string{"phase", "files", "edges", "parsed", "reused", "headParsed", "paths", "links", "changedPaths"} {
+	for _, key := range []string{"phase", "files", "edges", "nodesTotal", "linksTotal", "parsed", "reused", "headParsed", "paths", "links", "changedPaths"} {
 		if v := fields[key]; len(v) == 0 || string(v) == "null" {
 			t.Fatalf("missing activity field %q", key)
 		}
@@ -138,7 +138,8 @@ func TestAnalyzeActivityColdWarmAndOverlay(t *testing.T) {
 			want = []string{"indexing", "linking", "overlay", "complete"}
 		}
 		if !slices.Equal(slices.Compact(phases), want) || last.Parsed != run.parsed || last.Files != report.Files ||
-			last.Edges != report.Edges || last.Parsed != report.Parsed || last.Reused != report.Reused ||
+			last.Edges != report.Edges || last.NodesTotal != report.Files || last.LinksTotal != report.Edges ||
+			last.Parsed != report.Parsed || last.Reused != report.Reused ||
 			last.HeadParsed != report.HeadParsed || !slices.Equal(last.ChangedPaths, report.ChangedPaths) ||
 			!slices.Equal(last.Links, report.Links) || len(last.Links) == 0 {
 			t.Fatalf("activity diverged from analysis for phases %v", want)

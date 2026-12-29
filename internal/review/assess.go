@@ -411,6 +411,9 @@ func corroborates(a, b observation) bool {
 // catches a problem the others missed. Only independent child answers count
 // towards the final evidence threshold, never the coordinators' summaries.
 func combineGroups(cfg Config, answers map[string]string) (map[string]string, error) {
+	return combineQuotas(cfg, answers, nil)
+}
+func combineQuotas(cfg Config, answers map[string]string, quotas []int) (map[string]string, error) {
 	if cfg.Team < 8 || cfg.Team > harness.MaxTeam(true) || len(cfg.Models) == 0 || harness.ValidateModels(cfg.Models) != nil {
 		return nil, errors.New("Invalid model roster.")
 	}
@@ -442,6 +445,9 @@ func combineGroups(cfg Config, answers map[string]string) (map[string]string, er
 			}
 		}
 		needed := harness.GroupSize(cfg.Team, len(cfg.Models), i)
+		if quotas != nil {
+			needed = quotas[i]
+		}
 		for id, raw := range answers {
 			worker, member := strings.CutPrefix(id, prefix)
 			if !member || worker == "" || worker == "main" || strings.Contains(worker, "/") {

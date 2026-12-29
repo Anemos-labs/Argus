@@ -65,9 +65,11 @@ type Stream struct {
 	agentIndex map[string]int
 	nextText   time.Time
 
-	// mixedModel is set only by Mixed after validating the model roster.
+	// Mixed and Batch supply a validated Heimdallm catalogue ID.
 	mixedModel   string
 	mixedWorkers int
+	// Batch requires a terminal task ledger instead of a coordinator.
+	batch *batchEvidence
 	// Panel additionally requires one independent, identifiable main session.
 	panel     *panelEvidence
 	line      []byte
@@ -133,7 +135,11 @@ func (s *Stream) Summary() (Stats, error) {
 	return stats, err
 }
 
-// Mixed and Panel defer their completion signal until their additional
+func (s *Stream) completedRun() bool {
+	return s.result && (s.batch != nil || s.main)
+}
+
+// Mixed, Batch and Panel defer their completion signal until their additional
 // per-process checks pass. Final usage and answer validation are identical.
 func (s *Stream) summarize() (Stats, error) {
 	if !s.finalized {
@@ -142,7 +148,7 @@ func (s *Stream) summarize() (Stats, error) {
 			s.event(s.line)
 		}
 		clear(s.line)
-		if !s.result || !s.main {
+		if !s.completedRun() {
 			s.reject(errors.New("Sleipnir did not report a complete run"))
 		}
 		for id, a := range s.answers {
@@ -219,6 +225,10 @@ func (s *Stream) event(line []byte) {
 	}
 	if json.Unmarshal(line, &kind) != nil || kind.Type == "" {
 		s.reject(errStream)
+		return
+	}
+	if s.batch != nil {
+		s.batchEvent(kind.Type, line)
 		return
 	}
 	if s.panel != nil && (s.result || !s.panel.observe(kind.Type, line)) {

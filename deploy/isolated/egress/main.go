@@ -16,7 +16,9 @@ import (
 const (
 	socket  = "/run/argus-egress/proxy.sock"
 	address = "127.0.0.1:18080"
-	limit   = 128
+	// Leave headroom for control traffic alongside 256 workers. Two descriptors
+	// per tunnel fit the 1024 descriptor limit in each proxy process.
+	limit = 320
 )
 
 func serve(l net.Listener, handle func(net.Conn)) error {

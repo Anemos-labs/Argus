@@ -11,12 +11,16 @@ const (
 )
 
 // Activity is a detached sample of a map in progress. File and edge counts
-// describe the trusted baseline. HeadParsed counts new work for a PR. Paths
-// and links are untrusted repository metadata, never source or commit IDs.
+// describe the trusted baseline. NodesTotal and LinksTotal count the current
+// graph before sampling, including a resolved PR overlay at completion.
+// HeadParsed counts new work for a PR. Paths and links are untrusted
+// repository metadata, never source or commit IDs.
 type Activity struct {
 	Phase        string   `json:"phase"`
 	Files        int      `json:"files"`
 	Edges        int      `json:"edges"`
+	NodesTotal   int      `json:"nodesTotal"`
+	LinksTotal   int      `json:"linksTotal"`
 	Parsed       int      `json:"parsed"`
 	Reused       int      `json:"reused"`
 	HeadParsed   int      `json:"headParsed"`
@@ -28,11 +32,12 @@ type Activity struct {
 // Only the tracker borrows analysis slices. The recipient can safely retain
 // or modify every snapshot, even while subsequent files are being resolved.
 type activityTracker struct {
-	notify func(Activity)
-	now    func() time.Time
-	next   time.Time
-	last   string
-	state  Activity
+	notify  func(Activity)
+	now     func() time.Time
+	next    time.Time
+	last    string
+	state   Activity
+	changes []entry
 }
 
 func startActivity(notify func(Activity)) *activityTracker {
@@ -57,6 +62,7 @@ func (t *activityTracker) indexed(p string, parsed, reused int) {
 		t.state.HeadParsed = parsed
 	} else {
 		t.state.Files, t.state.Parsed, t.state.Reused = parsed+reused, parsed, reused
+		t.state.NodesTotal = t.state.Files
 		if len(t.state.Paths) < maxPaths {
 			t.state.Paths = append(t.state.Paths, p)
 		}
@@ -67,13 +73,15 @@ func (t *activityTracker) indexed(p string, parsed, reused int) {
 func (t *activityTracker) linking(r Report, cached graph) {
 	t.state.Phase = "linking"
 	t.state.Files, t.state.Parsed, t.state.Reused = r.Files, r.Parsed, r.Reused
+	t.state.NodesTotal, t.state.LinksTotal = r.Files, len(cached.links)
 	if len(cached.paths) != 0 {
 		t.state.Paths, t.state.Links, t.state.Edges = cached.paths, cached.links, len(cached.links)
 	}
 	t.publish()
 }
 
-func (t *activityTracker) linked(paths []string, links []Link) {
+func (t *activityTracker) linked(paths []string, links []Link, total int) {
+	t.state.NodesTotal, t.state.LinksTotal = total, len(links)
 	if t.state.Phase == "linking" {
 		t.state.Edges = len(links)
 		t.state.Paths = paths[max(0, len(paths)-maxPaths):]
@@ -84,6 +92,8 @@ func (t *activityTracker) linked(paths []string, links []Link) {
 
 func (t *activityTracker) overlay(edges int, delta tree) {
 	t.state.Phase, t.state.Edges = "overlay", edges
+	t.state.NodesTotal, t.state.LinksTotal = t.state.Files, edges
+	t.changes = delta.files
 	t.state.Paths, t.state.Links = nil, nil
 	for _, change := range delta.files[:min(len(delta.files), maxActivityChanges)] {
 		t.state.ChangedPaths = append(t.state.ChangedPaths, change.path)
@@ -91,10 +101,9 @@ func (t *activityTracker) overlay(edges int, delta tree) {
 	t.publish()
 }
 
-func (t *activityTracker) complete(r Report) {
-	t.state = Activity{Phase: "complete", Files: r.Files, Edges: r.Edges, Parsed: r.Parsed,
-		Reused: r.Reused, HeadParsed: r.HeadParsed, Paths: r.Paths, Links: r.Links, ChangedPaths: r.ChangedPaths}
-	t.publish()
+func (t *activityTracker) complete(r Report, current graph) {
+	// Build this larger sample once. It never enters a report or the cache.
+	t.notify(completedActivity(r, current, t.changes))
 }
 
 // Prefer connected nodes to a prefix of the file list. Keep both endpoints
@@ -117,8 +126,8 @@ func (a Activity) sample() Activity {
 		}
 	}
 	for _, l := range a.Links[:min(len(a.Links), maxLinks)] {
-		// During re-resolution, show direct PR edges only. The final
-		// report supplies its own higher-order impact neighborhood.
+		// During re-resolution, show direct PR edges only. Completion
+		// samples the entire current graph separately.
 		if a.Phase == "overlay" && !changed[l.From] && !changed[l.To] {
 			continue
 		}

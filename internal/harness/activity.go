@@ -18,12 +18,15 @@ type AgentActivity struct {
 // Activity is a cumulative snapshot of one process, never a delta. Group
 // is zero for a delegated run, the roster index for Mixed, or the reviewer
 // index for Panel (the coordinator is at Team). Events counts nonempty text
-// fragments, responses and the successful terminal result. No session IDs,
+// fragments, batch starts, responses and the successful terminal result. No session IDs,
 // model output, tool arguments or other provider values enter the snapshot.
 type Activity struct {
 	Group                                                 int
 	Events, Responses, Workers, InputTokens, OutputTokens int
-	Done                                                  bool
+	// Batch reports the expected task count, distinct observed children and
+	// those still awaiting a final answer. Other profiles leave these zero.
+	Expected, Started, Active int
+	Done                      bool
 	// Bounded per process in observation order, including main if seen.
 	Agents []AgentActivity `json:"agents,omitempty"`
 }
@@ -50,6 +53,11 @@ func (s *Stream) agentEvent(id string) *AgentActivity {
 
 func (s *Stream) emitActivity() {
 	snapshot := s.activity
+	if s.batch != nil {
+		snapshot.Expected = len(s.batch.order)
+		snapshot.Started = len(s.batch.seen)
+		snapshot.Active = snapshot.Started - snapshot.Workers
+	}
 	snapshot.Agents = slices.Clone(snapshot.Agents)
 	s.Progress(snapshot)
 }
@@ -89,7 +97,7 @@ func (s *Stream) responseActivity(id string, answered bool, u usage) {
 
 func (s *Stream) completeActivity(independentWorker bool) {
 	a := &s.activity
-	if s.Progress == nil || a.Done || s.err != nil || !s.result || !s.main ||
+	if s.Progress == nil || a.Done || s.err != nil || !s.completedRun() ||
 		s.stats.Steps < 1 || s.stats.InputTokens < 1 || s.stats.OutputTokens < 1 ||
 		s.mixedModel == "" && (!s.stats.Plan || s.stats.CostUSD != 0) {
 		return

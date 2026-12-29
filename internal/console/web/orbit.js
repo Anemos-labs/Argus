@@ -1,3 +1,4 @@
+import {topologyCache} from './topology.js';
 // Perspective projection around the Argus iris. Lines are sampled dependency
 // edges only. Moving glints indicate direction, never file-read telemetry.
 const tau = 2*Math.PI;
@@ -47,13 +48,11 @@ function iris(c,x,y,t,r) {
   c.restore();
 }
 function position(n,s,x,y,rx,ry,paused) {
-  // Directory centers stay together across updates. Per-path jitter separates
-  // neighbors without iterative layout or a force simulation on the UI thread.
-  const dir=n.path.slice(0,Math.max(0,n.path.lastIndexOf('/')));
-  const a = seed(dir)*tau + seed(n.path)*(dir?2.5:tau) + s.rotation;
-  const b = seed('z'+n.path)*2-1;
-  const depth = Math.sin(a)*.65+b*.35;
-  const radius = .47+.5*seed('r'+n.path);
+  const [dx,height,dz]=s.coordinates.get(n.path);
+  const a=Math.atan2(dz,dx)+s.rotation;
+  const radius=Math.hypot(dx,dz)*.94;
+  const b=height*2;
+  const depth=Math.sin(a)*.65+b*.35;
   const p = paused?1:Math.min(1,(s.time-n.born)*1.6);
   const spread = 1-(1-p)**3;
   n.x = x+rx*radius*Math.cos(a)*spread;
@@ -115,6 +114,8 @@ export function drawOrbit(c,s,paused) {
   const focus=s.hover||s.selected;
   c.clearRect(0,0,w,h);
   c.lineWidth=1;
+  s.layout ||= topologyCache();
+  s.coordinates=s.layout(s);
   background(c,s,x,y,rx,ry);
   // A fixed instrument grid beneath the rotating data.
   for (let i=1;i<=4;i++) {
