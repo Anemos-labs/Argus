@@ -143,6 +143,9 @@ func (c ReviewCoverage) description() string {
 	if c.Excluded > 0 {
 		msg += fmt.Sprintf(" %d %s could not be supplied safely in full.", c.Excluded, plural(c.Excluded, "change", "changes"))
 	}
+	if c.Completed > 0 && c.Completed == c.Planned-c.Repacked && c.Verified < c.Paths && c.Stop == "" {
+		return msg + " All passes finished with partial file coverage. Findings stay local."
+	}
 	return msg + " Incomplete review. Findings stay local."
 }
 

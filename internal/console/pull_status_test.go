@@ -263,3 +263,32 @@ func TestPullStatusUnavailableRepository(t *testing.T) {
 	f.remote.mu.Unlock()
 	f.call(atlasPullStatus, nil, 502)
 }
+
+func TestPullStatusPrunedDuringRead(t *testing.T) {
+	f := newGitHubConsole(t)
+	f.register(71, "Atlas/Beacon", 200)
+	f.s.mu.Lock()
+	f.s.db.Runs = []Run{statusReview("leaving", 4)}
+	f.s.mu.Unlock()
+	f.remote.mu.Lock()
+	f.remote.editPR = func(pr *github.PullRequest) {
+		// A new review replaces this PR in the retained window before the
+		// request returns. Do not follow it with an unsolicited GitHub read.
+		if pr.Number != 4 {
+			t.Error("read a PR outside the requested snapshot")
+		}
+		f.s.mu.Lock()
+		f.s.db.Runs = []Run{statusReview("arriving", 5)}
+		f.s.mu.Unlock()
+	}
+	f.remote.mu.Unlock()
+	if rows := fetchStatus(t, f); len(rows) != 0 {
+		t.Fatal("returned a PR that was pruned during a read")
+	}
+	f.remote.mu.Lock()
+	f.remote.editPR = nil
+	f.remote.mu.Unlock()
+	if rows := fetchStatus(t, f); len(rows) != 1 || rows[0].Number != 5 {
+		t.Fatal("new retained PR unavailable on next request")
+	}
+}

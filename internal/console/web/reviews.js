@@ -48,7 +48,7 @@ const filters = {
   scope:[['','Current'],['all','All history'],['closed','Closed & merged']],
   type:[['','All runs'],['review','PR reviews'],['map','Code maps']],
   days:[['','All dates'],...reviewRanges],
-  status:[['','All statuses'],['active','Running or queued'],
+  status:[['','All statuses'],['active','Running or queued'],['finished','All passes finished'],
     ...['queued','running','completed','failed','partial','canceled','skipped'].map(x=>[x,capitalize(x)])],
   focus:[['','All outcomes'],['attention','Latest check issues'],['rules','Safeguard failures'],
     ['supply','Latest supply issues'],['critical','High or critical'],['findings','Any findings'],['usage','Reported usage']]
@@ -249,7 +249,7 @@ export function reviews(ctx) {
     const period = reviewPeriod(view.days);
     view.revalidateAt = period.until;
     let items = ctx.runs.filter(run => period.includes(run) && matches(run) &&
-      (view.status==='active' ? running(run) : !view.status || view.status===run.status) &&
+      (view.status==='active' ? running(run) : view.status==='finished' ? run.status==='completed' || finishedWithGaps(run) : !view.status || view.status===run.status) &&
       (!view.type || (run.number ? 'review' : 'map') === view.type) &&
       [run.repo, runName(run), run.head, ...(run.findings || []).map(f => [f.title,f.path,f.category].join(' ')),
         ...(run.policyFailures || []).map(f => [f.name,f.path].join(' ')),

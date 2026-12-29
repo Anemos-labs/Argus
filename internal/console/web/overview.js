@@ -258,7 +258,10 @@ export function overview(ctx) {
   const recent = current ? ctx.runs.filter(run=>!run.number || current.has(run)) : ctx.runs;
   const reviews = ctx.runs.filter(run=>run.number && period.includes(run));
   const reports = filters => reviewsPath({type:'review',days,scope:current?'all':'',...filters});
-  const done = reviews.filter(run=>run.status==='completed');
+  const done = reviews.filter(run=>run.status==='completed' || finishedWithGaps(run));
+  const gaps = done.filter(finishedWithGaps).length;
+  const finished = gaps ? fmt(done.length)+' finished · '+fmt(gaps)+' partial' :
+    !done.length && pending ? fmt(pending)+' in progress' : fmt(done.length)+' completed';
   const findings = reviews.flatMap(run=>run.findings||[]);
   const urgent = findings.filter(f=>f.severity==='critical' || f.severity==='high').length;
   const times = done.map(run=>(Date.parse(run.finishedAt)-Date.parse(run.startedAt))/1000)
@@ -291,10 +294,10 @@ export function overview(ctx) {
         current && h('small','','Includes closed PRs and earlier revisions.')),h('div','actions',
         anchor('operations','View performance','text-link','operations'),range)),
       h('section',{class:'pipeline','aria-label':'Review metrics'},
-        metric('PR reviews',fmt(reviews.length),!done.length && pending ? fmt(pending)+' in progress' : fmt(done.length)+' completed',reports()),
+        metric('PR reviews',fmt(reviews.length),finished,reports()),
         metric('Findings',noResults ? '—' : fmt(findings.length),noResults ? pending ? 'Awaiting results' : 'No completed reviews' :
           fmt(urgent)+' high or critical',reports({focus:'findings'})),
-        metric('Median time',duration(median),!done.length && pending ? 'Awaiting completion' : 'Completed reviews',reports({status:'completed'})),
+        metric('Median time',duration(median),!done.length && pending ? 'Awaiting completion' : gaps ? 'All passes finished' : 'Completed reviews',reports({status:gaps?'finished':'completed'})),
         metric('Tokens',tokens,cost,reports({focus:'usage'})),
         metric('Live jobs',fmt(active+waiting),jobCounts.join(' · ') || 'No active jobs',reviewsPath({status:'active'}))),
       reviews.length ? historyChart(reviews,Number(days)) :

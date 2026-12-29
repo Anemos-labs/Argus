@@ -389,3 +389,21 @@ test('recent runs show one current review per PR and maps while metrics cover al
   assert.equal(await link(lead,'Inspect failure').getAttribute('href'),'#/reviews/merged');
   assert.deepEqual(calls,[]);
 });
+
+test('finished passes with coverage gaps contribute to duration and keep a partial label',async t=>{
+  const state=fixture();
+  const now=Date.now(), startedAt=new Date(now-34000).toISOString();
+  state.system.pullStatus=true;
+  state.runs=[{createdAt:startedAt,startedAt,finishedAt:new Date(now).toISOString(),repo:state.projects[0].repo,
+    number:5,id:'partial',projectId:'p1',depth:'deep',status:'partial',pullState:'merged',
+    coverage:{paths:37,verified:35,completed:6,planned:6,parallel:true}}];
+  const {page}=await session(t,{state});
+  const metrics=page.getByRole('region',{name:'Review metrics'});
+  await metrics.getByText('1 finished · 1 partial').waitFor();
+  const median=metrics.getByRole('link').filter({hasText:'Median time'});
+  assert.match(await median.innerText(),/34s/);
+  await median.click();
+  await page.locator('main tbody a.row-link').waitFor();
+  assert.equal(await page.getByLabel('Status',{exact:true}).inputValue(),'finished');
+  await page.locator('main tbody').getByText('Partial coverage').waitFor();
+});
