@@ -1,3 +1,4 @@
+import {reserveScene} from './constellation.js';
 import {tickLive, updateActivity} from './live.js';
 import {h, icon, anchor, button, iconButton, field, modal, muted, toast, tick} from './ui.js';
 import {overview} from './overview.js';
@@ -435,11 +436,11 @@ function render(navigated = false) {
   document.title = (demo ? 'Sample · ' : '') + title + ' · Argus';
   const focused = document.activeElement;
   const focusKey = focused?.getAttribute('aria-label') || focused?.id;
-  const content = current === 'reviews' && detail ? reviewDetail(ctx, detail) : page(ctx, detail);
+  const orbit = root.querySelector('.orbit');
+  const content = reserveScene(()=>current === 'reviews' && detail ? reviewDetail(ctx, detail) : page(ctx, detail));
   const main = h('main', {id:'main', 'data-page':current, tabindex: -1}, content);
   const skip = button('Skip to content', () => main.focus(), null, 'skip');
-  root.replaceChildren(skip,
-    h('div', 'workspace', header(ctx, current),
+  const workspace = h('div', 'workspace', header(ctx, current),
       demo && h('div', 'banner sample', icon('eye'), 'Sample data · Read-only', button('Exit preview', toggleDemo, 'close', 'quiet')),
       !demo && ctx.system.modelPause?.paused && h('div', {class:'banner disconnected', role:'status'}, icon('stop'),
         ctx.system.modelPause.persisted ? 'Model work paused for all organizations.' :
@@ -447,7 +448,15 @@ function render(navigated = false) {
         anchor('settings','Manage pause','text-link')),
       !demo && failure && h('div', {class:'banner disconnected', role:'alert'}, icon('warning'), failure,
         button('Retry', () => refresh(true), 'refresh', 'quiet')),
-      main));
+      main);
+  const slot = main.querySelector('[data-orbit-slot]');
+  if (slot && orbit) {
+    const previous = [...root.childNodes];
+    root.append(skip,workspace);
+    slot.parentElement.moveBefore(orbit,slot);
+    slot.remove();
+    previous.forEach(el=>el.remove());
+  } else root.replaceChildren(skip,workspace);
   if (navigated) {
     window.scrollTo(0, 0);
     main.focus({preventScroll:true});

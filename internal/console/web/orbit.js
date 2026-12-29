@@ -63,14 +63,21 @@ function position(n,s,x,y,rx,ry,paused) {
 export function labels(c,s,x,y,focus,left) {
   const boxes = [];
   c.font='500 11px'+mono;
-  for (const n of [...s.nodes].sort((a,b)=>b.rank-a.rank)) {
+  // Give each visible cluster a label before allocating extra labels
+  // inside the most densely connected one.
+  const priority=n=>n.rank+((s.centers?.get(n.path)||0)>=4?2000:0);
+  for (const n of [...s.nodes].sort((a,b)=>priority(b)-priority(a))) {
     if (n.occluded || n.x<left || n.x>s.w-6 || n.y<24 || n.y>s.h-28) continue;
     if (boxes.length >= (s.w<600?5:s.expanded?22:12)) break;
     const name=n.path.split('/').pop();
     const label = s.expanded || s.eye ? n.path.split('/').slice(-2).join('/') : name;
-    const text=label.length>23?'…'+label.slice(-22):label;
+    const cluster=s.centers?.get(n.path);
+    const summary=cluster>=4 && !focus && s.zoom<=1.4;
+    const text=summary ? (name.length>17?'…'+name.slice(-16):name)+' · '+cluster+' files' :
+      label.length>23?'…'+label.slice(-22):label;
     const width=c.measureText(text).width+14;
-    const px=Math.max(left,Math.min(s.w-width-9,n.x+(n.x>x?14:-width-14)));
+    const right=s.eye && Math.abs(n.y-s.h/2)<85 ? 63 : 9;
+    const px=Math.max(left,Math.min(s.w-width-right,n.x+(n.x>x?14:-width-14)));
     const py=n.y+(n.y>y?6:-26);
     if (py<60 || py>s.h-(s.w<=700?110:76) ||
       (Math.abs(py+10-y)<(s.eye?.r*.66||52) && px<x+(s.eye?.r*.64||54) && px+width>x-(s.eye?.r*.64||54)) ||

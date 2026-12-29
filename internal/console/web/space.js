@@ -205,7 +205,7 @@ export function spaceRenderer(canvas) {
       }
     }
     if (!moving.length) return;
-    const f=paused?1:ease((s.time-movedAt)*2.3);
+    const f=paused?1:ease((s.time-movedAt)*1.15);
     if (f>=1) {
       moving=[];
       world=positions;
@@ -312,7 +312,7 @@ export function spaceRenderer(canvas) {
       n.color=n.target?'#78ffcf':n.changed?'#ffcb75':'#9aeaff';
       n.rgb=n.target?[.18,1,.68]:n.changed?[1,.58,.11]:[.18,.73,1];
       const bright=hot || n.target;
-      n.size=(bright?46:25+Math.min(13,n.degree*2))*Math.max(.48,Math.min(1.75,size*2.35/focal));
+      n.size=(bright?46:25+Math.min(13,n.degree*2))*(hot?1:Math.min(1,Math.sqrt(148/nodes.length)*Math.sqrt(zoom)))*Math.max(.48,Math.min(1.75,size*2.35/focal));
       const clearance=Math.hypot(x-cx,y-cy)-r*.91-n.size*.14;
       const visibility=n.path===focus || !r ? 1 : ease(clearance/10);
       n.occluded=visibility<.1;
@@ -326,10 +326,11 @@ export function spaceRenderer(canvas) {
       const hot=highlighted && (a.path===highlighted || b.path===highlighted);
       if (hot) {a.rank+=150;b.rank+=150;}
       const [x,y,z]=a.world,[X,Y,Z]=b.world;
-      const phase=(i*.618034)%1;
-      const lift=(phase-.5)*Math.min(.72,.12+Math.hypot(x-X,y-Y,z-Z)*.6);
+      const phase=e.phase??=unit(e.from+"\n"+e.to);
+      const length=Math.hypot(x-X,y-Y,z-Z);
+      const lift=(phase-.5)*Math.min(.55,.024+length*.49);
       const mid=transform((x+X)*.54,(y+Y)*.5+lift,(z+Z)*.54);
-      const intensity=hot?2:density*(highlighted?.12:a.target?1.6:.85);
+      const intensity=hot?2:density*(highlighted?.12:a.target?1.6:.85)*(length>.44?.32:1.24);
       edges.push(...a.pos,...mid,...b.pos,...a.rgb,phase,intensity);
     }
     // Each probe corresponds to one participant observed by the harness.

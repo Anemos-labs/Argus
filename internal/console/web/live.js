@@ -104,7 +104,7 @@ function stats(run, live, groups, detail, delegated, leads) {
     live.lastEvent && metric('Last event',clock(live.lastEvent,'age') || '—'));
 }
 
-function job(ctx, run, detail, first) {
+function job(ctx, run, detail, first, current) {
   const queued = run.status === 'queued';
   const live = !queued && run.live || {};
   const groups = Array.isArray(live.groups) ? live.groups.filter(Boolean) : [];
@@ -120,8 +120,7 @@ function job(ctx, run, detail, first) {
   const since = clock(live.since);
   const deadline = detail && clock(live.deadline,'deadline');
   const shown = detail ? groups : groups.slice(0,4);
-  return h('div','live-job' + (queued ? ' live-queued' : ''),
-    h('div','live-line',
+  const header = h('div','live-line',
       !detail && h('a',{class:'live-link',href:'#/'+path(run),'aria-label':'Open live run for '+title},
         icon(run.number ? 'reviews' : 'map',16),h('bdi','',title),icon('right',14)),
       h('strong','live-stage',h('span',{class:pulse ? 'live-dot pulsing' : 'live-dot','aria-hidden':'true'}),stage),
@@ -131,8 +130,9 @@ function job(ctx, run, detail, first) {
       h('div','live-times',
         since && h('span','','Stage ',since),
         elapsed && h('span','',queued ? 'Waiting ' : 'Elapsed ',elapsed),
-        deadline && h('span','','Deadline · ',deadline))),
-    first && !queued && !ctx.demo && !ctx.failure && activityScene(run),
+        deadline && h('span','','Deadline · ',deadline)));
+  const scene = first && !queued && !ctx.demo && !ctx.failure && activityScene(run);
+  const metrics = [
     !parallel && run.number > 0 && !groups.length && preparing(live.stage) &&
       h('p','live-hint','Review activity is pending while Argus prepares the changes.'),
     parallel && dispatchStats(tally,live,leads),
@@ -147,7 +147,16 @@ function job(ctx, run, detail, first) {
       detail && ' Provider turns include coordinator and tool activity.'),
     !queued && hasPaths(run.coverage) && h('p','live-hint live-verification',verification),
     detail && !queued && (binary > 0 || excluded > 0) && h('p','live-hint',
-      [binary > 0 && fmt(binary)+' binary paths',excluded > 0 && fmt(excluded)+' excluded paths'].filter(Boolean).join(' · ')));
+      [binary > 0 && fmt(binary)+' binary paths',excluded > 0 && fmt(excluded)+' excluded paths'].filter(Boolean).join(' · '))];
+  // Moving the canvas to a detached replacement row releases pointer capture
+  // during a drag. Leave it mounted and change just the surrounding controls.
+  if (current && scene && scene.parentNode === current) {
+    current.firstElementChild.replaceWith(header);
+    while (scene.nextSibling) scene.nextSibling.remove();
+    current.append(...metrics.filter(Boolean));
+    return current;
+  }
+  return h('div','live-job' + (queued ? ' live-queued' : ''),header,scene,metrics);
 }
 
 // Patch only the job rows for counter-only updates. This leaves the page,
@@ -170,8 +179,8 @@ function board(ctx, runs, detail, extra) {
     runs.forEach((run,i)=>{
       if (run.status!=='running') return;
       const row = section.children[i+1];
-      const next = job(ctx,run,detail,i===0);
-      row.replaceWith(next);
+      const next = job(ctx,run,detail,i===0,row);
+      if (row!==next) row.replaceWith(next);
     });
     if (focused.isConnected && document.activeElement!==focused) focused.focus({preventScroll:true});
     else if (!focused.isConnected && label) {

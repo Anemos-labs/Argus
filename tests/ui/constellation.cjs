@@ -89,11 +89,38 @@ test('authenticated activity feed patches counters and preserves the camera unti
   const camera=await scene.locator('.orbit-overlay').elementHandle();
   const bounds=await camera.boundingBox();
   assert.ok(bounds.width>1300 && bounds.height>860,JSON.stringify(bounds));
+  const select=scene.locator('select');
+  await select.selectOption(live.targets[1]);
+  const zoom=role(scene,'Reset camera');
+  const hasCamera=await zoom.isVisible();
+  if (hasCamera) {
+    await scene.locator('.orbit-overlay').dispatchEvent('wheel',{deltaY:-120,deltaMode:0,cancelable:true});
+    assert.equal(await zoom.innerText(),'127%');
+  }
+  // isConnected alone misses a synchronous removal followed by reattachment.
+  const mounted=await camera.evaluateHandle(canvas=>{
+    const root=canvas.closest('.orbit');
+    const state={detached:false};
+    state.observer=new MutationObserver(records=>{
+      for (const record of records) for (const removed of record.removedNodes) {
+        if (removed===root || removed.contains(canvas)) state.detached=true;
+      }
+    });
+    state.observer.observe(document.body,{subtree:true,childList:true});
+    return state;
+  });
   live.groups[0].agents[1].events=354;
   live.groups[0].events=479;
   live.events=852;
   await scene.getByRole('img',{name:/354 events/}).waitFor();
   assert.ok(await camera.evaluate(e=>e.isConnected));
+  assert.equal(await mounted.evaluate(state=>{
+    state.observer.disconnect();
+    return state.detached;
+  }),false);
+  await mounted.dispose();
+  assert.equal(await select.inputValue(),live.targets[1]);
+  if (hasCamera) assert.equal(await zoom.innerText(),'127%');
   assert.equal(await page.locator('.live-stats').getByText('852').count(),1);
   await role(scene,'Collapse map').click();
   closed=true;

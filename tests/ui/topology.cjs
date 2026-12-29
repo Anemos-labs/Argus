@@ -91,3 +91,34 @@ test('full snapshots, high-degree stars and dense networks stay finite and clear
     assert.deepEqual(layoutTopology(nodes.slice().reverse(),links.slice().reverse()),points);
   }
 });
+
+test('dense groups stay distinct across shared manifests and cross-package bridges',async()=>{
+  const {layoutTopology}=await moduleReady;
+  const nodes=['go.mod'],links=[];
+  const packages=['a','b','c','d'].map(dir=>Array.from({length:12},(_,i)=>dir+'/'+i));
+  for(const group of packages) {
+    nodes.push(...group);
+    for(const [i,p] of group.entries()) {
+      links.push({from:p,to:'go.mod',kind:'module'});
+      for(const j of [1,2,3]) links.push(pair(p,group[(i+j)%group.length]));
+    }
+  }
+  for(let i=1;i<packages.length;i++) links.push(pair(packages[i][0],packages[i-1][0]));
+  const pos=layoutTopology(nodes,links);
+  for(const group of packages) {
+    const inside=group.flatMap(a=>group.map(b=>distance(pos.get(a),pos.get(b))));
+    const outside=group.flatMap(a=>packages.filter(g=>g!==group).flat().map(b=>distance(pos.get(a),pos.get(b))));
+    assert.ok(Math.max(...inside)<Math.min(...outside), 'a shared manifest overwhelmed a source community');
+  }
+});
+
+test('growing a scene leaves existing communities and unrelated targets in place',async()=>{
+  const {topologyCache}=await moduleReady;
+  const layout=topologyCache();
+  const {nodes,links}=neighborhood();
+  nodes.push({path:'standalone'});
+  const initial=layout({nodes,links,signature:'start'});
+  const more=Array.from({length:30},(_,i)=>({path:'ahead/'+i}));
+  const next=layout({nodes:[...more,...nodes,{path:'a-new-target'}],links:[...links,...more.slice(1).map(n=>pair(more[0].path,n.path))],signature:'growth'});
+  for(const [path,p] of initial) assert.deepEqual(next.get(path),p);
+});

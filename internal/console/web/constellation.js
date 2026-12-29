@@ -5,11 +5,19 @@ import {drawOrbit, labels} from './orbit.js';
 // Reuse the same canvas during dashboard refreshes. Detached views are never
 // retained in a global cache (in particular across logout and org changes).
 const scenes = new WeakMap();
+// Full catalog renders build a detached tree. Reserve a slot in that tree
+// until both parents are connected, preserving focus and pointer capture.
+let reserving=false;
+export function reserveScene(build) {
+  reserving=true;
+  try {return build();} finally {reserving=false;}
+}
 export function activityScene(run, saved = false) {
   const previous = scenes.get(document.querySelector('.orbit'));
   if (previous && previous.id === run.id && previous.saved === saved) {
     previous.update(run);
-    return previous.root;
+    return reserving && previous.root.parentElement.moveBefore ?
+      h('span',{'data-orbit-slot':'',hidden:true}) : previous.root;
   }
   const canvas = h('canvas', {class:'orbit-overlay','aria-hidden':'true'});
   const space = h('canvas', {class:'orbit-space','aria-hidden':'true'});
@@ -51,7 +59,7 @@ export function activityScene(run, saved = false) {
   }
   const scene = {nodes:[],links:[],groups:[],rotation:.32,pitch:.31,zoom:1,time:0,selected:'',hover:'',saved};
   let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let drag, frame, last, visible = false, dirty = true;
+  let manual=false, drag, frame, last, visible = false, dirty = true;
   const invalidate = () => {dirty = true;};
   function choose(path) {
     scene.selected = path;
@@ -78,6 +86,8 @@ export function activityScene(run, saved = false) {
     const links = (map.links || []).slice(0,2000);
     const endpoints = new Set(links.flatMap(e=>[e.from,e.to]));
     const all = new Set([...endpoints,...changed,...(map.paths || []),...targets]);
+    // Keep a focused off-sample target across waves in this same run.
+    if (!saved && scene.selected && scene.nodes.some(n=>n.path===scene.selected && n.transient)) all.add(scene.selected);
     const unlinked=all.size-endpoints.size;
     if (!unlinked || !links.length) linkedOnly=false;
     const files = linkedOnly ? endpoints : all;
@@ -85,9 +95,10 @@ export function activityScene(run, saved = false) {
     filter.setAttribute('aria-pressed',String(linkedOnly));
     filter.textContent=linkedOnly?'Show all sampled files':unlinked+' without visible links · Hide';
     filter.title='A missing link in a sample does not prove a file has no dependencies.';
+    const mapped=new Set(map.paths || []);
     const old = new Map(scene.nodes.map(node=>[node.path,node]));
     const nodes = [...files].slice(0,940).map(path => ({
-      path, born:old.get(path)?.born ?? scene.time,
+      path, transient:!mapped.has(path) && !endpoints.has(path) && !changed.has(path), born:old.get(path)?.born ?? scene.time,
       target:targets.has(path), changed:changed.has(path), degree:0
     }));
     const index = new Map(nodes.map(n=>[n.path,n]));
@@ -177,12 +188,13 @@ export function activityScene(run, saved = false) {
     invalidate();
   }
   setZoom(1);
-  minus.onclick = () => setZoom(scene.zoom/1.2);
-  plus.onclick = () => setZoom(scene.zoom*1.2);
-  reset.onclick = () => {scene.rotation=.32;scene.pitch=.31;setZoom(1);choose('');};
+  minus.onclick = () => {manual=true;setZoom(scene.zoom/1.2);};
+  plus.onclick = () => {manual=true;setZoom(scene.zoom*1.2);};
+  reset.onclick = () => {manual=false;scene.rotation=.32;scene.pitch=.31;setZoom(1);choose('');};
   canvas.addEventListener('wheel',event=>{
     if (!renderer || !event.deltaY) return;
     event.preventDefault();
+    manual=true;
     const unit=event.deltaMode===1?16:event.deltaMode===2?canvas.clientHeight:1;
     const delta=Math.max(-180,Math.min(180,event.deltaY*unit));
     setZoom(scene.zoom*Math.exp(-delta*(event.ctrlKey?.008:.002)));
@@ -217,13 +229,14 @@ export function activityScene(run, saved = false) {
   };
   canvas.onpointermove = e => {
     if (drag) {
+      manual=true;
       scene.rotation = drag.angle-(e.clientX-drag.x)*.008;
       scene.pitch = Math.max(-1.48,Math.min(1.48,drag.pitch+(e.clientY-drag.y)*.007));
     }
     scene.hover = drag?'':hit(e); invalidate();
   };
   canvas.onpointerleave = () => {scene.hover=''; invalidate();};
-  canvas.onpointercancel = () => {drag=null;};
+  canvas.onlostpointercapture = canvas.onpointercancel = () => {drag=null;};
   canvas.onpointerup = e => {
     if (drag && Math.hypot(drag.x-e.clientX,drag.y-e.clientY)<4) choose(hit(e));
     drag = null;
@@ -237,7 +250,7 @@ export function activityScene(run, saved = false) {
     const delta = paused || !last ? 0 : Math.min(.08,(now-last)/1000);
     last = now;
     scene.time += delta;
-    if (!drag && !scene.hover && !scene.selected) scene.rotation += delta*.092;
+    if (!manual && !drag && !scene.hover && !scene.selected) scene.rotation += delta*.092;
     if (dirty) {
       scene.w = canvas.clientWidth; scene.h = canvas.clientHeight;
       const scale = Math.min(1.75,window.devicePixelRatio || 1);
