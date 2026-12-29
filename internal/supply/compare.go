@@ -70,7 +70,8 @@ func filename(name string) string {
 			return ""
 		}
 	}
-	switch strings.ToLower(base) {
+	base = strings.ToLower(base)
+	switch base {
 	case "package.json":
 		return "package.json"
 	case "package-lock.json":
@@ -80,7 +81,10 @@ func filename(name string) string {
 	case "go.sum":
 		return "go.sum"
 	}
-	return ""
+	if image := dockerFilename(base); image != "" {
+		return image
+	}
+	return pythonFilename(name, base)
 }
 
 // Compare compares two complete versions of name. A nil side means a confirmed
@@ -194,6 +198,13 @@ func parse(file string, data []byte) (snapshot, bool) {
 	switch file {
 	case "go.mod", "go.sum":
 		ok := s.parseGo(file, data)
+		return s, ok
+	case "Dockerfile", "Containerfile":
+		ok := s.parseDocker(data)
+		return s, ok
+	case "requirements.txt", "requirements.in", "requirements.pip",
+		"constraints.txt", "constraints.in", "constraints.pip":
+		ok := s.parsePython(strings.TrimSuffix(file, path.Ext(file)), data)
 		return s, ok
 	default:
 		ok := s.parseNode(file, data)

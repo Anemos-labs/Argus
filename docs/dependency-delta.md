@@ -41,6 +41,8 @@ false. Neither flag identifies an actual download or verifies a publisher.
 | `package-lock.json` | Version 2 or 3 `packages` records under `node_modules`, including nested installations | Matches full installation locations privately. Skips project metadata, workspace links, aliases and the legacy dependency tree. Supports individual SHA-1, SHA-256, SHA-384 and SHA-512 integrity strings. |
 | `go.mod` | Single and grouped `require` declarations | Requires a module declaration. Allows ordinary `go` and `toolchain` directives. Comments, including `// indirect`, do not affect rows. Unhandled directives such as `replace` suppress the comparison. |
 | `go.sum` | `h1` records for archives and `go.mod` files separately | Matches module, version and record type. A new checksum record can coexist with old versions. Additions and removals stay separate because checksum history does not select a version. |
+| [Python requirements and constraints](#python-requirements-and-constraints) | Exact pins and optional inline SHA-256 | Skips markers and ranges. Includes, URLs and global options suppress the comparison. |
+| [Dockerfile and Containerfile](docker-declarations.md) | Literal `FROM` image labels, tag or digest changes and registry changes | Omits the registry and digest values. Image arguments and ambiguous syntax suppress the comparison. |
 
 Identifiers use a restricted ASCII grammar and conservative length, character
 diversity and token filters. Scoped npm names are supported. Dotted npm names
@@ -55,6 +57,33 @@ the admin view. Render without Markdown, links or command interpretation and
 keep the summary within the repository's access boundary. Syntax filters
 cannot establish that a plausible identifier is public. Argus omits raw
 source addresses, checksums, installation paths, scripts and parse errors.
+
+### Python requirements and constraints
+
+Argus compares simple exact pins such as `demo_pkg==1.2.3`. It recognizes
+`.txt`, `.in` and `.pip` files named for requirements or constraints, variants
+such as `requirements-dev.txt` and `constraints.ci.in`, names ending in
+`-requirements` or `_requirements` before the extension, and files under a
+`requirements` or `constraints` directory. The row uses a generic label, so
+`requirements/dev.txt` appears as `requirements.txt`. A constraint records a
+version limit and does not imply the package will be installed.
+
+Names match without case differences and with runs of `-`, `_` or `.` treated
+as one hyphen. The display filters omit dotted names and repeated separators.
+Argus compares literal versions with one to four numeric components and an
+optional numbered `a`, `b`, `rc`, `.dev` or `.post` suffix. Each number uses at
+most seven digits without extra leading zeros. A pin may include one inline
+`--hash=sha256:` followed by 64 hexadecimal digits. Hexadecimal case is
+ignored. Only the checksum change flag appears in the summary.
+
+Unpinned names, ranges, extras, markers and unsupported versions can hide an
+individual declaration. Argus suppresses its matching row on both sides.
+Includes, source options, direct URLs, environment substitutions, line
+continuations, encoding declarations, multiple hashes and duplicate normalized
+names suppress the whole comparison. Either kind of omission marks the
+summary partial.
+Physical lines are limited to 8,192 bytes and input names to 256 bytes.
+Argus never follows references, evaluates markers or invokes Python or pip.
 
 ## Partial summaries and limits
 
