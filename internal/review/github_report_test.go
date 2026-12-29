@@ -208,3 +208,16 @@ func TestPublishGitHubReportUpsert(t *testing.T) {
 		t.Errorf("unexpected writes %v", writes)
 	}
 }
+
+func TestGitHubReportContextCount(t *testing.T) {
+	out := savedReportExample()
+	out.Coverage = &ReviewCoverage{Paths: 2, Verified: 2, ContextTrimmed: 1}
+	body, _, _, err := GitHubReportBody("o/r", 3, out, "summary")
+	if err != nil || !strings.Contains(body, "2 of 2 changed paths verified") || !strings.Contains(body, "Optional surrounding lines omitted for **1** path.") {
+		t.Fatal("missing context adjustment from coverage")
+	}
+	out.Coverage.ContextTrimmed = 3
+	if _, _, _, err := GitHubReportBody("o/r", 3, out, "summary"); err == nil {
+		t.Fatal("impossible coverage count accepted")
+	}
+}

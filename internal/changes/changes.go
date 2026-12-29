@@ -39,7 +39,8 @@ type Diff struct {
 	Segments []Diff `json:"-"`
 	// ContextOnly sections remain available for whole-file screening but
 	// contain no changes or deletion anchors requiring a review assignment.
-	ContextOnly bool `json:"-"`
+	ContextOnly  bool `json:"-"`
+	OmitExcerpts bool `json:"-"` // keep optional source out of this packet, including retries
 	// InventoryComplete excludes unsafe paths, unsupported types and resource
 	// omissions. A fully read binary pair still counts as an inventoried path.
 	InventoryComplete bool
@@ -97,6 +98,7 @@ func JoinPieces(pieces []Diff) Diff {
 	excerpts := make([]string, 0, len(pieces))
 	for _, part := range pieces {
 		excerpts = append(excerpts, part.Context)
+		d.OmitExcerpts = d.OmitExcerpts || part.OmitExcerpts
 		d.InventoryComplete = d.InventoryComplete && part.InventoryComplete
 		d.Partial = d.Partial || part.Partial
 		d.Truncated = d.Truncated || part.Truncated

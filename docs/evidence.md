@@ -16,6 +16,8 @@ The service fetches the selected Git objects without materializing the pull requ
 | Combined evidence | 48 KiB | Includes revision IDs and explanatory text. |
 | Each prompt built by Argus | 96 KiB | Includes instructions, evidence and any proposed observations sent for independent checking. |
 
+When the filter matches a restricted diff, Argus removes optional unchanged lines from the affected file, then screens every section again. It keeps additions, removals, headers and surviving deletion anchors. If any required evidence still matches, Argus withholds the entire file. Passes containing reduced context omit optional source excerpts, including on retries. The run details and GitHub summary count paths that used reduced context separately from excluded changes.
+
 ### Large changes
 
 Argus inventories the full revision once before starting the model. It evaluates project rules and dependency categories across that inventory, including late paths. Git object, path, byte, line and process limits still protect the service. An unreadable inventory cannot authorize review. There is no fixed changed-file count limit.

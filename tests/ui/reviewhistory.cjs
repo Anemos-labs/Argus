@@ -165,3 +165,22 @@ test('older services and unfinished runs expose no destructive controls', async 
   assert.equal(await remove(page).count(),0);
   assert.deepEqual(calls,[]);
 });
+
+test('coverage distinguishes trimmed surrounding lines from changed lines', async t => {
+  const coverage={parallel:true,verified:2,paths:2,started:1,completed:1,planned:1};
+  const state=history(
+    run('done',1,1,{coverage:{...coverage,contextTrimmed:1}}),
+    run('partial',2,2,{status:'partial',coverage:{...coverage,verified:1,contextTrimmed:2}}),
+    run('full',3,3,{coverage:{...coverage,contextTrimmed:0}}),
+    run('older',4,4,{coverage}));
+  const {page,calls}=await session(t,{state});
+  const result=page.getByRole('region',{name:'Review coverage'});
+  for (const [id,count] of [['done','1 path'],['partial','2 paths'],['full'],['older']]) {
+    await navigate(page,'reviews/'+id);
+    await result.waitFor();
+    const note=result.getByText(/omitted optional surrounding lines/);
+    if (count) assert.equal(await note.textContent(),'Argus omitted optional surrounding lines for '+count+'. All changed lines remained required.');
+    else assert.equal(await note.count(),0);
+  }
+  assert.deepEqual(calls,[]);
+});

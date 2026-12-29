@@ -97,7 +97,8 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 		write("> **Review incomplete.** Findings reflect only the checks that finished. Review the remaining changes before merging.\n\n")
 	}
 	if c := out.Coverage; c != nil {
-		if c.Verified < 0 || c.Paths < c.Verified || c.Fixtures < 0 || c.Paths+c.Fixtures < c.Paths || c.Excluded < 0 || c.Binary < 0 {
+		if c.Verified < 0 || c.Paths < c.Verified || c.Fixtures < 0 || c.Paths+c.Fixtures < c.Paths || c.Excluded < 0 || c.Binary < 0 ||
+			c.ContextTrimmed < 0 || c.ContextTrimmed > c.Paths {
 			return errGitHubReport
 		}
 		scope := "changed"
@@ -120,6 +121,9 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 				write(" · %d below the verification threshold", c.Rejected)
 			}
 			write("\n")
+		}
+		if c.ContextTrimmed > 0 {
+			write("- Optional surrounding lines omitted for **%d** %s. Changed lines and anchors remain required.\n", c.ContextTrimmed, plural(c.ContextTrimmed, "path", "paths"))
 		}
 		if c.Binary > 0 {
 			write("- Binary or non-UTF-8 files requiring manual inspection · **%d**\n", c.Binary)
