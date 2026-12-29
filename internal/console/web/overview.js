@@ -189,7 +189,7 @@ export function overview(ctx) {
       metric('Tokens',tokens,cost,'engine','operations'),
       metric('Live jobs',fmt(active+waiting),active+' running · '+waiting+' waiting','activity','reviews')),
     h('div','operations-grid',
-      panel('Review activity',anchor('operations','Performance','text-link','operations'),
+      panel('Review activity',anchor('operations','View performance','text-link','operations'),
         reviews.length ? historyChart(reviews,range) :
           empty('activity','No reviews in this period','Review activity appears here after the first PR run.')),
       delivery(ctx)),
