@@ -18,26 +18,37 @@ const (
 )
 
 type graph struct {
-	paths   []string
-	links   []Link
-	partial bool
+	paths         []string
+	links         []Link
+	partial       bool
+	resolutionGap bool
+	unresolved    int
 }
 
 type resolver struct {
-	cs            *csIndex
-	rustLookups   int
-	cargo         map[string]cargoPackage
-	java          map[javaSymbol]string
-	javaLookups   int
-	workspaces    map[string]string
-	files         map[string]*file
-	packages      map[string]*goPackage // directory and package name
-	modules       map[string]*goPackage // module-qualified import path
-	partial       bool
-	scriptTargets int
+	cs             *csIndex
+	rustLookups    int
+	cargo          map[string]cargoPackage
+	java           map[javaSymbol]string
+	javaLookups    int
+	workspaces     map[string]string
+	files          map[string]*file
+	packages       map[string]*goPackage // directory and package name
+	modules        map[goImport][]*goPackage
+	goAlternatives int
+	unresolved     int
+	partial        bool
+	scriptTargets  int
+}
+
+// A module path can be shared by independent copies of a project. The
+// empty manifest is the fallback for a consumer outside the owning module.
+type goImport struct {
+	manifest, path string
 }
 
 type goPackage struct {
+	module       string
 	name, first  string
 	defs         map[string]string
 	initializers []string
@@ -49,15 +60,14 @@ func resolve(ctx context.Context, files map[string]*file) (graph, error) {
 
 func resolveProgress(ctx context.Context, files map[string]*file, progress *activityTracker) (graph, error) {
 	g := graph{paths: slices.Sorted(maps.Keys(files))}
-	r := resolver{files: files, workspaces: map[string]string{}, packages: map[string]*goPackage{}, modules: map[string]*goPackage{}}
+	r := resolver{files: files, workspaces: map[string]string{}, packages: map[string]*goPackage{}, modules: map[goImport][]*goPackage{}}
 	for _, p := range g.paths {
 		if err := ctx.Err(); err != nil {
 			return graph{}, err
 		}
 		if name := files[p].Name; path.Base(p) == "package.json" && name != "" {
 			if _, exists := r.workspaces[name]; exists {
-				r.workspaces[name] = ""
-				r.partial = true
+				r.workspaces[name] = "" // Report ambiguity only for an actual consumer.
 			} else {
 				r.workspaces[name] = p
 			}
@@ -114,7 +124,7 @@ func resolveProgress(ctx context.Context, files map[string]*file, progress *acti
 		}
 		for _, to := range slices.Sorted(maps.Keys(deps)) {
 			if len(g.links) >= maxEdges {
-				g.partial = true
+				g.partial, g.resolutionGap, g.unresolved = true, true, r.unresolved
 				return g, nil
 			}
 			g.links = append(g.links, Link{From: p, To: to, Kind: deps[to]})
@@ -123,7 +133,7 @@ func resolveProgress(ctx context.Context, files map[string]*file, progress *acti
 			progress.linked(g.paths[:i+1], g.links, len(g.paths))
 		}
 	}
-	g.partial = r.partial
+	g.partial, g.resolutionGap, g.unresolved = r.partial, r.partial, r.unresolved
 	return g, nil
 }
 
@@ -178,18 +188,52 @@ func (r *resolver) packageFile(p string, f *file) {
 	if dir == path.Dir(mod) {
 		subdir = ""
 	}
-	importPath := path.Join(r.files[mod].Name, subdir)
-	if _, exists := r.modules[importPath]; exists {
-		// Multiple modules claim the same import. Do not guess.
-		r.modules[importPath] = nil
-		r.partial = true
-		return
+	pkg.module = r.files[mod].Name
+	importPath := path.Join(pkg.module, subdir)
+	for _, scope := range []string{mod, ""} {
+		key := goImport{scope, importPath}
+		r.modules[key] = append(r.modules[key], pkg)
 	}
-	r.modules[importPath] = pkg
+}
+
+func (r *resolver) importedPackages(mod, spec string) []*goPackage {
+	options := r.modules[goImport{mod, spec}]
+	external := mod != "" && len(options) == 0
+	if external {
+		options = r.modules[goImport{"", spec}]
+	}
+	// Bound additional work even if links deduplicate. The file and graph
+	// edge limits still apply separately to the emitted candidates.
+	if len(options) > 1 {
+		r.goAlternatives += len(options)
+		if r.goAlternatives > maxEdges {
+			r.partial = true
+			return nil
+		}
+	}
+	if external {
+		name := r.files[mod].Name
+		// A package missing from the caller's own module cannot be
+		// supplied by a sibling copy. A distinct nested module can still
+		// provide a package under the same prefix.
+		if name != "" && (spec == name || strings.HasPrefix(spec, name+"/")) {
+			for _, pkg := range options {
+				if pkg.module == name {
+					r.unresolved++
+					return nil
+				}
+			}
+			if len(options) == 0 {
+				r.unresolved++
+			}
+		}
+	}
+	return options
 }
 
 func (r *resolver) goEdges(p string, f *file, add func(string, string)) {
-	if mod := r.ancestor(p, "go.mod"); mod != "" {
+	mod := r.ancestor(p, "go.mod")
+	if mod != "" {
 		add(mod, "module")
 	}
 	local := r.packages[path.Dir(p)+"\x00"+f.Name]
@@ -205,31 +249,36 @@ func (r *resolver) goEdges(p string, f *file, add func(string, string)) {
 		}
 	}
 	for _, ref := range f.Imports {
-		pkg := r.modules[ref.Path]
-		if pkg == nil {
-			continue // standard library or dependency outside this snapshot
+		packages := r.importedPackages(mod, ref.Path)
+		kind := "imports"
+		if len(packages) > 1 {
+			// Include each possible target in impact traversal without
+			// presenting any of them as a resolved import.
+			kind = "candidate"
 		}
-		alias := ref.Name
-		if alias == "" {
-			alias = pkg.name
-		}
-		found := false
-		for _, init := range pkg.initializers {
-			add(init, "imports")
-			found = true
-		}
-		symbols := qualified[alias]
-		if alias == "." {
-			symbols = f.Uses
-		}
-		for _, sym := range symbols {
-			if to := pkg.defs[sym]; to != "" && !strings.HasSuffix(to, "_test.go") {
-				add(to, "imports")
+		for _, pkg := range packages {
+			alias := ref.Name
+			if alias == "" {
+				alias = pkg.name
+			}
+			found := false
+			for _, init := range pkg.initializers {
+				add(init, kind)
 				found = true
 			}
-		}
-		if !found {
-			add(pkg.first, "imports")
+			symbols := qualified[alias]
+			if alias == "." {
+				symbols = f.Uses
+			}
+			for _, sym := range symbols {
+				if to := pkg.defs[sym]; to != "" && !strings.HasSuffix(to, "_test.go") {
+					add(to, kind)
+					found = true
+				}
+			}
+			if !found {
+				add(pkg.first, kind)
+			}
 		}
 	}
 }

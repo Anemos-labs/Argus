@@ -72,8 +72,9 @@ func (r *resolver) workspace(spec string, add func(string, string)) {
 		pkg, sub, _ = strings.Cut(sub, "/")
 		name += "/" + pkg
 	}
-	manifest := r.workspaces[name]
+	manifest, exists := r.workspaces[name]
 	if manifest == "" {
+		r.partial = r.partial || exists
 		return
 	}
 	add(manifest, "config")

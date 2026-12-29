@@ -56,9 +56,15 @@ type Report struct {
 	ChangedPaths  []string       `json:"changed_paths,omitempty"`
 	TestPaths     []string       `json:"test_paths,omitempty"`
 	ImpactedPaths []string       `json:"impacted_paths,omitempty"`
-	Partial       bool           `json:"partial"`
-	Truncated     bool           `json:"truncated"`
-	supporting    *supportingIndex
+	// CandidateLinks and UnresolvedImports describe the current graph.
+	// Gaps count lost coverage anywhere in the base or PR inputs.
+	CandidateLinks    int  `json:"candidate_links,omitempty"`
+	UnresolvedImports int  `json:"unresolved_imports,omitempty"`
+	ParseGaps         int  `json:"parse_gaps,omitempty"`
+	ResolutionGap     bool `json:"resolution_gap,omitempty"`
+	Partial           bool `json:"partial"`
+	Truncated         bool `json:"truncated"`
+	supporting        *supportingIndex
 }
 
 // IndexTotals describes the resolved PR graph before sampling. If the
@@ -156,8 +162,11 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 	report.Skipped, report.Files = base.Skipped, len(base.Files)
 	for p, f := range base.Files {
 		report.Languages[language(p)]++
-		report.Partial = report.Partial || f.Partial
+		if f.Partial {
+			report.ParseGaps++
+		}
 	}
+	report.Partial = report.ParseGaps != 0
 	if progress != nil {
 		progress.linking(report, base.resolved)
 	}
@@ -178,6 +187,7 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 	current := before
 	report.Edges = len(before.links)
 	report.Partial = before.partial
+	report.ResolutionGap = before.resolutionGap
 	if !compare {
 		report.baseline(before)
 	} else {
@@ -212,19 +222,28 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 			current = after
 			break
 		}
-		for _, f := range newFiles.files {
-			report.Partial = report.Partial || f.Partial
+		for p, f := range newFiles.files {
+			if f.Partial && (base.Files[p] == nil || !base.Files[p].Partial) {
+				report.ParseGaps++
+			}
 		}
+		report.ResolutionGap = report.ResolutionGap || after.resolutionGap
 		report.HeadParsed = newFiles.parsed
 		report.PRIndex = &IndexTotals{
 			Files: len(current.paths), Edges: len(current.links), Overlay: fork != req.Base,
 		}
 		report.Skipped += newFiles.skipped
-		report.Partial = report.Partial || after.partial || report.Skipped != 0
+		report.Partial = report.Partial || after.partial || report.ParseGaps != 0 || report.Skipped != 0
 		callers := report.impact(delta, before, after)
 		report.selectTests(delta, callers, base.Files, newFiles.files)
 		if req.SupportingInputs && fork == req.Base && !report.Partial && !report.Truncated {
 			report.supporting = report.indexSupporting(base, newFiles.files, after)
+		}
+	}
+	report.UnresolvedImports = current.unresolved
+	for _, link := range current.links {
+		if link.Kind == "candidate" {
+			report.CandidateLinks++
 		}
 	}
 	report.Truncated = report.Truncated || report.Partial

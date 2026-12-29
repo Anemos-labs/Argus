@@ -11,24 +11,27 @@ import (
 // It can be opened without deserializing per-file symbol tables or resolving
 // every dependency. Each link uses two 16-bit path indices plus one kind.
 type searchIndex struct {
-	Version     int
-	Scope, Base string
-	Partial     bool
-	Paths       []string
-	Links       []byte
+	Version       int
+	Scope, Base   string
+	Partial       bool
+	ResolutionGap bool
+	Unresolved    int
+	Paths         []string
+	Links         []byte
 }
 
 const edgeBytes = 5
 
 // The order is part of the versioned snapshot format.
-var linkKinds = []string{"imports", "uses", "module", "config"}
+var linkKinds = []string{"imports", "uses", "module", "config", "candidate"}
 
 func (s *snapshot) encodeIndex() ([]byte, error) {
 	g := s.resolved
 	if len(g.paths) > maxFiles || len(g.links) > maxEdges {
 		return nil, errors.New("codemap: graph exceeds index limit")
 	}
-	view := searchIndex{Version: cacheVersion, Scope: s.Scope, Base: s.Base, Paths: g.paths, Partial: g.partial}
+	view := searchIndex{Version: cacheVersion, Scope: s.Scope, Base: s.Base, Paths: g.paths, Partial: g.partial,
+		ResolutionGap: g.resolutionGap, Unresolved: g.unresolved}
 	index := make(map[string]uint16, len(g.paths))
 	for i, p := range g.paths {
 		index[p] = uint16(i)
@@ -56,6 +59,7 @@ func (s *snapshot) encodeIndex() ([]byte, error) {
 func (c *cache) decodeIndex(data []byte, mode cacheRead) *snapshot {
 	var view searchIndex
 	if json.Unmarshal(data, &view) != nil || view.Version != cacheVersion || view.Scope != c.key ||
+		view.Unresolved < 0 || view.Unresolved > maxFacts || view.ResolutionGap && !view.Partial ||
 		!isOID(view.Base) || len(view.Paths) > maxFiles || len(view.Links) > maxEdges*edgeBytes || len(view.Links)%edgeBytes != 0 {
 		return nil
 	}
@@ -64,7 +68,7 @@ func (c *cache) decodeIndex(data []byte, mode cacheRead) *snapshot {
 			return nil
 		}
 	}
-	g := graph{paths: view.Paths, partial: view.Partial}
+	g := graph{paths: view.Paths, partial: view.Partial, resolutionGap: view.ResolutionGap, unresolved: view.Unresolved}
 	if mode != checkIndex {
 		g.links = make([]Link, 0, len(view.Links)/edgeBytes)
 	}
