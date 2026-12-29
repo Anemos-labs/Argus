@@ -19,9 +19,11 @@ import (
 	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/github"
 	"github.com/anemos-labs/argus/internal/harness"
+	"github.com/anemos-labs/argus/internal/mapcheck"
 	"github.com/anemos-labs/argus/internal/memory"
 	"github.com/anemos-labs/argus/internal/policy"
 	"github.com/anemos-labs/argus/internal/review"
+	"github.com/anemos-labs/argus/internal/reviewlimit"
 	"github.com/anemos-labs/argus/internal/watchstate"
 )
 
@@ -40,6 +42,9 @@ type Policy struct {
 	Enabled        bool    `json:"enabled"`
 	Automatic      bool    `json:"automatic"`
 	Polling        bool    `json:"polling,omitempty"`
+	AllowCommands  bool    `json:"allowCommands,omitempty"`
+	DailyLimit     int     `json:"dailyLimit,omitempty"`
+	MapRefresh     bool    `json:"mapRefresh,omitempty"`
 	Depth          string  `json:"depth"`
 	Team           int     `json:"team"`
 	Budget         float64 `json:"budget"`
@@ -52,7 +57,8 @@ func panelAllowed(depth string, models []string) bool {
 }
 
 func (p Policy) valid() bool {
-	if p.Polling && !p.Automatic || p.Panel && !panelAllowed(p.Depth, p.Models) {
+	if p.Polling && !p.Automatic || p.Panel && !panelAllowed(p.Depth, p.Models) ||
+		p.DailyLimit < 0 || p.DailyLimit > reviewlimit.Max {
 		return false
 	}
 	return harness.ValidateModels(p.Models) == nil && policy.Validate(p.Rules) == nil && (p.Gate == "off" || p.Gate == "all" || p.Gate == "high") && p.Team >= 8 && p.Team <= 32 && (p.Depth == "survey" || p.Depth == "standard" || p.Depth == "deep") &&
@@ -61,12 +67,13 @@ func (p Policy) valid() bool {
 }
 
 type Project struct {
-	ID           string `json:"id"`
-	Installation int64  `json:"installation"`
-	RepositoryID int64  `json:"repositoryId"`
-	Repo         string `json:"repo"`
-	Branch       string `json:"branch"`
-	Private      bool   `json:"private"`
+	PolicyRevision string `json:"policyRevision,omitempty"`
+	ID             string `json:"id"`
+	Installation   int64  `json:"installation"`
+	RepositoryID   int64  `json:"repositoryId"`
+	Repo           string `json:"repo"`
+	Branch         string `json:"branch"`
+	Private        bool   `json:"private"`
 	Policy
 	MapAt *time.Time      `json:"mapAt"`
 	Map   *codemap.Report `json:"map"`
@@ -96,8 +103,10 @@ type Run struct {
 }
 
 type catalog struct {
-	Watches map[string]watchstate.State `json:"watchReceipts,omitempty"`
-	Version int                         `json:"version"`
+	AutomaticUsage map[string]reviewlimit.Usage `json:"automaticUsage,omitempty"`
+	MapChecks      map[string]mapcheck.State    `json:"mapChecks,omitempty"`
+	Watches        map[string]watchstate.State  `json:"watchReceipts,omitempty"`
+	Version        int                          `json:"version"`
 	// An empty revision admits work under the normal project policy.
 	ModelPause string    `json:"modelPause,omitempty"`
 	Projects   []Project `json:"projects"`
@@ -148,6 +157,8 @@ func (db catalog) clone() catalog {
 	db.Runs = slices.Clone(db.Runs)
 	// Ledger operations replace their receipt slices instead of modifying them.
 	db.Watches = maps.Clone(db.Watches)
+	db.AutomaticUsage = maps.Clone(db.AutomaticUsage)
+	db.MapChecks = maps.Clone(db.MapChecks)
 	return db
 }
 
@@ -181,10 +192,20 @@ func load(dir string) (catalog, error) {
 	db = *disk
 	ids := make(map[string]bool)
 	for _, p := range db.Projects {
-		if !p.valid() || p.Polling && !p.Private || !github.ValidRepo(p.Repo) || strings.TrimSpace(p.Branch) == "" || p.Installation <= 0 || p.RepositoryID <= 0 || p.ID != projectID(p.Installation, p.RepositoryID) || ids[p.ID] {
+		if !p.valid() || (p.Polling || p.AllowCommands || p.MapRefresh) && !p.Private || !github.ValidRepo(p.Repo) || strings.TrimSpace(p.Branch) == "" || p.Installation <= 0 || p.RepositoryID <= 0 || p.ID != projectID(p.Installation, p.RepositoryID) || ids[p.ID] {
 			return catalog{}, errors.New("invalid stored project")
 		}
 		ids[p.ID] = true
+	}
+	for id, usage := range db.AutomaticUsage {
+		if !ids[id] || usage.Validate() != nil {
+			return catalog{}, errors.New("invalid automatic start history")
+		}
+	}
+	for id, check := range db.MapChecks {
+		if p := db.project(id); p == nil || !p.MapRefresh || check.Validate() != nil {
+			return catalog{}, errors.New("invalid branch check schedule")
+		}
 	}
 	for id, ledger := range db.Watches {
 		p := db.project(id)

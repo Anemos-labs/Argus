@@ -12,6 +12,41 @@ A map helps a reviewer follow a changed file into the rest of the project. Each 
 
 The overlay is a path-level approximation. It does not attempt a three-way content merge or predict how a conflict will be resolved.
 
+## Daily checks
+
+In **Projects → Edit settings**, turn on **Check the code map daily** for
+an enabled private project with live GitHub access. The service uses its
+read-only installation grant. You can leave PR review on Manual and close
+the dashboard. An emergency model pause also leaves these checks available.
+
+The first check is due immediately. The service confirms the repository ID,
+private non-fork status, default branch and current commit. If the saved
+index matches that commit and project evidence is current, it records a
+successful check without cloning the repository or adding a run. The
+integrity check covers the saved checksum, scope, paths and links. A
+known partial index remains labeled as partial even on an unchanged branch.
+
+A new commit, missing or damaged index, pending claim or [overdue
+proof](memory.md) can start a map job. It pins the observed head and
+rechecks project access before fetching, after checkout and before
+validating memory. The job never calls a model. The **Last success**
+time includes checks that required no work. **Updated** on the map refers
+to the last saved scan. Neither time extends a note's human confirmation.
+
+| Event | Earliest follow-up |
+| --- | --- |
+| Successful check or user-canceled scan | 24 hours |
+| New or reconfirmed project note | Usually five minutes, subject to ongoing work and error delays |
+| Project busy | Five minutes |
+| GitHub, validation or storage failure | 15 minutes, doubling up to six hours |
+| Interrupted queued job | Its saved one-hour recovery deadline |
+
+One maintenance operation runs at a time, with at least 30 seconds between
+probe starts. Busy workers and pending PRs can delay a check. A change to
+the default branch name or visibility requires rechecking the registration
+in Projects. Automatic checks cannot prove the meaning of a note, recover
+intermediate branch states or certify complete map coverage.
+
 ## Reading the results
 
 | Field | Meaning |

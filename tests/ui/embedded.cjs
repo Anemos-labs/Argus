@@ -126,7 +126,8 @@ test('embedded Argus serves fonts, loads a token file locally and saves offline 
   const {privateKey} = generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs1',format:'pem'}});
   await dialog.getByLabel(/Private key/).setInputFiles({
     name:'generated-test.pem',mimeType:'text/plain',buffer:Buffer.from(privateKey)});
-  await dialog.getByLabel(/Webhook secret/).fill(randomBytes(24).toString('hex'));
+  await dialog.getByText(/No webhook URL or secret needed/).waitFor();
+  assert.equal(await dialog.locator('[name=secret]').isDisabled(),true);
   await dialog.getByRole('button',{name:'Save credentials'}).click();
   await page.getByRole('heading',{name:'Settings'}).waitFor();
   await page.getByText('GitHub App 42').waitFor();

@@ -1,13 +1,15 @@
 import {h, svg, icon, anchor, button, actions, panel, heading, note, empty, badge, select, muted, fmt, duration, relative} from './ui.js';
 import {connectButton, runControl, reviewNotice, reviewerAvailable} from './projects.js';
+import {automaticUsage, automaticQuotaLabel} from './automation.js';
 import {registrationButton} from './registration.js';
 import {serviceStatus} from './readiness.js';
-import {reviewTable} from './reviews.js';
+import {reviewTable, reviewRanges, reviewPeriod, reviewsPath, measuredTokens, reportedCost} from './reviews.js';
 import {safeguardsOverview} from './triage.js';
 
 const localDay = ms => new Date(ms).toLocaleDateString(undefined,{month:'short',day:'numeric'});
 const compact = new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
 const plural = (n,unit) => fmt(n) + ' ' + unit + (n === 1 ? '' : 's');
+const overdueAfter = 15*60*1000;
 
 function onboarding(ctx) {
   const s = ctx.system;
@@ -29,22 +31,24 @@ function onboarding(ctx) {
         'Connect an existing App or register one for your organization. Choose which repositories it can access on GitHub.') :
     available ? s.appName || 'App credentials saved.' : 'Repository discovery is unavailable offline.';
   return [
-    heading('Set up Argus','Connect your accounts, then decide which projects Argus should review automatically.',
+    heading('Set up Argus','Connect your accounts and add a project. Choose automatic reviews separately for each repository.',
       button('Explore sample data',ctx.toggleDemo,'eye','outline')),
     h('div','onboarding',
       h('section',{class:'intro','aria-label':'Set up reviews'},
-        h('div','setup-progress', h('strong','', 'Getting started'), h('span','inline',muted(count + ' of 4 complete'),
-          h('progress',{max:4,value:count,'aria-label':'Setup progress'}))),
+        h('div','setup-progress', h('strong','', 'Getting started'), h('span','inline',muted(count + ' of 3 complete'),
+          h('progress',{max:3,value:count,'aria-label':'Setup progress'}))),
         h('ol','steps',
           step(1,github,app,appInfo,!github && connectButton(ctx),!github && registrationButton(ctx)),
           step(2,provider,signingIn ? 'Finish connecting ChatGPT' : provider ? 'Review provider configured' : 'Choose a review provider',
             s.offline ? 'Live reviews are unavailable offline.' :
+            signingIn ? 'Return to Settings to finish or cancel this sign-in.' :
             provider ? [s.engine && 'ChatGPT',s.heimdallm && 'Heimdallm'].filter(Boolean).join(' and ') + ' passed local checks.' :
             setup?.managed ? 'Sign in with ChatGPT through Sleipnir or add a Heimdallm inference key.' : 'Check ChatGPT or Heimdallm availability in Settings.',
-            !s.offline && !provider && anchor('settings/providers',signingIn ? 'Continue sign-in' : setup?.managed ? 'Connect provider' : 'Check providers','button','engine')),
+            !s.offline && (signingIn || !provider) && anchor('settings/providers',signingIn ? 'Continue sign-in' : setup?.managed ? 'Connect provider' : 'Check providers',
+              github ? 'button primary' : 'button','engine')),
           step(3,false,available ? 'Choose a repository' : 'Add your first project',
-            'Argus maps the default branch and keeps project memory separate.',available && connectButton(ctx)),
-          step(4,false,'Turn on automatic reviews','New projects start in manual mode. Choose how Argus should receive new PRs in each project’s settings.'))),
+            'New projects start in manual mode. Use project settings to review eligible PRs automatically.',
+            available && connectButton(ctx,provider && !signingIn ? 'primary' : 'outline')))),
       h('aside','setup-aside',serviceStatus(ctx),
         h('div','access-note',icon('shield',18),h('div','stack',h('strong','','Automatic review limits'),
           h('p','','Only trusted human changes within one private repository can run automatically. Public PRs, forks and bots need approval for each revision.')))))
@@ -110,46 +114,81 @@ function historyChart(runs, count) {
 export function projectDelivery(s, p) {
   if (!p.enabled) return ['Paused','neutral'];
   if (!p.private) return ['Approval required','neutral'];
-  if (!p.automatic) return ['Manual','neutral'];
+  if (!p.automatic && !p.allowCommands) return ['Manual','neutral'];
   if (s.offline || !s.github) return ['GitHub unavailable','amber'];
   if (s.modelPause?.paused) return ['Model work paused','amber'];
   if (s.providerSetup?.busy && s.providerSetup.phase !== 'idle' &&
       !['complete','failed'].includes(s.providerSetup.phase)) return ['Provider setup','amber'];
   if (!reviewerAvailable(s,p)) return ['Provider needed','amber'];
-  if (!p.polling) return s.webhook ? ['Webhooks','blue'] : ['Delivery off','amber'];
-  const watch = p.watchStatus;
-  if (['unavailable','incomplete','capacity','storage'].includes(watch?.reason)) return ['Check failed','amber'];
-  if (watch?.reason === 'limited') return ['Limit reached','amber'];
+  if (p.polling && s.runtime !== 'file-only') return ['Mode unavailable','amber'];
+  if (!p.polling && !s.webhook) return ['Delivery off','amber'];
+  const watch = p.polling && p.watchStatus;
+  if (!watch?.inFlight && watch?.reason === 'capacity') return ['History full','amber'];
+  if (!watch?.inFlight && ['unavailable','incomplete','storage'].includes(watch?.reason)) return ['Check failed','amber'];
+  const usage = automaticUsage(p);
+  if (usage?.blocked) return [automaticQuotaLabel(usage),'amber','quota'];
+  if (!p.polling) return [p.automatic ? 'Webhooks' : 'Commands only','blue'];
   if (watch?.inFlight) return ['Checking','blue'];
+  if (watch?.reason === 'stale') return ['Policy changed','blue'];
   const age = Date.now() - Date.parse(watch?.lastSuccess);
+  if (age >= overdueAfter) return ['Check overdue','amber'];
+  if (watch?.reason === 'limited') return ['More pending','blue'];
+  if (watch?.reason === 'busy') return ['Project busy','blue'];
+  if (watch?.baseline === false) return ['Baseline pending','blue'];
   if (!Number.isFinite(age) || age < -60000) return ['Waiting for check','neutral'];
-  return age > 900000 ? ['Check overdue','amber'] : ['Watching','green'];
+  if (!['current','baseline','queued'].includes(watch.reason)) return ['Status unavailable','neutral'];
+  return ['Watching','green'];
+}
+
+function deliveryDetail(p) {
+  if (!p.enabled || !p.private || !(p.automatic || p.allowCommands)) return null;
+  const usage = automaticUsage(p);
+  if (usage?.blocked) {
+    return h('small','delivery-detail','Daily cap · ',fmt(usage.used),' used + ',fmt(usage.pending),
+      ' pending of ',fmt(usage.limit),' · Resets ',usage.resetAt.slice(0,10),' at 00:00 UTC');
+  }
+  const last = p.watchStatus?.lastSuccess;
+  return p.polling && Number.isFinite(Date.parse(last)) && h('small','delivery-detail','Last successful check · ',relative(last));
 }
 
 function delivery(ctx) {
-  const ordered = ctx.projects.map(p => ({p,state:projectDelivery(ctx.system,p)}));
+  const ordered = ctx.projects.map(p => {
+    const [label,tone,reason] = projectDelivery(ctx.system,p);
+    const deadline = Date.parse(p.watchStatus?.lastSuccess)+overdueAfter;
+    if (p.polling && deadline > Date.now()) ctx.view.revalidateAt = Math.min(ctx.view.revalidateAt,deadline);
+    return {p,label,tone,reason};
+  });
   const auto = ordered.filter(({p}) => p.enabled && p.private && p.automatic);
-  const problem = ordered.filter(row=>row.state[1]==='amber');
-  const first = [...problem,...ordered.filter(row=>row.state[1]!=='amber')].slice(0,5);
+  // A normal daily reset needs no operator intervention. Keep delivery
+  // errors first, including when a project also has no starts left.
+  const problem = ordered.filter(row=>row.tone==='amber' && row.reason!=='quota');
+  const blocked = ordered.filter(row=>row.reason==='quota');
+  const first = [...problem,...blocked,...ordered.filter(row=>row.tone!=='amber')].slice(0,5);
+  const project = ordered.length === 1 && ordered[0].p;
+  const offer = !ctx.demo && !ctx.system.offline && ctx.system.github && project && project.enabled &&
+    project.private && !project.automatic && !project.allowCommands && !ctx.runs.some(r=>r.number);
   return h('section',{class:'panel delivery','aria-label':'Automatic reviews'},
     h('div','panel-top',h('h2','','Automatic reviews'),anchor('projects','Manage projects','text-link')),
-    h('div','delivery-count',h('strong','',fmt(auto.length)),muted('of ' + plural(ordered.length,'project') + ' enabled'),
-      problem.length>0 && badge(fmt(problem.length)+' need attention','amber',false)),
-    h('div','delivery-list',first.map(({p,state}) =>
+    h('div','delivery-count',h('strong','',fmt(auto.length)),muted('of ' + plural(ordered.length,'project') + ' configured'),
+      problem.length>0 && badge(fmt(problem.length)+(problem.length===1?' needs':' need')+' attention','amber',false),
+      blocked.length>0 && badge(fmt(blocked.length)+' capped','amber',false)),
+    h('div','delivery-list',first.map(({p,label,tone}) =>
       anchor('projects/'+encodeURIComponent(p.id),[
         icon('projects',15),h('bdi',{class:'ellipsis',title:p.repo},p.repo),
-        badge(...state),icon('right',14)
+        badge(label,tone),icon('right',14),deliveryDetail(p)
       ],'delivery-row'))),
     !ordered.length && h('p','panel-copy','No projects in this organization.'),
     ordered.length>first.length && anchor('projects','View all ' + plural(ordered.length,'project'),'text-link delivery-more'),
-    auto.some(({p}) => !p.polling) && h('p','delivery-tip','Webhook delivery is unverified. Check recent deliveries in GitHub.'),
-    !auto.length && ordered.length>0 && h('p','delivery-tip','Open a private project to configure automatic reviews.'));
+    ordered.some(({p}) => p.enabled && p.private && (p.automatic && !p.polling || p.allowCommands)) &&
+      h('p','delivery-tip','Webhook delivery is unverified. Check recent deliveries in GitHub.'),
+    offer && h('div','delivery-next',
+      h('p','','Keep manual approval or choose automatic reviews in ',h('strong','','Edit settings'),'.'),
+      anchor('projects/'+encodeURIComponent(project.id),'Configure reviews','button small','settings')));
 }
 
 function usage(reviews) {
-  const billed = reviews.filter(run=>run.models?.length && run.costUsd>0 && Number.isFinite(run.costUsd));
-  const measured = reviews.filter(run=>Number.isSafeInteger(run.inputTokens) && Number.isSafeInteger(run.outputTokens) &&
-    run.inputTokens>=0 && run.outputTokens>=0 && run.inputTokens + run.outputTokens>0);
+  const billed = reviews.filter(reportedCost);
+  const measured = reviews.filter(measuredTokens);
   const tokens = measured.reduce((sum,r)=>sum+r.inputTokens+r.outputTokens,0);
   if (!billed.length) return [tokens ? compact.format(tokens) : '—',
     tokens ? 'Reported by ' + plural(measured.length,'run') : 'No usage reported'];
@@ -160,11 +199,11 @@ function usage(reviews) {
 
 export function overview(ctx) {
   if (!ctx.projects.length && !ctx.runs.length && !ctx.demo) return onboarding(ctx);
-  const range = ctx.view.days || 14;
-  const start = new Date();
-  start.setHours(0,0,0,0);
-  start.setDate(start.getDate()-range+1);
-  const reviews = ctx.runs.filter(run=>run.number && Date.parse(run.createdAt)>=start.getTime());
+  const days = ctx.view.days || '14';
+  const period = reviewPeriod(days);
+  ctx.view.revalidateAt = period.until;
+  const reviews = ctx.runs.filter(run=>run.number && period.includes(run));
+  const reports = filters => reviewsPath({type:'review',days,...filters});
   const done = reviews.filter(run=>run.status==='completed');
   const findings = reviews.flatMap(run=>run.findings||[]);
   const urgent = findings.filter(f=>f.severity==='critical' || f.severity==='high').length;
@@ -179,18 +218,21 @@ export function overview(ctx) {
   ],'pipeline-stat');
   return [
     heading('Security overview',(ctx.scope||'All organizations')+' · '+plural(ctx.projects.length,'project')+' · Retained reviews',
-      select('Date range',[[7,'Last 7 days'],[14,'Last 14 days'],[30,'Last 30 days']],range,
-        event=>ctx.update({days:Number(event.target.value)})),runControl(ctx,undefined,false,'outline')),
+      select('Date range',reviewRanges,days,event=>{
+        const days = event.target.value;
+        history.replaceState(null,'','#/overview?days='+days);
+        ctx.update({days});
+      }),runControl(ctx,undefined,false,'outline')),
     reviewNotice(ctx),
     h('section',{class:'pipeline','aria-label':'Review metrics'},
-      metric('PR reviews',fmt(reviews.length),fmt(done.length)+' completed','reviews','reviews'),
-      metric('Findings',fmt(findings.length),fmt(urgent)+' high or critical','shield','reviews?focus=critical'),
-      metric('Median time',duration(median),'Completed reviews','clock','operations'),
-      metric('Tokens',tokens,cost,'engine','operations'),
-      metric('Live jobs',fmt(active+waiting),active+' running · '+waiting+' waiting','activity','reviews')),
+      metric('PR reviews',fmt(reviews.length),fmt(done.length)+' completed','reviews',reports()),
+      metric('Findings',fmt(findings.length),fmt(urgent)+' high or critical','shield',reports({focus:'findings'})),
+      metric('Median time',duration(median),'Completed reviews','clock',reports({status:'completed'})),
+      metric('Tokens',tokens,cost,'engine',reports({focus:'usage'})),
+      metric('Live jobs',fmt(active+waiting),active+' running · '+waiting+' waiting','activity',reviewsPath({status:'active'}))),
     h('div','operations-grid',
       panel('Review activity',anchor('operations','View performance','text-link','operations'),
-        reviews.length ? historyChart(reviews,range) :
+        reviews.length ? historyChart(reviews,Number(days)) :
           empty('activity','No reviews in this period','Review activity appears here after the first PR run.')),
       delivery(ctx)),
     memoryAttention(ctx),

@@ -127,13 +127,23 @@ func (s *Service) nextWatch(w *reviewWatch, now time.Time) (*watchRequest, time.
 		return nil, 0
 	}
 	eligible := make([]string, 0, len(s.db.Projects))
+	var reset time.Duration
 	for _, p := range s.db.Projects {
 		if s.pollEligible(p) {
+			if until := s.db.blockedUntil(p, now); !until.IsZero() {
+				if delay := until.Sub(now); reset == 0 || delay < reset {
+					reset = delay
+				}
+				continue
+			}
 			eligible = append(eligible, p.ID)
 		}
 	}
 	claim, wait := w.schedule.Next(now, eligible)
 	if claim.ID == "" {
+		if reset > 0 && (wait == 0 || reset < wait) {
+			wait = reset
+		}
 		return nil, wait
 	}
 	ctx, cancel := context.WithTimeout(w.ctx, 30*time.Second)
@@ -182,7 +192,8 @@ func (s *Service) finishWatch(w *reviewWatch, req *watchRequest, list github.Wat
 
 func (s *Service) applyWatch(req *watchRequest, list github.WatchList, readErr error) (bool, string) {
 	p := s.db.project(req.project.ID)
-	if p == nil || !s.pollEligible(*p) || s.app != req.app || !reflect.DeepEqual(req.project, approvalProject(*p)) {
+	if p == nil || !s.pollEligible(*p) || s.app != req.app || !reflect.DeepEqual(req.project, approvalProject(*p)) ||
+		!s.db.blockedUntil(*p, time.Now()).IsZero() {
 		return false, "stale"
 	}
 	if readErr != nil || req.ctx.Err() != nil {
@@ -224,9 +235,16 @@ func (s *Service) applyWatch(req *watchRequest, list github.WatchList, readErr e
 	}
 	// Choose the oldest pending PR number first. Limit each check to one
 	// review. Re-read every other head on a later complete GitHub snapshot.
-	pick := pending[len(pending)-1]
-	job := webhook.Job{Installation: p.Installation, RepositoryID: p.RepositoryID, Repo: p.Repo,
-		Number: pick.Number, Head: pick.Head, Reason: "poll"}
+	job := webhook.Job{Installation: p.Installation, RepositoryID: p.RepositoryID, Repo: p.Repo, Reason: "poll"}
+	for i := len(pending) - 1; i >= 0; i-- {
+		job.Number, job.Head = pending[i].Number, pending[i].Head
+		if s.canReserveStart(*p, job, time.Now()) {
+			break
+		}
+		if i == 0 {
+			return true, "current"
+		}
+	}
 	switch s.enqueueDetail(*p, job) {
 	case enqueueBusy:
 		return true, "busy"

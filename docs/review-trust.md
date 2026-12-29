@@ -10,14 +10,17 @@ The [admission matrix](trust-matrix.md) shows how visibility, origin, author and
 - **Automatic PR reviews** are off by default. On file-only workers,
   [Check GitHub automatically](outbound-reviews.md) records current PRs
   at setup, then checks for new eligible revisions without inbound delivery.
-  As an alternative, signed
-  [webhooks](webhooks.md) can trigger reviews for non-draft PRs on open,
-  push, reopen or readiness for review. Both branches must belong to the
-  same private repository. The author needs a valid GitHub `User` identity
+  Signed [webhooks](webhooks.md) can instead trigger a review when a PR
+  opens, reopens, gets a new head commit or becomes ready for review.
+  Both branches must belong to the same private repository.
+  The author needs a valid GitHub `User` identity
   and `OWNER`, `MEMBER` or `COLLABORATOR` association.
-- A user with one of those associations can comment `@argus review` on a
-  private PR, including a draft, even with automation off. The project
-  must be enabled. The command cannot waive the PR author or origin checks.
+- **Signed commands** are off by default. In **Review settings**, select
+  **Allow @argus review commands** to let users with one of those
+  associations request reviews on eligible private PRs, including drafts.
+  The label uses your configured bot name. This requires signed comment
+  delivery and works independently of the PR review mode. For console-only
+  reviews, choose **Manual** and leave commands off.
 - For a manual review, choose **Run review**, select the project and PR,
   then **Preview revision**. Check both commit IDs, target branch, visibility
   and draft status. Confirm and select **Start review** within five minutes.
@@ -26,6 +29,36 @@ The [admission matrix](trust-matrix.md) shows how visibility, origin, author and
 
 Argus checks GitHub metadata before fetching and again before releasing
 findings. A closed PR or unverifiable base repository stops the review.
+
+## Daily review starts
+
+In **Edit settings**, enable an automatic mode or signed commands to set
+**Daily start limit** to **1–100** per project. The default is **4**.
+Signed PR events, outbound checks that start reviews and signed commands
+share one allowance. It resets at **00:00 UTC** using the service clock.
+Manual console approvals, map updates and evaluations use no slots.
+
+**Daily review starts** shows started and pending counts. Pending jobs
+reserve slots. Canceling or replacing a waiting job releases its reservation.
+Argus checks the limit again and saves the start before the worker checks
+repository access. If the save fails, Argus cancels the job before provider
+work. A job queued before midnight counts on the UTC day it starts. A later
+skip, failure or cancellation still counts, even if the worker never
+reaches the provider.
+
+Lowering the limit leaves past starts and running reviews intact. If two
+reviews have started and you lower the limit to one, the display shows
+**2 of 1**. Excess queued requests are skipped at dispatch. Raising the
+limit makes any remaining slots available. Changing modes or providers,
+pausing, restarting and pruning history all preserve the day's starts.
+If **Starts blocked** appears with slots remaining, check the service clock.
+Argus blocks new automatic and command starts when the service date falls
+behind the last recorded UTC day.
+
+One review can use several model sessions. Check the provider's billing
+records to reconcile [reported usage](operations.md#checks-and-provider-usage)
+and charges. The [global pause](model-control.md) also blocks manual reviews
+and live evaluations.
 
 ## Restricted reviews
 

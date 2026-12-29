@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const axe = require('axe-core');
-const {role,fixture,session,navigate,submit,auditLayout} = require('./browser.cjs');
+const {role,project,fixture,session,navigate,submit,auditLayout} = require('./browser.cjs');
 
 const automatic = 'Check GitHub automatically';
 const signed = 'Signed webhooks';
@@ -13,6 +13,16 @@ const status = (changes={}) => ({
   baseline:true,reason:'current',inFlight:false,seen:81,limit:1024,failures:0,
   lastCheck:'2026-01-10T14:05:00Z',lastSuccess:'2026-01-10T14:02:00Z',nextDue:'2026-01-10T14:08:00Z',...changes
 });
+const usage = (changes={}) => ({
+  used:1,pending:1,limit:4,resetAt:'2027-01-02T00:00:00Z',blocked:false,...changes
+});
+const daily = (changes={}) => ({
+  reason:'current',failures:0,lastCheck:'2027-01-01T10:02:00Z',
+  lastSuccess:'2027-01-01T10:02:00Z',nextDue:'2027-01-02T10:02:00Z',...changes
+});
+const dailyLimit = dialog => dialog.getByRole('spinbutton',{name:'Daily start limit'});
+const commands = dialog => dialog.getByRole('checkbox',{name:/Allow @.* review commands/});
+const mapCheck = dialog => dialog.getByRole('checkbox',{name:/Check the code map daily/});
 const saved = (changes={}) => ({method:'POST',target:'/api/projects/p1/settings',data:{
   enabled:true,automatic:false,depth:'standard',team:8,budget:4,timeoutMinutes:90,memoryDays:30,
   gate:'off',rules:[],models:[],...changes
@@ -45,6 +55,121 @@ async function poll(page) {
   await (await response).finished();
   await page.waitForFunction(() => !document.querySelector('#refresh')?.hasAttribute('aria-busy'));
 }
+
+test('adding a project takes the operator to its manual settings without starting reviews', async t => {
+  const state = fixture();
+  const added = project('Other/alpha','p3');
+  const {page,calls} = await session(t,{state,respond:call=>{
+    if (call.target === '/api/discover') return {json:{projects:[added]}};
+    if (call.target === '/api/projects') state.projects.push(added);
+  }});
+  await navigate(page,'projects');
+  await page.getByLabel('Organization').selectOption('Lyra');
+  await role(page,'Add project').click();
+  const add = page.getByRole('dialog',{name:'Add project'});
+  await add.getByText(/Manual mode.*Edit settings/).waitFor();
+  await add.getByLabel(/GitHub repositories/).selectOption({index:0});
+  await submit(page,'Add project');
+  await page.getByRole('heading',{name:'Other/alpha',exact:true}).waitFor();
+  assert.equal(new URL(page.url()).hash,'#/projects/p3');
+  assert.equal(await page.getByLabel('Organization').inputValue(),'Other');
+  await role(page,'Edit settings').click();
+  assert.equal(await option(page,manual).isChecked(),true);
+  assert.equal(await commands(page).isChecked(),false);
+  assert.equal(await mapCheck(page).isChecked(),false);
+  assert.deepEqual(calls.map(call=>call.target),['/api/discover','/api/projects']);
+});
+
+test('signed commands are separate from automatic reviews and share a validated daily start cap', async t => {
+  const {page,dialog,edit,calls} = await setup(t,{}, {webhook:true,bot:'reviewer'});
+  await edit();
+  assert.equal(await commands(dialog).isChecked(),false);
+  assert.equal(await dailyLimit(dialog).count(),0);
+  await dialog.getByText('Allow @reviewer review commands').click();
+  await dialog.getByText(/including drafts.*signed comment deliveries/).waitFor();
+  const limit = dailyLimit(dialog);
+  assert.equal(await limit.inputValue(),'4');
+  await dialog.getByText(/Resets at 00:00 UTC.*even if it fails.*maps and evaluations/).waitFor();
+  await dialog.getByText(/Signed commands can use your provider plan.*publish on GitHub/).waitFor();
+  assert.equal(await role(dialog,'Save settings').getAttribute('aria-describedby'),'review-activation');
+  for (const value of ['0','101','1.5','']) {
+    await limit.fill(value);
+    assert.equal(await limit.evaluate(el=>el.checkValidity()),false);
+    await role(dialog,'Save settings').click();
+  }
+  assert.deepEqual(calls,[]);
+  await limit.fill('1');
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved({dailyLimit:1,allowCommands:true})]);
+  await page.getByText('@reviewer review',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Delivery off',{exact:true}).count(),0);
+  await edit();
+  assert.equal(await commands(dialog).isChecked(),true);
+  assert.equal(await limit.inputValue(),'1');
+  await option(dialog,automatic).check();
+  await dialog.getByText(/Automatic reviews and signed commands can use/).waitFor();
+  await commands(dialog).uncheck();
+  await limit.fill('100');
+  await submit(page,'Save settings');
+  assert.deepEqual(calls.at(-1),saved({automatic:true,polling:true,dailyLimit:100,allowCommands:false}));
+  await edit();
+  await limit.fill('4');
+  await submit(page,'Save settings');
+  assert.deepEqual(calls.at(-1),saved({automatic:true,polling:true,dailyLimit:4}));
+});
+
+test('daily map checks work with manual reviews and paused models on either live runtime', async t => {
+  const {page,dialog,edit,calls,state} = await setup(t,{}, {
+    engine:false,heimdallm:false,modelPause:{paused:true,persisted:true,revision:'paused'}
+  });
+  for (const runtime of ['file-only','docker']) {
+    state.system.runtime = runtime;
+    await poll(page);
+    await edit();
+    await mapCheck(dialog).check();
+    await dialog.getByText(/default branch.*memory evidence.*without model calls.*never extend/).waitFor();
+    assert.equal(await option(dialog,manual).isChecked(),true);
+    assert.equal(await role(dialog,'Save settings').getAttribute('aria-describedby'),null);
+    assert.equal(await dailyLimit(dialog).count(),0);
+    await submit(page,'Save settings');
+    assert.deepEqual(calls.at(-1),saved({mapRefresh:true}));
+    await page.getByRole('region',{name:'Daily code map'}).getByText('Waiting',{exact:true}).waitFor();
+    await edit();
+    await mapCheck(dialog).uncheck();
+    await submit(page,'Save settings');
+    assert.deepEqual(calls.at(-1),saved({mapRefresh:false}));
+  }
+  assert.equal(calls.length,4);
+});
+
+test('ineligible map checks and public commands stay off, including when GitHub disconnects mid-edit', async t => {
+  const {page,dialog,edit,calls,state} = await setup(t);
+  await edit();
+  await mapCheck(dialog).check();
+  state.system.github = false;
+  await poll(page);
+  await role(dialog,'Save settings').click();
+  await dialog.getByRole('alert').filter({hasText:/Daily map checks require/}).waitFor();
+  await submit(page,'Cancel');
+  for (const [privateRepo,github,offline] of [[true,false,false],[true,true,true],[false,true,false]]) {
+    Object.assign(state.system,{github,offline});
+    state.projects[0].private = privateRepo;
+    await poll(page);
+    await edit();
+    assert.equal(await mapCheck(dialog).isDisabled(),true);
+    assert.equal(await commands(dialog).isDisabled(),!privateRepo);
+    await submit(page,'Cancel');
+  }
+  Object.assign(state.projects[0],{private:true,mapRefresh:true});
+  state.system.github = false;
+  await poll(page);
+  await edit();
+  assert.equal(await mapCheck(dialog).isChecked(),true);
+  await dialog.getByText(/Clear this unavailable option/).waitFor();
+  await mapCheck(dialog).uncheck();
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved({mapRefresh:false})]);
+});
 
 test('outbound mode is an explicit keyboard choice with baseline, publication and plan notices before save', async t => {
   const {page,dialog,calls,edit,watch} = await setup(t);
@@ -172,6 +297,146 @@ test('an existing watch preserves provider and worker settings when the project 
   await watch.getByText('Project paused').waitFor();
 });
 
+test('a disconnected provider permits pausing with saved models but cannot accept a new model', async t => {
+  const models = ['heimdallm/synthetic/one'];
+  const {page,dialog,edit,calls} = await setup(t,{models,allowCommands:true,dailyLimit:6},{heimdallm:false});
+  await edit();
+  await dialog.getByLabel(/Enable project/).uncheck();
+  await dialog.getByLabel('Heimdallm model ID').fill('heimdallm/synthetic/new');
+  await role(dialog,'Save settings').click();
+  await dialog.getByRole('alert').filter({hasText:/Review providers in Settings/}).waitFor();
+  assert.deepEqual(calls,[]);
+  await dialog.getByLabel('Heimdallm model ID').fill(models[0]);
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved({enabled:false,models,allowCommands:true,dailyLimit:6})]);
+});
+
+test('a background policy change keeps the original edit revision and requires refresh on conflict', async t => {
+  const state = fixture();
+  const before = 'a'.repeat(64), after = 'b'.repeat(64);
+  state.projects[0].policyRevision = before;
+  const {page,calls} = await session(t,{state,respond:call=>{
+    if (call.data.policyRevision !== after) return {status:409,json:{
+      error:'Project settings changed. Refresh and check the latest settings before saving.'
+    }};
+  }});
+  await navigate(page,'projects/p1');
+  await role(page,'Edit settings').click();
+  const dialog = page.getByRole('dialog',{name:'Review settings'});
+  await commands(dialog).check();
+  Object.assign(state.projects[0],{enabled:false,policyRevision:after});
+  await poll(page);
+  await role(dialog,'Save settings').click();
+  await dialog.getByRole('alert').filter({hasText:/settings changed.*refresh.*before saving/i}).waitFor();
+  assert.equal(await commands(dialog).isChecked(),true);
+  assert.deepEqual(calls,[saved({allowCommands:true,policyRevision:before})]);
+  await submit(page,'Cancel');
+  await role(page,'Edit settings').click();
+  assert.equal(await dialog.getByLabel(/Enable project/).isChecked(),false);
+  await submit(page,'Save settings');
+  assert.deepEqual(calls.at(-1),saved({enabled:false,policyRevision:after}));
+});
+
+test('daily usage separates started, pending and blocked jobs, and hides incomplete windows', async t => {
+  const {page,calls,state} = await setup(t,{allowCommands:true,automaticUsage:usage()});
+  const quota = page.getByRole('region',{name:'Daily review starts'});
+  await quota.getByText('1 of 4').waitFor();
+  await quota.getByText('1 pending').waitFor();
+  await quota.getByText(/2027-01-02 at 00:00 UTC.*Pending/).waitFor();
+  assert.equal(await quota.locator('.badge').count(),0);
+  for (const [counts,label,widths] of [
+    [{used:2,pending:2,blocked:true},'Fully reserved',['2','2']],
+    [{used:1,pending:0,blocked:true},'Starts blocked',['1','0']],
+    [{used:6,pending:2,blocked:true},'Limit reached',['4','0']]
+  ]) {
+    state.projects[0].automaticUsage = usage(counts);
+    await poll(page);
+    await quota.getByText(label,{exact:true}).waitFor();
+    await quota.getByText(counts.used + ' of 4').waitFor();
+    await quota.getByText(counts.pending + ' pending',{exact:true}).waitFor();
+    assert.deepEqual(await quota.locator('rect').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('width'))),widths);
+  }
+  for (const invalid of [null,{},usage({used:-1}),usage({used:101}),usage({pending:1.5}),usage({limit:101}),usage({blocked:'yes'}),
+    usage({resetAt:'0001-01-01T00:00:00Z'}),
+    usage({resetAt:undefined}),usage({resetAt:'2027-01-02T15:25:00Z'}),usage({resetAt:'2027-02-31T00:00:00Z'})]) {
+    state.projects[0].automaticUsage = invalid;
+    await poll(page);
+    assert.equal(await quota.count(),0);
+  }
+  Object.assign(state.projects[0],{allowCommands:false,automaticUsage:usage()});
+  await poll(page);
+  assert.equal(await quota.count(),0);
+  state.projects[0].automatic = true;
+  await poll(page);
+  await quota.waitFor();
+  assert.deepEqual(calls,[]);
+});
+
+test('daily map status reports check history independently of model availability and review mode', async t => {
+  const {page,calls,state} = await setup(t,{mapRefresh:true,mapCheck:daily()},{engine:false});
+  const map = page.getByRole('region',{name:'Daily code map'});
+  await map.getByText('Current',{exact:true}).waitFor();
+  for (const [reason,label] of [['refreshed','Refreshed'],['busy','Busy'],['queued','Queued'],['unavailable','Unavailable'],
+    ['incomplete','Incomplete'],['storage','Save failed'],['unrecognized','Unknown'],['','Waiting']]) {
+    state.projects[0].mapCheck = daily({reason});
+    await poll(page);
+    await map.getByText(label,{exact:true}).waitFor();
+  }
+  state.projects[0].mapCheck = daily({reason:'canceled',lastCheck:'2027-01-01T12:02:00Z',nextDue:'2027-01-02T12:02:00Z'});
+  await poll(page);
+  await map.getByText('Canceled',{exact:true}).waitFor();
+  await map.getByText(/24 hours after cancellation/).waitFor();
+  await map.getByText('Check history').click();
+  assert.notEqual(await map.locator('dd').first().textContent(),await map.locator('dd').nth(1).textContent());
+  await map.getByText('Check history').click();
+  state.projects[0].mapCheck = daily({reason:'incomplete',failures:3});
+  await poll(page);
+  await map.getByText('Check history').click();
+  const dates = await page.evaluate(data=>[data.lastCheck,data.lastSuccess,data.nextDue].map(iso=>
+    new Date(iso).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})),daily());
+  assert.deepEqual(await map.locator('dd').allTextContents(),[dates[0],dates[1],'3']);
+  await map.getByText('Next check · ' + dates[2]).waitFor();
+  await map.getByText(/never extend memory expiration dates/).waitFor();
+  state.projects[0].enabled = false;
+  await poll(page);
+  await map.getByText('Paused',{exact:true}).waitFor();
+  await map.getByText('Next check · —').waitFor();
+  Object.assign(state.projects[0],{enabled:true,allowCommands:true,automaticUsage:usage()});
+  await poll(page);
+  await page.getByText('Delivery off',{exact:true}).waitFor();
+  await navigate(page,'projects');
+  const row = page.getByRole('row').filter({hasText:'Lyra/merchant'});
+  await row.getByText('Daily · Incomplete').waitFor();
+  await row.getByText('Commands · Delivery off').waitFor();
+  state.system.webhook = true;
+  await poll(page);
+  await row.getByText('Commands allowed').waitFor();
+  await row.getByText('1/4 starts · 1 pending').waitFor();
+  assert.deepEqual(calls,[]);
+});
+
+test('an exhausted daily cap pauses checks and explains the fresh baseline after reset', async t => {
+  const {page,calls,state,watch} = await setup(t,{automatic:true,polling:true,watchStatus:status(),
+    automaticUsage:usage({used:2,pending:2,blocked:true})});
+  await watch.getByText('Fully reserved').waitFor();
+  await watch.getByText(/Pending reviews reserve all remaining starts/).waitFor();
+  assert.notEqual(await watch.locator('dd').nth(2).textContent(),'Paused');
+  state.projects[0].automaticUsage = usage({used:4,pending:0,blocked:true});
+  await poll(page);
+  await watch.getByText('Limit reached').waitFor();
+  await watch.getByText(/Checks pause.*baseline skips.*manually/).waitFor();
+  assert.equal(await watch.locator('dd').nth(2).textContent(),'Paused');
+  state.projects[0].automaticUsage = usage({used:0,pending:0,blocked:true});
+  await poll(page);
+  await watch.getByText('Starts blocked').waitFor();
+  await watch.getByText(/Check service status/).waitFor();
+  state.projects[0].automaticUsage = usage({used:0,pending:0});
+  state.projects[0].watchStatus = status({reason:'',baseline:false});
+  await poll(page);
+  await watch.getByText('Baseline pending').waitFor();
+  assert.deepEqual(calls,[]);
+});
+
 test('project details distinguish check outcomes without inferring that a revision was reviewed', async t => {
   const {page,watch,edit,dialog,calls,state} = await setup(t,{automatic:true,polling:true,watchStatus:status()});
   await watch.getByText('No new revisions').waitFor();
@@ -198,6 +463,8 @@ test('project details distinguish check outcomes without inferring that a revisi
   await watch.getByText(/1,024 revision records.*skipped or queued/).waitFor();
   await edit();
   await dialog.getByText('Incomplete check',{exact:true}).waitFor();
+  await dialog.getByText('Saved check status').click();
+  await dialog.getByText('Consecutive failures',{exact:true}).waitFor();
   assert.deepEqual(await dialog.locator('dd').allTextContents(),expected);
   await submit(page,'Cancel');
   assert.deepEqual(calls,[]);
@@ -235,6 +502,7 @@ test('in-flight, paused, unconfigured and missing data have distinct status in d
 
 test('watch settings, status and table fit a small phone and preserve keyboard access to advanced options', async t => {
   const {page,dialog,edit,watch,calls} = await setup(t,{automatic:true,polling:true,
+    allowCommands:true,automaticUsage:usage({used:2,pending:2,blocked:true}),mapRefresh:true,mapCheck:daily(),
     watchStatus:status({reason:'limited',seen:1005,failures:11}),repo:'o'.repeat(39)+'/'+'r'.repeat(100)});
   await page.evaluate(axe.source);
   async function audit(view) {
@@ -244,6 +512,7 @@ test('watch settings, status and table fit a small phone and preserve keyboard a
     }
   }
   await watch.getByText('How automatic checks work').click();
+  await page.getByText('Check history').click();
   await audit('detail');
   await edit();
   await audit('settings');

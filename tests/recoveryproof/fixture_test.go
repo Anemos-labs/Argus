@@ -165,7 +165,10 @@ func seed(t *testing.T, state string) view {
 	withConsole(t, state, func(s *session) {
 		const p = "/api/projects/11-101/"
 		policy.Enabled = false
-		s.call(p+"settings", policy, http.StatusOK)
+		s.call(p+"settings", struct {
+			console.Policy
+			Revision string `json:"policyRevision"`
+		}{policy, s.state().Projects[0].PolicyRevision}, http.StatusOK)
 		s.call(p+"runs/finished/feedback", map[string]any{"head": run.Head, "index": 0, "outcome": "helpful"}, http.StatusOK)
 		s.call(p+"memory", memory.Input{Text: excluded, Paths: []string{"retired.go"}}, http.StatusOK)
 		discard := s.state()

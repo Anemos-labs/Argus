@@ -34,8 +34,33 @@
 .watch-metrics dt {color:var(--muted);font-size:12px}
 .watch-metrics dd {font-weight:550;margin-top:4px;overflow-wrap:anywhere}
 .project-watch .watch-help {margin-top:12px;display:grid;gap:10px;font-size:13px;max-width:80ch}
-.watch-compact {display:grid;gap:10px;padding:14px;background:#131821;border-radius:10px;border:1px solid var(--border)}
+.watch-compact {padding:12px 14px;background:var(--rail);border-radius:10px;border:1px solid var(--border)}
+.watch-compact summary::-webkit-details-marker {display:none}
+.watch-compact .badge {margin-inline-start:auto}
+.watch-compact[open] summary>.icon {transform:rotate(180deg)}
+.watch-compact p {margin-block:10px}
 .watch-compact .watch-metrics {padding:12px 0 0;grid-template-columns:repeat(3,minmax(0,1fr))}
+.automation-fields,.start-usage,.daily-map {
+  display:grid;gap:14px;padding:14px 16px;border:1px solid var(--border);border-radius:10px;
+  background:var(--rail);min-width:0
+}
+.automation-fields .check-field:has(input:disabled) {color:var(--muted);cursor:default}
+.automation-fields .check-field:has(input:checked) strong {color:var(--gold)}
+.daily-start-field {display:grid;gap:8px;padding-block:11px;border-block:1px solid var(--border)}
+.daily-start-field label,.start-counts,.daily-map dl div {
+  display:flex;align-items:center;justify-content:space-between;gap:6px 12px;flex-wrap:wrap
+}
+.daily-start-field input[name=dailyLimit] {width:82px}
+.start-usage,.daily-map {margin:0 var(--pad) 16px;gap:8px;font-size:13px}
+.start-counts {font-variant-numeric:tabular-nums;color:var(--soft)}
+.start-counts strong {color:var(--text);font-size:16px}
+.start-meter {width:100%;height:7px;background:var(--border);border-radius:4px;overflow:hidden}
+.start-meter .used {fill:var(--mint)}
+.start-meter .pending {fill:var(--gold)}
+.daily-map details {border-top:1px solid var(--border);padding-top:9px}
+.daily-map dl {display:grid;gap:6px;padding:9px 0}
+.daily-map dt {font-size:12px;color:var(--muted)}
+.daily-map dd {margin-inline-start:auto;text-align:right}
 @media (max-width:655px) {
   .mode-choices {grid-template-columns:minmax(0,1fr)}
   .mode-choice {padding:11px 12px}
@@ -45,6 +70,8 @@
   .project-watch .watch-metrics,.watch-compact .watch-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media (max-width:440px) {
+  .automation-fields,.start-usage,.daily-map {padding:12px}
+  .watch-cell small {white-space:normal}
   .project-watch .watch-metrics,.watch-compact .watch-metrics {grid-template-columns:minmax(0,1fr);gap:10px}
   .watch-metrics div {display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
   .watch-metrics dd {margin:0 0 0 auto;text-align:right}

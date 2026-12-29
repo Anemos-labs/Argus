@@ -1,10 +1,9 @@
 # Review private pull requests with the dashboard closed
 
-Use **Projects** to open an authorized repository, edit it and select
-**Check GitHub automatically**. Save only if the selected provider may
-process that project's code and publish eligible reviews. Leave **Manual**
-selected until then. You can inspect the last check, next due time,
-baseline and retry status on the project page.
+Open the project in **Projects** and choose **Edit settings**. Select **Check
+GitHub automatically** and set the **Daily start limit**. Save only if the provider
+may process this project's code and Argus may publish eligible reviews.
+For console-only reviews, choose **Manual** and leave signed commands off.
 
 ## Prerequisites
 
@@ -33,21 +32,37 @@ outside contributors and drafts do not qualify. A changed or closed PR
 can be skipped before review or publication. Use the manual preview
 for restricted reviews. Never treat an absent review as a passing check.
 
-A project edit affecting review policy, a pause or a credentials change
-requires another silent baseline. An ordinary service restart preserves
-the committed baseline. A canceled or failed run may already have used
-the provider. Its saved revision is not automatically retried. Inspect
-**Reviews** and use a new manual preview if you want to run it again.
+A project policy change, a pause or a credentials change requires another
+silent baseline. An ordinary service restart preserves the saved baseline
+and recorded revisions. Polling will skip a recorded head even if its review
+was canceled before starting. Check **Reviews** and use a fresh manual
+preview to retry.
+
+## When the daily limit is reached
+
+The [daily allowance](review-trust.md#daily-review-starts) defaults to
+**4 starts per project** and includes signed commands. **Fully reserved**
+means pending jobs hold the remaining slots. **Limit reached** means the
+project has used its allowance. Polling stops until **00:00 UTC** or until
+you raise the limit above the number of starts.
+
+The first complete check after that stop records a new baseline without
+queuing reviews. Use **Run review** for PRs that arrived or changed during
+the pause. A routine midnight reset with slots left keeps the existing
+baseline.
 
 ## Frequency and limits
 
 - A successful check schedules the next one at least three minutes later.
   One reader serves all projects, with at least three seconds between
   starts. Contention, active work and GitHub limits can add delay.
-  Failed checks wait 5, 10, 20, then 40 minutes between attempts.
+  On a temporary GitHub API failure, Argus retries after 5, 10, 20,
+  then 40 minutes, repeating the 40-minute delay. The saved baseline
+  stays intact. Still-open changes can qualify when checks recover.
 - Each check has 30 seconds and reads up to four pages of 25 open PRs.
-  Partial, inconsistent or unsupported results start no work. More than
-  100 open PRs require manual selection or signed events.
+  A failed read or an incomplete list uses no review slot. A GitHub error
+  after a review starts still counts. With more than 100 open PRs, use
+  manual selection or signed events.
 - At most one new revision is queued per successful check. The lowest
   eligible PR number goes first. Later checks read GitHub again, so
   intermediate commits and PRs that close quickly can be missed.
@@ -56,9 +71,12 @@ the provider. Its saved revision is not automatically retried. Inspect
   check stops. Use manual reviews. These records prevent repeated work,
   including after a restart. They do not count successful reviews.
 
-**Signed webhooks** provides a separate event-driven mode for an
-installation with a configured [webhook endpoint](webhooks.md). Enabling
-outbound checks replaces automatic PR events on that project. Signed
-comment commands and default-branch map updates still require webhook
-delivery. **Settings → Emergency pause** stops new model work across
-every organization.
+**Signed webhooks** is an alternative to polling for automatic PR events.
+Optional [signed commands](webhooks.md) and default-branch push events
+require a webhook endpoint. **Check the code map daily** works independently
+without a webhook or model calls. Use [Emergency pause](model-control.md)
+to stop model work across all organizations.
+
+When registration records a change to public visibility, Argus clears automatic
+review consent, command access and daily map checks. Re-enable the intended
+options explicitly if the repository later becomes private again.

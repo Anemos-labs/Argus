@@ -18,10 +18,11 @@ is unavailable.
    starts with new project settings and can still use the shared policies of
    the same installation and organization.
 
-Removal deletes the registration, project policy, run summaries, saved map
-and project notes. It also drops project-specific cached credentials in this
-process. The service uses the stored installation and immutable repository
-ID to identify the project. The typed name is a confirmation only.
+Removal deletes the registration, project policy, run summaries, saved map,
+project notes, daily start records, polling receipts and map check schedule.
+It also drops project-specific cached credentials in this process. The
+service uses the stored installation and immutable repository ID to identify
+the project. The typed name is a confirmation only.
 
 **Shared organization policies remain**, including after removal of the last
 registered project in that organization. To delete one, revoke it through any
@@ -41,10 +42,18 @@ erasure of previously allocated disk blocks.
 | --- | --- |
 | Project registration and settings | Until removed, including while disabled. |
 | Review and map history | Up to 200 finished runs across all projects, newest admissions first. Unfinished jobs stay until completion or cancellation. Removing a project deletes all its runs. |
+| [Daily review starts](review-trust.md#daily-review-starts) | One UTC date per project and up to 100 PR numbers paired with head commits or comment IDs. The allowance resets at 00:00 UTC. The first start on a later day replaces the saved record. |
+| [Outbound polling](outbound-reviews.md) | Up to 1,024 PR number and head pairs per project, including baseline entries. A pause clears baseline readiness and preserves these receipts. Check timing and retry counters live in process memory. |
+| Daily map checks | One saved schedule per opted-in project with the latest check, last success, next due time, result and failure count. Turning off **Check the code map daily** or changing the default branch clears it. Disabling the project pauses checks while retaining the schedule. |
+| [Webhook delivery receipts](webhooks.md#receipts) | A shared store keeps up to 8,192 delivery digests for 24 hours by default. Project removal leaves these receipts to expire normally. |
 | Default-branch map | One reusable snapshot per installation and repository ID, replaced when reindexed. Removal deletes the cache and stored summary. |
 | Project notes | Eligible for 1–90 days after human confirmation, with 30 days as the default. Stale and expired notes stay available for operator inspection until revoked or removed with the project. |
 | Organization policies | The same confirmation period applies. They stay stored until explicitly revoked. |
 | Review checkout | Each worker uses a temporary directory and requests cleanup on return. A host crash can interrupt cleanup. |
+
+Pruning review history leaves the daily start record, polling receipts and
+map check schedule intact. Those records survive an ordinary service restart.
+Removing the project clears all three.
 
 ## Failure and retry
 

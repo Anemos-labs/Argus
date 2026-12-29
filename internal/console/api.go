@@ -22,6 +22,7 @@ import (
 	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/github"
 	"github.com/anemos-labs/argus/internal/harness"
+	"github.com/anemos-labs/argus/internal/mapcheck"
 	"github.com/anemos-labs/argus/internal/memory"
 )
 
@@ -152,6 +153,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		"appName": s.appName, "bot": s.cfg.Review.Bot, "webhook": s.cfg.Live && s.hook != nil, "offline": !s.cfg.Live, "setupLocked": s.cfg.Credentials != nil, "heimdallm": s.heimdallm}
 	evaluation := s.eval.snapshot()
 	system["modelPause"] = s.pauseStatus()
+	system["webhookConfigured"] = s.hook != nil
 	system["providerSetup"] = s.providerView(adminauth.Current(r), evaluation.running)
 	watches := s.watchViews()
 	s.mu.Unlock()
@@ -163,7 +165,9 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	system["planCorpora"] = evaluation.planCorpora()
 	system["benchmark"], system["benchmarkRunning"], system["benchmarkStatus"] = available, running, status
 	type view struct {
-		Watch *watchView `json:"watchStatus,omitempty"`
+		AutomaticUsage *usageView      `json:"automaticUsage,omitempty"`
+		MapCheck       *mapcheck.State `json:"mapCheck,omitempty"`
+		Watch          *watchView      `json:"watchStatus,omitempty"`
 		Project
 		FeedbackSummary FeedbackSummary        `json:"feedbackSummary"`
 		Memories        []memory.Entry         `json:"memories"`
@@ -191,7 +195,12 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		if entries == nil {
 			entries = []memory.Entry{}
 		}
-		projects = append(projects, view{Project: p, Watch: watches[p.ID], FeedbackSummary: ratings[p.ID], Memories: entries,
+		var check *mapcheck.State
+		if p.MapRefresh {
+			value := db.MapChecks[p.ID]
+			check = &value
+		}
+		projects = append(projects, view{Project: p, Watch: watches[p.ID], MapCheck: check, AutomaticUsage: db.usageView(p, now), FeedbackSummary: ratings[p.ID], Memories: entries,
 			Health: memory.Health(entries, now), Breakdown: memory.ExplainHealth(entries, now)})
 	}
 	// Keep the observation time out of the body so unchanged state can
@@ -307,6 +316,7 @@ func (s *Service) setup(w http.ResponseWriter, r *http.Request) {
 		s.persist()
 	}
 	s.wakeWatch()
+	s.wakeMaintenance()
 	ok(w)
 }
 
@@ -322,7 +332,7 @@ func (s *Service) liveApp(w http.ResponseWriter) *github.App {
 
 func (s *Service) candidate(repo github.Repository) Project {
 	c := s.cfg.Review
-	return Project{ID: projectID(repo.Installation, repo.ID), Installation: repo.Installation, RepositoryID: repo.ID, Repo: repo.FullName, Private: repo.Private, Branch: repo.DefaultBranch, Policy: Policy{Enabled: true, Automatic: false, Depth: c.Depth, Team: c.Team, Budget: c.Budget, TimeoutMinutes: max(1, int(c.Timeout/time.Minute)), MemoryDays: 30, Gate: "off", Models: []string{}}}
+	return Project{ID: projectID(repo.Installation, repo.ID), PolicyRevision: rand.Text(), Installation: repo.Installation, RepositoryID: repo.ID, Repo: repo.FullName, Private: repo.Private, Branch: repo.DefaultBranch, Policy: Policy{Enabled: true, Automatic: false, Depth: c.Depth, Team: c.Team, Budget: c.Budget, TimeoutMinutes: max(1, int(c.Timeout/time.Minute)), MemoryDays: 30, Gate: "off", Models: []string{}}}
 }
 
 func (s *Service) discover(w http.ResponseWriter, r *http.Request) {
@@ -406,8 +416,12 @@ func (s *Service) register(w http.ResponseWriter, r *http.Request) {
 			existing.Map, existing.MapAt = nil, nil
 		}
 		existing.Branch, existing.Private = p.Branch, p.Private
-		if !p.Private && existing.Polling {
+		if !p.Private {
+			// Returning to private visibility must never revive an earlier
+			// opt-in, including signed automatic reviews without polling.
 			existing.Polling, existing.Automatic = false, false
+			existing.AllowCommands, existing.MapRefresh = false, false
+			delete(next.MapChecks, existing.ID)
 		}
 	} else {
 		if len(next.Projects) >= maxProjects {
@@ -423,11 +437,17 @@ func (s *Service) register(w http.ResponseWriter, r *http.Request) {
 	ok(w)
 }
 
+type settingsRequest struct {
+	Policy
+	PolicyRevision string `json:"policyRevision"`
+}
+
 func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
-	var cfg Policy
-	if !body(w, r, &cfg) {
+	var req settingsRequest
+	if !body(w, r, &req) {
 		return
 	}
+	cfg := req.Policy
 	if cfg.Gate == "" {
 		cfg.Gate = "off"
 	}
@@ -443,25 +463,41 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
 		reject(w, 404, "Project not found.")
 		return
 	}
-	if cfg.Polling && (!p.Private || !s.cfg.Live || !s.cfg.Review.FileOnly || s.watcher == nil || s.app == nil) {
+	if req.PolicyRevision == "" || req.PolicyRevision != p.PolicyRevision {
+		reject(w, 409, "Project settings changed. Refresh and check the latest settings before saving.")
+		return
+	}
+	if !p.Private && (cfg.Automatic || cfg.AllowCommands || cfg.MapRefresh) {
+		reject(w, 409, "Automatic reviews, commands and daily map checks require a private project.")
+		return
+	}
+	if cfg.Polling && (!s.cfg.Live || !s.cfg.Review.FileOnly || s.watcher == nil || s.app == nil) {
 		reject(w, 409, "Outbound review checks require a connected private project with file-only workers.")
 		return
 	}
-	if cfg.Enabled && len(cfg.Models) > 0 && !s.heimdallm {
-		reject(w, 409, "Configure Heimdallm on this deployment first.")
+	if cfg.MapRefresh && (!s.cfg.Live || s.app == nil) {
+		reject(w, 409, "Daily map checks require a live GitHub connection.")
 		return
+	}
+	if cfg.Enabled && len(cfg.Models) > 0 && !s.heimdallm {
+		reject(w, 409, "Connect Heimdallm in Settings first.")
+		return
+	}
+	if !cfg.MapRefresh {
+		delete(next.MapChecks, p.ID)
 	}
 	p.Policy = cfg
 	if !s.commit(next) {
 		reject(w, 500, "Could not save settings.")
 		return
 	}
-	if !p.Enabled {
-		for _, run := range s.db.Runs {
-			if run.ProjectID == p.ID && run.FinishedAt == nil {
-				s.stop(run.ID)
-			}
+	stopped := false
+	for _, run := range s.db.Runs {
+		if run.ProjectID == p.ID && run.FinishedAt == nil && (!p.Enabled || remotePR(run.Number, run.Reason) && !p.allowsRemote(run.Reason)) {
+			stopped = s.stop(run.ID) || stopped
 		}
+	}
+	if stopped {
 		s.persist()
 	}
 	ok(w)
@@ -567,17 +603,18 @@ func (s *Service) notes(w http.ResponseWriter, r *http.Request) {
 		reject(w, 404, "Project not found.")
 		return
 	}
+	var changed memory.Entry
 	if action == "" {
 		if value.TTLDays == 0 {
 			value.TTLDays = p.MemoryDays
 		}
-		_, err = s.mem.Add(p.scope(), value)
+		changed, err = s.mem.Add(p.scope(), value)
 	} else {
 		switch action {
 		case "revoke":
 			err = s.mem.Revoke(p.scope(), r.PathValue("note"))
 		case "reconfirm":
-			_, err = s.mem.Reconfirm(p.scope(), r.PathValue("note"))
+			changed, err = s.mem.Reconfirm(p.scope(), r.PathValue("note"))
 		default:
 			reject(w, 404, "Unknown action.")
 			return
@@ -585,6 +622,9 @@ func (s *Service) notes(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case err == nil:
+		if changed.ID != "" && !changed.Org {
+			s.noteChanged(*p)
+		}
 		ok(w)
 	case errors.Is(err, memory.ErrInvalid):
 		reject(w, 400, err.Error())

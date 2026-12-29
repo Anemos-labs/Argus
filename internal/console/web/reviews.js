@@ -20,6 +20,56 @@ const runDuration = run => run.status === 'running' && run.startedAt ?
 const cost = run => run.models?.length ? (run.costUsd > 0 ? '$' + run.costUsd.toFixed(4) : '—') : 'Subscription · no estimate';
 const runName = run => run.number ? '#' + run.number : 'Code map';
 
+// The dashboard and its drill-downs use the same local calendar days, even
+// when a daylight saving change makes the interval longer or shorter.
+export const reviewRanges = ['7','14','30'].map(days=>[days,'Last '+days+' days']);
+export function reviewPeriod(days) {
+  if (!reviewRanges.some(([value])=>value===days)) return {until:Infinity,includes:()=>true};
+  const end = new Date();
+  end.setHours(24,0,0,0);
+  const start = new Date(end);
+  start.setDate(start.getDate()-Number(days));
+  const includes = run => {
+    const requested = Date.parse(run.createdAt);
+    return requested>=start && requested<end;
+  };
+  return {until:end.getTime(),includes};
+}
+
+export const measuredTokens = run => Number.isSafeInteger(run.inputTokens) && Number.isSafeInteger(run.outputTokens) &&
+  run.inputTokens>=0 && run.outputTokens>=0 && run.inputTokens+run.outputTokens>0;
+export const reportedCost = run => run.models?.length && run.costUsd>0 && Number.isFinite(run.costUsd);
+
+// Only known filter choices belong in the fragment. Search text can include
+// private paths or findings and stays in the current view.
+const filters = {
+  type:[['','All runs'],['review','PR reviews'],['map','Code maps']],
+  days:[['','All dates'],...reviewRanges],
+  status:[['','All statuses'],['active','Running or queued'],
+    ...['queued','running','completed','failed','partial','canceled','skipped'].map(x=>[x,capitalize(x)])],
+  focus:[['','All outcomes'],['attention','Latest check issues'],['rules','Safeguard failures'],
+    ['supply','Latest supply issues'],['critical','High or critical'],['findings','Any findings'],['usage','Reported usage']]
+};
+
+function validFilter(key,value) {
+  return filters[key].some(([choice])=>choice===value) ? value : '';
+}
+
+export function reviewFilters(query) {
+  const params = new URLSearchParams(query);
+  return Object.fromEntries(Object.keys(filters).map(key=>[key,validFilter(key,params.get(key))]));
+}
+
+export function reviewsPath(view) {
+  const params = new URLSearchParams();
+  for (const key of Object.keys(filters)) {
+    const value = validFilter(key,view[key]);
+    if (value) params.set(key,value);
+  }
+  const query = params.toString();
+  return 'reviews' + (query ? '?'+query : '');
+}
+
 function needsAttention(run) {
   return run.gateConclusion === 'failure' || run.gateConclusion === 'action_required' ||
     run.policyFailures?.length > 0 || pendingSupply(run);
@@ -90,20 +140,19 @@ function findingEvidence(finding) {
 export function reviews(ctx) {
   const view = ctx.view;
   const search = h('input', {type:'search', placeholder:'Repository, PR, commit, finding…', 'aria-label':'Search runs', value:view.query || ''});
-  const stateFilter = select('Status', [['','All statuses'], ...['queued','running','completed','failed','partial','canceled','skipped'].map(x => [x,capitalize(x)])],
-    view.status || '', event => { view.status = event.target.value; filter(); });
-  const type = select('Run type', [['','All runs'],['review','PR reviews'],['map','Code maps']],
-    view.type || '', event => { view.type = event.target.value; filter(); });
   const failed = latestFailures(ctx.runs);
-  const focusOptions = [['','All outcomes'],['attention','Latest check issues'],['rules','Safeguard failures'],
-    ['supply','Latest supply issues'],
-    ['critical','High or critical'],['findings','Any findings']];
-  if (!focusOptions.some(([key]) => key === view.focus)) view.focus = '';
-  const outcome = select('Outcome',focusOptions,view.focus,event => {
-    view.focus = event.target.value;
-    history.replaceState(null,'','#/reviews' + (view.focus ? '?focus=' + view.focus : ''));
+  const control = (key,label) => select(label,filters[key],view[key],event => {
+    view[key] = event.target.value;
+    history.replaceState(null,'','#/'+reviewsPath(view));
     filter();
   });
+  const clear = button('Clear filters',()=>{
+    history.replaceState(null,'','#/reviews');
+    ctx.update({...reviewFilters(),query:'',index:0});
+    document.querySelector('.review-filters input')?.focus({preventScroll:true});
+  },'close','small quiet');
+  const toolbar = h('div','filters review-filters',search,control('days','Date range'),
+    control('type','Run type'),control('status','Status'),control('focus','Outcome'),clear);
   function matches(run) {
     switch (view.focus) {
       case 'attention': return failed.has(run.id);
@@ -111,6 +160,7 @@ export function reviews(ctx) {
       case 'supply': return failed.has(run.id) && pendingSupply(run);
       case 'critical': return run.findings?.some(f => ['high','critical'].includes(f.severity));
       case 'findings': return run.findings?.length > 0;
+      case 'usage': return measuredTokens(run) || reportedCost(run);
       default: return true;
     }
   }
@@ -119,19 +169,19 @@ export function reviews(ctx) {
   function filter(page = 0) {
     view.query = search.value;
     const term = search.value.trim().toLowerCase();
-    const items = ctx.runs.filter(run => matches(run) &&
-      (!view.status || view.status === run.status) && (!view.type || (run.number ? 'review' : 'map') === view.type) &&
+    clear.hidden = !view.query && !Object.keys(filters).some(key=>view[key]);
+    const period = reviewPeriod(view.days);
+    view.revalidateAt = period.until;
+    const items = ctx.runs.filter(run => period.includes(run) && matches(run) &&
+      (view.status==='active' ? running(run) : !view.status || view.status===run.status) &&
+      (!view.type || (run.number ? 'review' : 'map') === view.type) &&
       [run.repo, runName(run), run.head, ...(run.findings || []).map(f => [f.title,f.path,f.category].join(' ')),
         ...(run.policyFailures || []).map(f => [f.name,f.path].join(' ')),
         ...(run.supplyChain || []).map(f => [f.name,f.path].join(' '))].join(' ').toLowerCase().includes(term));
     view.index = Math.min(Math.max(0, Math.ceil(items.length / size) - 1), page);
     const start = view.index * size;
     if (!items.length) {
-      list.replaceChildren(ctx.runs.length ? empty('search', 'No matching runs', 'Try another search term or clear the filters.',
-        button('Clear filters', () => {
-          history.replaceState(null,'','#/reviews');
-          ctx.update({query:'',status:'',type:'',focus:'',index:0});
-        })) :
+      list.replaceChildren(ctx.runs.length ? empty('search', 'No matching runs', 'Try another search term or clear the filters.') :
         empty('reviews', 'No runs yet', 'Your queued reviews, completed scans and code maps will appear here.'));
       return;
     }
@@ -140,7 +190,8 @@ export function reviews(ctx) {
     previous.disabled = !start;
     next.disabled = start + size >= items.length;
     list.replaceChildren(reviewTable(items.slice(start, start + size)), h('div', 'pager',
-      muted((start + 1) + '–' + Math.min(start+size, items.length) + ' of ' + items.length + ' runs'),
+      muted(items.length>size ? (start + 1) + '–' + Math.min(start+size, items.length) + ' of ' : '',
+        fmt(items.length),items.length===1 ? ' run' : ' runs'),
       items.length > size && actions(previous, next)));
   }
   search.addEventListener('input', () => filter());
@@ -148,7 +199,7 @@ export function reviews(ctx) {
   return [
     heading('Reviews', 'Follow the queue and inspect each pull request review or code map build.', runControl(ctx)),
     reviewNotice(ctx),
-    panel(null, null, h('div', 'filters', search, stateFilter, type, outcome), list)
+    panel(null, null, toolbar, list)
   ];
 }
 

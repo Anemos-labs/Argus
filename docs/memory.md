@@ -26,7 +26,7 @@ A failed first evidence check is distinct from a mismatch after an earlier succe
 
 | State | Meaning | Next step |
 | --- | --- | --- |
-| Pending | A new or reconfirmed project note is waiting for its first trusted check. | Wait for a review with a trusted default branch. |
+| Pending | A new or reconfirmed project note is waiting for its first trusted check. | Build the code map, enable daily checks or wait for a review with a trusted default branch. |
 | Active | Every pinned file still matches, or an operator confirmed an organization policy. | Reviewers check the claim against the current change. |
 | Stale | At least one file changed, moved, disappeared or was unsuitable as evidence. | Inspect the current default branch. Reconfirm only if the entire claim and all paths are still correct. |
 | Expired | The last human confirmation reached its time limit. | Check the claim again before renewing it. |
@@ -77,7 +77,7 @@ can count a shared policy more than once.
 | Field | Meaning and action |
 | --- | --- |
 | `active`, `pending`, `stale`, `expired` | Counts at the time of the request. Stale and expired notes need an operator decision. |
-| `verificationDue` | Active project notes whose last saved trusted check is at least seven days old. Refresh the default-branch map to recheck them and collect pending proofs. |
+| `verificationDue` | Active project notes whose last saved trusted check is at least seven days old. Refresh the default-branch map to recheck them and collect pending proofs. [Daily checks](codemap.md#daily-checks) do this automatically on enrolled private projects. |
 | `expiringSoon` | Active notes in the final quarter of their confirmation period, up to seven days early. Inspect the claim before renewing. A one-day note gives six hours of warning. |
 | `nextExpiry` | Earliest active expiration, omitted if there are no active notes. |
 | `evidencePaths` | Number of distinct active or pending project paths to check at the next validation. |

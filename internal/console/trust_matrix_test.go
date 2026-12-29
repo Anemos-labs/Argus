@@ -83,6 +83,8 @@ func trustConsole(t *testing.T, fileOnly, automatic bool) *githubConsole {
 	if automatic {
 		cfg := f.state().project(t, "71-701").Policy
 		cfg.Automatic = true
+		cfg.AllowCommands = true
+		cfg.DailyLimit = 100
 		f.call(atlasAPI+"settings", cfg, 200)
 	}
 	return f

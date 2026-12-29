@@ -11,6 +11,39 @@ import (
 	"testing"
 )
 
+func TestReadCacheData(t *testing.T) {
+	frame := func(n uint32) []byte {
+		data := binary.BigEndian.AppendUint32(nil, n)
+		data = append(data, "indexmetadata"...)
+		sum := sha256.Sum256(data)
+		return append(sum[:], data...)
+	}
+	raw := frame(5)
+	size := int64(len(raw))
+	for _, mode := range []cacheRead{loadSnapshot, loadGraph, checkIndex} {
+		want := ""
+		if mode == loadSnapshot {
+			want = "metadata"
+		}
+		index, metadata, err := readCacheData(bytes.NewReader(raw), size, mode)
+		if err != nil || string(index) != "index" || string(metadata) != want {
+			t.Fatalf("unexpected read for cache mode %d", mode)
+		}
+		for _, n := range []uint32{0, 13, 14, ^uint32(0)} {
+			index, metadata, err := readCacheData(bytes.NewReader(frame(n)), size, mode)
+			if err != nil || index != nil || metadata != nil {
+				t.Fatal("corrupt index length accepted")
+			}
+		}
+		for _, n := range []int{1, sha256.Size + 5, len(raw) - 1} {
+			index, metadata, err := readCacheData(bytes.NewReader(raw[:n]), size, mode)
+			if err == nil || index != nil || metadata != nil {
+				t.Fatal("truncated cache accepted")
+			}
+		}
+	}
+}
+
 func TestSearchIndexValidation(t *testing.T) {
 	c := cache{key: "sample"}
 	valid := func() searchIndex {
@@ -21,13 +54,14 @@ func TestSearchIndexValidation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		b := binary.BigEndian.AppendUint32(nil, uint32(len(raw)))
-		b = append(b, raw...)
-		return append(b, '{', '}')
+		return raw
 	}
-	out, metadata := c.decodeIndex(encode(valid()))
-	if out == nil || !slices.Equal(out.resolved.links, []Link{{"a.java", "b.java", "uses"}}) || string(metadata) != "{}" {
+	out := c.decodeIndex(encode(valid()), loadGraph)
+	if out == nil || !slices.Equal(out.resolved.links, []Link{{"a.java", "b.java", "uses"}}) {
 		t.Fatalf("did not recover compact link %+v", out)
+	}
+	if checked := c.decodeIndex(encode(valid()), checkIndex); checked == nil || checked.resolved.links != nil {
+		t.Fatal("maintenance should check the compact links without expanding them")
 	}
 	for _, change := range []func(*searchIndex){
 		func(v *searchIndex) { v.Version-- },
@@ -43,8 +77,10 @@ func TestSearchIndexValidation(t *testing.T) {
 	} {
 		view := valid()
 		change(&view)
-		if got, _ := c.decodeIndex(encode(view)); got != nil {
-			t.Fatalf("invalid snapshot loaded %+v", view)
+		for _, mode := range []cacheRead{loadGraph, checkIndex} {
+			if got := c.decodeIndex(encode(view), mode); got != nil {
+				t.Fatalf("invalid snapshot loaded %+v", view)
+			}
 		}
 	}
 }

@@ -134,6 +134,8 @@ func (s *Service) removeProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	next := s.db.clone()
+	delete(next.AutomaticUsage, p.ID)
+	delete(next.MapChecks, p.ID)
 	next.Runs = slices.DeleteFunc(next.Runs, func(run Run) bool { return run.ProjectID == p.ID })
 	next.Projects = slices.DeleteFunc(next.Projects, func(project Project) bool { return project.ID == p.ID })
 	if !s.commit(next) {

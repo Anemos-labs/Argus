@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -38,6 +39,7 @@ type Config struct {
 // Service locks catalog mutations and queue admission together. No GitHub API
 // calls, indexing, or model operations execute while the lock is held.
 type Service struct {
+	maintenance  *mapMaintenance
 	watcher      *reviewWatch
 	approvals    map[string]permit
 	approvedJobs map[*webhook.Approval]permit
@@ -78,6 +80,19 @@ func openWithChecks(ctx context.Context, c Config, checks engineChecks) (*Servic
 	db, err := load(c.State)
 	if err != nil {
 		return nil, err
+	}
+	// Assign the first settings revision to projects saved by older builds.
+	for i := range db.Projects {
+		p := &db.Projects[i]
+		// Legacy catalogs could record an ineffective signed-event opt-in
+		// on a public project. Discard it before any visibility transition.
+		if !p.Private && p.Automatic {
+			p.Automatic = false
+			p.PolicyRevision = ""
+		}
+		if p.PolicyRevision == "" {
+			p.PolicyRevision = rand.Text()
+		}
 	}
 	mem, err := memory.Open(filepath.Join(c.State, "memory"))
 	if err != nil {
@@ -137,10 +152,16 @@ func openWithChecks(ctx context.Context, c Config, checks engineChecks) (*Servic
 	s.eval = NewEvaluator(c.State, c.Corpus, s.cfg.Review, s.engine)
 	s.eval.setPaused(db.ModelPause != "")
 	s.q = queue.New(c.Workers, s.work)
+	if c.Live {
+		s.maintenance = newMaintenance(ctx)
+	}
 	if c.Live && c.Review.FileOnly {
 		s.watcher = newReviewWatch(ctx)
-		s.wakeWatch()
 	}
+	s.mu.Lock()
+	s.wakeWatch()
+	s.wakeMaintenance()
+	s.mu.Unlock()
 	return s, nil
 }
 
@@ -168,6 +189,11 @@ func (s *Service) Close() {
 	s.eval.applyReadiness(evaluationReadiness{})
 	refresh := s.refresh
 	change := s.providers.pending
+	var maintenanceDone chan struct{}
+	if m := s.maintenance; m != nil {
+		m.cancel()
+		maintenanceDone = m.done
+	}
 	var readerDone chan struct{}
 	if w := s.watcher; w != nil {
 		w.cancel()
@@ -176,6 +202,9 @@ func (s *Service) Close() {
 	s.mu.Unlock()
 	if readerDone != nil {
 		<-readerDone
+	}
+	if maintenanceDone != nil {
+		<-maintenanceDone
 	}
 	if change != nil {
 		change.cancel()
@@ -220,6 +249,18 @@ func (s *Service) health(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Service) commit(next catalog) bool {
+	// Detect even a disable/enable or policy change/revert while an editor
+	// was open. Job progress, quota and map updates leave edits intact.
+	for i := range next.Projects {
+		curr := &next.Projects[i]
+		prior := s.db.project(curr.ID)
+		if !curr.MapRefresh || prior == nil || prior.Branch != curr.Branch || prior.scope() != curr.scope() {
+			delete(next.MapChecks, curr.ID)
+		}
+		if prior == nil || !reflect.DeepEqual(approvalProject(*prior), approvalProject(*curr)) {
+			curr.PolicyRevision = rand.Text()
+		}
+	}
 	changed := s.watchChanges(&next)
 	next.prune()
 	if next.save(s.cfg.State) != nil {
@@ -238,6 +279,7 @@ func (s *Service) commit(next catalog) bool {
 		s.watcher.forget(id)
 	}
 	s.wakeWatch()
+	s.wakeMaintenance()
 	s.pauseUnsaved = false
 	return true
 }
@@ -249,7 +291,7 @@ func (s *Service) admit(j webhook.Job) bool {
 	if p == nil || !p.Enabled || !strings.EqualFold(p.Repo, j.Repo) {
 		return true
 	}
-	if j.Number > 0 && (s.db.ModelPause != "" || !p.Private || j.Reason != "command" && (!p.Automatic || p.Polling)) {
+	if j.Number > 0 && (s.db.ModelPause != "" || j.Reason == "poll" || !s.canReserveStart(*p, j, time.Now())) {
 		return true
 	}
 	return s.enqueue(*p, j)
@@ -300,7 +342,14 @@ func (s *Service) enqueueDetail(p Project, j webhook.Job) enqueueResult {
 		run.Depth = "index"
 	}
 	previous := s.db.Watches
+	priorChecks := s.db.MapChecks
 	next := s.db.clone()
+	if j.Reason == maintenanceReason {
+		if j.Number != 0 || !s.mapEligible(p) || s.maintenance == nil || s.maintenance.job != nil {
+			return enqueueFailed
+		}
+		next.putMapCheck(p.ID, next.MapChecks[p.ID].Complete(run.CreatedAt, "queued"))
+	}
 	if !next.reserveWatch(p, j) {
 		return enqueueFailed
 	}
@@ -311,6 +360,7 @@ func (s *Service) enqueueDetail(p Project, j webhook.Job) enqueueResult {
 	}
 	accepted, superseded, duplicate := s.q.TryAddDetail(j)
 	if !accepted || duplicate {
+		s.db.MapChecks = priorChecks
 		s.db.Runs = s.db.Runs[1:]
 		if !accepted {
 			// No worker received this head. Service.mu still excludes other
@@ -328,6 +378,7 @@ func (s *Service) enqueueDetail(p Project, j webhook.Job) enqueueResult {
 		return enqueueDuplicate
 	}
 	if superseded != "" {
+		s.endMaintenance(superseded, "busy")
 		s.db.finish(superseded, "canceled", "A newer request replaced this queued job.")
 		s.persist()
 	}
@@ -373,6 +424,7 @@ func (s *Service) stop(id string) bool {
 	if !s.q.CancelID(id) {
 		return false
 	}
+	s.endMaintenance(id, "canceled")
 	s.db.finish(id, "canceled", "Stopped by an administrator.")
 	return true
 }
@@ -387,7 +439,10 @@ func (s *Service) currentPolicy(p Project, job string) bool {
 		run == nil || run.ProjectID != p.ID || run.FinishedAt != nil || run.Number > 0 && !s.providerReady(p.Models) {
 		return false
 	}
-	if run.Number > 0 && run.Reason != "manual" && run.Reason != "command" && (!live.Automatic || live.Polling != (run.Reason == "poll")) {
+	if run.Reason == maintenanceReason {
+		return run.Number == 0 && s.mapCurrent(s.maintenanceJob(job))
+	}
+	if remotePR(run.Number, run.Reason) && !live.allowsRemote(run.Reason) {
 		return false
 	}
 	return live.Gate == p.Gate && live.Depth == p.Depth && live.Team == p.Team && live.Panel == p.Panel &&
@@ -399,8 +454,10 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 	s.mu.Lock()
 	id := projectID(j.Installation, j.RepositoryID)
 	project, run := s.db.project(id), s.db.run(j.ID)
-	if run == nil || run.FinishedAt != nil || project == nil || !s.canStart(*project, j.Number) || !strings.EqualFold(project.Repo, j.Repo) || ctx.Err() != nil {
+	if run == nil || run.FinishedAt != nil || project == nil || !s.canStart(*project, j.Number) || !strings.EqualFold(project.Repo, j.Repo) || ctx.Err() != nil ||
+		j.Reason == maintenanceReason && (j.Number != 0 || !s.mapCurrent(s.maintenanceJob(j.ID))) {
 		delete(s.approvedJobs, j.Approval)
+		s.endMaintenance(j.ID, "incomplete")
 		s.db.finish(j.ID, "canceled", "Project access or request changed before execution.")
 		s.persist()
 		s.mu.Unlock()
@@ -416,7 +473,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 			s.mu.Unlock()
 			return
 		}
-	} else if j.Approval != nil || j.Number > 0 && (!p.Private || j.Reason != "command" && (!p.Automatic || p.Polling != (j.Reason == "poll") || p.Polling && !s.cfg.Review.FileOnly)) {
+	} else if j.Approval != nil || j.Number > 0 && (!p.allowsRemote(j.Reason) || j.Reason == "poll" && !s.cfg.Review.FileOnly) {
 		s.db.finish(j.ID, "canceled", "Automatic review is unavailable under the current project settings.")
 		s.persist()
 		s.mu.Unlock()
@@ -428,9 +485,16 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 	run.Models, run.Panel = p.Models, cfg.Panel
 	cfg.Depth, cfg.Team, cfg.Budget, cfg.Timeout = p.Depth, p.Team, p.Budget, time.Duration(p.TimeoutMinutes)*time.Minute
 	now := time.Now().UTC()
-	run.StartedAt, run.Status, run.Message = &now, "running", "Checking repository access."
 	if j.Number != 0 {
 		run.Team, run.Depth = p.Team, p.Depth
+	}
+	if remotePR(j.Number, j.Reason) {
+		if !s.startRemote(p, j, now) {
+			s.mu.Unlock()
+			return
+		}
+	} else {
+		run.StartedAt, run.Status, run.Message = &now, "running", "Checking repository access."
 	}
 	runner := &review.Runner{App: s.app, Cfg: cfg, Log: s.cfg.Log, Memory: s.mem, Progress: func(o review.Outcome) {
 		s.mu.Lock()
@@ -441,6 +505,9 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 		}
 	}}
 	runner.PolicyCurrent = func() bool { return s.currentPolicy(p, j.ID) }
+	if j.Reason == maintenanceReason {
+		runner.MaintenanceBranch = p.Branch
+	}
 	s.mu.Unlock()
 	outcome := s.execute(ctx, runner, j)
 	s.mu.Lock()
@@ -452,6 +519,19 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 			outcome.SupplyReviewed, outcome.SupplyChecks = "", nil
 		}
 		outcome.Memory = outcome.Memory.Summary()
+		if j.Reason == maintenanceReason {
+			valid := s.mapCurrent(s.maintenanceJob(j.ID)) && outcome.MemoryVerified && outcome.Map != nil &&
+				outcome.Map.Base == j.Head && outcome.Map.Head == "" && (outcome.Status == "completed" || outcome.Status == "partial")
+			if valid {
+				s.endMaintenance(j.ID, "refreshed")
+			} else {
+				outcome.Map, outcome.MemoryVerified = nil, false
+				if outcome.Status == "completed" || outcome.Status == "partial" {
+					outcome.Status, outcome.Message = "failed", "The automatic map update could not verify the current revision and memory."
+				}
+				s.endMaintenance(j.ID, "incomplete")
+			}
+		}
 		r.Outcome, r.FinishedAt = outcome, &end
 		if j.Number > 0 && j.Head == "" && r.Head != "" && p.Polling {
 			j.Head = r.Head

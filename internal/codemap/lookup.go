@@ -3,7 +3,6 @@ package codemap
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 	"strings"
 	"unicode"
@@ -47,23 +46,9 @@ func Lookup(ctx context.Context, req Request, query string) (Neighborhood, error
 		strings.IndexFunc(query, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
 		return Neighborhood{}, ErrInvalidQuery
 	}
-	if !isOID(req.Base) {
-		return Neighborhood{}, ErrNoMap
-	}
-	store, err := openCache(req, "")
-	if errors.Is(err, os.ErrNotExist) {
-		return Neighborhood{}, ErrNoMap
-	}
+	base, err := readBaseline(ctx, req, loadGraph)
 	if err != nil {
 		return Neighborhood{}, err
-	}
-	defer store.Close()
-	base, err := store.load(true)
-	if err != nil {
-		return Neighborhood{}, err
-	}
-	if base == nil || !strings.EqualFold(base.Base, req.Base) {
-		return Neighborhood{}, ErrNoMap
 	}
 	g := base.resolved
 	result := Neighborhood{Base: base.Base, Matches: []string{}, Incoming: []Link{}, Outgoing: []Link{}, Partial: g.partial}

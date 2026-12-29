@@ -52,34 +52,44 @@ func (s *snapshot) encodeIndex() ([]byte, error) {
 	return append(binary.BigEndian.AppendUint32(nil, uint32(len(data))), data...), nil
 }
 
-// Validate the search portion before returning the remainder for optional
-// decoding. The entire file checksum has already been verified by load.
-func (c *cache) decodeIndex(data []byte) (*snapshot, []byte) {
-	if len(data) < 4 {
-		return nil, nil
-	}
-	n := int(binary.BigEndian.Uint32(data))
-	data = data[4:]
-	if n <= 0 || n >= len(data) {
-		return nil, nil
-	}
+// The entire file checksum has already been verified by load.
+func (c *cache) decodeIndex(data []byte, mode cacheRead) *snapshot {
 	var view searchIndex
-	if json.Unmarshal(data[:n], &view) != nil || view.Version != cacheVersion || view.Scope != c.key ||
+	if json.Unmarshal(data, &view) != nil || view.Version != cacheVersion || view.Scope != c.key ||
 		!isOID(view.Base) || len(view.Paths) > maxFiles || len(view.Links) > maxEdges*edgeBytes || len(view.Links)%edgeBytes != 0 {
-		return nil, nil
+		return nil
 	}
 	for i, p := range view.Paths {
 		if !safePath(p) || language(p) == "" || i > 0 && view.Paths[i-1] >= p {
-			return nil, nil
+			return nil
 		}
 	}
-	g := graph{paths: view.Paths, partial: view.Partial, links: make([]Link, 0, len(view.Links)/edgeBytes)}
+	g := graph{paths: view.Paths, partial: view.Partial}
+	if mode != checkIndex {
+		g.links = make([]Link, 0, len(view.Links)/edgeBytes)
+	}
+	// Every consumer relies on the resolver's unique, ordered (from, to)
+	// pairs. Check the compact indices before serving a map as healthy.
+	prevFrom, prevTo, degree := -1, -1, 0
 	for row := view.Links; len(row) > 0; row = row[edgeBytes:] {
 		from, to, kind := int(binary.BigEndian.Uint16(row)), int(binary.BigEndian.Uint16(row[2:])), int(row[4])
 		if from >= len(g.paths) || to >= len(g.paths) || from == to || kind >= len(linkKinds) {
-			return nil, nil
+			return nil
 		}
-		g.links = append(g.links, Link{g.paths[from], g.paths[to], linkKinds[kind]})
+		if from < prevFrom || from == prevFrom && to <= prevTo {
+			return nil
+		}
+		if from != prevFrom {
+			degree = 0
+		}
+		degree++
+		if degree > maxFileEdges {
+			return nil
+		}
+		prevFrom, prevTo = from, to
+		if mode != checkIndex {
+			g.links = append(g.links, Link{g.paths[from], g.paths[to], linkKinds[kind]})
+		}
 	}
-	return &snapshot{Version: view.Version, Scope: view.Scope, Base: view.Base, resolved: g}, data[n:]
+	return &snapshot{Version: view.Version, Scope: view.Scope, Base: view.Base, resolved: g}
 }

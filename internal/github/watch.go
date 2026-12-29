@@ -53,7 +53,7 @@ type watchState struct {
 	moved    bool
 }
 
-// Keep the extra visibility checks local to unattended polling. A missing
+// Keep the extra visibility checks local to unattended reads. A missing
 // fork flag is ambiguous. An optional visibility must agree with private.
 type watchRepo struct {
 	Repository
@@ -84,12 +84,16 @@ func (r *watchRepo) privateOrigin() bool {
 		(r.visibility == nil || json.Unmarshal(r.visibility, &visibility) == nil && visibility == "private")
 }
 
+func (r *watchRepo) matchesPrivate(repo string) bool {
+	return r.valid() && strings.EqualFold(repo, r.FullName) && r.privateOrigin()
+}
+
 func (c *Client) watchRepository(ctx context.Context, repo string) (*Repository, error) {
 	var r watchRepo
 	if err := c.request(ctx, repo, inbox, http.MethodGet, "", nil, &r); err != nil {
 		return nil, err
 	}
-	if !r.valid() || !strings.EqualFold(repo, r.FullName) || !r.privateOrigin() {
+	if !r.matchesPrivate(repo) {
 		return nil, errResponse
 	}
 	r.Installation = c.scope.installation
@@ -98,12 +102,16 @@ func (c *Client) watchRepository(ctx context.Context, repo string) (*Repository,
 
 // Use the same status-aware decoder as listing pages, including on an
 // empty project. A 206 fragment cannot establish repository identity.
-func (r *watchRepo) decodePage(data []byte, status int, _ []string) error {
+func (r *watchRepo) decodePage(data []byte, status int, links []string) error {
+	return r.fields().decodePage(data, status, links)
+}
+
+func (fields watchFields) decodePage(data []byte, status int, _ []string) error {
 	if status != http.StatusOK || !utf8.Valid(data) {
 		return errResponse
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
-	if r.fields().read(d) != nil || len(bytes.Trim(data[d.InputOffset():], " \t\r\n")) != 0 {
+	if fields.read(d) != nil || len(bytes.Trim(data[d.InputOffset():], " \t\r\n")) != 0 {
 		return errResponse
 	}
 	return nil

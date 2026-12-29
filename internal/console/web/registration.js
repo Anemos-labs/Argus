@@ -121,7 +121,7 @@ function registrationDialog(ctx, launch) {
       h('div', 'run-info',
         h('strong', 'inline', icon('shield'), 'Permissions', badge('Private App', 'blue', false)),
         h('dl', '', row('Contents and metadata', 'Read'), row('Pull requests', 'Read and write')),
-        h('p', '', 'Webhooks and OAuth stay off.')),
+        h('p', '', 'On GitHub, clear Active under Webhook. Leave Webhook URL and Webhook secret blank. Keep user authorization off.')),
       h('label','check-field',checks,h('span','',h('strong','','Request Checks write access'),
         h('small','','Only needed for merge checks. Enable them separately in project settings.'))),
       note('Choose a unique name on GitHub and install on selected repositories. Copy the App ID and download a new private key for the next step.'),
@@ -150,7 +150,7 @@ async function readKey(file) {
 // A setup failure may involve privileged fields. Do not render a response
 // body or a browser file error, even in a text node.
 const saveErrors = {
-  400:'Check the numeric App ID, RSA key and webhook secret. Enter the credentials again.',
+  400:'Check the numeric App ID, RSA key and selected delivery settings. Enter the credentials again.',
   409:'Refresh Settings. Use the existing App ID for registered projects and wait for active work to finish.',
   422:'GitHub could not verify the App. Check the App ID and matching private key before trying again.'
 };
@@ -163,29 +163,37 @@ export function setup(ctx) {
   const key = h('input', {type:'file', accept:'.pem,.key', required:true, name:'key', autocomplete:'off'});
   const secret = h('input', {type:'password', name:'secret', required:true, autocomplete:'new-password',
     spellcheck:'false', autocapitalize:'off', autocorrect:'off', maxlength:512, placeholder:'32–512 bytes'});
-  const supplied = field('Webhook secret', secret, 'Use a private 32–512 byte value matching the secret in GitHub.');
-  // A configured handler cannot tell us whether the App delivers events.
-  // Generating a secret is always an explicit choice, even on replacement.
-  const generate = h('input',{type:'checkbox',name:'generateWebhookSecret',autocomplete:'off',onchange:chooseSecret});
+  const supplied = field('Webhook secret', secret, 'Create a random 32–512 byte secret in a password manager. Enter the same value here and in GitHub.');
+  // New installations use outbound HTTPS only. A deliberate replacement
+  // preserves the existing delivery choice, including when running offline.
+  const wasSigned = replacing && Boolean(ctx.system.webhookConfigured ?? ctx.system.webhook);
+  const signed = h('input',{type:'checkbox',name:'signedWebhooks',checked:wasSigned,autocomplete:'off',onchange:chooseSecret});
+  const privateHelp = note([
+    h('strong','','No webhook URL or secret needed. '),
+    'On GitHub, clear Active under Webhook and leave both fields blank. You can turn on automatic checks later in Projects.',
+    wasSigned && ' Saving with webhooks off stops signed deliveries and commands.'
+  ],wasSigned?'amber':'blue');
   const confirm = replacing && h('input',{name:'confirm',type:'checkbox',required:true,autocomplete:'off'});
   function chooseSecret() {
     secret.value = '';
-    supplied.hidden = secret.disabled = generate.checked;
-    secret.required = !generate.checked;
+    supplied.hidden = secret.disabled = !signed.checked;
+    secret.required = privateHelp.hidden = signed.checked;
   }
   function discard() {
     id.value = key.value = secret.value = '';
-    generate.checked = false;
+    signed.checked = wasSigned;
     if (confirm) confirm.checked = false;
   }
+  chooseSecret();
   const dialog = formDialog(replacing ? 'Replace GitHub App credentials' : 'Connect GitHub App', [
     h('p', '', replacing ? 'Use the existing App ID for registered projects. Replacement affects every organization.' :
       'Use an App you administer. Install it on the repositories you want Argus to discover.'),
     ctx.system.offline && note('You can save credentials offline. GitHub verification, repository discovery and reviews are unavailable in this deployment.', 'amber'),
     field('Numeric App ID', id, 'Find the App ID in the GitHub App settings.'),
     field('Private key', key, 'Choose the PEM file downloaded from GitHub. Use one RSA key of at least 2048 bits, up to 16 KiB.'),
-    h('label','check-field',generate,h('span','',h('strong','','Webhooks are off. Generate a private secret.'),
-      h('small','','Argus generates it on the server. Deliveries will fail until you replace the credentials with a secret that matches GitHub.'))),
+    privateHelp,
+    h('label','check-field',signed,h('span','',h('strong','','Use signed webhooks'),
+      h('small','','Only for installations with a public HTTPS webhook endpoint. Never use the private dashboard URL.'))),
     supplied,
     replacing && h('label','check-field',confirm,h('span','','Replace the stored credentials for all connected projects.')),
     h('small','','Argus stores App credentials in a private, unencrypted file. Saved keys and secrets cannot be viewed here.')
@@ -203,7 +211,7 @@ export function setup(ctx) {
       throw new Error('Enter the positive numeric GitHub App ID.');
     }
     const credentials = {appId};
-    if (data.has('generateWebhookSecret')) {
+    if (!data.has('signedWebhooks')) {
       if (data.has('secret')) throw new Error('Choose one webhook secret option.');
       credentials.generateWebhookSecret = true;
     } else {

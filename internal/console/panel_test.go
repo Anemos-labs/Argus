@@ -39,7 +39,7 @@ func panelConsole(t *testing.T) (*githubConsole, Project) {
 }
 
 func panelJob(p Project, n int) webhook.Job {
-	return webhook.Job{Installation: p.Installation, RepositoryID: p.RepositoryID, Repo: p.Repo, Number: n, Reason: "opened"}
+	return webhook.Job{Installation: p.Installation, RepositoryID: p.RepositoryID, Repo: p.Repo, Number: n, Reason: "opened", Head: strings.Repeat("b", 40)}
 }
 
 func TestConsolePanelSettingsAndAdmission(t *testing.T) {

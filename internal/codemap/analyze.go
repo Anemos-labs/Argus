@@ -109,7 +109,7 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 	}
 	var base *snapshot
 	if !req.Rebuild {
-		base, err = store.load(false)
+		base, err = store.load(loadSnapshot)
 		if err != nil {
 			return Report{}, err
 		}

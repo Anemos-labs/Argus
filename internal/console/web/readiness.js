@@ -54,7 +54,7 @@ function application(ctx) {
     guide(ctx, 'app-guide', 'GitHub App setup guide',
       'A GitHub admin creates an App with read access to Metadata and Contents, plus read and write access to Pull requests.',
       'Grant Issues write access for command reactions and Checks write access for merge checks. To enforce a check, require Argus / review in the branch rules.',
-      'Generate an RSA private key and install the App on selected repositories. For inactive webhooks, let Argus generate a secret. For deliveries, supply the matching GitHub secret.',
+      'Clear Active under Webhook on GitHub. No webhook URL or secret is needed for outbound checks. Generate an RSA private key and install the App on selected repositories.',
       s.setupLocked ? 'The App credentials for this installation are read-only. Use an existing installation to add a repository.' :
         'Use Connect GitHub to save the App ID, PEM key and delivery option. Argus stores these credentials in a private, unencrypted file.',
       'With the live profile enabled, choose Add project in Projects. Confirm the repository and build its first code map.'));

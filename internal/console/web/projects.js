@@ -4,6 +4,7 @@ import {feedbackSummary} from './feedback.js';
 import {previewReview} from './revision.js';
 import {setup, registrationButton} from './registration.js';
 import {managedProviders, providerAction} from './providers.js';
+import {automationFields, readAutomation, automaticUsage, automaticQuotaLabel, commandStatus, startUsage, mapStatus} from './automation.js';
 
 export {setup};
 
@@ -218,10 +219,14 @@ function providers(ctx, project, team) {
   return h('div', 'model-settings', field('Review provider',provider), subscription, external);
 }
 
-function readModels(ctx, data) {
+function readModels(ctx, project, data) {
   if (data.get('provider') === 'astra') return [];
-  if (!ctx.system.heimdallm) throw new Error('Heimdallm is unavailable. Check Review providers in Settings before saving these models.');
   const models = data.getAll('model').map(value => value.trim());
+  const preserved = !data.has('enabled') && models.length === project.models?.length &&
+    models.every((model,i) => model === project.models[i]);
+  if (!ctx.currentSystem()?.heimdallm && !preserved) {
+    throw new Error('Heimdallm is unavailable. Check Review providers in Settings before saving these models.');
+  }
   if (!models.length || models.length > 8 || new Set(models).size !== models.length ||
       !models.every(validModelID)) {
     throw new Error('Use 1–8 distinct lowercase model IDs in the form heimdallm/author/model.');
@@ -409,11 +414,13 @@ async function discover(ctx) {
   };
   search.addEventListener('input', filter);
   filter();
-  formDialog('Add project', [search, field('GitHub repositories', list), count], 'Add project', async data => {
+  formDialog('Add project', [search, field('GitHub repositories', list), count,
+    h('p','policy-help','New projects start in Manual mode. You can keep choosing PRs yourself or use Edit settings to enable automatic reviews for a private project.')
+  ], 'Add project', async data => {
     const project = available[Number(data.get('index'))];
     if (!project) throw new Error('Select a repository first.');
     await ctx.change('projects', {installation: project.installation, repo: project.repo}, 'Project added');
-    ctx.chooseScope(project.repo.split('/')[0], 'projects');
+    ctx.chooseScope(project.repo.split('/')[0], project.id ? projectPath(project) : 'projects');
   });
 }
 
@@ -480,9 +487,9 @@ const reviewModes = {manual:'Manual', polling:'Check GitHub automatically', sign
 const savedMode = project => project.automatic ? (project.polling ? 'polling' : 'signed') : 'manual';
 const canPoll = (system, project) => project.private === true && system?.runtime === 'file-only' && system.offline === false;
 const cadence = 'About every 3 minutes, Argus checks up to 100 open PRs and can queue one new eligible revision for this project.';
-const baselineHelp = 'The first complete check records eligible open PRs without reviewing them. Re-enabling checks, the project or model work repeats this step.';
+const baselineHelp = 'The first complete check records eligible open PRs without reviewing them. Re-enabling checks, the project or models repeats this step, as does a policy change or reaching the daily limit.';
 const eligibleHelp = 'Only trusted, non-draft PRs in the same private repository qualify. Public, forked, bot and unverified PRs never run automatically.';
-const signedHelp = 'Signed commands still require an active handler and delivery from GitHub.';
+const signedHelp = 'Signed commands are optional and require signed comment deliveries.';
 
 const watchResults = new Map([
   ['baseline', ['Baseline saved','blue','Argus recorded the eligible open PRs without queuing reviews.']],
@@ -505,6 +512,15 @@ function watchState(ctx, project) {
   if (s.modelPause?.paused) return ['Reviews paused','amber','Model work is paused for every project.'];
   if (!canPoll(s,project)) return ['Unavailable','amber','Automatic GitHub checks require a private project on a live file-only deployment.'];
   if (!s.github || !reviewerAvailable(s,project)) return ['Setup needed','amber','Review GitHub and provider availability in Settings.'];
+  const usage = automaticUsage(project);
+  if (usage?.blocked) {
+    const detail = usage.used >= usage.limit ?
+      'Checks pause until the daily reset. The next baseline skips changes that arrived during the pause. Review those PRs manually.' :
+      usage.pending >= usage.limit - usage.used ?
+        'Pending reviews reserve all remaining starts. Canceling a pending review releases its reservation.' :
+        'Argus has blocked new automatic starts for this project. Check service status in Settings.';
+    return [automaticQuotaLabel(usage),'amber',detail];
+  }
   if (status?.inFlight) return ['Checking GitHub','blue','A check is in progress. The recorded times below reflect previous activity.'];
   if (watchResults.has(status?.reason)) return watchResults.get(status.reason);
   if (typeof status?.baseline !== 'boolean' || status.reason) return ['Status unavailable','neutral','Refresh the console to check the latest status.'];
@@ -515,17 +531,19 @@ function watchState(ctx, project) {
 function watchSummary(ctx, project, compact = false) {
   const [label,tone,description] = watchState(ctx,project);
   const status = project.watchStatus || {};
+  const usage = automaticUsage(project);
+  const paused = !project.enabled || ctx.system.modelPause?.paused || (usage?.blocked && usage.used >= usage.limit);
   const receipts = Number.isInteger(status.seen) && status.limit > 0 ? fmt(status.seen) + ' of ' + fmt(status.limit) : '—';
   const metric = (name,value) => h('div','',h('dt','',name),h('dd','',value));
-  const checks = h('div','watch-heading',
+  const checks = h(compact ? 'summary' : 'div','watch-heading',
     h(compact ? 'strong' : 'h2','inline',icon('refresh',17),compact ? 'Saved check status' : 'Outbound PR checks'),
-    badge(label,tone));
+    badge(label,tone),compact && icon('down',16));
   const details = h('dl','watch-metrics',
     metric('Last check',date(status.lastCheck)),metric('Last success',date(status.lastSuccess)),
-    metric('Next due',!project.enabled || ctx.system.modelPause?.paused ? 'Paused' : date(status.nextDue)),
+    metric('Next due',paused ? 'Paused' : date(status.nextDue)),
     metric('Baseline',status.baseline === true ? 'Saved' : status.baseline === false ? 'Pending' : '—'),
     metric('Revisions recorded',receipts),metric('Consecutive failures',fmt(status.failures)));
-  if (compact) return h('div','watch-compact',checks,h('p','',description),details);
+  if (compact) return h('details','watch-compact',checks,h('p','',description),details);
   return h('section',{class:'panel project-watch','aria-label':'Outbound PR checks'},
     checks,h('p','watch-message',description),details,
     h('details','guide',h('summary','','How automatic checks work'),
@@ -534,7 +552,7 @@ function watchSummary(ctx, project, compact = false) {
           'See ',anchor('reviews','Reviews','text-link'),' for actual results. ',signedHelp))));
 }
 
-function reviewMode(ctx, project, warning) {
+function reviewMode(ctx, project) {
   const initial = savedMode(project);
   const isPrivate = project.private === true;
   const polling = canPoll(ctx.system,project);
@@ -554,7 +572,6 @@ function reviewMode(ctx, project, warning) {
   });
   function describe(value) {
     detail.replaceChildren();
-    warning.hidden = true;
     if (value === 'manual') return;
     if (!isPrivate || (value === 'polling' && !polling)) {
       detail.append(note('The saved mode is unavailable here. Select a different review mode to save changes.','amber'));
@@ -569,7 +586,6 @@ function reviewMode(ctx, project, warning) {
         'The webhook handler is inactive. Automatic reviews need an active handler and signed pull request deliveries.'));
     }
     detail.append(h('p','',eligibleHelp));
-    warning.hidden = false;
     if (value === 'polling' && initial === 'polling') detail.append(watchSummary(ctx,project,true));
   }
   describe(initial);
@@ -588,9 +604,10 @@ function readMode(ctx, project, data) {
 
 function modeCell(ctx, project) {
   const mode = savedMode(project);
-  if (mode !== 'polling') return reviewModes[mode];
-  const [label,tone] = watchState(ctx,project);
-  return h('div','stack watch-cell',h('span','','Checks GitHub'),badge(label,tone));
+  const polling = mode === 'polling';
+  return h('div','stack watch-cell',h('span','',polling ? 'Checks GitHub' : reviewModes[mode]),
+    polling && badge(...watchState(ctx,project).slice(0,2)),
+    commandStatus(ctx.system,project,true),startUsage(project,true));
 }
 
 function editProject(ctx, project) {
@@ -615,14 +632,16 @@ function editProject(ctx, project) {
   provider.addEventListener('change', explainSessions);
   explainSessions();
   const check = field('GitHub merge check', select('GitHub merge check', gates, project.gate || 'off', null, {name:'gate'}));
+  const automation = automationFields(ctx,project);
   // Keep the effect of the selected mode next to Save, including on a phone
   // when the operator has scrolled past the scheduling controls.
+  const warningCopy = h('span','');
   const warning = h('div',{class:'review-activation',id:'review-activation',role:'status',hidden:true},
-    icon('warning',16),h('span','','Automatic reviews can use your provider plan, incur charges and publish on GitHub without further approval.'));
+    icon('warning',16),warningCopy);
   const dialog = formDialog('Review settings', [
     initial,
     checkbox('enabled', 'Enable project', 'Turning this off stops queued and active project jobs.', project.enabled),
-    reviewMode(ctx,project,warning),
+    reviewMode(ctx,project), automation.element,
     h('div', 'fields',
       field('Review depth', depth),
       team,
@@ -634,19 +653,31 @@ function editProject(ctx, project) {
     h('p', 'policy-help', 'Enabled checks fail on incomplete reviews, safeguard failures and confirmed findings at the selected severity. Give the App Checks write permission and require ', h('strong', '', 'Argus / review'), ' in GitHub branch rules to enforce the result.'),
     ruleEditor(project)
   ], 'Save settings', data => ctx.change(projectPath(project) + '/settings', {
-    enabled: data.has('enabled'), ...readMode(ctx,project,data), depth: data.get('depth'),
+    enabled: data.has('enabled'), ...readMode(ctx,project,data), ...readAutomation(ctx,project,data), depth: data.get('depth'),
     team: Number(data.get('team')), budget: Number(data.get('budget')),
     timeoutMinutes: Number(data.get('timeoutMinutes')), memoryDays: Number(data.get('memoryDays')),
-    gate: data.get('gate'), rules: readRules(data), models:readModels(ctx,data),
-    ...(data.has('panel') || project.panel ? {panel:data.has('panel')} : {})
+    gate: data.get('gate'), rules: readRules(data), models:readModels(ctx,project,data),
+    ...(data.has('panel') || project.panel ? {panel:data.has('panel')} : {}),
+    // Keep the revision from when the editor opened. The server checks it
+    // atomically and returns refresh guidance on a conflicting save.
+    ...(project.policyRevision != null ? {policyRevision:project.policyRevision} : {})
   }, 'Review settings saved'), {cls:'policy-dialog'});
   dialog.querySelector('.dialog-actions').prepend(warning);
   const save = dialog.querySelector('button[type=submit]');
   function describeSave() {
+    const mode = dialog.querySelector('input[name=reviewMode]:checked:enabled');
+    const automatic = mode && mode.value !== 'manual';
+    const commands = dialog.querySelector('[name=allowCommands]').checked;
+    warning.hidden = !automatic && !commands;
+    automation.showLimit(!warning.hidden);
+    const source = commands ? (automatic ? 'Automatic reviews and signed commands' : 'Signed commands') : 'Automatic reviews';
+    warningCopy.textContent = source + ' can use your provider plan, incur charges and publish on GitHub without further approval.';
     if (warning.hidden) save.removeAttribute('aria-describedby');
     else save.setAttribute('aria-describedby',warning.id);
   }
-  dialog.querySelector('.review-mode').addEventListener('change',describeSave);
+  dialog.addEventListener('change',event => {
+    if (event.target.name === 'reviewMode' || event.target.name === 'allowCommands') describeSave();
+  });
   describeSave();
   const jump = (text, target) => button(text, () => {
     const focus = target.querySelector('select') || target;
@@ -688,7 +719,9 @@ function projectDetail(ctx, p) {
     savedMode(p) === 'polling' && watchSummary(ctx,p),
     h('div', 'split',
       panel('Review policy', ready(p.enabled, 'Enabled', 'Paused'),
+        startUsage(p),
         h('dl', 'settings-list', setting('Review mode', reviewModes[savedMode(p)]),
+          setting('Signed commands', commandStatus(ctx.system,p)),
           setting('Review depth', capitalize(p.depth)), setting('Workers', fmt(p.team)),
           setting('Sessions', p.panel ? 'Independent panel' : 'Delegated'),
           setting('Models', modelList(p)),
@@ -696,7 +729,7 @@ function projectDetail(ctx, p) {
           setting('Timeout', p.timeoutMinutes + ' min'),
           setting('Memory lifetime', p.memoryDays + ' days'),
           setting('Merge check', gates.find(([id]) => id === p.gate)?.[1] || 'Off'))),
-      panel('Project context', null, h('dl', 'settings-list',
+      panel('Project context', null, mapStatus(ctx,p), h('dl', 'settings-list',
         setting('Last PR review', recent ? anchor('reviews/' + encodeURIComponent(recent.id), '#' + recent.number, 'text-link') : 'No reviews'),
         setting('Code map', p.mapAt ? relative(p.mapAt) : 'Not built'), setting('Indexed commit', hash(p.map?.base)),
         setting('Files indexed', fmt(p.map?.files)), setting('Memories', fmt(p.memories?.length || 0))),
@@ -730,7 +763,7 @@ export function projects(ctx, id) {
         h('div', 'stack', anchor(projectPath(p), p.repo, 'row-link'), h('small', 'inline', icon('branch', 13), p.branch)),
         ready(p.enabled, 'Enabled', 'Paused'), modeCell(ctx,p),
         h('div', 'stack', capitalize(p.depth), h('small', '', p.team + ' workers · ' + (p.models?.length ? 'Heimdallm' : 'Astra'))),
-        p.mapAt ? relative(p.mapAt) : muted('Not built'), fmt(p.memories?.length || 0),
+        h('div','stack',p.mapAt ? relative(p.mapAt) : muted('Not built'),mapStatus(ctx,p,true)), fmt(p.memories?.length || 0),
         ctx.demo ? anchor(projectPath(p), 'Details', 'text-link') :
           button('Edit', () => editProject(ctx, p), 'settings', 'small')
       ]), 'projects-table') : empty('search', 'No matching projects', 'Try another repository or organization.'));

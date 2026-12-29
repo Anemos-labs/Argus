@@ -38,11 +38,14 @@ test('offline setup only sends explicitly submitted credentials and never tries 
   await dialog.getByLabel(/Numeric App ID/).fill('42');
   await dialog.getByLabel(/Private key/).setInputFiles({name:'example.pem',mimeType:'text/plain',
     buffer:Buffer.from('-----BEGIN PRIVATE KEY-----\nexample\n-----END PRIVATE KEY-----')});
-  await dialog.getByLabel(/Webhook secret/).fill('example'.repeat(5));
+  assert.equal(await dialog.getByRole('checkbox',{name:/Use signed webhooks/}).isChecked(),false);
+  assert.equal(await dialog.getByLabel(/Webhook secret/).isVisible(),false);
   await submit(page,'Save credentials');
   assert.equal(calls.length, 1);
   assert.equal(last(calls).target, '/api/setup');
   assert.equal(last(calls).data.appId,42);
+  assert.equal(last(calls).data.generateWebhookSecret,true);
+  assert.equal('webhookSecret' in last(calls).data,false);
   assert.equal((await page.content()).includes('-----BEGIN'), false);
   await heading(page,'Settings').waitFor();
   assert.equal(await role(page,'Add project').count(),0);

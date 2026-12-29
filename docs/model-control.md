@@ -6,11 +6,25 @@ The service cancels queued reviews, requests cancellation of running reviews and
 
 Code maps, saved reports, project settings and [performance measurements](operations.md) remain available. Signed webhook deliveries can still be acknowledged. A paused review is skipped or canceled and will not start later on its own. A required GitHub check can still be outstanding.
 
+## Stop one review or project
+
+| Scope | Control |
+| --- | --- |
+| One review | In **Reviews**, open the run and choose **Cancel run**. |
+| Automatic PRs and commands for one project | In **Review settings**, choose **Manual**, clear **Allow @argus review commands** and save. Argus cancels jobs from the disabled triggers. Manual approvals remain available. |
+| All project jobs, including map updates | Clear **Enable project** and save. The project keeps its settings and history. |
+
+Canceling a waiting automatic or command review frees its reservation.
+Canceling after dispatch leaves the
+[daily start count](review-trust.md#daily-review-starts) intact.
+Lowering the limit can prevent queued reviews from starting. To stop an
+active review, use a cancellation control above.
+
 ## Confirm a pause
 
 Check the global pause banner and wait for any active evaluation to stop. A saved pause survives service restarts and runtime checks. If the console shows **Pause not saved**, the running process is paused. Check the state volume and use **Retry pause** before restarting the service. A restart with an older catalog can restore the previous behavior.
 
-To resume, read the current scope in Settings, tick the confirmation and choose **Resume model work**. Existing project rules, provider readiness and review permissions still apply. Request a fresh preview for manual reviews. For an unfinished evaluation, check the [batch limit](batch-limits.md) before submitting its configuration again.
+To resume, read the current scope in Settings, tick the confirmation and choose **Resume model work**. Existing project rules, provider readiness, daily start counts and review permissions still apply. [Outbound checks](outbound-reviews.md) take a fresh baseline without queuing missed PRs. Request a fresh preview for manual reviews. For an unfinished evaluation, check the [batch limit](batch-limits.md) before submitting its configuration again.
 
 Before downgrading, confirm that the older build supports the current catalog fields, including a saved pause. Follow the [guarded upgrade procedure](guarded-upgrades.md) and keep a private backup. Image rollback alone cannot undo a state migration. Keep incoming work disabled during recovery.
 

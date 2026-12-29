@@ -8,17 +8,21 @@ processing only. GitHub enforces merge rules separately.
 
 ## Admission matrix
 
-The project must be enabled and its worker ready. The automatic column
-assumes automation is enabled. [Outbound checks](outbound-reviews.md)
+The project must be enabled and its worker ready. Automatic reviews and
+trusted commands share the [daily start limit](review-trust.md#daily-review-starts).
+Manual console approvals are outside this limit.
+
+The automatic column assumes **Signed webhooks** or **Check GitHub
+automatically** is enabled. [Outbound checks](outbound-reviews.md)
 also require a private, non-fork repository on a file-only worker, a
 complete snapshot and a new eligible revision after the initial baseline.
-The command column assumes a signed delivery of a new
-`@argus review` comment by a GitHub user with `OWNER`, `MEMBER` or
+The command column requires **Allow @argus review commands** and signed
+delivery of a new command by a GitHub user with `OWNER`, `MEMBER` or
 `COLLABORATOR` association. A bot's own comment is ignored. The same three
 associations qualify a PR author with a valid GitHub `User` account for
 ordinary review when both branches belong to the same private repository.
 
-| Current PR | Automatic open | Trusted command | Manual on Docker | Manual on file-only |
+| Current PR | Automatic PR review | Trusted command | Manual on Docker | Manual on file-only |
 | --- | --- | --- | --- | --- |
 | Private, qualifying author, ready | Ordinary | Ordinary | Ordinary | Ordinary |
 | Private, qualifying author, draft | Ignored | Ordinary | Ordinary | Ordinary |
@@ -37,16 +41,18 @@ in Argus. An enabled merge check can report a generic result.
 ## What the operator sees
 
 - **Ignored** — the [webhook handler](webhooks.md) can reject an ineligible
-  signed event with HTTP 204 before a run exists. With automation disabled,
-  an otherwise eligible open event can receive HTTP 202 while the service
-  creates no run. Commands remain independent of the automation toggle.
+  signed event with HTTP 204 before a run exists. A disabled trigger,
+  duplicate request or full allowance can produce HTTP 202 with no run.
+  **Manual** alone grants no command access. A project can explicitly allow
+  commands in any mode.
 - **Skipped** — a private command identifies the commenter. The PR author
   and source can require a separate lookup. The [runner](../internal/review/admission.go)
   reads current metadata before checkout. If a request needs restricted
   approval or an automatic request now points to a draft or a different
   head, **Reviews** shows a skipped run with a prompt to preview again.
-  This can also happen after a private project becomes public. A run skipped
-  at admission produces no findings, verification or merge-check conclusion.
+  This can also happen after a private project becomes public. A metadata
+  refusal after dispatch uses a start. A request skipped before dispatch
+  because the operator lowered the limit uses none.
 - **Canceled** — a signed conversion to draft stops work already in flight.
   A later trusted command on a qualifying draft is a separate request.
 

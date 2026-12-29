@@ -34,9 +34,10 @@ provider. Both work without a public endpoint or webhook delivery.
 
 Generate a [private key](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps).
 Return to **Settings → Connect GitHub** with the numeric App ID and downloaded
-RSA PEM. For outbound operation choose **Webhooks are off. Generate a
-private secret.** Argus disables the handler and keeps the generated value
-private. Protect the state volume. The console stores the credentials in
+RSA PEM. On GitHub, clear **Active** under **Webhook** and leave the URL
+and secret blank. In Argus leave **Use signed webhooks** off. Argus keeps
+an internal random secret and disables the handler. Protect the state
+volume. The console stores the credentials in
 a private, unencrypted file.
 
 In **Projects → Add project**, select one authorized repository. Build a

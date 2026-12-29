@@ -1,6 +1,6 @@
 import {h, icon, anchor, button, iconButton, field, modal, muted, toast, tick} from './ui.js';
 import {overview} from './overview.js';
-import {reviews, reviewDetail} from './reviews.js';
+import {reviews, reviewDetail, reviewFilters, reviewsPath} from './reviews.js';
 import {projects} from './projects.js';
 import {settings} from './readiness.js';
 import {memory, codeMap} from './knowledge.js';
@@ -199,7 +199,9 @@ async function refresh(manual = false) {
     }
     failure = '';
     fetched = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
-    if (manual || changed) {
+    // A 304 can still cross a local calendar boundary or the overdue
+    // threshold of a project that has stopped checking GitHub.
+    if (manual || changed || Date.now() >= view.revalidateAt) {
       // A background update must not disrupt an editor, search box or dialog.
       if (!manual && (document.querySelector('dialog[open]') || document.activeElement.matches('input, select, textarea'))) {
         pending = true;
@@ -284,8 +286,11 @@ function go(path) {
 function chooseScope(org, target) {
   drawer?.close();
   scope = org;
+  const current = location.hash.split('?')[0].split('/')[1] || 'overview';
+  const list = current === 'reviews' ? reviewsPath(view) : current === 'overview' && view.days ?
+    'overview?days=' + view.days : current;
   view = {};
-  go(target || location.hash.split('?')[0].split('/')[1] || 'overview');
+  go(target || list);
 }
 
 function toggleDemo() {
@@ -414,7 +419,9 @@ function render(navigated = false) {
   const [fragment, query] = location.hash.split('?');
   const [, requested, id] = fragment.split('/');
   if (requested === 'reviews' && !id && view.focus === undefined) {
-    view.focus = new URLSearchParams(query).get('focus') || '';
+    Object.assign(view,reviewFilters(query));
+  } else if (requested === 'overview' && view.days === undefined) {
+    view.days = reviewFilters(query).days;
   }
   const current = Object.hasOwn(pages, requested) ? requested : 'overview';
   let detail = '';

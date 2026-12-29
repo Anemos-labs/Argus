@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -107,9 +108,17 @@ func openCache(req Request, checkout string) (*cache, error) {
 
 func (c *cache) filename() string { return c.key + ".map" }
 
+type cacheRead uint8
+
+const (
+	loadSnapshot cacheRead = iota // reusable symbols and resolved graph
+	loadGraph                     // resolved paths and links for search
+	checkIndex                    // validate all paths and links without expanding links
+)
+
 // load treats missing, incompatible and damaged files as cold starts. The
 // checksum detects torn writes or corruption. The directory must be private.
-func (c *cache) load(indexOnly bool) (*snapshot, error) {
+func (c *cache) load(mode cacheRead) (*snapshot, error) {
 	fi, err := c.Lstat(c.filename())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -132,23 +141,15 @@ func (c *cache) load(indexOnly bool) (*snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	if fi.Size() > maxCacheBytes || fi.Size() <= sha256.Size {
+	index, metadata, err := readCacheData(f, fi.Size(), mode)
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, nil
 	}
-	b := make([]byte, fi.Size())
-	if _, err := io.ReadFull(f, b); err != nil {
-		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return nil, nil
-		}
+	if err != nil || index == nil {
 		return nil, err
 	}
-	data := b[sha256.Size:]
-	check := sha256.Sum256(data)
-	if !bytes.Equal(b[:sha256.Size], check[:]) {
-		return nil, nil
-	}
-	view, metadata := c.decodeIndex(data)
-	if view == nil || indexOnly {
+	view := c.decodeIndex(index, mode)
+	if view == nil || mode != loadSnapshot {
 		return view, nil
 	}
 	var s snapshot
@@ -164,6 +165,45 @@ func (c *cache) load(indexOnly bool) (*snapshot, error) {
 	}
 	s.resolved = view.resolved
 	return &s, nil
+}
+
+// The digest covers the length prefix, index and symbol metadata together.
+// For cache-only reads, stream the metadata through the digest without
+// retaining it. Bounds apply before any allocation from the length prefix.
+func readCacheData(r io.Reader, size int64, mode cacheRead) ([]byte, []byte, error) {
+	var header [sha256.Size + 4]byte
+	if size > maxCacheBytes || size <= int64(len(header)) {
+		return nil, nil, nil
+	}
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return nil, nil, err
+	}
+	length := header[sha256.Size:]
+	n := int64(binary.BigEndian.Uint32(length))
+	body := size - int64(len(header))
+	if n == 0 || n >= body {
+		return nil, nil, nil
+	}
+	keep := n
+	if mode == loadSnapshot {
+		keep = body
+	}
+	data := make([]byte, keep)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return nil, nil, err
+	}
+	h := sha256.New()
+	h.Write(length)
+	h.Write(data)
+	if keep < body {
+		if _, err := io.CopyN(h, r, body-keep); err != nil {
+			return nil, nil, err
+		}
+	}
+	if !bytes.Equal(header[:sha256.Size], h.Sum(nil)) {
+		return nil, nil, nil
+	}
+	return data[:n], data[n:], nil
 }
 
 // Concurrent requests can safely finish in either order. Readers always match

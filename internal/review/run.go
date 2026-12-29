@@ -56,20 +56,23 @@ type Outcome struct {
 	GateConclusion string           `json:"gateConclusion,omitempty"`
 	PolicyFailures []policy.Failure `json:"policyFailures"`
 
-	Status         string          `json:"status"`
-	Message        string          `json:"message"`
-	Head           string          `json:"head"`
-	Base           string          `json:"base"`
-	Map            *codemap.Report `json:"map"`
-	Memory         memory.Result   `json:"memory"`
-	Teams          []TeamEvidence  `json:"teams,omitempty"`
-	Unresolved     int             `json:"unresolved"`
-	UnresolvedHigh int             `json:"unresolvedHigh"`
-	Findings       []Summary       `json:"findings"`
-	Workers        int             `json:"workers"`
-	InputTokens    int             `json:"inputTokens"`
-	OutputTokens   int             `json:"outputTokens"`
-	Posted         int             `json:"posted"`
+	Status  string          `json:"status"`
+	Message string          `json:"message"`
+	Head    string          `json:"head"`
+	Base    string          `json:"base"`
+	Map     *codemap.Report `json:"map"`
+	Memory  memory.Result   `json:"memory"`
+	// A map can have partial source coverage while every live memory
+	// was checked against the exact trusted default-branch commit.
+	MemoryVerified bool           `json:"memoryVerified,omitempty"`
+	Teams          []TeamEvidence `json:"teams,omitempty"`
+	Unresolved     int            `json:"unresolved"`
+	UnresolvedHigh int            `json:"unresolvedHigh"`
+	Findings       []Summary      `json:"findings"`
+	Workers        int            `json:"workers"`
+	InputTokens    int            `json:"inputTokens"`
+	OutputTokens   int            `json:"outputTokens"`
+	Posted         int            `json:"posted"`
 
 	// Only complete, untruncated summaries can participate in local history.
 	SummaryComplete bool `json:"summaryComplete,omitempty"`
@@ -93,6 +96,8 @@ type Runner struct {
 	Log      *slog.Logger
 	Memory   *memory.Store
 	Progress func(Outcome)
+	// MaintenanceBranch is pinned by the service only for a map_refresh job.
+	MaintenanceBranch string
 	// PolicyCurrent rechecks the snapshot used for this job, without holding
 	// a service lock while checking out data or contacting providers.
 	PolicyCurrent func() bool
@@ -103,6 +108,8 @@ type Runner struct {
 func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	ctx, cancel := context.WithTimeout(parent, rn.Cfg.Timeout)
 	defer cancel()
+	maintenance := j.Reason == "map_refresh" || rn.MaintenanceBranch != ""
+	defaultBranch := rn.MaintenanceBranch
 	out = Outcome{Status: "running", Head: j.Head, Findings: []Summary{}}
 	defer func() { out.Memory = out.Memory.Summary() }()
 	// Run after cancellation and check finalization. Even a late publication
@@ -142,7 +149,11 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		out.GateConclusion = conclusion
 	}()
 	defer func() {
-		if ctx.Err() != nil && out.Status != "completed" {
+		interrupted := ctx.Err() != nil
+		if maintenance && (interrupted || !out.MemoryVerified) {
+			out.Map, out.Memory, out.MemoryVerified = nil, memory.Result{}, false
+		}
+		if interrupted && (maintenance || out.Status != "completed") {
 			if parent.Err() != nil {
 				out = finish("canceled", "The review was canceled or superseded.")
 			} else {
@@ -158,6 +169,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if j.Installation < 1 || j.RepositoryID < 1 || !github.ValidRepo(j.Repo) || j.Number < 0 || rn.App == nil {
 		return fail("Invalid installation or project.")
 	}
+	if maintenance && !rn.maintenanceAllowed(ctx, j, defaultBranch) {
+		return finish("skipped", maintenanceStopped)
+	}
 	// Do not obtain a write grant, start Git, or contact a model while the
 	// provenance and revision of a PR are still unverified.
 	var err error
@@ -170,9 +184,13 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if err != nil {
 		return fail("Could not obtain a repository-scoped GitHub credential.")
 	}
-	repo, err := metadata.Repository(ctx, j.Repo)
-	if err != nil || repo.ID != j.RepositoryID || repo.Disabled || repo.Archived {
-		return fail("Project identity or access changed. Refresh the GitHub installation.")
+	var repo *github.Repository
+	if !maintenance {
+		repo, err = metadata.Repository(ctx, j.Repo)
+		if err != nil || repo.ID != j.RepositoryID || repo.Disabled || repo.Archived {
+			return fail("Project identity or access changed. Refresh the GitHub installation.")
+		}
+		defaultBranch = repo.DefaultBranch
 	}
 	var pr *github.PullRequest
 	reader := metadata
@@ -197,9 +215,14 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 			return fail("Could not obtain a read-only credential for the approved revision.")
 		}
 	}
-	trusted, err := reader.BranchSHA(ctx, j.Repo, repo.DefaultBranch)
-	if err != nil {
-		return fail("Could not read the default branch.")
+	trusted := j.Head
+	if maintenance {
+		out.BaseRef = defaultBranch
+	} else {
+		trusted, err = reader.BranchSHA(ctx, j.Repo, defaultBranch)
+		if err != nil {
+			return fail("Could not read the default branch.")
+		}
 	}
 	if pr != nil {
 		if rn.Cfg.Gate != "" && rn.Cfg.Gate != "off" {
@@ -235,14 +258,21 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if err != nil {
 		return fail("The read-only checkout credential is unavailable.")
 	}
-	mergeBase, err := checkout(ctx, token, j.Repo, repo.DefaultBranch, trusted, src, pr, out.Restricted)
+	if maintenance && !rn.maintenanceCurrent(ctx, reader, j, defaultBranch) {
+		return finish("skipped", maintenanceStopped)
+	}
+	mergeBase, err := checkout(ctx, token, j.Repo, defaultBranch, trusted, src, pr, out.Restricted)
 	if err != nil {
 		return fail("The checkout could not be verified. The branch may have moved.")
 	}
 	progress("Mapping dependencies against verified Git objects.")
 	// Only default-branch objects can establish memory evidence. Project access
 	// is bound to stable installation and repository IDs as well as full name.
-	if current, e := reader.BranchSHA(ctx, j.Repo, repo.DefaultBranch); e != nil || current != trusted {
+	if maintenance {
+		if !rn.maintenanceCurrent(ctx, reader, j, defaultBranch) {
+			return finish("skipped", maintenanceStopped)
+		}
+	} else if current, e := reader.BranchSHA(ctx, j.Repo, defaultBranch); e != nil || current != trusted {
 		return finish("skipped", "The default branch changed during checkout. Refresh the map.")
 	}
 	scope := memory.Scope{Installation: j.Installation, RepositoryID: j.RepositoryID, Repo: j.Repo}
@@ -258,6 +288,11 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if err != nil {
 		return fail("Could not build a verified dependency map.")
 	}
+	// Analysis may be expensive. Recheck the project before applying any
+	// memory updates. No network request runs under a map or memory lock.
+	if maintenance && !rn.maintenanceCurrent(ctx, reader, j, defaultBranch) {
+		return finish("skipped", maintenanceStopped)
+	}
 	out.Map = &mapping
 	if rn.Memory != nil && !out.Restricted {
 		focus := append(append([]string(nil), mapping.ChangedPaths...), mapping.ImpactedPaths...)
@@ -265,6 +300,10 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		if err != nil {
 			return fail("Project memory could not be verified. No stale context was used.")
 		}
+		if maintenance && !rn.maintenanceAllowed(ctx, j, defaultBranch) {
+			return finish("skipped", maintenanceStopped)
+		}
+		out.MemoryVerified = pr == nil
 		if pr != nil && pr.Base.Ref != repo.DefaultBranch {
 			out.Memory.Context = ""
 			out.Memory.Included, out.Memory.FocusedIncluded = 0, 0

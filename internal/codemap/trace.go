@@ -3,7 +3,6 @@ package codemap
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 	"strings"
 )
@@ -72,26 +71,9 @@ func Trace(ctx context.Context, req Request, q TraceQuery) (TraceResult, error) 
 		q.Target != "" && (!safePath(q.Target) || strings.TrimSpace(q.Target) == "") {
 		return TraceResult{}, ErrInvalidQuery
 	}
-	if !isOID(req.Base) {
-		return TraceResult{}, ErrNoMap
-	}
-	store, err := openCache(req, "")
-	if errors.Is(err, os.ErrNotExist) {
-		return TraceResult{}, ErrNoMap
-	}
+	base, err := readBaseline(ctx, req, loadGraph)
 	if err != nil {
 		return TraceResult{}, err
-	}
-	defer store.Close()
-	base, err := store.load(true)
-	if err != nil {
-		return TraceResult{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return TraceResult{}, err
-	}
-	if base == nil || !strings.EqualFold(base.Base, req.Base) {
-		return TraceResult{}, ErrNoMap
 	}
 	return traceGraph(ctx, base.Base, base.resolved, q)
 }
@@ -131,12 +113,6 @@ func traceGraph(ctx context.Context, base string, g graph, q TraceQuery) (TraceR
 			return TraceResult{}, ctx.Err()
 		}
 		l := g.links[i]
-		if i > 0 {
-			prev := g.links[i-1]
-			if prev.From > l.From || prev.From == l.From && prev.To >= l.To {
-				return TraceResult{}, ErrNoMap
-			}
-		}
 		from, to := index[l.From], index[l.To]
 		nodes[from].Outgoing++
 		nodes[to].Incoming++

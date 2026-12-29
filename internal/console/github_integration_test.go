@@ -270,6 +270,12 @@ func (f *githubConsole) open() {
 
 func (f *githubConsole) call(path string, payload any, want int) []byte {
 	f.t.Helper()
+	// Tests expressing a new edit read the active revision just like the UI.
+	// Pass a settingsRequest directly to test an old or missing revision.
+	if cfg, ok := payload.(Policy); ok && strings.HasSuffix(path, "/settings") {
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/projects/"), "/settings")
+		payload = settingsRequest{Policy: cfg, PolicyRevision: f.state().project(f.t, id).PolicyRevision}
+	}
 	verb := "GET"
 	var data []byte
 	if payload != nil {
@@ -780,6 +786,12 @@ func TestConsoleSignedPRAndDefaultBranchAdmission(t *testing.T) {
 		t.Fatal("map run was duplicated or lost")
 	}
 
+	f.deliver("issue_comment", consoleDelivery("created", 1, ""), 202)
+	if len(f.state().Runs) != 1 {
+		t.Fatal("a signed command started a review without opting in")
+	}
+	p.AllowCommands = true
+	f.call(atlasAPI+"settings", p.Policy, 200)
 	f.deliver("issue_comment", consoleDelivery("created", 2, ""), 202)
 	command := f.next()
 	if command.job.CommentID != 31 || command.job.Reason != "command" || command.job.Number != 2 {

@@ -166,6 +166,7 @@ const synthetic = 'example-only-for-browser-tests-00000';
 const input = (dialog, name) => dialog.locator('input[name=' + name + ']');
 
 async function fillApp(dialog, {key=keyText,secret=synthetic}={}) {
+  await input(dialog,'signedWebhooks').check();
   await input(dialog,'appId').fill('42');
   await input(dialog,'key').setInputFiles({name:'example.pem',mimeType:'text/plain',buffer:Buffer.from(key)});
   // Firefox drops DEL during simulated typing. Supply this input exactly
@@ -210,8 +211,9 @@ test('new App registration leads to a blank, file-only credential form with manu
   assert.equal(await input(dialog,'secret').getAttribute('type'),'password');
   assert.equal(await input(dialog,'secret').getAttribute('autocomplete'),'new-password');
   assert.equal(await dialog.getByRole('button',{name:/reveal|show secret/i}).count(),0);
-  assert.equal(await input(dialog,'generateWebhookSecret').isChecked(),false);
-  await dialog.getByText(/matching the secret in GitHub/).waitFor();
+  assert.equal(await input(dialog,'signedWebhooks').isChecked(),false);
+  await dialog.getByText(/No webhook URL or secret needed/).waitFor();
+  assert.equal(await input(dialog,'secret').isVisible(),false);
   await dialog.getByText(/private, unencrypted file/).waitFor();
   await fillApp(dialog);
   await page.evaluate(axe.source);
@@ -343,22 +345,22 @@ test('inactive webhooks can use a server-generated secret without ever submittin
   const {page,calls,opened} = await setup(t,{width:320});
   await role(page,'Connect GitHub').click();
   const dialog = page.getByRole('dialog');
-  const generate = dialog.getByLabel(/Webhooks are off/);
+  const signed = dialog.getByLabel(/Use signed webhooks/);
   const secret = input(dialog,'secret');
-  assert.equal(await generate.isChecked(),false);
+  assert.equal(await signed.isChecked(),false);
   await fillApp(dialog);
-  await generate.check();
-  await dialog.getByText(/Deliveries will fail until you replace/).waitFor();
+  await signed.uncheck();
+  await dialog.getByText(/No webhook URL or secret needed/).waitFor();
   assert.equal(await secret.isDisabled(),true);
   assert.equal(await secret.isVisible(),false);
   assert.equal(await secret.inputValue(),'');
-  await generate.uncheck();
+  await signed.check();
   assert.equal(await secret.isEnabled(),true);
   assert.equal(await secret.inputValue(),'');
   assert.equal(await secret.getAttribute('type'),'password');
   await role(dialog,'Save credentials').click();
   assert.equal(calls.length,0);
-  await generate.check();
+  await signed.uncheck();
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
   await submit(page,'Save credentials');
@@ -373,11 +375,12 @@ test('server generation still requires replacement approval and is cleared after
     call.data.generateWebhookSecret ? {status:409,json:{error:'Untrusted response detail'}} : undefined});
   await role(page,'Replace credentials').click();
   const dialog = page.getByRole('dialog');
-  const generate = input(dialog,'generateWebhookSecret');
+  const signed = input(dialog,'signedWebhooks');
   const confirm = dialog.getByLabel(/Replace the stored credentials/);
-  assert.equal(await generate.isChecked(),false);
+  assert.equal(await signed.isChecked(),true);
   await fillApp(dialog,{secret:''});
-  await generate.check();
+  await signed.uncheck();
+  await dialog.getByText(/stops signed deliveries and commands/).waitFor();
   await role(dialog,'Replace credentials').click();
   assert.deepEqual(calls,[]);
   await confirm.check();
@@ -385,7 +388,7 @@ test('server generation still requires replacement approval and is cleared after
   await dialog.getByRole('alert').filter({hasText:/Refresh Settings/}).waitFor();
   assert.equal(await dialog.getByText(/Untrusted response detail/).count(),0);
   await blank(dialog);
-  assert.equal(await generate.isChecked(),false);
+  assert.equal(await signed.isChecked(),true);
   assert.equal(await confirm.isChecked(),false);
   assert.equal(await input(dialog,'secret').isEnabled(),true);
   assert.deepEqual(calls,[{method:'POST',target:'/api/setup',data:{
