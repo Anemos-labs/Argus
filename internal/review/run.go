@@ -76,19 +76,20 @@ type GitHubReport struct {
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
 // traces, command output and credentials never go into the job history.
 type Outcome struct {
-	GitHubReport    *GitHubReport    `json:"githubReport,omitempty"`
-	Coverage        *ReviewCoverage  `json:"coverage,omitempty"`
-	Dependencies    *supply.Summary  `json:"dependencies,omitempty"`
-	Restricted      bool             `json:"restricted,omitempty"`
-	SupplyInventory bool             `json:"supplyInventory,omitempty"`
-	ScriptOnlyCount int              `json:"scriptOnlyCount,omitempty"`
-	SupplyChain     []policy.Failure `json:"supplyChain,omitempty"`
-	SupplyReviewed  string           `json:"supplyReviewed,omitempty"`
-	SupplyChecks    []string         `json:"supplyChecks,omitempty"`
-	BaseRef         string           `json:"baseRef,omitempty"`
-	CostUSD         float64          `json:"costUsd"`
-	GateConclusion  string           `json:"gateConclusion,omitempty"`
-	PolicyFailures  []policy.Failure `json:"policyFailures"`
+	GitHubReport     *GitHubReport    `json:"githubReport,omitempty"`
+	Coverage         *ReviewCoverage  `json:"coverage,omitempty"`
+	Dependencies     *supply.Summary  `json:"dependencies,omitempty"`
+	Restricted       bool             `json:"restricted,omitempty"`
+	SupplyInventory  bool             `json:"supplyInventory,omitempty"`
+	RemovedTestCount int              `json:"removedTestCount,omitempty"`
+	ScriptOnlyCount  int              `json:"scriptOnlyCount,omitempty"`
+	SupplyChain      []policy.Failure `json:"supplyChain,omitempty"`
+	SupplyReviewed   string           `json:"supplyReviewed,omitempty"`
+	SupplyChecks     []string         `json:"supplyChecks,omitempty"`
+	BaseRef          string           `json:"baseRef,omitempty"`
+	CostUSD          float64          `json:"costUsd"`
+	GateConclusion   string           `json:"gateConclusion,omitempty"`
+	PolicyFailures   []policy.Failure `json:"policyFailures"`
 
 	Status  string          `json:"status"`
 	Message string          `json:"message"`

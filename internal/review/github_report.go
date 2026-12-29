@@ -135,6 +135,9 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 		write("Path coverage was not recorded.\n\n")
 	}
 	out.retainCompletedSupply()
+	if n := out.RemovedTestCount; n > 0 {
+		write("- The npm test command dropped references to **%d** deleted test %s. Review the change in test coverage.\n", n, plural(n, "file", "files"))
+	}
 	if out.supplyPending() {
 		write("- Pending dependency or build checks · **%d**\n", len(out.SupplyChain))
 		if out.Status == "partial" {

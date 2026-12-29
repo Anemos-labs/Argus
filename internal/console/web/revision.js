@@ -13,6 +13,7 @@ export function restrictedReportHelp(threads) {
 }
 const archived = new Map([['merged','PR merged'],['closed','PR closed'],['outdated','Earlier revision']]);
 const hasCategories = run => Array.isArray(run.supplyChain) && run.supplyChain.length > 0;
+const hasRemovedTests = run => Number.isSafeInteger(run.removedTestCount) && run.removedTestCount > 0;
 export const pendingSupply = run => !archived.has(run.pullState) && hasCategories(run) && !run.supplyReviewed;
 // A completed set of passes can still leave unsupplied files.
 export function finishedWithGaps(run) {
@@ -88,16 +89,31 @@ function declarationRows(rows) {
     ]);
 }
 
+// A test reference counts only when its deletion was confirmed in the same
+// commits. Other script changes and their checks are reported separately.
+function removedTestNote(run,ctx) {
+  if (!hasRemovedTests(run)) return null;
+  const count = run.removedTestCount;
+  const current = !archived.has(run.pullState);
+  return h('p','panel-copy revision-scripts',
+    'The npm test script changed only to remove references to ' + fmt(count) +
+      (count === 1 ? ' deleted JavaScript test file.' : ' deleted JavaScript test files.'),
+    current && ' Review the lost test coverage. ',
+    current && ctx && !pendingSupply(run) && revisionDiff(ctx,run));
+}
+
 function declarationSummary(run) {
   const result = run.dependencies;
   const count = run.scriptOnlyCount;
   const messages = [];
   if (Number.isSafeInteger(count) && count > 0) {
-    messages.push('Only npm scripts changed in ' + fmt(count) + (count === 1 ? ' package.json file.' : ' package.json files.') +
-      ' These changes count as build automation.');
+    const files = fmt(count) + (count === 1 ? ' package.json file' : ' package.json files');
+    messages.push(hasRemovedTests(run) ? 'Other npm script edits in ' + files + ' count as build automation.' :
+      'Only npm scripts changed in ' + files + '. These changes count as build automation.');
   }
   if (result && !result.changes?.length) {
-    messages.push(result.total > 0 ? 'No version details to display.' : 'No dependency version changes were parsed.');
+    if (result.total > 0) messages.push('No version details to display.');
+    else if (!hasRemovedTests(run)) messages.push('No dependency version changes were parsed.');
     if (result.partial) messages.push('Some declarations could not be compared.');
   }
   return messages.length ? h('p','panel-copy revision-scripts',messages.join(' ')) : null;
@@ -195,7 +211,7 @@ function reportNotice(report) {
 
 export function reviewSafety(ctx, run) {
   const rows = run.supplyChain || [];
-  if (!run.restricted && !run.supplyReviewed && !rows.length) return null;
+  if (!run.restricted && !run.supplyReviewed && !rows.length && !hasRemovedTests(run)) return null;
   const previous = supplyReport(ctx.runs,run.supplyReviewed,{id:run.projectId,repo:run.repo},run);
   const pending=pendingSupply(run);
   const history=archived.get(run.pullState);
@@ -218,7 +234,7 @@ export function reviewSafety(ctx, run) {
         h('span','','Prior run ',h('code','',run.supplyReviewed)),recordedChecks(run)),
     !pending && rows.length>0 && h('details','discussion-details',
       h('summary','','Original categories and examples'),safeguards(rows,true),history && declarationDetails(ctx,run)),
-    !history && declarationDetails(ctx,run), mode);
+    removedTestNote(run,ctx), !history && declarationDetails(ctx,run), mode);
 }
 
 export function validFixturePaths(paths) {
@@ -319,7 +335,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
         h('p','supply-scope','Run ',h('code','',prior.id),' shows at most one example per category. Verify every relevant file independently. ',
           prior.status === 'partial' && 'The file inventory is complete. Coverage remains partial even after verification. ',
           'Verification applies only to these commits and categories. Other checks still apply.'),
-        safeguards(prior.supplyChain),dependencyChanges(prior),verification.fields) :
+        safeguards(prior.supplyChain),removedTestNote(prior),dependencyChanges(prior),verification.fields) :
         note('The prior supply-chain report is unavailable or its checklist does not match. You can review without verification. Refresh the dashboard before recording a decision.','amber')));
     // Keep the required approval next to Start, even when the optional
     // verification and its evidence extend beyond the first screen.

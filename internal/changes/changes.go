@@ -24,6 +24,10 @@ type File struct {
 	// Gitlink identifies a submodule pointer on either side of the change.
 	// Only the pointer is present in this tree. Its contents need human review.
 	Gitlink bool
+	// These facts come from the original tree modes, before gitlinks are
+	// separated from regular file content. They never authorize a review.
+	Deleted     bool `json:"-"`
+	ModeChanged bool `json:"-"`
 	// Evidence requires actual added or modified text. Moving an identical
 	// file, changing permissions or removing lines does not qualify.
 	Evidence bool
@@ -160,7 +164,11 @@ func read(ctx context.Context, dir, base, head string, pieces bool) (Diff, error
 		if err := ctx.Err(); err != nil {
 			return Diff{}, err
 		}
-		d.Files = append(d.Files, File{Path: c.path, Gitlink: c.gitlink()})
+		d.Files = append(d.Files, File{
+			Path: c.path, Gitlink: c.gitlink(),
+			Deleted:     c.regular() && c.old != "" && c.new == "",
+			ModeChanged: c.oldMode != c.newMode,
+		})
 		f := &d.Files[len(d.Files)-1]
 		var p prompt
 		p.header(c)

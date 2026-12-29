@@ -191,6 +191,56 @@ test('a partial run with a confirmed inventory offers the exact build checks on 
   assert.deepEqual(last(calls).data,{number:83,permit:preview.permit,supplyRun:'prior',supplyChecks:['full_diff','build_sources']});
 });
 
+test('removing references to deleted tests is informational even on an unrestricted review',async t=>{
+  const {state,previous}=supply([]);
+  Object.assign(previous,{removedTestCount:2,dependencies:{total:0,changes:[],partial:false}});
+  state.runs.push({...previous,id:'past',pullState:'merged'},{...previous,id:'none',removedTestCount:0},
+    {...previous,id:'invalid',removedTestCount:'2'});
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/prior');
+  const panel=page.locator('section.panel').filter({has:heading(page,'Review safeguards')});
+  await panel.getByText(/npm test script changed only to remove references to 2 deleted JavaScript test files.*Review the lost test coverage/).waitFor();
+  assert.equal(await link(panel,'Compare commits').getAttribute('href'),
+    'https://github.com/'+previous.repo+'/compare/'+previous.base+'...'+previous.head);
+  assert.doesNotMatch(await panel.innerText(),/verification|publisher|Docker|build automation|parsed|dependency|Run again/i);
+  assert.equal(await panel.locator('.amber,.red,input').count(),0);
+  await navigate(page,'reviews/past');
+  await panel.getByText(/2 deleted JavaScript test files/).waitFor();
+  assert.equal(await link(panel,'Compare commits').count(),0);
+  assert.equal(await panel.getByText(/Review the lost/).count(),0);
+  for (const id of ['none','invalid']) {
+    await navigate(page,'reviews/'+id);
+    assert.equal(await heading(page,'Review safeguards').count(),0);
+  }
+  assert.deepEqual(calls,[]);
+});
+
+test('deleted tests never replace or add to checks for other npm script edits',async t=>{
+  const {state,previous,preview}=supply([{...rows[2],path:'tools/package.json'}]);
+  Object.assign(previous,{removedTestCount:1,scriptOnlyCount:2,dependencies:{total:0,changes:[],partial:false}});
+  const {page,calls}=await session(t,{state,respond:call=>call.target.endsWith('/preview') ? {json:preview} : undefined});
+  await navigate(page,'reviews/prior');
+  const panel=page.locator('section.panel').filter({has:heading(page,'Review safeguards')});
+  const checkNotes=async container=>{
+    await container.getByText(/1 deleted JavaScript test file[.] Review the lost test coverage/).waitFor();
+    await container.getByText(/Other npm script edits in 2 package.json files count as build automation/).waitFor();
+    assert.doesNotMatch(await container.innerText(),/0 parsed|No dependency version changes/i);
+  };
+  await checkNotes(panel);
+  await panel.getByText('Verify 1 supply-chain category').waitFor();
+  assert.equal(await link(panel,'Compare commits').count(),1);
+  await navigate(page,'reviews');
+  const dialog=await openPreview(page);
+  await checkNotes(dialog);
+  assert.deepEqual(await checks(dialog).evaluateAll(nodes=>nodes.map(el=>el.value)),['full_diff','build_sources']);
+  assert.equal(await group(dialog).locator(':checked').count(),0);
+  await selectChecks(dialog);
+  await approve(dialog).check();
+  await start(dialog).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(last(calls).data,{number:83,permit:preview.permit,supplyRun:'prior',supplyChecks:['full_diff','build_sources']});
+});
+
 test('coverage gaps stay separate from supply checks and only screened labels and fixed reasons appear',async t=>{
   const {state,previous}=supply([rows[0]]);
   const omissions=[

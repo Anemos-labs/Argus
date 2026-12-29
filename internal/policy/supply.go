@@ -56,10 +56,18 @@ func SupplyChainWithGitlinks(paths, gitlinks []string) []Failure {
 	return SupplyChainWithScripts(paths, gitlinks, nil)
 }
 
-// SupplyChainWithScripts accepts exact paths proven to change only npm
-// scripts by comparing both complete Git blobs. These files still require
-// manual automation review. Keep all independent directory and mode checks.
-func SupplyChainWithScripts(paths, gitlinks []string, scriptOnly map[string]bool) []Failure {
+// ScriptEdit is an exact classification of immutable package.json blobs.
+// The zero value and unknown values carry no proof.
+type ScriptEdit uint8
+
+const (
+	ScriptAutomation ScriptEdit = iota + 1
+	RemovedTestInputs
+)
+
+// SupplyChainWithScripts preserves directory and mode checks independently
+// of the classification of a package manifest itself.
+func SupplyChainWithScripts(paths, gitlinks []string, scriptOnly map[string]ScriptEdit) []Failure {
 	if len(scriptOnly) != 0 && len(gitlinks) != 0 {
 		// A submodule pointer cannot have two regular manifest blobs.
 		scriptOnly = maps.Clone(scriptOnly)
@@ -75,9 +83,14 @@ func SupplyChainWithScripts(paths, gitlinks []string, scriptOnly map[string]bool
 			invalid = true
 			continue
 		}
-		if hits[supplyDependencies] && scriptOnly[name] && path.Base(name) == "package.json" {
-			hits[supplyDependencies] = false
-			hits[supplyAutomation] = true
+		if hits[supplyDependencies] && path.Base(name) == "package.json" {
+			switch scriptOnly[name] {
+			case ScriptAutomation:
+				hits[supplyDependencies] = false
+				hits[supplyAutomation] = true
+			case RemovedTestInputs:
+				hits[supplyDependencies] = false
+			}
 		}
 		for i, hit := range hits {
 			if hit && (first[i] == "" || name < first[i]) {

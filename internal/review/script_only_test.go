@@ -3,8 +3,10 @@ package review
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/anemos-labs/argus/internal/changes"
 	"github.com/anemos-labs/argus/internal/policy"
 	"github.com/anemos-labs/argus/internal/webhook"
 )
@@ -65,5 +67,85 @@ func TestScriptOnlyReviewUsesSelectedCommitPair(t *testing.T) {
 		if tc.rows == 1 && (s.Changes[0].Before != "1.2.3" || s.Changes[0].After != "1.2.4") {
 			t.Fatal("the version delta must use the selected commits")
 		}
+	}
+}
+
+func TestRemovedTestCommandsRequireMatchingGitDeletions(t *testing.T) {
+	const manifest = "tests/ui/package.json"
+	const before = `{"scripts":{"test":"node --test --test-concurrency=1 keep.cjs old.cjs nested/drop.js"}}`
+	const after = `{"scripts":{"test":"node --test --test-concurrency=1 keep.cjs"}}`
+	original := replaySnapshot{manifest: before, "tests/ui/keep.cjs": "kept\n", "tests/ui/old.cjs": "old\n", "tests/ui/nested/drop.js": "drop\n", "nested/drop.js": "unrelated\n"}
+	for _, tc := range []struct {
+		name    string
+		extra   replaySnapshot
+		count   int
+		pending bool
+	}{
+		{"deleted", nil, 2, false},
+		{"one remains", replaySnapshot{"tests/ui/nested/drop.js": "drop\n"}, 0, true},
+		{"one edited", replaySnapshot{"tests/ui/old.cjs": "edited\n"}, 0, true},
+		{"changed flags", replaySnapshot{manifest: `{"scripts":{"test":"node --test --test-concurrency=2 keep.cjs"}}`}, 0, true},
+		{"new script", replaySnapshot{manifest: `{"scripts":{"test":"node --test --test-concurrency=1 keep.cjs","build":"node compile.js"}}`}, 0, true},
+		{"manifest change", replaySnapshot{manifest: `{"scripts":{"test":"node --test --test-concurrency=1 keep.cjs"},"private":true}`}, 0, true},
+		{"workflow", replaySnapshot{".github/workflows/tests.yml": "name: Test\n"}, 2, true},
+		{"lockfile", replaySnapshot{"tests/ui/package-lock.json": "{}\n"}, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			updated := replaySnapshot{manifest: after, "tests/ui/keep.cjs": "kept\n"}
+			for p, s := range tc.extra {
+				updated[p] = s
+			}
+			dir, base, head := replayHistory(t, original, updated)
+			rn := Runner{}
+			out := Outcome{Status: "running", Base: base, Head: head, BaseRef: "main", RemovedTestCount: 99}
+			job := webhook.Job{Head: head, Reason: "synchronize"}
+			if !rn.requirements(t.Context(), dir, base, job, &out) || out.RemovedTestCount != tc.count || out.supplyPending() != tc.pending || out.SupplyReviewed != "" {
+				t.Fatalf("unexpected removal count %d, categories %+v", out.RemovedTestCount, out.SupplyChain)
+			}
+			out.Status = "completed"
+			result, _ := gateResult("high", out)
+			if (result == "success") == tc.pending {
+				t.Fatalf("unexpected check %q", result)
+			}
+			if tc.name != "deleted" {
+				return
+			}
+			if out.ScriptOnlyCount != 0 {
+				t.Fatal("double counted test removal")
+			}
+			d, err := changes.ReadReview(t.Context(), dir, base, head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rn.Cfg.Rules = []policy.Rule{{Name: "Test policy", When: manifest, Require: "plan.md"}}
+			if !rn.checkRequirements(t.Context(), dir, base, job, &out, d) || len(out.PolicyFailures) != 1 || out.supplyPending() {
+				t.Fatal("lost project rule")
+			}
+			if conclusion, _ := gateResult("high", out); conclusion != "failure" {
+				t.Fatal("ignored project rule")
+			}
+			d.Partial = true
+			rn.checkRequirements(t.Context(), dir, base, job, &out, d)
+			if !out.supplyPending() || out.RemovedTestCount != 0 {
+				t.Fatal("partial diff classified as only test deletions")
+			}
+			d.Partial = false
+			for i, f := range d.Files {
+				if f.Path == manifest {
+					d.Files[i].ModeChanged = true
+				}
+			}
+			rn.checkRequirements(t.Context(), dir, base, job, &out, d)
+			if !out.supplyPending() {
+				t.Fatal("mode change lost")
+			}
+			report := savedReportExample()
+			report.SupplyChain = nil
+			report.RemovedTestCount = 2
+			body, _, _, err := GitHubReportBody("o/r", 3, report, "summary")
+			if err != nil || !strings.Contains(body, "**2** deleted test files") || strings.Contains(body, "Pending dependency or build checks") {
+				t.Fatal("misleading GitHub summary")
+			}
+		})
 	}
 }
