@@ -37,7 +37,7 @@ func BenchmarkEvaluate(b *testing.B) {
 			}
 			b.ReportAllocs()
 			for b.Loop() {
-				s := evaluate(c, rep)
+				s, _ := evaluate(c, rep)
 				if s.TruePositives != 2 || s.FalsePositives != n-2 {
 					b.Fatal("score changed")
 				}

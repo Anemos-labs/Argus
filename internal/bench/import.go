@@ -39,13 +39,14 @@ var reportFields = map[string]map[string]reportField{
 	"configs":     reportKeys[Metrics](),
 	"breakdown":   reportKeys[Breakdown](),
 	"comparisons": reportKeys[Comparison](),
+	"diagnostics": reportKeys[diagnostics](),
 }
 
 var rowLimits = map[string]int{"configs": len(arms), "breakdown": maxStrata * len(arms), "comparisons": pairCount(len(arms))}
 
 // The standard JSON decoder accepts repeated, missing and case-aliased keys.
 // Validate shape and bound arrays before allocating any typed report slices.
-func summaryShape(raw []byte) bool {
+func reportShape(raw []byte, root string) bool {
 	if len(raw) == 0 || len(raw) > maxSummaryBytes || !utf8.Valid(raw) {
 		return false
 	}
@@ -127,7 +128,7 @@ func summaryShape(raw []byte) bool {
 		}
 		return delimiter('}')
 	}
-	if !object("root") {
+	if !object(root) {
 		return false
 	}
 	_, err := d.Token()
@@ -138,7 +139,7 @@ func summaryShape(raw []byte) bool {
 // strings outside the public numeric formats, unknown keys, inconsistent
 // counters and invalid timing or usage. Historical reports cannot resume work.
 func DecodeSummary(b []byte) (Summary, error) {
-	if !summaryShape(b) {
+	if !reportShape(b, "root") {
 		return Summary{}, errors.New("invalid benchmark JSON shape")
 	}
 	var s Summary

@@ -134,6 +134,17 @@ func TestProductionPathWithOfflineEvents(t *testing.T) {
 			if s.Completed != len(s.Configs)*2 || s.Completed != s.Planned {
 				t.Fatal("coverage mismatch")
 			}
+			saved, err := loadArchive(testRoot(t, o.Out))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, task := range saved.Plan.tasks() {
+				x, ok := saved.completed(task)
+				want := diagnostics{NeitherFP: x.FalsePositives}
+				if !ok || x.Diagnostics == nil || *x.Diagnostics != want {
+					t.Fatalf("missing or unexpected counts for %s: %+v", task.key(), x.Diagnostics)
+				}
+			}
 			for _, m := range s.Configs {
 				if m.TruePositives != 1 || m.FalsePositives != 1 || m.FalseNegatives != 0 || m.FalseAlarms != 1 || m.InputTokens != 1800 || m.OutputTokens != 36 || m.WorkerMin != 8 || m.ListUSD != 2.5 {
 					t.Errorf("unexpected synthetic result %+v", m)
@@ -169,5 +180,16 @@ func TestInsufficientWorkersCannotLookClean(t *testing.T) {
 	s, err := Run(t.Context(), o, nil)
 	if err == nil || s.Completed != 0 || s.Failed != 2 || s.Configs[0].ControlCases != 0 || s.Configs[0].F1 != nil {
 		t.Fatalf("incomplete team counted as clean: %+v %v", s, err)
+	}
+	saved, err := loadArchive(testRoot(t, o.Out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, trials := range saved.Trials {
+		for _, x := range trials {
+			if x.Diagnostics != nil {
+				t.Fatal("failed review recorded diagnostic counts")
+			}
+		}
 	}
 }

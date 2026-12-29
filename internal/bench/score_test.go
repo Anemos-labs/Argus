@@ -53,13 +53,13 @@ func TestActionableScoring(t *testing.T) {
 		{"multiline", []review.Finding{multiline}, score{TruePositives: 1, TextMatches: 1}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := evaluate(c, &review.Report{Findings: tt.findings})
+			got, _ := evaluate(c, &review.Report{Findings: tt.findings})
 			if got != tt.want || !got.valid(1) {
 				t.Fatalf("got %+v, want %+v", got, tt.want)
 			}
 		})
 	}
-	if got := evaluate(fixture{}, &review.Report{Findings: []review.Finding{pending}}); got.FalsePositives != 1 || got.utility() != 0 {
+	if got, _ := evaluate(fixture{}, &review.Report{Findings: []review.Finding{pending}}); got.FalsePositives != 1 || got.utility() != 0 {
 		t.Fatal(got)
 	}
 	if (score{}).utility() != 1 {
@@ -71,12 +71,12 @@ func TestOneToOneMaximizesMatches(t *testing.T) {
 	c := fixture{Expected: []expectation{testLabel("alpha"), testLabel("beta")}}
 	wide, narrow := finding("broad", "alpha and beta", 2), finding("narrow", "alpha", 2)
 	for _, order := range [][]review.Finding{{wide, narrow}, {narrow, wide}} {
-		got := evaluate(c, &review.Report{Findings: order})
+		got, _ := evaluate(c, &review.Report{Findings: order})
 		if got.TruePositives != 2 || got.FalsePositives != 0 || got.FalseNegatives != 0 {
 			t.Errorf("greedy matching lost a diagnosis: %+v", got)
 		}
 	}
-	got := evaluate(c, &review.Report{Findings: []review.Finding{wide}})
+	got, _ := evaluate(c, &review.Report{Findings: []review.Finding{wide}})
 	if got.TruePositives != 1 || got.FalseNegatives != 1 {
 		t.Fatal("one finding satisfied two labels")
 	}
@@ -166,7 +166,7 @@ func TestMatcherCalibrationOnEveryLabel(t *testing.T) {
 	}
 	labels := 0
 	for _, c := range cases {
-		silent := evaluate(c, &review.Report{})
+		silent, _ := evaluate(c, &review.Report{})
 		if silent.FalseNegatives != len(c.Expected) || silent.TruePositives != 0 || silent.FalsePositives != 0 {
 			t.Errorf("%s: silence mis-scored", c.ID)
 		}
@@ -180,10 +180,10 @@ func TestMatcherCalibrationOnEveryLabel(t *testing.T) {
 			f.Claim = "This change should have a test."
 			generic.Findings = append(generic.Findings, f)
 		}
-		if got := evaluate(c, &oracle); got.TruePositives != len(c.Expected) || got.FalseNegatives+got.FalsePositives != 0 {
+		if got, _ := evaluate(c, &oracle); got.TruePositives != len(c.Expected) || got.FalseNegatives+got.FalsePositives != 0 {
 			t.Errorf("%s: label description rejected, %+v", c.ID, got)
 		}
-		if got := evaluate(c, &generic); got.TruePositives != 0 || got.FalsePositives != len(c.Expected) {
+		if got, _ := evaluate(c, &generic); got.TruePositives != 0 || got.FalsePositives != len(c.Expected) {
 			t.Errorf("%s: weak claim credited, %+v", c.ID, got)
 		}
 	}

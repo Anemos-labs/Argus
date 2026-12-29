@@ -31,7 +31,7 @@ go run ./cmd/argus-bench -split all -configs A,B,C,D
 go test -race -count=1 ./internal/bench ./cmd/argus-bench
 ```
 
-Without `-live`, the first command validates the labels, snapshot bounds, twin identities and changed lines against temporary Git histories. It plans 96 reviews, calls no model and writes no scores. Selecting `-configs A,B,C,D,E` plans 120 reviews and ten pairwise comparisons. Earlier A–D selections retain their existing matrix identity under the same runtime and inputs. The tests include synthetic event streams through the production assessment path, all 512 possible three-by-three matching graphs, attempts with missing workers, checkpoint recovery and false-alarm controls. None measures live model quality.
+Without `-live`, the first command validates the labels, snapshot bounds, twin identities and changed lines against temporary Git histories. It plans 96 reviews, calls no model and writes no scores. Selecting `-configs A,B,C,D,E` plans 120 reviews and ten pairwise comparisons. Earlier A–D selections retain their existing matrix identity under the same runtime and inputs. The tests include synthetic event streams through the production assessment path, all 512 possible three-by-three matching graphs, attempts with missing workers, checkpoint recovery and false-alarm controls. A separate test compares the scores with an independent calculation for all 256 ways two comments and two labels can agree on location and text, in all four input orders. None measures live model quality.
 
 To measure the evaluator itself, run the in-memory benchmarks. They exclude the model, checkout, fixture loading, file writes and network time. The scoring benchmark compares two labels against 2, 24 and 128 synthetic comments. The summary benchmark computes all six pairwise intervals over 96 or 480 synthetic trials. The import benchmark checks the schema, counters and ratios in a 96-trial summary.
 
@@ -40,7 +40,7 @@ go test ./internal/bench -run '^$' -bench 'Benchmark(Evaluate|Summarize|DecodeSu
   -benchmem -benchtime 50x -cpu 1 -count 3
 ```
 
-On Linux amd64 with Go 1.26.10, median times across three batches of 50 iterations on 2026-12-29 were 10 µs for scoring two comments, 0.96 ms for 96 trial counters and 1.31 ms for 480. The 480-trial summary allocated about 287 KB per iteration. Validating one 96-trial summary took 2.34 ms and allocated 779 KB. Treat these as local overhead measurements only.
+On Linux amd64 with Go 1.26.10, median times across three batches of 50 iterations on 2026-12-29 were 12 µs, 114 µs and 729 µs for scoring 2, 24 and 128 comments including diagnostic counts. Summarizing 96 trials took 0.94 ms and 480 trials took 1.16 ms. The 480-trial summary allocated about 287 KB per iteration. Validating one 96-trial summary took 2.38 ms and allocated 779 KB. Treat these as local overhead measurements only.
 
 ## Run a live experiment
 
@@ -119,7 +119,7 @@ A changed fixture, label set, protocol, configuration, runtime, image reference,
 | --- | --- |
 | `results.json` | Matrix identity and redacted counters per configuration, case and round, including failed attempts |
 | `summary.json` | Dashboard metrics, comparisons and breakdown by split, suite and language |
-| `report.md` | Human-readable scorecard with quality, family-level uncertainty, usage, failures and paired differences |
+| `report.md` | Human-readable scorecard with quality, unmatched comments and labels, family-level uncertainty, usage, failures and paired differences |
 
 Output files use private permissions and atomic replacement. The temporary checkout, isolated runtime state and raw worker answers are discarded. The archive stores no generated claims, source, prompts or provider messages. It supports recomputing aggregates with the original scoring rules. A new label or matcher requires a fresh run. Protect local output from modification because a checksum of the plan cannot authenticate a result.
 
@@ -171,6 +171,24 @@ A successful comparison command validates the inputs. It does not certify a qual
 - Latencies include checkout, optional mapping, review and cleanup for completed trials. The median uses the midpoint for even samples. The 95th percentile uses nearest rank. Token and price totals include all attempts with reported usage. The Markdown report divides all reported tokens by completed reviews and by true positives. Both efficiency rates are omitted when usage is missing. Compare them on the same workload while checking recall and false alarms. API list estimates and billed charges are separate. Missing usage can understate totals.
 
 A diagnosis pattern is a proxy for semantic agreement. A genuine paraphrase can miss, and a weak explanation can match. Investigate anomalous cases with a fresh blinded assessment before revising labels. Synthetic functional and policy reviews cannot establish real-world security coverage or a ranking against another product.
+
+### Understand unmatched comments and labels
+
+The **Unmatched comments and labels** table in `report.md` groups completed trials by split, suite and configuration. A score of one false positive (FP) and one false negative (FN) can mean a comment overlapped the expected lines but missed the diagnosis pattern. It can also mean the review missed a label and raised an unrelated concern. The table separates these possibilities using the existing checks, with no partial credit.
+
+For each actionable comment and label in the same file, the scorer checks line overlap and diagnosis text. Either signal creates a candidate pair. A pair is isolated only when **each side has exactly one candidate**, including any candidates already used for a strict match.
+
+| Count | Interpretation |
+| --- | --- |
+| Location only | An isolated pair shares the line range and misses the text pattern. |
+| Text only | An isolated pair matches the text pattern and misses the line range. |
+| Duplicates | Extra comments satisfy both checks for a label already matched. Each counts as one FP. |
+| Neither FP / FN | A comment or label has no candidate. This includes alarms on clean controls, silent misses and comments in unrelated files. |
+| Ambiguous FP / FN | Other unmatched comments or labels have competing or already claimed candidates. The scorer avoids choosing an explanation between them. |
+
+Location-only and text-only counts each contribute one FP and one FN per pair. Add duplicates, neither FP and ambiguous FP to those pairs to recover total FP. Add neither FN and ambiguous FN to the pairs to recover total FN. The text-match denominator for location accuracy can also include ambiguous candidates. A shared line cannot establish semantic agreement.
+
+Every new successful trial stores six integer counts under `diagnostics` in `results.json`. The existing `duplicates` field supplies the seventh count. The table's **Measured / completed** column shows coverage. All counts in a row, including FP and FN, cover only measured completions. Failures supply no counts. Older successes lack these measurements because raw review text was discarded. Offline `-report` omits the table when every trial lacks counts and shows dashes for unmeasured groups in a mixed run. The plan identity, quality gates, dashboard summary and `-compare` calculations stay unchanged.
 
 ## Interpret small samples
 

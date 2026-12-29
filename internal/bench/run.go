@@ -238,6 +238,7 @@ func execute(parent context.Context, o Options, t task, c fixture) (result attem
 		}
 		if result.Failure != "" {
 			result.score = score{}
+			result.Diagnostics = nil
 			if result.Failure != "worker_answers" {
 				result.UsableWorkers = nil
 			}
@@ -278,7 +279,9 @@ func execute(parent context.Context, o Options, t task, c fixture) (result attem
 		result.Failure = err.Error()
 		return
 	}
-	result.score = evaluate(c, report)
+	measured, details := evaluate(c, report)
+	result.score = measured
+	result.Diagnostics = &details
 	return
 }
 

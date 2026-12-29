@@ -21,12 +21,13 @@ import (
 type attempt struct {
 	score
 	harness.Stats
-	StartedAt     time.Time `json:"started_at"`
-	Seconds       float64   `json:"seconds"`
-	Failure       string    `json:"failure,omitempty"`
-	UsageKnown    bool      `json:"usage_known"`
-	UsableWorkers *int      `json:"usable_workers,omitempty"`
-	MapLimited    bool      `json:"map_limited,omitempty"`
+	Diagnostics   *diagnostics `json:"diagnostics,omitempty"`
+	StartedAt     time.Time    `json:"started_at"`
+	Seconds       float64      `json:"seconds"`
+	Failure       string       `json:"failure,omitempty"`
+	UsageKnown    bool         `json:"usage_known"`
+	UsableWorkers *int         `json:"usable_workers,omitempty"`
+	MapLimited    bool         `json:"map_limited,omitempty"`
 }
 
 const maxAttempts = 3
@@ -146,12 +147,14 @@ func (a archive) validateCounters() error {
 			}
 			switch {
 			case x.Failure != "":
-				if !t.arm.validFailure(x.Failure, p.Restricted) || x.score != (score{}) {
+				if !t.arm.validFailure(x.Failure, p.Restricted) || x.score != (score{}) || x.Diagnostics != nil {
 					return invalid
 				}
 			case t.arm.panel() && x.Workers != t.arm.Team:
 				return invalid
 			case i != len(trials)-1 || !x.score.valid(t.sample.Expected) || !x.UsageKnown || x.Stats.Check(t.arm.Team) != nil:
+				return invalid
+			case x.Diagnostics != nil && !x.Diagnostics.valid(x.score):
 				return invalid
 			}
 		}

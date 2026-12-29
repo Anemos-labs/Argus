@@ -79,10 +79,11 @@ func maximum(edges [][]int, labels int) int {
 	return n
 }
 
-func evaluate(c fixture, rep *review.Report) score {
+func evaluate(c fixture, rep *review.Report) (score, diagnostics) {
 	inline := rep.Inline()
 	strict := make([][]int, len(inline))
 	weak := make([][]int, len(inline))
+	signals := associations{predictions: make([]candidate, len(inline)), labels: make([]int, len(c.Expected))}
 	candidates := 0
 	for i, f := range inline {
 		// Exclude quoted source and generated payloads. Merely copying a line
@@ -95,11 +96,17 @@ func evaluate(c fixture, rep *review.Report) score {
 		at := f.Anchor
 		end := at.Line + strings.Count(strings.TrimRight(at.Quote, "\n"), "\n")
 		for j, e := range c.Expected {
-			if at.File != e.Path || !e.re.MatchString(body) {
+			if at.File != e.Path {
+				continue
+			}
+			location := at.Line <= e.End && end >= e.Start
+			text := e.re.MatchString(body)
+			signals.record(i, j, location, text)
+			if !text {
 				continue
 			}
 			weak[i] = append(weak[i], j)
-			if at.Line <= e.End && end >= e.Start {
+			if location {
 				strict[i] = append(strict[i], j)
 			}
 		}
@@ -108,7 +115,7 @@ func evaluate(c fixture, rep *review.Report) score {
 		}
 	}
 	tp := maximum(strict, len(c.Expected))
-	return score{
+	s := score{
 		TruePositives:  tp,
 		FalsePositives: len(inline) - tp,
 		FalseNegatives: len(c.Expected) - tp,
@@ -116,6 +123,7 @@ func evaluate(c fixture, rep *review.Report) score {
 		Duplicates:     candidates - tp,
 		Unproven:       len(rep.Unproven()),
 	}
+	return s, signals.counts(s)
 }
 
 // completedReport refuses stale, incomplete and inconsistent reports. An

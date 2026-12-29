@@ -18,7 +18,7 @@ func (a archive) writeReports(root *os.Root) (Summary, error) {
 		return Summary{}, err
 	}
 	s := a.summarize(time.Now())
-	if err := atomicWrite(root, "report.md", []byte(s.markdown(a.familyReport()))); err != nil {
+	if err := atomicWrite(root, "report.md", []byte(s.markdown(a.familyReport())+a.diagnosticReport())); err != nil {
 		return Summary{}, err
 	}
 	return s, saveJSON(root, "summary.json", s)
