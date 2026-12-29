@@ -19,9 +19,60 @@ func ident(c byte) bool {
 		c >= '0' && c <= '9' || c == '_' || c == '$' || c >= 128
 }
 
+// A slash following a value, member, call or postfix operator is division.
+// Only consume a pattern where a new expression can start. In particular,
+// leave the slash in a JSX closing tag alone.
+func jsRegexpStart(t []scriptToken) bool {
+	n := len(t)
+	if n == 0 {
+		return true
+	}
+	last := t[n-1]
+	if last.literal {
+		return false
+	}
+	switch last.word {
+	case "(", "[", "{", ",", ";", ":", "?", "=", "!", "~", "&", "|", "^", "*", "%", "/", ">":
+		return true
+	case "+", "-":
+		return n < 2 || t[n-2].word != last.word
+	case "return", "throw", "case", "yield", "await", "void", "typeof", "delete", "in", "instanceof", "default", "else", "do":
+		return n < 2 || t[n-2].word != "."
+	}
+	return false
+}
+
+// Scan only to the closing delimiter. Quotes and comment markers inside a
+// pattern have no meaning to the import lexer. Never retain the pattern.
+func jsRegexpEnd(s string, start int) int {
+	escaped, class := false, false
+	for offset, c := range s[start+1:] {
+		switch {
+		case c == '\n' || c == '\r' || c == '\u2028' || c == '\u2029':
+			return -1
+		case escaped:
+			escaped = false
+		case c == '\\':
+			escaped = true
+		case c == '[':
+			class = true
+		case c == ']':
+			class = false
+		case c == '/' && !class:
+			end := start + offset + 2
+			for end < len(s) && ident(s[end]) {
+				end++
+			}
+			return end
+		}
+	}
+	return -1
+}
+
 func (f *file) tokens(src []byte, python bool) []scriptToken {
 	s := string(src)
 	var tokens []scriptToken
+	regexpEnd := -1
 	for i := 0; i < len(s); {
 		if len(tokens) >= 64<<10 {
 			f.Partial = true
@@ -50,6 +101,16 @@ func (f *file) tokens(src []byte, python bool) []scriptToken {
 			}
 			i += n + 4
 			continue
+		case !python && c == '/' && len(tokens) != regexpEnd && jsRegexpStart(tokens):
+			i = jsRegexpEnd(s, i)
+			if i < 0 {
+				f.Partial = true
+				return tokens
+			}
+			// Keep the slash marker so the stricter nested-call grammar
+			// still rejects regular expressions. The next slash is division.
+			tokens = append(tokens, scriptToken{word: "/"})
+			regexpEnd = len(tokens)
 		case c == '\'' || c == '"' || !python && c == 96:
 			quotes := 1
 			if python && i+2 < len(s) && s[i+1] == c && s[i+2] == c {

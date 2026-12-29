@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	cacheVersion  = 8
+	cacheVersion  = 9
 	maxCacheBytes = 40 << 20
 )
 

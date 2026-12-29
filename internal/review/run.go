@@ -370,9 +370,12 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	}
 	if pr == nil {
 		if mapping.Partial {
-			return finish("partial", "Map refreshed with limited coverage. Check skipped files.")
+			return finish("partial", "Some dependencies could not be indexed. Open the code map for coverage details.")
 		}
-		return finish("completed", "Default branch indexed and memory revalidated.")
+		if out.MemoryVerified {
+			return finish("completed", "Default branch indexed and memory revalidated.")
+		}
+		return finish("completed", "Default branch indexed.")
 	}
 	rn.stage("inventory")
 	progress("Preparing changed files and checking project requirements.")

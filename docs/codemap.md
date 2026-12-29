@@ -87,6 +87,10 @@ Use [the map retrieval experiment](map-proof.md) for cache performance and [the 
 | Java | Top-level classes, records, enums and interfaces, same-package types, qualified references, nested and static imports, and referenced names in wildcard imports |
 | Rust | Conventional module files, `mod` declarations, grouped and aliased `use` trees, qualified calls, `crate`, `self`, `super` and explicit local Cargo dependencies |
 
+Go resolution looks in the caller’s nearest module first. Repeated copies of the same module can each have their own callers. If a local package is missing, Argus reports an unresolved import and leaves the target blank. It never borrows that package from another copy. When an outside consumer has several possible targets, each plausible link carries the `candidate` label. These links help trace possible impact and cannot qualify as direct evidence for a supporting file. The current graph reports counts of tentative links and unresolved imports separately from files lost during parsing or linking.
+
+JavaScript and TypeScript readers recognize regular expression literals at common expression boundaries. A quote, comment marker or import-like text inside a pattern does not create a dependency. Duplicate workspace names limit coverage only when a bare import actually needs the ambiguous name.
+
 Java resolution prefers the consumer’s own source project. Production sources cannot resolve to test classes. An explicit import can cross projects when its qualified target is unique. Ambiguous definitions are withheld and flagged. The Java reader does not evaluate Maven or Gradle build settings.
 
 Rust resolution follows conventional `src/lib.rs`, `src/main.rs` and module paths. A cross-package import needs a local Cargo path, including aliases and workspace-inherited path dependencies. Development dependencies are available to test sources. The reader supports common literal TOML forms. It skips custom module paths, macro expansion, feature evaluation, conditional package selection and generated bindings. A matching crate name elsewhere in the repository alone cannot establish a dependency.
