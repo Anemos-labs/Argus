@@ -21,20 +21,25 @@ func TestGitlinkOmissionsRetainOnlyTheWarning(t *testing.T) {
 	id := strings.Repeat("c", 40)
 	r.entry(t, "160000", id, "hidden\npath")
 	invalid := r.read(t, base, r.treeCommit(t))
-	if !invalid.Partial || !invalid.Truncated || len(invalid.Files) != 0 || invalid.Context != "" ||
+	if !invalid.Partial || invalid.InventoryComplete || !invalid.Truncated || len(invalid.Files) != 0 || invalid.Context != "" ||
 		!slices.Equal(invalid.Gitlinks(), []string{""}) {
 		t.Fatal("unsafe path exposed or pointer warning lost")
 	}
 	r.git(t, "update-index", "--force-remove", "--", "hidden\npath")
-	for i := range maxFiles {
+	const count = 530
+	for i := range count {
 		r.put(t, fmt.Sprintf("a-%03d", i), "ordinary\n")
 	}
 	r.git(t, "add", "-A")
-	r.entry(t, "160000", id, "z/omitted")
-	over := r.read(t, base, r.treeCommit(t))
-	if !over.Partial || !over.Truncated || len(over.Files) != maxFiles || strings.Contains(over.Context, "z/omitted") ||
-		!slices.Equal(over.Gitlinks(), []string{""}) {
-		t.Fatal("excess pointer was exposed or ignored")
+	r.entry(t, "160000", id, "z/late")
+	over, err := ReadReview(t.Context(), string(r), base, r.treeCommit(t))
+	if err != nil || over.Partial || !over.InventoryComplete || !over.Truncated || len(over.Files) != count+1 ||
+		len(over.Pieces) != count+1 || !slices.Equal(over.Gitlinks(), []string{"z/late"}) {
+		t.Fatal("late pointer was omitted from the inventory")
+	}
+	last := over.Pieces[count]
+	if !strings.Contains(last.Context, "head gitlink "+id) || last.Truncated || !slices.Equal(last.Gitlinks(), []string{"z/late"}) {
+		t.Fatal("late pointer lost its independent metadata")
 	}
 }
 

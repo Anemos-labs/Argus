@@ -52,6 +52,10 @@ func (rn *Runner) requirements(ctx context.Context, src, base string, j webhook.
 	if err != nil {
 		return false
 	}
+	return rn.checkRequirements(ctx, src, base, j, out, diff)
+}
+
+func (rn *Runner) checkRequirements(ctx context.Context, src, base string, j webhook.Job, out *Outcome, diff changes.Diff) bool {
 	var paths, evidence []string
 	for _, f := range diff.Files {
 		paths = append(paths, f.Path)
@@ -64,10 +68,12 @@ func (rn *Runner) requirements(ctx context.Context, src, base string, j webhook.
 		out.Dependencies = dependencyChanges(ctx, src, base, out.Head)
 	}
 	out.PolicyFailures = policy.EvaluateWithEvidence(rn.Cfg.Rules, paths, evidence)
-	if diff.Partial || len(paths) == 0 {
+	if !diff.InventoryComplete || len(paths) == 0 {
 		return false
 	}
-	out.applySupplyApproval(j)
+	if !diff.Partial {
+		out.applySupplyApproval(j)
+	}
 	return true
 }
 

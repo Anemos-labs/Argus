@@ -21,7 +21,7 @@ Argus checks Git tree mode `160000` on **both sides** of each change. This mode 
 
 Compare each changed pointer with an independently trusted upstream revision and review the corresponding upstream changes. A completed review still requires a separate human decision in Argus. Only a manual rerun tied to the same project, pull request, head, base, target branch and review restrictions can use that decision. With the GitHub check enabled, it cannot pass while verification is pending. With the check disabled, the warning remains in Argus. Human verification cannot override incomplete coverage from unsupported file types, binary data or omitted paths.
 
-The Git reader retains up to 512 changed paths of at most 1,024 bytes each. When it detects a pointer outside those limits or at an unsafe path, it keeps the manual warning and omits that path. If the raw tree diff exceeds 2 MiB, Argus cannot classify it reliably and blocks the incomplete review.
+The Git reader retains changed paths of at most 1,024 bytes each within the metadata budget. When it detects a pointer outside those limits or at an unsafe path, it keeps the manual warning and omits that path. If the raw tree diff exceeds 2 MiB, Argus cannot classify it reliably and blocks the incomplete review.
 
 ## Matching and display
 

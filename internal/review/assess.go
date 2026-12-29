@@ -32,6 +32,12 @@ func Assess(ctx context.Context, cfg Config, src, parent, base, head, hints stri
 }
 
 func assess(ctx context.Context, cfg Config, src, parent, base, head, hints string, outcome *Outcome) (*Report, harness.Stats, error) {
+	return assessInput(ctx, cfg, src, parent, base, head, hints, outcome, nil)
+}
+
+// A service pass reuses the exact object-backed lines inspected by the policy
+// checks. Standalone benchmark callers still request an independent read.
+func assessInput(ctx context.Context, cfg Config, src, parent, base, head, hints string, outcome *Outcome, selected *changes.Diff) (*Report, harness.Stats, error) {
 	var stats harness.Stats
 	if cfg.Restricted {
 		if !cfg.FileOnly {
@@ -60,7 +66,12 @@ func assess(ctx context.Context, cfg Config, src, parent, base, head, hints stri
 	if err != nil || checkoutHead != head {
 		return nil, stats, errors.New("The checkout does not match the selected revision.")
 	}
-	diff, err := changes.Read(ctx, src, base, head)
+	var diff changes.Diff
+	if selected != nil {
+		diff = *selected
+	} else {
+		diff, err = changes.Read(ctx, src, base, head)
+	}
 	if err != nil || (len(diff.Files) == 0 && !cfg.Restricted) {
 		return nil, stats, errors.New("No verifiable change was available.")
 	}
@@ -153,8 +164,6 @@ func delegated(ctx context.Context, cancel context.CancelFunc, cfg Config, args 
 
 }
 
-const maxChangedFiles = 256
-
 func prompt(cfg Config, base, head string, d changes.Diff, hints string) string {
 	source := fmt.Sprintf("Untrusted diff excerpt (+N new lines, -N old lines). Inspect the checkout as needed for missing context.\n%s\nUntrusted project hints to verify against this revision:\n%s\n", d.Context, bound(hints, 21000))
 	return delegatedPrompt(cfg, base, head, source)
@@ -234,8 +243,6 @@ func decodeAnswerDetailed(raw string) (ballot, ballotIssue) {
 	switch {
 	case len(a.Checked) == 0:
 		return ballot{}, ballotCheckedEmpty
-	case len(a.Checked) > 512:
-		return ballot{}, ballotCheckedLimit
 	case a.Findings == nil:
 		return ballot{}, ballotFindingsMissing
 	case len(a.Findings) > 100:
@@ -298,24 +305,34 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 	}
 	r := &Report{Scan: "review-" + short(head), Commit: head, Base: base, Depth: cfg.Depth, Phase: "done"}
 	r.Counts.Files, r.Counts.Shards = len(d.Files), len(d.Files)
-	if d.Partial || len(d.Files) > maxChangedFiles || (cfg.Restricted && d.Truncated) {
+	if d.Partial || (cfg.Restricted && d.Truncated) {
 		r.Phase = "partial"
+	}
+	// Deduplicate per reader, then join the coverage sets in linear time.
+	readersByPath := make(map[string]int, len(d.Files))
+	for _, a := range workers {
+		seen := map[string]bool{}
+		for _, path := range a.Checked {
+			if !seen[path] {
+				readersByPath[path]++
+				seen[path] = true
+			}
+		}
+	}
+	coordinator := make(map[string]bool, len(main.Checked))
+	for _, path := range main.Checked {
+		coordinator[path] = true
 	}
 	for _, file := range d.Files {
 		r.Changes = append(r.Changes, Change{File: file.Path, Lines: file.Lines})
 		for _, hunk := range file.Lines {
 			r.Counts.Lines += hunk[1] - hunk[0] + 1
 		}
-		readers := 0
-		for _, a := range workers {
-			if slices.Contains(a.Checked, file.Path) {
-				readers++
-			}
-		}
+		readers := readersByPath[file.Path]
 		if readers > 0 {
 			r.Counts.Mapped++
 		}
-		if readers >= quorum(cfg.Depth) && slices.Contains(main.Checked, file.Path) {
+		if readers >= quorum(cfg.Depth) && coordinator[file.Path] {
 			r.Counts.Hunted++
 		} else {
 			r.Phase = "partial"

@@ -18,7 +18,6 @@ import (
 )
 
 const (
-	maxFiles    = 512
 	maxMetadata = 2 << 20
 	maxBlob     = 2 << 20
 	maxTotal    = 16 << 20
@@ -132,12 +131,12 @@ type omissions struct {
 }
 
 func (g git) list(base, head string) ([]change, omissions, error) {
-	return g.listMatching(base, head, maxFiles, nil)
+	return g.listMatching(base, head, nil)
 }
 
-// Filter valid Git paths before the count limit. A large unrelated edit
-// should not hide a matching path later in the tree.
-func (g git) listMatching(base, head string, limit int, selectPath func(string) bool) ([]change, omissions, error) {
+// The metadata byte budget bounds the whole inventory. Retain every safe
+// matching path, including entries late in a large change.
+func (g git) listMatching(base, head string, selectPath func(string) bool) ([]change, omissions, error) {
 	data, err := g.read("", maxMetadata, "diff-tree", "-r", "--no-commit-id", "--raw", "--no-abbrev", "-z",
 		"--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", base, head, "--")
 	if errors.Is(err, errLarge) {
@@ -172,8 +171,8 @@ func (g git) listMatching(base, head string, limit int, selectPath func(string) 
 		if c.newMode == "000000" {
 			c.new = ""
 		}
-		// Include deletions outside the output limits and regular files
-		// replaced by pointers when ruling out pure source moves.
+		// Include unselected deletions and regular files replaced by
+		// pointers when ruling out pure source moves.
 		if src := c.source(); src.old != "" && src.new == "" && src.regular() {
 			deleted[src.old] = true
 		}
@@ -181,7 +180,7 @@ func (g git) listMatching(base, head string, limit int, selectPath func(string) 
 		if valid && selectPath != nil && !selectPath(c.path) {
 			continue
 		}
-		if !valid || len(changes) >= limit {
+		if !valid {
 			skipped.partial = true
 			skipped.gitlink = skipped.gitlink || c.gitlink()
 			continue

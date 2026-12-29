@@ -40,6 +40,7 @@ type Job struct {
 type Approval struct {
 	Head, Base, BaseRef string
 	Restricted          bool
+	Passes              int // Manual Astra limit. Zero uses the provider default.
 	SupplyRun           string
 	SupplyChecks        []string
 }

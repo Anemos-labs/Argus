@@ -33,12 +33,20 @@ type File struct {
 // shortened excerpts and line-ending changes hidden by the prompt format.
 // A context-only reader needs both flags to be false.
 type Diff struct {
-	Files          []File
-	Partial        bool
-	Truncated      bool
-	Context        string
-	quotes         map[string]map[int]string
-	omittedGitlink bool
+	// Pieces holds independently bounded, single-path review inputs. Keep
+	// their source text in memory, outside serialized reports.
+	Pieces   []Diff `json:"-"`
+	Segments []Diff `json:"-"`
+	// InventoryComplete excludes unsafe paths, unsupported types and resource
+	// omissions. A fully read binary pair still counts as an inventoried path.
+	InventoryComplete bool
+	BinaryFiles       int
+	Files             []File
+	Partial           bool
+	Truncated         bool
+	Context           string
+	quotes            map[string]map[int]string
+	omittedGitlink    bool
 }
 
 // Gitlinks returns the changed submodule paths. One empty entry means that
@@ -70,6 +78,40 @@ const (
 
 // Read compares two full commit IDs. Supply the PR fork point as base.
 func Read(ctx context.Context, dir, base, head string) (Diff, error) {
+	return read(ctx, dir, base, head, false)
+}
+
+// ReadReview also retains one independent prompt for each supported change.
+// A clipped aggregate preview does not reduce the coverage of these pieces.
+func ReadReview(ctx context.Context, dir, base, head string) (Diff, error) {
+	return read(ctx, dir, base, head, true)
+}
+
+// JoinPieces combines a caller-sized batch without clipping its prompts.
+// Only verified lines from the included files are carried into the batch.
+func JoinPieces(pieces []Diff) Diff {
+	d := Diff{InventoryComplete: true, quotes: make(map[string]map[int]string, len(pieces))}
+	excerpts := make([]string, 0, len(pieces))
+	for _, part := range pieces {
+		excerpts = append(excerpts, part.Context)
+		d.InventoryComplete = d.InventoryComplete && part.InventoryComplete
+		d.Partial = d.Partial || part.Partial
+		d.Truncated = d.Truncated || part.Truncated
+		d.omittedGitlink = d.omittedGitlink || part.omittedGitlink
+		d.BinaryFiles += part.BinaryFiles
+		for _, f := range part.Files {
+			f.Lines = slices.Clone(f.Lines)
+			d.Files = append(d.Files, f)
+			if quotes := part.quotes[f.Path]; quotes != nil {
+				d.quotes[f.Path] = quotes
+			}
+		}
+	}
+	d.Context = strings.Join(excerpts, "\n")
+	return d
+}
+
+func read(ctx context.Context, dir, base, head string, pieces bool) (Diff, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	base, head = strings.ToLower(base), strings.ToLower(head)
@@ -85,10 +127,29 @@ func Read(ctx context.Context, dir, base, head string) (Diff, error) {
 	if err != nil {
 		return Diff{}, err
 	}
-	d := Diff{Partial: skipped.partial, omittedGitlink: skipped.gitlink, quotes: make(map[string]map[int]string)}
-	// The path list may itself be abbreviated, with no header or marker
-	// available for the omitted entries.
-	p := prompt{truncated: skipped.partial}
+	d := Diff{Partial: skipped.partial, InventoryComplete: !skipped.partial,
+		omittedGitlink: skipped.gitlink, quotes: make(map[string]map[int]string)}
+	// Render each file once. The aggregate can later share its byte budget
+	// across excerpts without shortening the independently bounded originals.
+	all := prompt{truncated: skipped.partial}
+	emit := func(f File, p *prompt, omission string) {
+		if omission != "" {
+			d.Partial = true
+			p.add(omission)
+		}
+		excerpt := p.finish()
+		all.files = append(all.files, excerpt)
+		all.truncated = all.truncated || p.truncated
+		if !pieces || omission != "" {
+			return
+		}
+		f.Lines = slices.Clone(f.Lines)
+		part := Diff{InventoryComplete: true, Files: []File{f}, Context: excerpt, Truncated: p.truncated}
+		if quotes := d.quotes[f.Path]; quotes != nil {
+			part.quotes = map[string]map[int]string{f.Path: quotes}
+		}
+		d.Pieces = append(d.Pieces, part)
+	}
 	linesLeft, bytesLeft := maxLines, maxTotal
 	for _, c := range edits {
 		if err := ctx.Err(); err != nil {
@@ -96,17 +157,19 @@ func Read(ctx context.Context, dir, base, head string) (Diff, error) {
 		}
 		d.Files = append(d.Files, File{Path: c.path, Gitlink: c.gitlink()})
 		f := &d.Files[len(d.Files)-1]
+		var p prompt
 		p.header(c)
 		if f.Gitlink {
 			p.gitlink(c)
 			c = c.source()
 		}
 		if !c.regular() {
-			d.Partial = true
-			p.add("[unsupported file type]\n")
+			d.InventoryComplete = false
+			emit(*f, &p, "[unsupported file type]\n")
 			continue
 		}
 		if c.old == c.new {
+			emit(*f, &p, "")
 			continue
 		}
 		a, aok := blobs[c.old]
@@ -114,23 +177,28 @@ func Read(ctx context.Context, dir, base, head string) (Diff, error) {
 		// Account per path as well as per Git object. A large blob may be
 		// copied into hundreds of paths without increasing the batch size.
 		if !aok || !bok || len(a)+len(b) > bytesLeft {
-			d.Partial = true
-			p.add("[source exceeds byte limit]\n")
+			d.InventoryComplete = false
+			emit(*f, &p, "[source exceeds byte limit]\n")
 			continue
 		}
 		bytesLeft -= len(a) + len(b)
+		if !text(a) || !text(b) {
+			d.BinaryFiles++
+			emit(*f, &p, "[binary, invalid text or over limit]\n")
+			continue
+		}
 		needed := lineCount(a) + lineCount(b)
-		if !text(a) || !text(b) || needed > linesLeft {
-			d.Partial = true
-			p.add("[binary, invalid text or over limit]\n")
+		if needed > linesLeft {
+			d.InventoryComplete = false
+			emit(*f, &p, "[binary, invalid text or over limit]\n")
 			continue
 		}
 		linesLeft -= needed
 		oldLines, newLines := split(a), split(b)
 		hunks, err := g.hunks(c, oldLines, newLines)
 		if errors.Is(err, errLarge) {
-			d.Partial = true
-			p.add("[diff over limit]\n")
+			d.InventoryComplete = false
+			emit(*f, &p, "[diff over limit]\n")
 			continue
 		}
 		if err != nil {
@@ -157,16 +225,26 @@ func Read(ctx context.Context, dir, base, head string) (Diff, error) {
 			}
 		}
 		d.quotes[c.path] = quotes
-		if !p.truncated && hiddenEndings(a, b, oldLines, newLines, hunks) {
+		header := p.String()
+		hidden := hiddenEndings(a, b, oldLines, newLines, hunks)
+		if hidden {
 			p.truncated = true
 		}
 		p.render(oldLines, newLines, hunks)
+		emit(*f, &p, "")
+		if pieces && p.truncated && !hidden {
+			full := prompt{unabridged: true}
+			full.render(oldLines, newLines, hunks)
+			if !full.truncated {
+				d.Pieces[len(d.Pieces)-1].Segments = splitEvidence(header, full.String(), *f, quotes)
+			}
+		}
 	}
 	if ctx.Err() != nil {
 		return Diff{}, ctx.Err()
 	}
-	d.Context = p.finish()
-	d.Truncated = p.truncated
+	d.Context = all.finish()
+	d.Truncated = all.truncated
 	return d, nil
 }
 
@@ -304,9 +382,10 @@ func (g git) hunks(c change, old, new []string) ([]hunk, error) {
 
 type prompt struct {
 	strings.Builder
-	files     []string
-	clipped   bool // Current file reached the byte limit. Reset on flush.
-	truncated bool // Any loss, including earlier files and shortened lines.
+	files      []string
+	unabridged bool
+	clipped    bool // Current file reached the byte limit. Reset on flush.
+	truncated  bool // Any loss, including earlier files and shortened lines.
 }
 
 const clipped = "[… diff clipped, read remaining files in checkout …]\n"
@@ -315,7 +394,11 @@ func (p *prompt) add(s string) {
 	if p.clipped {
 		return
 	}
-	if p.Len()+len(s)+len(clipped) > maxPrompt {
+	limit := maxPrompt
+	if p.unabridged {
+		limit = 4 * maxBlob
+	}
+	if p.Len()+len(s)+len(clipped) > limit {
 		p.clipped = true
 		p.truncated = true
 		return
@@ -412,7 +495,7 @@ func (p *prompt) gitlink(c change) {
 
 func (p *prompt) line(mark byte, n int, s string) {
 	s = strings.TrimSuffix(s, "\r")
-	if len(s) > 512 {
+	if !p.unabridged && len(s) > 512 {
 		p.truncated = true
 		i := 512
 		for !utf8.RuneStart(s[i]) {

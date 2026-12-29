@@ -19,6 +19,7 @@ import (
 const (
 	permitLifetime = 5 * time.Minute
 	maxPermits     = 128
+	maxAstraPasses = 1000
 )
 
 // A permit is scoped to the authenticated control plane. Neither the token
@@ -34,6 +35,7 @@ type permit struct {
 
 type revisionPreview struct {
 	Number       int      `json:"number"`
+	Passes       int      `json:"passes,omitempty"`
 	Head         string   `json:"head"`
 	Base         string   `json:"base"`
 	BaseRef      string   `json:"baseRef"`
@@ -48,6 +50,7 @@ type revisionPreview struct {
 
 type approvalRequest struct {
 	number       int
+	passes       int
 	permit       string
 	supplyRun    string
 	supplyChecks []string
@@ -70,6 +73,10 @@ func (v *approvalRequest) UnmarshalJSON(data []byte) error {
 		switch key {
 		case "number":
 			if in.number >= 0 || d.Decode(&in.number) != nil || in.number < 0 || in.number > 2147483647 {
+				return invalid
+			}
+		case "passes":
+			if in.passes != 0 || d.Decode(&in.passes) != nil || in.passes < 1 || in.passes > maxAstraPasses {
 				return invalid
 			}
 		case "permit":
@@ -175,6 +182,11 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		reject(w, 404, "Project not found.")
 		return
 	}
+	if req.passes != 0 && len(p.Models) != 0 {
+		s.mu.Unlock()
+		reject(w, 400, "Only Astra accepts a manual pass limit.")
+		return
+	}
 	if s.db.ModelPause != "" {
 		s.mu.Unlock()
 		reject(w, 409, "Model work is paused for all organizations.")
@@ -235,7 +247,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	restricted := pr.NeedsApproval(meta)
-	out := revisionPreview{Number: req.number, Head: pr.Head.SHA, Base: pr.Base.SHA, BaseRef: pr.Base.Ref,
+	out := revisionPreview{Number: req.number, Passes: req.passes, Head: pr.Head.SHA, Base: pr.Base.SHA, BaseRef: pr.Base.Ref,
 		Restricted: restricted, Private: meta.Private, Draft: pr.Draft, Allowed: !restricted || a.fileOnly}
 	s.mu.Lock()
 	s.pruneApprovals(s.db)
@@ -247,7 +259,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Allowed = out.Allowed && s.canStart(project, req.number)
 	if out.Allowed {
-		a.approval = webhook.Approval{Head: out.Head, Base: out.Base, BaseRef: out.BaseRef, Restricted: restricted}
+		a.approval = webhook.Approval{Head: out.Head, Base: out.Base, BaseRef: out.BaseRef, Restricted: restricted, Passes: out.Passes}
 		for i := range s.db.Runs {
 			if run := &s.db.Runs[i]; a.matchesSupply(run) {
 				if checks := policy.SupplyChecklist(run.SupplyChain); len(checks) != 0 {
@@ -269,6 +281,10 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var req approvalRequest
 	if !body(w, r, &req) {
+		return
+	}
+	if req.passes != 0 {
+		reject(w, 400, "Choose the Astra pass limit when previewing the pull request.")
 		return
 	}
 	if req.number == 0 && (req.permit != "" || req.supplyRun != "" || req.supplyChecks != nil) || req.number > 0 && req.permit == "" {

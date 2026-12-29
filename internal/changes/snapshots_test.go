@@ -43,7 +43,7 @@ func (r repo) snapshots(t *testing.T, base, head string, wantPartial bool) []Sna
 		}
 		n += len(s.Before) + len(s.After)
 	}
-	if n > maxSnapshotBytes || len(ss) > maxSnapshotPaths {
+	if n > maxSnapshotBytes {
 		t.Fatalf("%d bytes for %d paths", n, len(ss))
 	}
 	return ss
@@ -137,24 +137,26 @@ func TestSnapshotsOmitUnsupportedAndInvalidPairs(t *testing.T) {
 	}
 }
 
-func TestSnapshotsLimitMatchingPathsOnly(t *testing.T) {
+func TestSnapshotsIncludeAllMatchingPaths(t *testing.T) {
 	r := fixture(t)
 	r.put(t, "start", "base")
 	base := r.commit(t)
-	for i := range maxFiles + 1 {
+	for i := range 530 {
 		r.put(t, fmt.Sprintf("a-%03d", i), "ignored")
 	}
-	for i := range maxSnapshotPaths {
+	const count = 64
+	for i := range count {
 		r.nested(t, fmt.Sprintf("p-%02d/go.mod", i), "module example.invalid/demo\n")
 	}
 	full := r.commit(t)
 	got := r.snapshots(t, base, full, false)
-	if len(got) != maxSnapshotPaths || got[0].Path != "p-00/go.mod" {
-		t.Fatal("unrelated paths consumed the matching file budget")
+	if len(got) != count || got[0].Path != "p-00/go.mod" || got[count-1].Path != "p-63/go.mod" {
+		t.Fatal("missing matching paths after many unrelated changes")
 	}
 	r.nested(t, "z/go.mod", "another")
-	if more := r.snapshots(t, base, r.commit(t), true); !reflect.DeepEqual(more, got) {
-		t.Fatal("unexpected snapshot selection at the path limit")
+	more := r.snapshots(t, base, r.commit(t), false)
+	if len(more) != count+1 || !reflect.DeepEqual(more[:count], got) || string(more[count].After) != "another" {
+		t.Fatal("a late manifest was omitted despite fitting the byte budget")
 	}
 }
 

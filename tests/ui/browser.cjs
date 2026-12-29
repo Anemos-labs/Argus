@@ -85,6 +85,7 @@ async function session(t, {state = fixture(), signedIn = true, respond, respondS
       calls.push(call);
       const custom = await respond?.(call);
       if (custom) return route.fulfill(custom);
+      if (call.method === 'GET' && target.endsWith('/pulls')) return route.fulfill({json:{pulls:[],partial:false}});
       if (target === '/api/evaluations/preview') {
         const {system} = state;
         const runtime = call.data.restricted ? 'evidence-only' : system.runtime === 'file-only' ? 'file-only' : 'docker';

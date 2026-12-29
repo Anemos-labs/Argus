@@ -1,4 +1,4 @@
-import {h, icon, anchor, button, badge, modal, note, panel, fmt, table} from './ui.js';
+import {h, icon, anchor, button, badge, modal, note, panel, fmt, table, field} from './ui.js';
 import {verificationChecklist, recordedChecks} from './supplyverify.js';
 
 const commit = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
@@ -67,16 +67,17 @@ export function reviewSafety(ctx, run) {
       safeguards(rows)), dependencyChanges(run.dependencies));
 }
 
-async function requestPreview(ctx,project,number) {
+async function requestPreview(ctx,project,number,passes = 1) {
   const expires = Date.now() + 5 * 60 * 1000;
-  const preview = await ctx.post(endpoint(project) + '/preview',{number});
-  if (preview?.number !== number || !commit.test(preview.head) || !commit.test(preview.base) ||
+  const preview = await ctx.post(endpoint(project) + '/preview',passes === 1 ? {number} : {number,passes});
+  if (preview?.number !== number || (preview.passes === undefined ? 1 : preview.passes) !== passes ||
+      !commit.test(preview.head) || !commit.test(preview.base) ||
       typeof preview.baseRef !== 'string' || !preview.baseRef || typeof preview.private !== 'boolean' || typeof preview.draft !== 'boolean' ||
       typeof preview.restricted !== 'boolean' || typeof preview.allowed !== 'boolean' ||
       (preview.allowed && (!preview.permit || typeof preview.permit !== 'string'))) {
     throw new Error('The server could not confirm this revision. Request a fresh preview.');
   }
-  return {preview,expires};
+  return {preview,expires,passes};
 }
 
 // The approval is confined to this dialog. A click consumes it before the
@@ -88,7 +89,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
   const dialog = modal('Confirm review',content,'revision-dialog');
   let retire;
   dialog.addEventListener('close',() => retire?.(),{once:true});
-  function render({preview,expires}) {
+  function render({preview,expires,passes}) {
     retire?.();
     let permit = preview.permit, timer;
     delete preview.permit;
@@ -97,6 +98,10 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
     const restricted = preview.restricted || !preview.private;
     const needsIsolation = restricted && ctx.system.runtime !== 'file-only';
     const allowed = preview.allowed && !needsIsolation;
+    const paid = project.models?.length > 0;
+    const limit = allowed && !paid && h('input',{type:'number',min:1,max:1000,step:1,value:passes,
+      required:true,inputmode:'numeric',autocomplete:'off','aria-label':'Maximum review passes',
+      'aria-describedby':'revision-pass-hint',oninput:editPasses,onchange:editPasses});
     const prior = allowed && restricted === preview.restricted && supplyReport(ctx.runs,preview.supplyRun,project,preview);
     const verification = prior && verificationChecklist(prior,preview.supplyChecks,update);
     const offered = preview.supplyRun != null || preview.supplyChecks != null;
@@ -119,7 +124,10 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
       !allowed && note(needsIsolation ? 'Review blocked. This project needs an available file-only worker.' :
         'Review blocked. Check the project settings and recheck the review provider in Settings before requesting a new preview.','red'),
       allowed && !restricted && note('This review uses the displayed commits and can publish comments on GitHub. Eligible project memories may be included.'),
-      allowed && project.models?.length > 0 && note('Heimdallm will receive source context. External charges may apply.','amber'),
+      allowed && paid && note('Heimdallm will receive source context. External charges may apply. ' +
+        'Large changes are split by evidence size. Heimdallm automatically runs as many passes as needed. All passes share the project’s dollar budget and time limit.','amber'),
+      limit && field('Maximum review passes',limit,h('span',{id:'revision-pass-hint'},
+        'Choose a whole number from 1 to 1,000. Large changes are split by evidence size. Reviews stop at the project time limit. Astra uses quota per pass and has no dollar limit.')),
       allowed && offered && (verification ? h('div','supply-approval',
         h('strong','inline','Previous supply-chain findings',badge('Verification optional','neutral',false)),
         h('p','supply-scope','Run ',h('code','',prior.id),' shows at most one example per category. Verify every relevant file independently. An ordinary review leaves this safeguard pending. Verification applies only to these commits. Other checks still apply.'),
@@ -131,7 +139,8 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
       verification && verification.summary,
       allowed && h('label','check-field',approve,h('span','',
         h('strong','','I approve reviewing PR #' + number + ' at the head and base shown above.'),
-        h('small','','Single use · Expires within five minutes. Changed commits require a fresh preview.'))),
+        h('small','',passes > 1 && 'Up to ' + fmt(passes) + ' Astra passes · ',
+          'Single use · Expires within five minutes. Changed commits require a fresh preview.'))),
       status,actions);
     content.replaceChildren(body,footer);
     retire = discard;
@@ -143,6 +152,17 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
     function update() {
       start.disabled = !approve.checked || !permit || !allowed || (verification && verification.selection() === null);
     }
+    function selectedPasses() {
+      if (!limit) return 1;
+      return /^[0-9]+$/.test(limit.value) && limit.validity.valid ? limit.valueAsNumber : 0;
+    }
+    function editPasses() {
+      if (!dialog.open || !limit.isConnected || dialog.hasAttribute('aria-busy')) return;
+      const selected = selectedPasses();
+      if (permit && selected === passes) return;
+      refresh.disabled = !selected;
+      invalidate(selected ? 'The pass limit changed.' : 'Enter a whole number from 1 to 1,000.',false);
+    }
     function discard() {
       permit = '';
       clearTimeout(timer);
@@ -150,30 +170,35 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
       approve.checked = false;
       approve.disabled = start.disabled = true;
     }
-    function invalidate(message) {
-      discard();
+    function invalidate(message,scroll = true) {
+      if (permit) discard();
       if (!dialog.open) return;
       status.textContent = message + ' Request a fresh preview to continue.';
       status.hidden = false;
-      actions.replaceChildren(cancel,refresh);
-      status.scrollIntoView({block:'nearest'});
+      if (!refresh.isConnected) actions.replaceChildren(cancel,refresh);
+      if (scroll) status.scrollIntoView({block:'nearest'});
     }
     async function reload() {
       if (!dialog.open || !refresh.isConnected || dialog.hasAttribute('aria-busy')) return;
+      const selected = selectedPasses();
+      if (!selected) return editPasses();
       dialog.setAttribute('aria-busy','true');
       cancel.disabled = refresh.disabled = true;
+      if (limit) limit.disabled = true;
       try {
-        const next = await requestPreview(ctx,project,number);
+        const next = await requestPreview(ctx,project,number,selected);
         if (dialog.open) render(next);
       } catch (err) {
         status.textContent = err.message;
       } finally {
         cancel.disabled = refresh.disabled = false;
+        if (limit) limit.disabled = false;
         dialog.removeAttribute('aria-busy');
       }
     }
     async function submit() {
       if (!dialog.open || !start.isConnected || !allowed || !permit || !approve.checked || approve.disabled || dialog.hasAttribute('aria-busy')) return;
+      if (selectedPasses() !== passes) return editPasses();
       if (Date.now() >= expires) return invalidate('This preview expired.');
       const checks = verification ? verification.selection() : [];
       if (!checks) return update();
@@ -185,6 +210,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
       discard();
       dialog.setAttribute('aria-busy','true');
       cancel.disabled = true;
+      if (limit) limit.disabled = true;
       start.textContent = 'Queueing…';
       try {
         await ctx.change(endpoint(project) + '/run',data,'Review queued','reviews');
@@ -194,6 +220,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
       } finally {
         data.permit = '';
         cancel.disabled = false;
+        if (limit) limit.disabled = false;
         dialog.removeAttribute('aria-busy');
       }
     }

@@ -3,7 +3,7 @@
   "private": true,
   "description": "Browser checks for the embedded Argus UI, using synthetic data only",
   "scripts": {
-    "test": "node --test --test-concurrency=1 console.cjs continuity.cjs panels.cjs readiness.cjs registration.cjs trace.cjs memoryhealth.cjs reviewdelta.cjs supplyverify.cjs triage.cjs operations.cjs batch.cjs pause.cjs plan.cjs providers.cjs knowledge.cjs evaluations.cjs overview.cjs projects.cjs",
+    "test": "node --test --test-concurrency=1 console.cjs reviewbudget.cjs continuity.cjs panels.cjs readiness.cjs registration.cjs trace.cjs memoryhealth.cjs reviewdelta.cjs supplyverify.cjs triage.cjs operations.cjs batch.cjs pause.cjs plan.cjs providers.cjs knowledge.cjs evaluations.cjs overview.cjs projects.cjs",
     "test:embedded": "node --test --test-concurrency=1 embedded.cjs providerloop.cjs"
   },
   "devDependencies": {
