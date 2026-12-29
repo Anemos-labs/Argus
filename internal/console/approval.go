@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/anemos-labs/argus/internal/github"
@@ -143,9 +144,9 @@ func (s *Service) pruneApprovals(next catalog) {
 	}
 }
 
-// Runs are newest first. A proven test-list cleanup can supersede a
-// pre-upgrade warning on the very same commits, even when model coverage
-// was partial. It cannot authorize a checklist or clear a separate category.
+// Runs are newest first. Choose the current classification before deciding
+// whether it supports a checklist. A completed review with no categories
+// retires old warnings, even when the project has no dependency manifest.
 func (a permit) supplySource(db *catalog) *Run {
 	for i := range db.Runs {
 		r := &db.Runs[i]
@@ -155,16 +156,19 @@ func (a permit) supplySource(db *catalog) *Run {
 			r.FinishedAt == nil || (r.Status != "completed" && r.Status != "partial") {
 			continue
 		}
-		// Skip legacy records that carry no supply evidence. Once a run
-		// has classified these commits, never revive an older checklist.
-		if len(r.SupplyChain) == 0 && r.RemovedTestCount == 0 && !r.SupplyInventory && r.Dependencies == nil {
-			continue
+		if r.Status == "partial" && !r.SupplyInventory {
+			// Partial model coverage can still prove a reclassification,
+			// but a partial run with no supply evidence says nothing.
+			if len(r.SupplyChain) == 0 && r.RemovedTestCount == 0 && r.Dependencies == nil {
+				continue
+			}
+			return nil
 		}
-		if (r.Status == "completed" || r.SupplyInventory) && len(r.SupplyChain) > 0 &&
-			r.ID != "" && len(r.ID) <= 128 && r.SupplyReviewed == "" && len(r.SupplyChecks) == 0 {
-			return r
+		if len(r.SupplyChain) == 0 || r.ID == "" || len(r.ID) > 128 || strings.TrimSpace(r.ID) != r.ID ||
+			r.SupplyReviewed != "" || len(r.SupplyChecks) > 0 {
+			return nil
 		}
-		return nil
+		return r
 	}
 	return nil
 }

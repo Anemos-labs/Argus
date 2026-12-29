@@ -287,13 +287,14 @@ func deletedPass(d changes.Diff) bool {
 		d.InventoryComplete && !d.Partial && !d.Truncated
 }
 
-// Only an invalid response can trigger deletion recovery. Never replace
-// an assembled report, an explicit abstention, or a lead's nomination.
+// Only missing or malformed responses can trigger deletion recovery.
+// Even an unanchored worker concern about removed code needs inspection.
+// Its original ballot was filtered before synthesis, so consult the ledger.
 func (job batchPass) retryDeletion(report *Report) bool {
-	if report != nil || !deletedPass(job.diff) || job.counts.Incomplete != 0 {
+	if report != nil || !deletedPass(job.diff) || job.counts.Incomplete != 0 || job.counts.Unanchored != 0 {
 		return false
 	}
-	invalid := job.counts.Missing+job.counts.Malformed+job.counts.Unanchored > 0
+	invalid := job.counts.Missing+job.counts.Malformed > 0
 	for id, raw := range job.workers {
 		if !strings.HasSuffix(id, "/main") {
 			continue

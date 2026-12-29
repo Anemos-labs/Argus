@@ -43,6 +43,25 @@ func TestBatchQualifiesWorkersIndividually(t *testing.T) {
 	}
 }
 
+func TestBatchRejectsAnAnchorOutsideTheAssignment(t *testing.T) {
+	_, d, _ := evidenceHistory(t)
+	// A retained quote from a broader diff does not authorize the worker
+	// to nominate it or count the rest of that ballot toward coverage.
+	f := observation{Path: "quota.py", Line: 2, Severity: "medium", Title: "Equality dropped", Claim: "Quota excludes two items", Fix: "Include equality"}
+	if _, ok := findingQuote(d, f.Path, f.Line); !ok {
+		t.Fatal("missing reference quote")
+	}
+	d.Files = []changes.File{{Path: "dates.go"}}
+	cfg := Config{Depth: "standard", Models: []string{"heimdallm/example/a"}}
+	job := batchPass{diff: d, team: 2, quotas: []int{2}, workers: map[string]string{
+		"m1/w0": testNominations(t, f), "m1/w1": testNominations(t),
+	}}
+	valid, _, counts, ok := qualifiedBatch(cfg, job)
+	if ok || counts.Valid != 1 || counts.Unanchored != 1 || len(valid) != 1 {
+		t.Fatalf("out-of-scope vote counted: %+v", counts)
+	}
+}
+
 func TestBatchQualificationIsPerPathAndPerReader(t *testing.T) {
 	cfg := Config{Depth: "standard", Models: []string{"heimdallm/example/a"}}
 	both := `{"checked":["one","two","two"],"findings":[]}`

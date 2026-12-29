@@ -17,6 +17,7 @@ func TestDeletionRetryLedger(t *testing.T) {
 		t.Fatalf("missing deletion fixture: %v", err)
 	}
 	const assessed = `{"checked":["retired.js"],"findings":[]}`
+	const unanchored = `{"checked":["retired.js"],"findings":[{"path":"retired.js","line":1,"severity":"medium","title":"Caller remains","claim":"A supported route still imports this file","fix":"Update the remaining import"}]}`
 	const abstain = `{"checked":[],"findings":[]}`
 	for _, tc := range []struct {
 		name              string
@@ -27,6 +28,8 @@ func TestDeletionRetryLedger(t *testing.T) {
 		{"repair worker responses", []string{"broken", assessed, assessed}, 1, 1},
 		{"repair lead response", []string{assessed, "broken", assessed, assessed}, 1, 1},
 		{"persistent invalid responses", []string{"broken", "broken"}, 1, 0},
+		{"unanchored worker concern", []string{unanchored}, 0, 0},
+		{"unanchored lead concern", []string{assessed, unanchored}, 0, 0},
 		{"worker abstention", []string{abstain}, 0, 0},
 		{"lead abstention", []string{assessed, abstain}, 0, 0},
 	} {

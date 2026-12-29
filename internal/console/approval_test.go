@@ -486,10 +486,23 @@ func TestApprovalSupplyEvidence(t *testing.T) {
 	if unchecked.job.Approval == nil || unchecked.job.Approval.SupplyRun != "" || unchecked.job.Approval.SupplyChecks != nil {
 		t.Fatal("supply verification was implicitly granted")
 	}
-	unchecked.result <- review.Outcome{Status: "completed", Head: v.Head, Base: v.Base, BaseRef: v.BaseRef}
+	unchecked.result <- review.Outcome{Status: "completed", Head: v.Head, Base: v.Base, BaseRef: v.BaseRef, Restricted: v.Restricted}
 	f.idle()
 
+	// A complete new classification with zero categories supersedes
+	// the old inventory, even without test removal or dependency metadata.
+	if fresh := f.preview(atlasAPI, 13); fresh.SupplyRun != "" || len(fresh.SupplyChecks) > 0 {
+		t.Fatal("a complete, empty inventory revived a stale checklist")
+	}
+	// Model a failed refresh for the remaining checks. A failed attempt
+	// has no classification and cannot replace the prior evidence.
+	f.s.mu.Lock()
+	f.s.db.run(unchecked.job.ID).Status = "failed"
+	f.s.mu.Unlock()
 	v = f.preview(atlasAPI, 13)
+	if v.SupplyRun != evidence.ID {
+		t.Fatal("failed attempt removed valid evidence")
+	}
 	request := approvedRun(v)
 	request["supplyRun"] = unchecked.job.ID
 	request["supplyChecks"] = checks

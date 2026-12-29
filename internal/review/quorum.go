@@ -64,7 +64,8 @@ func qualifiedBatch(cfg Config, job batchPass) (valid map[string]string, quotas 
 		// No checked paths from a discarded ballot may count toward quorum.
 		anchored := true
 		for _, finding := range vote.Findings {
-			if _, ok := findingQuote(job.diff, finding.Path, finding.Line); !ok {
+			_, assigned := readers[finding.Path]
+			if _, quoted := findingQuote(job.diff, finding.Path, finding.Line); !assigned || !quoted {
 				anchored = false
 				break
 			}
