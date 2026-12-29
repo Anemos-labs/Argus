@@ -104,3 +104,5 @@ The independent unit for a comparison is still the original matched pair.
 Look for lost detections, changed anchor placement and new false alarms on
 the same examples. These variants are sensitivity tests. They add no
 independent holdout evidence or reviewer scores.
+
+Use [argus-stability](../../docs/stability.md) on the frozen original and variants to distinguish a score change from a missing observation.
