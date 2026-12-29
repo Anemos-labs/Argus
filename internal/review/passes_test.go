@@ -123,3 +123,33 @@ func TestBatchPathBudgetPreservesAllEvidence(t *testing.T) {
 		t.Fatal("assignment limit lost paths")
 	}
 }
+
+func TestRegroupDoesNotReconsiderFindingsOrDropPieces(t *testing.T) {
+	input, _ := planPasses(passFixture(11, 28), true, batchPathBytes)
+	if len(input) != 1 {
+		t.Fatal("unexpected initial plan")
+	}
+	d := input[0]
+	if regroup(d, &Report{Phase: "partial", Findings: []Finding{{Title: "observed"}}}) != nil {
+		t.Fatal("discarded a retained finding")
+	}
+	var restored []changes.File
+	for _, g := range regroup(d, nil) {
+		if len(g.Files) > 4 || len(regroup(g, nil)) != 0 {
+			t.Fatal("unbounded retry")
+		}
+		restored = append(restored, g.Files...)
+	}
+	if len(restored) != len(d.Files) {
+		t.Fatal("split lost pieces")
+	}
+	for i, file := range restored {
+		if file.Path != d.Files[i].Path {
+			t.Fatal("split changed evidence order")
+		}
+	}
+	d.Pieces[1].Truncated = true
+	if len(regroup(d, nil)) > 0 {
+		t.Fatal("incomplete evidence eligible for another review")
+	}
+}

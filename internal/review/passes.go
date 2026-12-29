@@ -19,6 +19,7 @@ import (
 // reviewed pass contributes verified files. No model-supplied text is stored.
 type ReviewCoverage struct {
 	Completed int           `json:"completed,omitempty"`
+	Repacked  int           `json:"repacked,omitempty"`
 	Rejected  int           `json:"rejected,omitempty"`
 	Ballots   *ballotCounts `json:"ballots,omitempty"`
 	Parallel  bool          `json:"parallel,omitempty"`
@@ -35,7 +36,7 @@ type ReviewCoverage struct {
 func (c ReviewCoverage) description() string {
 	msg := fmt.Sprintf("Verified %d of %d changed paths in %d of %d passes.", c.Verified, c.Paths, c.Started, c.Planned)
 	if c.Parallel && c.Ballots != nil {
-		msg = fmt.Sprintf("Verified %d of %d changed paths. %d of %d passes verified.", c.Verified, c.Paths, c.Completed, c.Planned)
+		msg = fmt.Sprintf("Verified %d of %d changed paths. %d of %d passes verified.", c.Verified, c.Paths, c.Completed, c.Planned-c.Repacked)
 		if c.Rejected > 0 {
 			msg += fmt.Sprintf(" %d below the verification threshold.", c.Rejected)
 		}
@@ -97,7 +98,13 @@ func planPasses(diff changes.Diff, restricted bool, pathBudget int) ([]changes.D
 	size, paths := 0, 0
 	flush := func() {
 		if len(pending) > 0 {
-			passes = append(passes, changes.JoinPieces(pending))
+			d := changes.JoinPieces(pending)
+			if pathBudget > 0 && len(pending) > 1 {
+				// Preserve the admitted single-file evidence in memory only.
+				// The slice is retired here, never reused for another pass.
+				d.Pieces = pending
+			}
+			passes = append(passes, d)
 			pending = nil
 			size, paths = 0, 0
 		}

@@ -294,3 +294,20 @@ test('single-model waves keep previous token usage visible without duplicating t
   assert.equal(await metric(live,'Active workers').innerText(),'4');
   assert.deepEqual(await auditLayout(page),[]);
 });
+
+test('second review explains new assignments and counts the replacement passes once',async t=>{
+  const state=fixture();
+  const run=running(state.projects[0],{coverage:{parallel:true,started:9,planned:9,repacked:1,completed:6,
+    batch:2,verified:30,paths:36,ballots:{valid:24}}});
+  state.runs=[run];
+  const {page}=await session(t,{state});
+  await activity(page).getByText(/1 incomplete pass was split into smaller groups/).waitFor();
+  Object.assign(run,{status:'completed',finishedAt:at(-3),live:null});
+  Object.assign(run.coverage,{verified:36,completed:8,ballots:{valid:32}});
+  await role(page,'Refresh state').click();
+  await navigate(page,'reviews/active');
+  const summary=region(page,'Review coverage');
+  await summary.getByText(/1 pass split for a second review/).waitFor();
+  assert.equal(await summary.getByText('8 / 8',{exact:true}).count(),1);
+  assert.equal(await summary.getByText('36 / 36',{exact:true}).count(),1);
+});

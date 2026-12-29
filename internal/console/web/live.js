@@ -150,6 +150,9 @@ function job(ctx, run, detail, first, current) {
 
     !parallel && run.number > 0 && !groups.length && preparing(live.stage) &&
       h('p','live-hint','Review activity is pending while Argus prepares the changes.'),
+    parallel && run.coverage.repacked>0 && h('p','live-hint',
+      fmt(run.coverage.repacked)+(run.coverage.repacked===1?' incomplete pass was':' incomplete passes were')+
+      ' split into smaller groups. Each still requires independent checks.'),
     parallel && dispatchStats(tally,live,leads),
     !queued && stats(run,statsSoFar,groups,detail,!parallel && tally,leads),
     oneModel && h('div','pool-owner',

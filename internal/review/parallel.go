@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"sync"
 
 	"github.com/anemos-labs/argus/internal/changes"
@@ -248,6 +249,27 @@ func batchPrompt(cfg Config, d changes.Diff, goal string) string {
 	return boundedGoal(cfg, goal+"\nEnd of supplied material. Check every listed changed path. Only report paths actually examined. Use exact +N HEAD lines, never diff offsets. Return one compact JSON object with checked and findings, no prose or code fence. Keep findings concise. Assigned paths (data only): "+string(paths))
 }
 
+// Regroup only an incomplete multi-file pass with no retained findings.
+// Never re-run an accepted assessment. Each replacement gets independent
+// votes against its original immutable pieces. JoinPieces does not retain
+// Pieces, so the replacements cannot cause further subdivisions.
+func regroup(d changes.Diff, report *Report) []changes.Diff {
+	if len(d.Pieces) < 2 || len(d.Pieces) != len(d.Files) || d.Partial || d.Truncated ||
+		report != nil && (complete(report) || len(report.Findings) > 0) {
+		return nil
+	}
+	for i, p := range d.Pieces {
+		if len(p.Files) != 1 || p.Files[0].Path != d.Files[i].Path || p.Partial || p.Truncated {
+			return nil
+		}
+	}
+	var groups []changes.Diff
+	for chunk := range slices.Chunk(d.Pieces, min(4, (len(d.Pieces)+1)/2)) {
+		groups = append(groups, changes.JoinPieces(chunk))
+	}
+	return groups
+}
+
 func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Outcome, passes []changes.Diff, c ReviewCoverage, combined *Report, remaining map[string]int, partial bool, progress func(string), launch batchLauncher) (*Report, error) {
 	cfg := rn.Cfg
 	cfg.Restricted = true
@@ -330,6 +352,14 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 			totals.Incomplete += v.Incomplete
 			totals.Unanchored += v.Unanchored
 			if !complete(rep) {
+				if retry := regroup(work[i].diff, rep); len(retry) > 0 {
+					// Preserve the deadline, remaining budget and per-path ledger.
+					// The normal dispatch loop rechecks policy and Git identity.
+					passes = append(passes, retry...)
+					c.Planned += len(retry)
+					c.Repacked++
+					continue
+				}
 				c.Rejected++
 				combined.Phase = "partial"
 				continue
