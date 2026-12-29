@@ -1,19 +1,22 @@
 import {h, svg, anchor, button, formDialog, field, heading, panel, badge, empty, note, table, select, muted, hash,
   capitalize, date, fmt, pct, duration, tokensPer, runtimeBadge, fileOnlyInfo} from './ui.js';
 
-import {historyPage} from './history.js';
+import {historyPage, panelVariants} from './history.js';
 
 const money = value => Number.isFinite(value) ? '$' + value.toFixed(4) : '—';
 const points = value => Number.isFinite(value) ? (value > 0 ? '+' : '') + fmt(value * 100) + ' pp' : '—';
 const seconds = value => Number.isFinite(value) ? (value > 0 ? '+' : '') + fmt(value) + ' s' : '—';
 const hasUsage = config => config.attempts > config.missing_usage;
+const configNames = new Map([['A','Survey'], ['B','Standard'], ['C','Deep'], ['D','Standard with impact map'],
+  ...Array.from(panelVariants, ([id,variant]) => [id,variant.name])]);
 const label = config => h('div', 'arm', h('strong', '', config.id),
-  config.id === 'E' ?
-    h('div','stack','Independent panel',h('small','amber','Experimental · ' + config.team + ' workers')) :
+  panelVariants.has(config.id) ?
+    h('div','stack',panelVariants.get(config.id).name,h('small','amber','Experimental · ' + config.team + ' workers')) :
     h('div', 'stack', capitalize(config.depth) + (config.impact ? ' + map' : ''), h('small', '', config.team + ' agents')));
-const panelArchitecture = 'E uses standard depth and an impact map. Eight independent Astra 6.3 Medium worker sessions run before a separate coordinator session.';
-const panelDetails = panelArchitecture + ' ' +
-  'Up to 4 KiB of extra source context can include affected callers, so comparisons with D also reflect differences in evidence.';
+const panelDetails = restricted =>
+  'Each panel uses standard depth and a 12 KiB impact map limit. Eight independent Astra 6.3 Medium workers run before a separate coordinator. ' +
+  (restricted ? 'D and E receive the same evidence. F, G and H keep the same source excerpts.' :
+    'Compared with D, panels can receive up to 4 KiB of extra source context, including affected callers.');
 const evidenceOnlyInfo = 'Workers receive supplied change evidence in an empty workspace, without a repository checkout or project notes. Clipped changes make the trial unavailable.';
 const corpora = [
   {id:'fixtures',label:'Core fixtures',max:8},
@@ -92,14 +95,20 @@ function costs(configs) {
       fmt(c.missing_usage)]),'comparison-table cost-table');
 }
 
-function comparisons(rows) {
-  return panel('Paired trials', null,
+function comparisons(ctx, rows) {
+  const arms = [...new Set(rows.flatMap(row => [row.left,row.right]))].sort();
+  const filter = rows.length > 10 && arms.includes(ctx.view.paired) ? ctx.view.paired : '';
+  const visible = filter ? rows.filter(row => row.left === filter || row.right === filter) : rows;
+  const choices = arms.map(id => [id,id + (configNames.has(id) ? ' · ' + configNames.get(id) : '')]);
+  return panel('Paired trials', rows.length > 10 && h('span','select-frame pair-filter',
+    select('Filter paired trials', [['','All pairs'],...choices],filter,event => ctx.update({paired:event.target.value}))),
     table(['Left vs right','Pairs','Excluded','Families','Wins / ties / losses','Mean ΔF1','95% interval','Mean Δtime'],
-      rows.map(c => [h('strong','', c.left + ' vs ' + c.right),fmt(c.pairs),fmt(c.excluded),fmt(c.clusters),
+      visible.map(c => [h('strong','', c.left + ' vs ' + c.right),fmt(c.pairs),fmt(c.excluded),fmt(c.clusters),
         [c.wins,c.ties,c.losses].map(fmt).join(' / '),points(c.delta_f1),
         Number.isFinite(c.low_95) && Number.isFinite(c.high_95) ? points(c.low_95) + ' to ' + points(c.high_95) : '—',
         seconds(c.delta_seconds)]),'comparison-table paired-table'),
-    h('p', 'panel-copy', 'Both configurations must finish the same case and round. Positive changes mean higher F1 or longer runtime on the left. ',
+    h('p', 'panel-copy', filter && 'Showing ' + visible.length + ' of ' + rows.length + ' pairs involving ' + filter + '. ',
+      'Both configurations must finish the same case and round. Positive changes mean higher F1 or longer runtime on the left. ',
       'The 95% interval resamples fixture families, grouping twins and repeated trials. Small samples can give misleadingly narrow intervals.'));
 }
 
@@ -118,10 +127,22 @@ function breakdown(ctx, rows) {
 }
 
 function runMatrix(ctx, available) {
-  const options = [['A','Survey'], ['B','Standard'], ['C','Deep'], ['D','Standard with impact map'], ['E','Independent panel']];
+  const options = [...configNames];
   const count = h('small', {role:'status'});
   const inputs = options.map(([value]) => h('input', {type:'checkbox', name:'arm', value, checked:['A','B','C'].includes(value), onchange:update}));
   const panelInfo = h('small','');
+  const extraCount = h('span','');
+  const standard = [];
+  const variants = [];
+  options.forEach(([id,name],i) => {
+    const detail = panelVariants.get(id)?.detail;
+    if (detail) {
+      variants.push(h('label','check-field',inputs[i],h('span','',h('strong','',id + ' · ' + name),h('small','',detail))));
+    } else {
+      standard.push(h('label','check-field',inputs[i],h('span','inline',id + ' · ' + name,
+        id === 'E' && badge('Experimental','amber',false))));
+    }
+  });
   const restricted = ctx.system.runtime === 'file-only' && h('input', {type:'checkbox',name:'restricted',
     'aria-label':'Evidence-only review','aria-describedby':'runtime-detail',onchange:update});
   const runtime = h('small', {id:'runtime-detail'});
@@ -149,13 +170,16 @@ function runMatrix(ctx, available) {
     update();
   }
   function update() {
-    const selected = inputs.filter(input => input.checked).length;
+    const ids = inputs.filter(input => input.checked).map(input => input.value);
+    const selected = ids.length;
+    const extras = ids.filter(id => panelVariants.get(id)?.detail);
+    extraCount.textContent = extras.length ? extras.join(', ') + ' selected' : 'None selected';
+    extraCount.className = extras.length ? 'amber' : 'muted';
     const cases = Number(limit.value) || (corpus.value === 'fixtures' ? 0 : available[corpus.selectedIndex].max);
     if (restricted) runtime.textContent = restricted.checked ? evidenceOnlyInfo :
       'File-only · ' + fileOnlyInfo + ' Select evidence-only to omit checkout and project notes.';
-    panelInfo.hidden = !inputs.some(input => input.value === 'E' && input.checked);
-    panelInfo.textContent = (restricted && restricted.checked ? panelArchitecture + ' D and E receive the same evidence.' : panelDetails) +
-      ' All nine sessions share the trial budget.';
+    panelInfo.hidden = !ids.some(id => panelVariants.has(id));
+    panelInfo.textContent = panelDetails(restricted && restricted.checked) + ' All nine sessions share the trial budget.';
     count.textContent = !selected ? 'Choose at least one configuration.' : !cases ?
       'All available cases for ' + selected + (selected === 1 ? ' configuration.' : ' configurations.') :
       selected * cases + ' planned trials, one at a time.';
@@ -164,9 +188,11 @@ function runMatrix(ctx, available) {
   formDialog('Start evaluation', [
     h('div', 'stack', h('div', 'evaluation-options', field('Corpus', corpus), field('Split', split),
       field('Cases per configuration', limit)), holdout),
-    h('fieldset', 'matrix', h('legend', '', 'Configurations'),
-      options.map(([id, label],i) => h('label', 'check-field', inputs[i],
-        h('span','inline',id + ' · ' + label, id === 'E' && badge('Experimental','amber',false)))),
+    h('fieldset', 'matrix', h('legend', '', 'Configurations'),standard,
+      h('details','panel-experiments',
+        h('summary','',h('span','','More experiments · F–H'),extraCount),
+        h('small','','Each variant changes E independently. Select E as well to include the original panel.'),
+        variants),
       panelInfo),
     restricted && h('label', 'check-field', restricted, h('span', '', h('strong', '', 'Evidence-only review'), runtime)),
     h('div', 'stack trial-count', count, h('small', '', 'Each trial uses eight Astra 6.3 Medium workers. Matching incomplete evaluations resume. Repeating a completed evaluation starts a new run.')),
@@ -209,6 +235,8 @@ export function evaluations(ctx, route) {
 
 function reportPanel(ctx,summary) {
   const configs = summary.configs || [];
+  const panels = configs.filter(c => panelVariants.has(c.id));
+  const variants = panels.filter(c => panelVariants.get(c.id).detail);
   const complete = summary.completed === summary.planned && summary.failed === 0 && summary.planned > 0;
   const failures = configs.flatMap(c => Object.entries(c.failures || {}).map(([key,count]) => [c.id,key,fmt(count)]));
   const incomplete = configs.some(c => c.missing_usage > 0);
@@ -222,9 +250,13 @@ function reportPanel(ctx,summary) {
           muted(fmt(summary.failed) + ' failed · ' + fmt(summary.retries) + ' retries')),
         h('div', 'stack', date(summary.generated_at), muted('Corpus ', hash(summary.corpus)))),
       summary.runtime === 'file-only' && h('p','panel-copy',fileOnlyInfo),
-      summary.runtime === 'evidence-only' && h('p','panel-copy',evidenceOnlyInfo,' D and E both receive map context.'),
-      configs.some(c => c.id === 'E') && h('p','panel-copy',badge('Experimental','amber',false),' ',
-        summary.runtime === 'evidence-only' ? panelArchitecture : panelDetails)),
+      summary.runtime === 'evidence-only' && h('p','panel-copy',evidenceOnlyInfo),
+      panels.length > 0 && h('div','panel-copy panel-method',
+        h('p','',badge('Experimental','amber',false),' ',panelDetails(summary.runtime === 'evidence-only')),
+        variants.length > 0 && h('dl','',variants.map(({id}) => {
+          const variant = panelVariants.get(id);
+          return h('div','',h('dt','',id + ' · ' + variant.name),h('dd','',variant.detail));
+        })))),
     !complete && note('Results are incomplete. Quality metrics use completed trials. Recall floor includes missed labels on failed and unstarted trials.', 'amber'),
     comparisonChart(ctx,configs),
     panel('Review quality', null, quality(configs), h('p', 'panel-copy',
@@ -232,7 +264,7 @@ function reportPanel(ctx,summary) {
     panel('Finding counts', null, table(['Configuration','True positives','False positives','Missed','Duplicates','Unproven','Control cases','Twin pass rate'],
       configs.map(c => [label(c), fmt(c.true_positives), fmt(c.false_positives), fmt(c.false_negatives),
         fmt(c.duplicates),fmt(c.unproven),fmt(c.control_cases),pct(c.twin_pass_rate)]),'comparison-table')),
-    summary.comparisons?.length > 0 && comparisons(summary.comparisons),
+    summary.comparisons?.length > 0 && comparisons(ctx,summary.comparisons),
     efficiency(configs),
     panel('Usage and cost', null, costs(configs),
       h('p', 'panel-copy', 'List estimates exclude subscription terms. Billed totals include all reported attempts. ',

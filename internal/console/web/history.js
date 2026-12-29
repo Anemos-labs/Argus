@@ -5,11 +5,22 @@ const sourceNames = {console:'Console', pilot:'Pilot', previous:'Previous', arch
 const source = item => sourceNames[item.source] || 'Unknown source';
 const complete = item => item.planned > 0 && item.completed === item.planned && item.failed === 0;
 const splits = item => [...(item.splits || [])].sort().join(' + ');
-const hasPanel = item => item.configs?.some(c => c.id === 'E');
+// The arm ID identifies a panel's instructions and map format. Depth,
+// impact and team size alone are identical for D and every panel.
+export const panelVariants = new Map([
+  ['E',{name:'Independent panel'}],
+  ['F',{name:'Explicit guidance',detail:'Clarifies supported inputs and which changed lines to cite. Uses the same map as E.'}],
+  ['G',{name:'Balanced map',detail:'Uses a compact, balanced impact map with the original instructions from E.'}],
+  ['H',{name:'Guidance + balanced map',detail:'Combines the instructions from F with the map from G.'}]
+]);
+const panelIDs = item => (item.configs || []).filter(c => panelVariants.has(c.id)).map(c => c.id);
 // The original report format predates the runtime field and used Docker.
 const runtime = item => item.runtime || 'docker';
-const caption = item => date(item.generated_at) + ' · ' + item.id.slice(0,8) + ' · ' + source(item) + ' · ' +
-  runtimeLabel(runtime(item)) + (hasPanel(item) ? ' · E experimental' : '');
+function caption(item) {
+  const ids = panelIDs(item);
+  return date(item.generated_at) + ' · ' + item.id.slice(0,8) + ' · ' + source(item) + ' · ' +
+    runtimeLabel(runtime(item)) + (ids.length ? ' · ' + ids.join(', ') + ' experimental' : '');
+}
 const imported = item => item.source === 'import';
 const warning = () => note('Operator-supplied report. Its structure and arithmetic were checked. Its origin and execution are unverified.', 'amber');
 const signed = n => (n > 0 ? '+' : '') + fmt(n);
@@ -52,7 +63,7 @@ function compare(reference, candidate, running) {
       note('The plan or Sleipnir version changed. Budgets, timeouts or case selection may also differ.', 'amber'),
     table(['Configuration','Reference F1','Candidate F1','ΔF1','ΔRecall','ΔFalse alarms','ΔMedian time','ΔTokens / review'],
       matches.map(([a,b]) => [
-        a.id === 'E' ? h('div','stack',h('strong','','E · Independent panel'),h('small','amber','Experimental')) :
+        panelVariants.has(a.id) ? h('div','stack',h('strong','', a.id + ' · ' + panelVariants.get(a.id).name),h('small','amber','Experimental')) :
           h('strong', '', a.id + ' · ' + a.depth + (a.impact ? ' + map' : '')),
         pct(a.f1),pct(b.f1),delta(a.f1,b.f1),
         delta(a.recall,b.recall),delta(a.clean_false_alarm_rate,b.clean_false_alarm_rate),delta(a.median_seconds,b.median_seconds,' s'),
@@ -68,9 +79,10 @@ function comparison(state, running) {
   if (items.length < 2) return null;
   const preferred = items.filter(item => complete(item) && !(running && item.source === 'console'));
   const candidate = items.find(row => row.id === state.candidate) || preferred[0] || items[0];
+  const compatible = preferred.filter(item => item !== candidate && !differences(candidate,item).length);
   const reference = items.find(row => row.id === state.reference) ||
-    preferred.find(item => item !== candidate && !differences(candidate,item).length) ||
-    items.find(item => item !== candidate);
+    compatible.find(item => item.configs?.some(a => candidate.configs?.some(b => comparable(a,b)))) ||
+    compatible[0] || items.find(item => item !== candidate);
   const options = items.map(row => [row.id,caption(row)]);
   const result = h('div', 'comparison-result');
   const before = select('Reference evaluation',options,reference.id,render);
@@ -127,6 +139,7 @@ function historyTable(state, inspect, running) {
   const list = state.list;
   const rows = list.items.map(item => {
     const active = running && item.source === 'console';
+    const experiments = panelIDs(item);
     return [
       h('div', 'stack', h('strong','',date(item.generated_at)), muted(hash(item.id))),
       h('div', 'stack', h('span', imported(item) ? 'amber' : '', source(item)),
@@ -134,7 +147,7 @@ function historyTable(state, inspect, running) {
       h('div', 'stack', item.model, h('small','', item.effort + ' · ' + (item.assessment || '—')),
         runtimeBadge(runtime(item))),
       h('div', 'stack', (item.configs || []).map(arm => arm.id).join(' / '), muted(splits(item) || '—'),
-        hasPanel(item) && h('small','amber','E · Experimental panel')),
+        experiments.length > 0 && h('small','amber',experiments.join(', ') + (experiments.length === 1 ? ' · Experimental panel' : ' · Experimental panels'))),
       h('div', 'stack', active ? badge('Running','blue') : complete(item) ? badge('Complete','green') : badge('Incomplete','amber'),
         h('small','',fmt(item.completed) + ' of ' + fmt(item.planned))),
       active ? anchor('evaluations','View live','text-link') : button('Inspect', () => inspect(item),'right','small')
@@ -196,7 +209,7 @@ export function historyPage(ctx, reportPanel) {
       const summary = await ctx.get('evaluations/history/' + encodeURIComponent(item.id));
       if (current !== state.generation) return;
       state.report = {item,summary};
-      ctx.view.metric = ctx.view.split = ctx.view.language = ctx.view.suite = '';
+      ctx.view.metric = ctx.view.split = ctx.view.language = ctx.view.suite = ctx.view.paired = '';
       if (frame.isConnected) window.scrollTo(0,0);
     } catch (err) {
       if (current === state.generation) state.error = err.message;
