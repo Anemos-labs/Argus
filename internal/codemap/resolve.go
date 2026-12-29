@@ -24,6 +24,7 @@ type graph struct {
 }
 
 type resolver struct {
+	cs            *csIndex
 	rustLookups   int
 	cargo         map[string]cargoPackage
 	java          map[javaSymbol]string
@@ -60,11 +61,18 @@ func resolve(ctx context.Context, files map[string]*file) (graph, error) {
 		if path.Base(p) == "Cargo.toml" {
 			r.cargoFile(p, files[p])
 		}
-		switch path.Ext(p) {
-		case ".go":
+		switch kind := parserKind(p); kind {
+		case "Go":
 			r.packageFile(p, files[p])
-		case ".java":
+		case "Java":
 			r.javaFile(p, files[p])
+		case "C#", "csproj":
+			r.csFile(p, kind == "csproj")
+		}
+	}
+	if r.cs != nil {
+		if err := r.prepareCS(ctx); err != nil {
+			return graph{}, err
 		}
 	}
 	for _, p := range g.paths {
@@ -91,6 +99,8 @@ func resolve(ctx context.Context, files map[string]*file) (graph, error) {
 			r.goEdges(p, f, add)
 		case "Java":
 			r.javaEdges(p, f, add)
+		case "C#", "csproj":
+			r.csEdges(p, f, add)
 		case "Rust":
 			r.rustEdges(p, f, add)
 		case "TypeScript", "JavaScript":

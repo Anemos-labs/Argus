@@ -6,21 +6,8 @@ import (
 	"strings"
 )
 
-// Dotted names cover ordinary imports and qualified references. Member
-// suffixes are resolved against the longest known top-level type.
-func javaName(t []string, i int) (name string, next int) {
-	if i >= len(t) || !symbol(t[i]) {
-		return "", i
-	}
-	j := i + 1
-	for j+1 < len(t) && t[j] == "." && (symbol(t[j+1]) || t[j+1] == "*") {
-		j += 2
-	}
-	return strings.Join(t[i:j], ""), j
-}
-
 func (f *file) parseJava(src []byte) {
-	t := f.sourceTokens(src, false)
+	t := f.sourceTokens(src, "Java")
 	seen, declared := map[string]bool{}, map[string]bool{}
 	depth := 0
 	for i := 0; i < len(t); {
@@ -39,7 +26,7 @@ func (f *file) parseJava(src []byte) {
 			if static {
 				i++
 			}
-			name, end := javaName(t, i)
+			name, end := dottedName(t, i)
 			if name == "" || end >= len(t) || t[end] != ";" {
 				f.Partial = true
 				continue
@@ -68,7 +55,7 @@ func (f *file) parseJava(src []byte) {
 			}
 		default:
 			if symbol(w) {
-				name, end := javaName(t, i)
+				name, end := dottedName(t, i)
 				if i > 0 && t[i-1] == "@" {
 					switch t[end-1] {
 					case "Test", "ParameterizedTest", "RepeatedTest", "TestFactory", "TestTemplate":
@@ -124,13 +111,6 @@ func javaTestSource(p string, f *file) bool {
 		strings.Contains(full, "/src/testFixtures/") || strings.Contains(full, "/tests/")
 }
 
-func qualifyJava(pkg, name string) string {
-	if pkg == "" {
-		return name
-	}
-	return pkg + "." + name
-}
-
 func (r *resolver) javaFile(p string, f *file) {
 	if r.java == nil {
 		r.java = map[javaSymbol]string{}
@@ -144,7 +124,7 @@ func (r *resolver) javaFile(p string, f *file) {
 	}
 	project, test := javaProject(p, f.Name), javaTestSource(p, f)
 	for _, name := range f.Defs {
-		q := qualifyJava(f.Name, name)
+		q := qualifiedType(f.Name, name)
 		register(javaSymbol{project: project, name: q, test: test})
 		if !test && f.Name != "" {
 			register(javaSymbol{name: q, global: true})
@@ -222,13 +202,13 @@ func (r *resolver) javaEdges(p string, f *file, add func(string, string)) {
 			add(to, "uses")
 			continue
 		}
-		if to, known := find(qualifyJava(f.Name, name), false); known {
+		if to, known := find(qualifiedType(f.Name, name), false); known {
 			add(to, "uses")
 			continue
 		}
 		var candidate string
 		for _, pkg := range wild {
-			to, known := find(qualifyJava(pkg, name), true)
+			to, known := find(qualifiedType(pkg, name), true)
 			if !known {
 				continue
 			}

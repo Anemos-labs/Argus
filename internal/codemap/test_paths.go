@@ -31,6 +31,9 @@ func candidateTest(p string, f *file) bool {
 			return false
 		}
 		return strings.HasSuffix(name, "Test.java") || strings.HasSuffix(name, "Tests.java") || strings.HasSuffix(name, "IT.java")
+	case "C#":
+		stem := strings.TrimSuffix(name, path.Ext(name))
+		return strings.HasSuffix(stem, "Test") || strings.HasSuffix(stem, "Tests") || strings.HasSuffix(stem, "Specs")
 	case "Rust":
 		dir := path.Dir(p)
 		return path.Ext(name) == ".rs" && (path.Base(dir) == "tests" || name == "main.rs" && path.Base(path.Dir(dir)) == "tests")

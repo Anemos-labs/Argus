@@ -8,10 +8,11 @@ import (
 
 const maxSourceTokens = 64 << 10
 
-// sourceTokens recognizes identifiers and punctuation needed for Java and
-// Rust static references. Strings, text blocks, character literals, comments
+// sourceTokens recognizes identifiers and punctuation needed for Java, C#
+// and Rust references. Strings, text blocks, character literals, comments
 // and Rust lifetimes cannot introduce declarations or references.
-func (f *file) sourceTokens(src []byte, rust bool) []string {
+func (f *file) sourceTokens(src []byte, language string) []string {
+	rust, cs := language == "Rust", language == "C#"
 	s := string(src)
 	var out []string
 	for i := 0; i < len(s); {
@@ -47,6 +48,36 @@ func (f *file) sourceTokens(src []byte, rust bool) []string {
 			if depth != 0 {
 				f.Partial = true
 			}
+		case cs && c == '#':
+			line, _, _ := strings.Cut(s[i:], "\n")
+			fields := strings.Fields(line[1:])
+			if len(fields) > 0 {
+				switch fields[0] {
+				case "region", "endregion", "nullable", "pragma", "line":
+				default:
+					// Never combine mutually exclusive compilation branches.
+					f.Partial = true
+					return out
+				}
+			}
+			i += len(line)
+		case cs && (c == '$' || strings.HasPrefix(s[i:], "@$")):
+			// Omit expression holes without treating their text as source.
+			f.Partial = true
+			n := csInterpolatedString(s[i:])
+			if n == 0 {
+				return out
+			}
+			out = append(out, "")
+			i += n
+		case cs && (strings.HasPrefix(s[i:], "@\"") || strings.HasPrefix(s[i:], "\"\"\"")):
+			n := csString(s[i:])
+			if n == 0 {
+				f.Partial = true
+				return out
+			}
+			out = append(out, "")
+			i += n
 		case rust && (c == 'r' || c == 'b') && rustRawPrefix(s[i:]) > 0:
 			n := rustRawPrefix(s[i:])
 			quote := i + n - 1
@@ -100,6 +131,25 @@ func (f *file) sourceTokens(src []byte, rust bool) []string {
 		}
 	}
 	return out
+}
+
+// Both Java and C# use dotted names for imports and qualified references.
+func dottedName(t []string, i int) (name string, next int) {
+	if i >= len(t) || !symbol(t[i]) {
+		return "", i
+	}
+	j := i + 1
+	for j+1 < len(t) && t[j] == "." && (symbol(t[j+1]) || t[j+1] == "*") {
+		j += 2
+	}
+	return strings.Join(t[i:j], ""), j
+}
+
+func qualifiedType(pkg, name string) string {
+	if pkg == "" {
+		return name
+	}
+	return pkg + "." + name
 }
 
 func rustLifetime(s string) bool {

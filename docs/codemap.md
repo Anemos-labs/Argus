@@ -29,7 +29,7 @@ The overlay is a path-level approximation. It does not attempt a three-way conte
 
 For review context, the indexer follows narrow chains beyond the counted neighborhood. It keeps the direction fixed to avoid collecting unrelated dependencies of a caller. It stops at more than two choices, limits branching chains to 12 hops and allows a single-successor chain to use the remaining budget of 40 extra links. These hints do not change the three-hop impact count. The prompt contains bounded, JSON-escaped records and explicitly labels repository paths as untrusted data.
 
-Test selection runs on the full three-hop caller set before display limits are applied. Candidates include Java test annotations and conventional test names, Rust test attributes and Cargo integration tests, Go test files, Python test modules and JavaScript or TypeScript spec files. Deleted paths and declaration-only files are excluded. The resulting `candidate_test` records in the review context are suggestions. Mapping never runs tests.
+Test selection runs on the full three-hop caller set before display limits are applied. Candidates include C# test name patterns, Java test annotations and conventional test names, Rust test attributes and Cargo integration tests, Go test files, Python test modules and JavaScript or TypeScript spec files. Deleted paths and declaration-only files are excluded. The resulting `candidate_test` records in the review context are suggestions. Mapping never runs tests.
 
 A baseline path search accepts an exact path or a case-insensitive substring. The exact path wins, then results are alphabetical. Select a matching path to see its direct consumers and dependencies. Search requires the expected base ID and matching project scope. It validates the saved snapshot and reads the compact search index without decoding file-level symbols or resolving imports again. Search returns an unavailable result if the map is missing, corrupt or stale. A missing search result can also mean the file falls outside parser coverage.
 
@@ -48,6 +48,7 @@ Use [the map retrieval experiment](map-proof.md) for cache performance and [the 
 | Go | Package declarations and references, module-qualified imports, aliases, initializers and method references with explicitly typed receivers or parameters |
 | TypeScript and JavaScript | Relative imports, re-exports, literal dynamic imports and CommonJS requires, index files, nested package entry points, and local `baseUrl` and `paths` rules in the nearest compiler configuration |
 | Python | Absolute and relative imports, package initializers, multiline members and common `src` layouts |
+| [C#](codemap-dotnet.md) | Local project ownership, literal project references, type resolution and conventional test names |
 | Java | Top-level classes, records, enums and interfaces, same-package types, qualified references, nested and static imports, and referenced names in wildcard imports |
 | Rust | Conventional module files, `mod` declarations, grouped and aliased `use` trees, qualified calls, `crate`, `self`, `super` and explicit local Cargo dependencies |
 
@@ -63,7 +64,7 @@ These are static navigation hints. They can miss generated code, build-tag choic
 | Individual source | 384 KiB, UTF-8 text with no NUL bytes |
 | Base or overlay | 12,000 records, 64 MiB of source and 500,000 parsed facts |
 | Dependency graph | 100,000 links, at most 192 dependencies per file |
-| Language resolution | 65,536 lexical tokens per script, Java or Rust source, 1,536 facts per file, 32 nested Rust path or import levels |
+| Language resolution | 65,536 lexical tokens per script, C#, Java or Rust source, 1,536 facts per file, 32 nested Rust path or import levels |
 | Report | 80 entries per path sample, 160 links |
 | Search | 320-byte query, 24 matching paths, 64 incoming and 64 outgoing links |
 

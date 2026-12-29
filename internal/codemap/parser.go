@@ -22,15 +22,17 @@ type reference struct {
 // A file records unresolved facts. Binding these to the current tree again is
 // necessary even for unchanged files: their dependencies may have moved.
 type file struct {
-	OID     string      `json:"oid"`
-	Size    int         `json:"size"`
-	Name    string      `json:"name,omitempty"` // package, module or crate name
-	Imports []reference `json:"imports,omitempty"`
-	Defs    []string    `json:"defs,omitempty"` // named declarations
-	Uses    []string    `json:"uses,omitempty"` // unqualified and qualified references
-	BaseURL string      `json:"base_url,omitempty"`
-	Test    bool        `json:"test,omitempty"`
-	Partial bool        `json:"partial,omitempty"`
+	OID         string      `json:"oid"`
+	Size        int         `json:"size"`
+	Name        string      `json:"name,omitempty"` // package, module or crate name
+	Imports     []reference `json:"imports,omitempty"`
+	Defs        []string    `json:"defs,omitempty"`  // named declarations
+	Local       []string    `json:"local,omitempty"` // declarations visible only in the owning project
+	Uses        []string    `json:"uses,omitempty"`  // unqualified and qualified references
+	BaseURL     string      `json:"base_url,omitempty"`
+	Test        bool        `json:"test,omitempty"`
+	CustomItems bool        `json:"custom_items,omitempty"` // custom C# source membership
+	Partial     bool        `json:"partial,omitempty"`
 }
 
 func language(name string) string {
@@ -63,6 +65,9 @@ func language(name string) string {
 	case ".py", ".pyi":
 		return "Python"
 	}
+	if ext := path.Ext(name); strings.EqualFold(ext, ".cs") || strings.EqualFold(ext, ".csproj") {
+		return "C#"
+	}
 	return ""
 }
 
@@ -71,11 +76,18 @@ func parserKind(name string) string {
 	case "go.mod", "tsconfig.json", "jsconfig.json", "package.json", "Cargo.toml":
 		return p
 	}
+	if strings.EqualFold(path.Ext(name), ".csproj") {
+		return "csproj"
+	}
 	return language(name)
 }
 
 func excluded(name string) bool {
+	cs := language(name) == "C#"
 	for component := range strings.SplitSeq(name, "/") {
+		if cs && (strings.EqualFold(component, "obj") || strings.EqualFold(component, "bin")) {
+			return true
+		}
 		switch component {
 		case ".git", ".sleipnir", ".venv", "__pycache__", "node_modules", "vendor":
 			return true
@@ -85,7 +97,7 @@ func excluded(name string) bool {
 }
 
 func (f *file) factCount() int {
-	return len(f.Imports) + len(f.Defs) + len(f.Uses)
+	return len(f.Imports) + len(f.Defs) + len(f.Local) + len(f.Uses)
 }
 
 func (f *file) keep(s string) bool {
@@ -133,6 +145,10 @@ func parseFile(name, id string, src []byte) *file {
 		f.parseGo(src)
 	case "Java":
 		f.parseJava(src)
+	case "C#":
+		f.parseCSharp(src)
+	case "csproj":
+		f.parseCSProject(src)
 	case "Rust":
 		f.parseRust(src)
 	case "Cargo.toml":

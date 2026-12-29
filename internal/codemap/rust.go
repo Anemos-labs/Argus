@@ -10,7 +10,7 @@ const maxRustDepth = 32
 // Rust references are stored as identifiers separated by slashes. These are
 // virtual module paths. They are never passed to the OS or to Cargo.
 func (f *file) parseRust(src []byte) {
-	t := f.sourceTokens(src, true)
+	t := f.sourceTokens(src, "Rust")
 	defs, uses := map[string]bool{}, map[string]bool{}
 	define := func(name string) { f.recordName(&f.Defs, defs, name) }
 	depth := 0
