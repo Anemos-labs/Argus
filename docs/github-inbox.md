@@ -17,8 +17,11 @@ and an available reviewer. Private projects can also use [outbound checks](outbo
 
 A public repository, fork, bot or unverifiable contribution requires
 [restricted review](evidence.md). The console blocks these reviews on
-deployments without the file-only worker. Only a generic check, if enabled,
-can go to GitHub. Findings stay in Argus. Ordinary reviews can post comments.
+deployments without the file-only worker. Check the publication notice
+before approving. Restricted findings stay local by default. If the project
+enables [GitHub reports](review-trust.md#github-reports-for-restricted-reviews),
+approval also authorizes a screened PR conversation report. Ordinary
+reviews can post inline comments.
 
 Browsing alone never starts a review, calls a model or writes to a repository.
 Choose **Refresh list** to fetch current entries. Filtering uses only the rows already
@@ -66,6 +69,8 @@ The confirmation dialog sends the number (for example `{"number":42}`) to
 verifies the full revision, current project identity and origin. A permitted
 response contains a one-use value that expires in five minutes. It is held in
 memory and consumed on submission, even if the queue refuses the job.
+For restricted reviews, the preview indicates the publication policy through
+`githubReports`. A settings change requires a fresh preview.
 `POST /api/projects/{id}/run` takes the number and `permit`. For explicit
 verification include both `supplyRun` and `supplyChecks`, the ordered list
 of confirmed check IDs from the preview. Omit both for a review without

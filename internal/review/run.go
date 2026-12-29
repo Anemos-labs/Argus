@@ -28,6 +28,7 @@ type Config struct {
 	Calibrated, Balanced                       bool
 	Restricted                                 bool
 	FileOnly                                   bool
+	GitHubReports, ReportPrivate               bool
 	RelatedPaths                               []string
 	Panel                                      bool
 	Gate, HeimdallmKey                         string
@@ -48,9 +49,20 @@ func (c Config) Harness() harness.Config {
 		Depth: c.Depth, Image: c.Image, Budget: c.Budget, Progress: c.Activity}
 }
 
+// GitHubReport is a receipt for the optional PR conversation report. It is
+// independent of inline comments, review completeness and the required check.
+type GitHubReport struct {
+	URL      string `json:"url,omitempty"`
+	Shown    int    `json:"shown"`
+	Withheld int    `json:"withheld"`
+	Mode     string `json:"mode"`
+	Failed   bool   `json:"failed,omitempty"`
+}
+
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
 // traces, command output and credentials never go into the job history.
 type Outcome struct {
+	GitHubReport   *GitHubReport    `json:"githubReport,omitempty"`
 	Coverage       *ReviewCoverage  `json:"coverage,omitempty"`
 	Dependencies   *supply.Summary  `json:"dependencies,omitempty"`
 	Restricted     bool             `json:"restricted,omitempty"`
@@ -418,18 +430,23 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		for i := range out.Findings {
 			out.Findings[i].AnchorKey = ""
 		}
-		return finish("partial", out.Coverage.description())
+		finish("partial", out.Coverage.description())
+		if !out.Restricted {
+			return out
+		}
+	} else if out.Restricted {
+		switch {
+		case withheld > 0:
+			finish("partial", "Some findings lacked evidence. Review this revision manually.")
+		case out.supplyPending():
+			finish("completed", "Independent supply chain verification is required. Findings remain in Argus.")
+		default:
+			finish("completed", "Restricted review complete. Findings remain in Argus.")
+		}
 	}
-	// Public, external, automated and ambiguous changes never receive
-	// comments, model text or memory. Only our fixed check can leave Argus.
 	if out.Restricted {
-		if withheld > 0 {
-			return finish("partial", "Some findings lacked evidence. Review this revision manually.")
-		}
-		if out.supplyPending() {
-			return finish("completed", "Independent supply chain verification is required. Findings remain in Argus.")
-		}
-		return finish("completed", "Restricted review complete. Findings remain in Argus.")
+		rn.publishRestrictedReport(ctx, j, latest, currentRepo, &out)
+		return out
 	}
 	rn.stage("publish")
 	out.Posted, err = rn.post(ctx, gh, latest, report)
@@ -460,6 +477,61 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		return finish("completed", fmt.Sprintf("%d project rules require attention. %d new findings posted.", len(out.PolicyFailures), out.Posted))
 	}
 	return finish("completed", fmt.Sprintf("Review complete. %d new findings posted.", out.Posted))
+}
+
+// publishRestrictedReport runs only after final verification. An approved
+// revision can opt into one bounded report, never inline comments or a
+// walkthrough. Failure to publish must not change the review or its gate.
+func (rn *Runner) publishRestrictedReport(ctx context.Context, j webhook.Job, pr *github.PullRequest, repo *github.Repository, out *Outcome) {
+	if !rn.Cfg.GitHubReports || repo == nil || repo.Private != rn.Cfg.ReportPrivate || !rn.Cfg.FileOnly || !out.Restricted || j.Reason != "manual" ||
+		j.Approval == nil || !j.Approval.Restricted || !admitted(j, pr, repo, rn.Cfg.FileOnly) ||
+		out.Head != pr.Head.SHA || out.Base != pr.Base.SHA || out.BaseRef != pr.Base.Ref ||
+		(out.Status != "completed" && out.Status != "partial") || out.Coverage == nil || out.Coverage.Verified < 1 ||
+		ctx.Err() != nil || rn.PolicyCurrent == nil || !rn.PolicyCurrent() {
+		return
+	}
+
+	const mode = "findings"
+	rn.stage("publish")
+	body, shown, withheld, err := GitHubReportBody(j.Repo, j.Number, *out, mode)
+	failure := GitHubReport{Mode: mode, Failed: true}
+	if err != nil {
+		out.RecordGitHubReport(failure)
+		return
+	}
+	gh, err := rn.App.ClientFor(ctx, j.Installation, j.Repo)
+	if err != nil {
+		out.RecordGitHubReport(failure)
+		return
+	}
+	// Acquiring the grant can block while the project is disabled.
+	if ctx.Err() != nil || !rn.PolicyCurrent() {
+		return
+	}
+	url, err := PublishGitHubReport(ctx, gh, j.Repo, j.Number, body)
+	if err != nil {
+		out.RecordGitHubReport(failure)
+		return
+	}
+	out.RecordGitHubReport(GitHubReport{Mode: mode, URL: url, Shown: shown, Withheld: withheld})
+}
+
+// RecordGitHubReport replaces only the delivery receipt and its message.
+// Reposting a saved review leaves the original result and check intact.
+func (out *Outcome) RecordGitHubReport(receipt GitHubReport) {
+	const published = "Report published on GitHub."
+	const failed = "Could not confirm the GitHub report. Check the pull request before retrying."
+	msg := " " + out.Message
+	for _, suffix := range []string{published, failed, "Findings stay local.", "Findings remain in Argus."} {
+		msg = strings.TrimSuffix(msg, " "+suffix)
+	}
+	status := published
+	if receipt.Failed {
+		receipt = GitHubReport{Mode: receipt.Mode, Failed: true}
+		status = failed
+	}
+	out.GitHubReport = &receipt
+	out.Message = strings.TrimSpace(msg + " " + status)
 }
 
 func bound(s string, n int) string {

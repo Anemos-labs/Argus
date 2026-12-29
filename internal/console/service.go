@@ -39,30 +39,31 @@ type Config struct {
 // Service locks catalog mutations and queue admission together. No GitHub API
 // calls, indexing, or model operations execute while the lock is held.
 type Service struct {
-	activity     map[string]*runActivity
-	maintenance  *mapMaintenance
-	watcher      *reviewWatch
-	approvals    map[string]permit
-	approvedJobs map[*webhook.Approval]permit
-	models       func(context.Context) (modelcatalog.Snapshot, error)
-	heimdallm    bool
-	cfg          Config
-	q            *queue.Queue
-	mem          *memory.Store
-	eval         *Evaluator
-	engine       bool
-	engineStatus string
-	checks       engineChecks
-	refresh      *engineRefresh
-	providers    providerControls
-	closing      bool
-	pauseUnsaved bool
-	mu           sync.Mutex
-	db           catalog
-	app          *github.App
-	hook         *webhook.Handler
-	replay       *webhook.ReplayStore
-	appName      string
+	activity      map[string]*runActivity
+	maintenance   *mapMaintenance
+	watcher       *reviewWatch
+	approvals     map[string]permit
+	reportPermits map[string]reportPermit
+	approvedJobs  map[*webhook.Approval]permit
+	models        func(context.Context) (modelcatalog.Snapshot, error)
+	heimdallm     bool
+	cfg           Config
+	q             *queue.Queue
+	mem           *memory.Store
+	eval          *Evaluator
+	engine        bool
+	engineStatus  string
+	checks        engineChecks
+	refresh       *engineRefresh
+	providers     providerControls
+	closing       bool
+	pauseUnsaved  bool
+	mu            sync.Mutex
+	db            catalog
+	app           *github.App
+	hook          *webhook.Handler
+	replay        *webhook.ReplayStore
+	appName       string
 	// Tests replace execute before admitting work.
 	execute func(context.Context, *review.Runner, webhook.Job) review.Outcome
 }
@@ -443,6 +444,9 @@ func (s *Service) currentPolicy(p Project, job string) bool {
 	if remotePR(run.Number, run.Reason) && !live.allowsRemote(run.Reason) {
 		return false
 	}
+	if live.GitHubReports != p.GitHubReports || p.GitHubReports && live.PolicyRevision != p.PolicyRevision {
+		return false
+	}
 	return live.Gate == p.Gate && live.Depth == p.Depth && live.Team == p.Team && live.Panel == p.Panel &&
 		live.Budget == p.Budget && live.TimeoutMinutes == p.TimeoutMinutes &&
 		slices.Equal(live.Models, p.Models) && slices.Equal(live.Rules, p.Rules)
@@ -478,6 +482,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 		return
 	}
 	cfg := s.cfg.Review
+	cfg.GitHubReports, cfg.ReportPrivate = p.GitHubReports, p.Private
 	cfg.Gate, cfg.Models, cfg.Rules = p.Gate, p.Models, p.Rules
 	cfg.Panel = j.Number > 0 && p.Panel
 	run.Models, run.Panel = p.Models, cfg.Panel

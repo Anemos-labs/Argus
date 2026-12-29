@@ -34,10 +34,11 @@ const (
 )
 
 type Policy struct {
-	Gate   string        `json:"gate"`
-	Models []string      `json:"models"`
-	Panel  bool          `json:"panel,omitempty"`
-	Rules  []policy.Rule `json:"rules"`
+	GitHubReports bool          `json:"githubReports,omitempty"`
+	Gate          string        `json:"gate"`
+	Models        []string      `json:"models"`
+	Panel         bool          `json:"panel,omitempty"`
+	Rules         []policy.Rule `json:"rules"`
 
 	Enabled        bool    `json:"enabled"`
 	Automatic      bool    `json:"automatic"`

@@ -1,7 +1,7 @@
 import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, field, select, table,
   muted, hash, capitalize, date, relative, fmt, formDialog, modal, fileOnlyInfo} from './ui.js';
 import {feedbackSummary} from './feedback.js';
-import {previewReview} from './revision.js';
+import {previewReview, restrictedReportHelp} from './revision.js';
 import {setup, registrationButton} from './registration.js';
 import {managedProviders, providerAction} from './providers.js';
 import {automationFields, readAutomation, automaticUsage, automaticQuotaLabel, commandStatus, startUsage, mapStatus} from './automation.js';
@@ -434,6 +434,9 @@ export function runDialog(ctx, project, map = false, number = null, previous = n
       'External processing through Heimdallm · All models share the timeout and $' + fmt(selected.budget) + ' budget.' :
       'ChatGPT subscription · dollar caps do not apply'));
     if (!map && ctx.system.runtime === 'file-only') summary.append(h('small','', 'File-only · ',fileOnlyInfo));
+    if (!map && ctx.system.githubReports && selected.githubReports) {
+      summary.append(h('small','','Manually approved restricted reviews also update a report on the GitHub PR.'));
+    }
   }
   summarize();
   const dialog = formDialog(map ? 'Build code map' : 'Run review', [
@@ -731,6 +734,13 @@ function editProject(ctx, project) {
     h('small', '', 'Choose a 1–240 minute timeout and a 1–90 day memory lifetime. The $0.10–100 budget applies to Heimdallm reviews only.'),
     models, independent, check,
     h('p', 'policy-help', 'Enabled checks fail on incomplete reviews, safeguard failures and confirmed findings at the selected severity. Give the App Checks write permission and require ', h('strong', '', 'Argus / review'), ' in GitHub branch rules to enforce the result.'),
+    ctx.system.githubReports && h('label','check-field',
+      h('input',{name:'githubReports',type:'checkbox',checked:project.githubReports === true,autocomplete:'off',
+        'aria-labelledby':'report-title','aria-describedby':'report-help'}),
+      h('span','',h('strong',{id:'report-title'},'Publish restricted review reports on GitHub'),
+        h('small',{id:'report-help'},'Each restricted review still requires manual approval and excludes project memory. ',
+          restrictedReportHelp,project.private === true ? ' Other private reviews are unchanged.' :
+            ' Anyone can read reports on public PRs.'))),
     ruleEditor(project)
   ], 'Save settings', data => ctx.change(projectPath(project) + '/settings', {
     enabled: data.has('enabled'), ...readMode(ctx,project,data), ...readAutomation(ctx,project,data), depth: data.get('depth'),
@@ -738,6 +748,8 @@ function editProject(ctx, project) {
     timeoutMinutes: Number(data.get('timeoutMinutes')), memoryDays: Number(data.get('memoryDays')),
     gate: data.get('gate'), rules: readRules(data), models:readModels(ctx,project,data),
     ...(data.has('panel') || project.panel ? {panel:data.has('panel')} : {}),
+    ...(ctx.system.githubReports && (data.has('githubReports') || project.githubReports)
+      ? {githubReports:data.has('githubReports')} : {}),
     // Keep the revision from when the editor opened. The server checks it
     // atomically and returns refresh guidance on a conflicting save.
     ...(project.policyRevision != null ? {policyRevision:project.policyRevision} : {})
@@ -808,6 +820,7 @@ function projectDetail(ctx, p) {
           p.models?.length ? setting('Budget per review', '$' + fmt(p.budget)) : setting('Billing', 'ChatGPT subscription'),
           setting('Timeout', p.timeoutMinutes + ' min'),
           setting('Memory lifetime', p.memoryDays + ' days'),
+          ctx.system.githubReports && setting('Restricted reviews', p.githubReports ? 'GitHub report' : 'Local findings'),
           setting('Merge check', gates.find(([id]) => id === p.gate)?.[1] || 'Off'))),
       panel('Project context', null, mapStatus(ctx,p), h('dl', 'settings-list',
         setting('Last PR review', recent ? anchor('reviews/' + encodeURIComponent(recent.id), '#' + recent.number, 'text-link') : 'No reviews'),

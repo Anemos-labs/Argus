@@ -32,3 +32,25 @@
   .revision-categories li {grid-template-columns:minmax(0,1fr)}
   .revision-next,.revision-mode,.revision-changes {padding-block:11px}
 }
+
+/* Sending a saved review is separate from starting or rerunning it. */
+.github-delivery,.github-contents {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 18px;
+}
+.github-delivery {padding:14px var(--pad);font-size:13px}
+.github-delivery p {color:var(--muted);font-size:12.5px}
+.github-delivery .stack {gap:6px}
+.github-preview {width:720px}
+.github-preview .dialog-content {gap:14px}
+.github-preview .dialog-actions {flex-wrap:wrap}
+.github-preview .note {font-size:13px;padding:11px 13px}
+.github-preview .github-contents {font-size:12.5px}
+.github-preview .github-body {
+  margin:0;padding:14px 16px;border:1px solid var(--border);border-radius:8px;
+  overflow:auto;max-height:clamp(10rem,38dvh,32rem);white-space:pre-wrap;overflow-wrap:anywhere;
+  font:12.5px/1.6 var(--mono);color:var(--soft);background:var(--canvas);unicode-bidi:plaintext;
+}
+@media(max-width:400px) {
+  .github-preview .dialog-actions {gap:7px;padding:12px}
+  .github-preview .dialog-actions .button {font-size:13px;padding-inline:9px}
+}

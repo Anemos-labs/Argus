@@ -277,6 +277,70 @@ test('action reference changes are distinct from verified checksums and keep the
   assert.deepEqual(await auditLayout(page),[]);
 });
 
+test('restricted approval explains the GitHub report without selecting supply checks or changing the review request', async t => {
+  const {state,preview,previous}=supply([rows[0]]);
+  Object.assign(state.system,{runtime:'file-only',githubReports:true});
+  Object.assign(state.projects[0],{githubReports:true,private:false});
+  Object.assign(preview,{restricted:true,private:false,githubReports:true});
+  previous.restricted=true;
+  const {page,calls}=await session(t,{state,width:320,respond:call=>call.target.endsWith('/preview') ? {json:preview} : undefined});
+  const dialog=await openPreview(page);
+  await dialog.getByText(/Project memory is excluded.*one report.*screened finding titles and file links.*partial coverage.*source code and raw model responses/).waitFor();
+  await dialog.getByText(/Anyone can read the GitHub report/).waitFor();
+  assert.equal(await dialog.getByText(/Findings stay local/).count(),0);
+  assert.equal(await start(dialog).isDisabled(),true);
+  assert.equal(await checks(dialog).count(),3);
+  assert.equal(await dialog.locator(':checked').count(),0);
+  await approve(dialog).check();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await start(dialog).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(last(calls).data,{number:83,permit:preview.permit});
+});
+
+test('a restricted approval uses the current preview policy even when the project snapshot is stale', async t => {
+  const state=fixture();
+  Object.assign(state.system,{runtime:'file-only',githubReports:true});
+  state.projects[0].githubReports=true;
+  const {page}=await session(t,{state,respond:call=>call.target.endsWith('/preview') ?
+    {json:revision(83,{restricted:true,githubReports:false})} : undefined});
+  const dialog=await openPreview(page);
+  await dialog.getByText(/Findings stay local/).waitFor();
+  assert.equal(await dialog.getByText(/GitHub report|screened finding titles/).count(),0);
+  await role(dialog,'Cancel').click();
+});
+
+test('ordinary private approvals keep their existing publication and memory policy', async t => {
+  const state=fixture();
+  Object.assign(state.system,{runtime:'file-only',githubReports:true});
+  state.projects[0].githubReports=true;
+  const {page}=await session(t,{state});
+  const dialog=await openPreview(page);
+  await dialog.getByText(/can publish comments on GitHub.*project memories may be included/).waitFor();
+  assert.equal(await dialog.getByText(/GitHub report|screened finding titles/).count(),0);
+  await role(dialog,'Cancel').click();
+});
+
+test('restricted safeguards reflect recorded publication even after settings change', async t => {
+  const {state,previous}=supply([]);
+  const reports=[
+    [{mode:'findings',shown:1,withheld:2},/shared screened finding titles and file links/],
+    [{mode:'summary',shown:0,withheld:3},/counts only.*Findings stay local/],
+    [{mode:'findings',shown:0,withheld:3},/no finding titles.*Findings stay local/],
+    [{mode:'findings',shown:1,withheld:2,failed:true},/could not confirm delivery/]
+  ];
+  state.runs=reports.map(([githubReport],index)=>({...previous,restricted:true,id:'report-'+index,
+    githubReport:{...githubReport,url:'https://github.com/'+previous.repo+'/pull/83#issuecomment-9'}}));
+  const {page}=await session(t,{state});
+  for (const [index,[report,expected]] of reports.entries()) {
+    await navigate(page,'reviews/report-'+index);
+    const mode=page.locator('.revision-mode');
+    await mode.getByText(expected).waitFor();
+    if (report.shown) assert.equal(await mode.getByText(/Findings stay local/).count(),0);
+  }
+});
+
 test('a failed restricted review separates manual verification from isolation and keeps flagged changes in view', async t => {
   const {state,previous}=supply([rows[0],rows[2]]);
   Object.assign(previous,{

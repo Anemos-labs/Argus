@@ -54,6 +54,8 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	api.HandleFunc("POST /api/projects/{id}/preview", s.preview)
 	api.HandleFunc("POST /api/projects/{id}/run", s.start)
 	api.HandleFunc("POST /api/runs/{id}/cancel", s.cancel)
+	api.HandleFunc("POST /api/runs/{id}/report/preview", s.previewReport)
+	api.HandleFunc("POST /api/runs/{id}/report", s.postReport)
 	api.HandleFunc("GET /api/runs/{id}/comparison", s.compareRuns)
 	api.HandleFunc("POST /api/projects/{id}/runs/{run}/feedback", s.findingFeedback)
 	api.HandleFunc("GET /api/projects/{id}/map", s.neighborhood)
@@ -155,6 +157,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		"appName": s.appName, "bot": s.cfg.Review.Bot, "webhook": s.cfg.Live && s.hook != nil, "offline": !s.cfg.Live, "setupLocked": s.cfg.Credentials != nil, "heimdallm": s.heimdallm}
 	evaluation := s.eval.snapshot()
 	system["activityFeed"] = true
+	system["githubReports"] = s.reportsAvailable()
 	system["modelPause"] = s.pauseStatus()
 	system["webhookConfigured"] = s.hook != nil
 	system["providerSetup"] = s.providerView(adminauth.Current(r), evaluation.running)
@@ -498,6 +501,10 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
 	}
 	if !p.Private && (cfg.Automatic || cfg.AllowCommands || cfg.MapRefresh) {
 		reject(w, 409, "Automatic reviews, commands and daily map checks require a private project.")
+		return
+	}
+	if cfg.GitHubReports && !s.reportsAvailable() {
+		reject(w, 409, "GitHub reports require a connected project with file-only workers.")
 		return
 	}
 	if cfg.Polling && (!s.cfg.Live || !s.cfg.Review.FileOnly || s.watcher == nil || s.app == nil) {

@@ -1,7 +1,8 @@
 # Review approval and merge checks
 
-**Approving a review authorizes Argus to process a revision.** GitHub enforces
-merge rules separately. Argus never approves or merges a pull request.
+**Review approval covers the displayed revision and publication policy.**
+GitHub enforces merge rules separately. Argus never approves or merges a
+pull request.
 
 ## Starting a review
 
@@ -69,8 +70,47 @@ without repository files, project memory or organization memory.
 
 **The model provider still receives changed text**, potentially with source
 excerpts and dependency context. Check the provider before confirming.
-Incomplete or oversized evidence can stop the review. Findings stay in
-Argus. An enabled GitHub check can report a generic result.
+Incomplete or oversized evidence can stop the review. Restricted findings
+stay in Argus by default. An enabled GitHub check can report a generic result.
+
+## GitHub reports for restricted reviews
+
+Argus can maintain one comment in the PR conversation. **Anyone can read a
+report on a public PR.** Choose how to authorize publication.
+
+- **Future runs.** In **Projects → Edit settings**, enable
+  **Publish restricted review reports on GitHub** and save. The revision
+  preview shows that approving the review also authorizes a report with
+  findings and counts. Each restricted revision still needs manual approval.
+  This setting leaves existing runs and ordinary private reviews unchanged.
+- **One saved run.** Open the run in **Reviews** and choose **Preview GitHub
+  report**. Check the repository, PR, commits and exact comment. Select
+  **Findings and counts** or **Counts only**, confirm the text and choose
+  **Post to GitHub**. Changing the contents requires fresh confirmation.
+  This works with the project option off and leaves it off. Posting a saved
+  result starts no model work.
+
+Both paths require an enabled project, the same repository and current PR
+revision, and a completed or partial manual restricted review with at least
+one verified path. If the head or base changes, review the new revision.
+A later publication replaces the App's previous report on that PR. Turning
+the setting off leaves the existing GitHub comment in place.
+
+Both formats include commit links, path coverage, severity counts and the
+number of pending dependency or build checks, if any. **Findings and counts**
+adds screened titles, links to specific lines at the reviewed head, and
+confirmation counts. Argus withholds rows
+that fail screening or exceed the comment limit. The report excludes source
+excerpts and raw model answers. Screening can miss private information.
+Leave the setting off and inspect each preview if disclosure needs human
+review. **Counts only** omits finding titles and locations.
+
+**Report posted** confirms delivery. A partial report describes only the
+checks that finished. If the merge check is enabled, an incomplete review
+still produces `action_required`.
+Publishing cannot clear a safeguard, record supply-chain verification or
+change a check conclusion. If delivery is unconfirmed, check the PR for an
+existing comment before retrying.
 
 ## Supply-chain evidence
 
@@ -96,9 +136,10 @@ not verify artifact signatures or validate the operator's evidence. Other
 1. Grant the App [Metadata read](https://docs.github.com/en/rest/repos/repos#get-a-repository)
    and [Contents read](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app),
    [Pull requests write](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request)
-   for ordinary publishing, and [Checks write](https://docs.github.com/en/rest/checks/runs#create-a-check-run)
+   for ordinary reviews and [PR conversation reports](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment),
+   and [Checks write](https://docs.github.com/en/rest/checks/runs#create-a-check-run)
    for merge checks. [Issues write](https://docs.github.com/en/rest/reactions/reactions#create-reaction-for-an-issue-comment)
-   enables optional command reactions. Previews request only Metadata and
+   enables optional command reactions. Revision previews request only Metadata and
    [Pull requests read](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) for one repository.
 2. In project settings, change **GitHub merge check** from **Off** to
    **Critical and high findings** or **Any confirmed finding**. Off sends

@@ -1,0 +1,205 @@
+package review
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/anemos-labs/argus/internal/github"
+	"github.com/anemos-labs/argus/internal/policy"
+)
+
+func savedReportExample() Outcome {
+	return Outcome{
+		Head: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), Status: "partial", Restricted: true,
+		Coverage: &ReviewCoverage{Paths: 16, Verified: 13, Binary: 1, Excluded: 2, Stop: "private status"},
+		Message:  "private details", BaseRef: "private ref", Unresolved: 2,
+		SupplyChain:    []policy.Failure{{Path: "private file"}},
+		PolicyFailures: []policy.Failure{{Name: "private rule"}, {Name: "private rule"}},
+		Findings: []Summary{
+			{Path: "src/b.go", Line: 12, Severity: "low", Title: "Missing input", Confirms: 2, SupportingModels: []string{"private model"}},
+			{Path: "src/a file.go", Line: 5, Severity: "critical", Title: "Wrong result", Confirms: 4, AnchorKey: "private key"},
+		},
+	}
+}
+
+func TestGitHubReportBodySavedModes(t *testing.T) {
+	out := savedReportExample()
+	body, shown, withheld, err := GitHubReportBody("o/r", 3, out, "findings")
+	if err != nil || shown != 2 || withheld != 0 || strings.Contains(body, "private") || strings.Contains(body, WalkthroughMarker) ||
+		strings.Index(body, "Wrong result") > strings.Index(body, "Missing input") || out.Findings[0].Severity != "low" {
+		t.Fatal("incorrect disclosure or order", err)
+	}
+	for _, want := range []string{"Partial review", "13 of 16 changed paths verified", "Pending dependency or build checks · **1**", "Project rules requiring attention · **2**", "| 1 | 0 | 0 | 1 | 0 |",
+		"/commit/" + out.Base, "/commit/" + out.Head, "[Wrong result](https://github.com/o/r/blob/" + out.Head + "/src/a%20file.go#L5)", "`src/a file.go:5` | 4 |", "0 withheld"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	slices.Reverse(out.Findings)
+	again, _, _, err := GitHubReportBody("o/r", 3, out, "findings")
+	if err != nil || again != body {
+		t.Fatal("ordering changed")
+	}
+	out.Status = "completed"
+	summary, shown, withheld, err := GitHubReportBody("o/r", 3, out, "summary")
+	if err != nil || shown != 0 || withheld != 2 || !strings.Contains(summary, "2 withheld") || !strings.Contains(summary, "Completed review") ||
+		!strings.Contains(summary, "| 1 | 0 | 0 | 1 | 0 |") {
+		t.Fatal("invalid summary")
+	}
+	for _, unsafe := range []string{"private", "Missing input", "Wrong result", "src/", "/blob/"} {
+		if strings.Contains(summary, unsafe) {
+			t.Errorf("summary exposed %q", unsafe)
+		}
+	}
+}
+
+func TestGitHubReportBodyPartialCoverage(t *testing.T) {
+	out := savedReportExample()
+	c := out.Coverage
+	c.Parallel, c.Ballots = true, &ballotCounts{}
+	c.Planned, c.Started, c.Completed, c.Repacked, c.Rejected = 28, 27, 19, 4, 3
+	for _, mode := range []string{"findings", "summary"} {
+		body, _, _, err := GitHubReportBody("o/r", 3, out, mode)
+		if err != nil || strings.Contains(body, "private") || strings.Contains(body, "27 of 28") {
+			t.Fatalf("unexpected coverage %v", err)
+		}
+		for _, want := range []string{"3 unverified paths", "19 of 24 passes verified", "3 below the verification threshold", "Binary or non-UTF-8 files requiring manual inspection · **1**", "Changes excluded from full review · **2**"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("missing %q", want)
+			}
+		}
+	}
+	c.Repacked = c.Planned + 1
+	if body, _, _, err := GitHubReportBody("o/r", 3, out, "summary"); err == nil || body != "" {
+		t.Fatal("impossible pass totals accepted")
+	}
+}
+
+func TestGitHubReportBodyLiteralOperators(t *testing.T) {
+	out := savedReportExample()
+	out.Findings[0].Title = "x>y skips the final step"
+	out.Findings[1].Title = "a[b] uses = instead of +="
+	for _, title := range []string{"[link](relative)", "<em>unsafe", "token = private", "password=private", "a[b] = https://private.invalid"} {
+		f := out.Findings[0]
+		f.Title = title
+		out.Findings = append(out.Findings, f)
+	}
+	body, shown, withheld, err := GitHubReportBody("o/r", 3, out, "findings")
+	if err != nil || shown != 2 || withheld != 5 || strings.Contains(body, "private") ||
+		!strings.Contains(body, "[x&gt;y skips the final step]") ||
+		!strings.Contains(body, `[a\[b\] uses = instead of +=]`) {
+		t.Fatalf("operator rendering lost or unsafe, %d shown and %d withheld, %v", shown, withheld, err)
+	}
+}
+
+func TestGitHubReportBodyWithholdsUnsafeDetails(t *testing.T) {
+	out := savedReportExample()
+	valid := out.Findings[0]
+	out.Findings = []Summary{valid}
+	for _, value := range []string{"@team", "[text](https://private.invalid)", "token: private", "ghp_abcdef12345678", "<img>", "a\n## Header", "Sensitive text omitted", "direction\u202eright", "192.0.2.1", "\xff"} {
+		a, b := valid, valid
+		a.Path = value
+		b.Title = value
+		out.Findings = append(out.Findings, a, b)
+	}
+	for _, name := range []string{"../outside.go", strings.Repeat("x/", 159) + "f", "foo\\bar"} {
+		f := valid
+		f.Path = name
+		out.Findings = append(out.Findings, f)
+	}
+	body, shown, withheld, err := GitHubReportBody("o/r", 3, out, "findings")
+	if err != nil || shown != 1 || withheld != len(out.Findings)-1 || strings.Count(body, "/blob/") != 1 || strings.Contains(body, "private") || strings.Contains(body, "@") {
+		t.Fatalf("unsafe details included, shown %d withheld %d", shown, withheld)
+	}
+}
+
+func TestGitHubReportBodyBoundsAndRevision(t *testing.T) {
+	out := savedReportExample()
+	for _, change := range []func(*Outcome){
+		func(o *Outcome) { o.Head = o.Head[:8] }, func(o *Outcome) { o.Base = strings.Repeat("0", 40) }, func(o *Outcome) { o.Status = "failed" },
+		func(o *Outcome) { o.Coverage = &ReviewCoverage{Paths: 1, Verified: 2} },
+	} {
+		modified := out
+		change(&modified)
+		if body, _, _, err := GitHubReportBody("o/r", 3, modified, "findings"); err == nil || body != "" {
+			t.Fatal("invalid report accepted")
+		}
+	}
+	for _, mode := range []string{"", "other"} {
+		if _, _, _, err := GitHubReportBody("o/r", 3, out, mode); err == nil {
+			t.Fatal("unknown mode accepted")
+		}
+	}
+	for _, n := range []int{30, MaxFindingSummaries} {
+		out.Findings = make([]Summary, n)
+		for i := range out.Findings {
+			out.Findings[i] = Summary{Path: strings.Repeat("文/", 76) + "a.go", Line: i + 1, Severity: "medium", Title: strings.Repeat("範", 80), Confirms: 256}
+		}
+		body, shown, withheld, err := GitHubReportBody("o/r", 3, out, "findings")
+		if err != nil || !utf8.ValidString(body) || len(body) > 60000 || shown < 30 || shown+withheld != n || strings.Count(body, "/blob/") != shown || !strings.Contains(body, fmt.Sprintf("%d withheld", withheld)) {
+			t.Fatalf("incorrect report size %d shown %d withheld %d", len(body), shown, withheld)
+		}
+	}
+}
+
+func TestPublishGitHubReportUpsert(t *testing.T) {
+	body, _, _, err := GitHubReportBody("o/r", 3, savedReportExample(), "findings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := fixtureComment(8, "argus[bot]", githubReportMarker+"\nprevious")
+	comments := []github.Comment{fixtureComment(1, "other[bot]", githubReportMarker), fixtureComment(2, "argus[bot]", WalkthroughMarker), fixtureComment(3, "argus[bot]", "quote\n"+githubReportMarker)}
+	spoof := fixtureComment(4, "argus[bot]", githubReportMarker)
+	spoof.Via = &github.AppInfo{ID: 4}
+	comments = append(comments, spoof)
+	var writes []string
+	failed := false
+	_, gh, _, _ := testPublisher(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			_ = json.NewEncoder(w).Encode(comments)
+			return
+		}
+		writes = append(writes, r.Method+" "+r.URL.Path)
+		var sent github.Comment
+		if json.NewDecoder(r.Body).Decode(&sent) != nil || sent.Body != body {
+			t.Error("wrong body")
+		}
+		if failed {
+			http.Error(w, "private upstream message", http.StatusBadGateway)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(fixtureComment(9, "argus[bot]", body))
+	})
+	publish := func(id int64) {
+		t.Helper()
+		got, err := PublishGitHubReport(t.Context(), gh, "o/r", 3, body)
+		if id == 0 {
+			if err == nil || got != "" || strings.Contains(err.Error(), "private") {
+				t.Fatal("ambiguous delivery")
+			}
+			return
+		}
+		if err != nil || got != fmt.Sprintf("https://github.com/o/r/pull/3#issuecomment-%d", id) {
+			t.Fatal("wrong GitHub link", got, err)
+		}
+	}
+	publish(9)
+	failed = true
+	publish(0)
+	comments = append(comments, old)
+	publish(0)
+	failed = false
+	publish(8)
+	comments[len(comments)-1].Body = body
+	publish(8)
+	comments = append(comments, fixtureComment(9, "argus[bot]", body))
+	publish(0)
+	if !slices.Equal(writes, []string{"POST /repos/o/r/issues/3/comments", "POST /repos/o/r/issues/3/comments", "PATCH /repos/o/r/issues/comments/8", "PATCH /repos/o/r/issues/comments/8"}) {
+		t.Errorf("unexpected writes %v", writes)
+	}
+}

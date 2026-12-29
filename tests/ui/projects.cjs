@@ -80,6 +80,34 @@ test('adding a project takes the operator to its manual settings without startin
   assert.deepEqual(calls.map(call=>call.target),['/api/discover','/api/projects']);
 });
 
+test('restricted GitHub reports require a supported, per-project opt-in independent of automatic reviews', async t => {
+  const {page,dialog,edit,calls,state} = await setup(t,{private:false});
+  const reports = dialog.getByRole('checkbox',{name:'Publish restricted review reports on GitHub',exact:true});
+  await edit();
+  assert.equal(await reports.count(),0);
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved()]);
+  state.system.githubReports = true;
+  await poll(page);
+  await edit();
+  assert.equal(await reports.isChecked(),false);
+  await dialog.getByText(/manual approval.*screened finding titles and file links.*partial coverage.*public PRs/).waitFor();
+  await reports.check();
+  assert.equal(await option(dialog,manual).isChecked(),true);
+  assert.equal(await commands(dialog).isChecked(),false);
+  assert.equal(await dailyLimit(dialog).count(),0);
+  await submit(page,'Save settings');
+  assert.deepEqual(calls.at(-1),saved({githubReports:true}));
+  await page.getByText('GitHub report',{exact:true}).waitFor();
+  await edit();
+  assert.equal(await reports.isChecked(),true);
+  await reports.uncheck();
+  await submit(page,'Save settings');
+  assert.deepEqual(calls.at(-1),saved({githubReports:false}));
+  await page.getByText('Local findings',{exact:true}).waitFor();
+  assert.equal(calls.length,3);
+});
+
 test('signed commands are separate from automatic reviews and share a validated daily start cap', async t => {
   const {page,dialog,edit,calls} = await setup(t,{}, {webhook:true,bot:'reviewer'});
   await edit();

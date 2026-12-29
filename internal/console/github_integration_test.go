@@ -49,11 +49,13 @@ type localGitHub struct {
 	partial    bool
 	beforeList func()
 	editPR     func(*github.PullRequest)
+	report     func(http.ResponseWriter, *http.Request)
 }
 
 type localGrant struct {
 	github.Repository
-	inbox bool
+	inbox   bool
+	publish bool
 }
 
 func (g *localGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +108,8 @@ func (g *localGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			grant.inbox = maps.Equal(request.Permissions, map[string]string{"metadata": "read", "pull_requests": "read"})
 			fetch := maps.Equal(request.Permissions, map[string]string{"metadata": "read", "contents": "read"})
-			if grant.ID == 0 || !grant.inbox && !fetch {
+			grant.publish = g.report != nil && maps.Equal(request.Permissions, map[string]string{"metadata": "read", "pull_requests": "write"})
+			if grant.ID == 0 || !grant.inbox && !fetch && !grant.publish {
 				w.WriteHeader(403)
 				return
 			}
@@ -124,6 +127,10 @@ func (g *localGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grant, ok := g.grants[token]
+	if ok && grant.publish && g.report != nil && strings.HasPrefix(r.URL.Path, "/repos/"+grant.FullName+"/issues/") {
+		g.report(w, r)
+		return
+	}
 	if !ok || r.Method != "GET" {
 		w.WriteHeader(403)
 		return

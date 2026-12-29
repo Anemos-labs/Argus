@@ -10,6 +10,8 @@ The dashboard should answer three questions in order.
 
 [CodeRabbit's review overview](https://docs.coderabbit.ai/guides/code-review-overview) separates its review summary and supporting details and describes incremental reviews. Argus keeps progress visible while the operator explores the evidence. Reusing verified work across revisions would require binding the evidence, dependency context and policy to unchanged inputs. The rolling queue operates within a single revision.
 
+[CodeRabbit walkthroughs](https://docs.coderabbit.ai/pr-reviews/walkthroughs) group changed files in a configurable PR comment, enabled by default. GitHub distinguishes [conversation comments](https://docs.github.com/en/rest/issues/comments) from [inline review comments](https://docs.github.com/en/rest/pulls/comments) attached to the diff. Argus uses both for ordinary reviews. For restricted reviews, an [opt-in conversation report](review-trust.md#github-reports-for-restricted-reviews) puts coverage and screened findings in one place. File links point to the reviewed commit without creating inline threads.
+
 [Greptile's quickstart](https://www.greptile.com/docs/quickstart) describes summaries, confidence and trigger options. Argus exposes measured coverage and rejection reasons. Agent count alone provides no confidence estimate.
 
 [GitHub Copilot's review settings](https://docs.github.com/en/copilot/how-tos/copilot-on-github/set-up-copilot/configure-code-review) distinguish automatic review triggers and review effort. Argus keeps project automation separate from reviewer depth and concurrent slots. Restricted public revisions still require explicit approval.

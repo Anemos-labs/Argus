@@ -1,5 +1,5 @@
 import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table,
-  muted, hash, capitalize, date, relative, fmt, duration, formDialog} from './ui.js';
+  muted, hash, capitalize, date, relative, fmt, duration, formDialog, modal} from './ui.js';
 import {runControl, runDialog, reviewerAvailable, modelList, reviewNotice} from './projects.js';
 import {findingActions} from './feedback.js';
 import {reviewDelta} from './reviewdelta.js';
@@ -237,12 +237,140 @@ function reviewProgressSummary(run) {
     blocked && !b && sum('usable')>0 && h('p','result-reasons','Parsed answers still need independent reviewers and valid changed lines. This earlier run did not record individual rejection reasons.'));
 }
 
+const reportModes = [['findings','Findings and counts'],['summary','Counts only']];
+const validCount = value => Number.isSafeInteger(value) && value >= 0;
+const validRevision = sha => typeof sha === 'string' && /^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(sha);
+
+function reportLink(run) {
+  const url=run.githubReport?.url;
+  if (typeof url!=='string') return null;
+  const match=/^https:\/\/github\.com\/([a-z0-9_-]+\/[a-z0-9_.-]+)\/pull\/([1-9][0-9]*)#issuecomment-[0-9]+$/i.exec(url);
+  if (!match || match[1].toLowerCase()!==run.repo.toLowerCase() || match[2]!==String(run.number) ||
+      ['.','..'].includes(match[1].split('/')[1])) return null;
+  return h('a',{href:url,target:'_blank',rel:'noopener noreferrer',class:'text-link'},'View GitHub comment',icon('external',14));
+}
+
+function reportCounts(report) {
+  return report.mode==='summary' ? 'Counts only' :
+    fmt(report.shown)+(report.shown===1?' finding shown':' findings shown')+' · '+fmt(report.withheld)+' withheld';
+}
+
+function reportDelivery(ctx,run) {
+  const report=run.githubReport;
+  if (!report && (!run.restricted || running(run))) return null;
+  const label=report?.failed?'Delivery unconfirmed':report?'Report posted':run.gateConclusion?'Merge check only':'Local only';
+  const summary=report?.failed?'Check the PR for an existing comment before trying again.':
+    report?reportCounts(report):run.gateConclusion?'GitHub received the check result. The review stayed in Argus.':
+      'Argus has no record of a report posted to this PR.';
+  return h('section',{class:'panel github-delivery','aria-label':'GitHub delivery'},
+    h('div','stack',h('strong','inline',icon('reviews',15),'GitHub',badge(label,report?.failed?'amber':report?'green':'neutral',false)),
+      h('p','',summary)), !ctx.demo && report && !report.failed && reportLink(run));
+}
+
+function previewReport(ctx,project,run) {
+  const path='runs/'+encodeURIComponent(run.id)+'/report';
+  const mode=select('Report contents',reportModes,'findings',load);
+  const body=h('pre',{class:'github-body',tabindex:0,role:'region','aria-label':'Comment text',hidden:true});
+  const counts=h('span',{class:'muted',role:'status'});
+  const error=h('p',{class:'form-error',role:'alert',hidden:true});
+  const approval=h('input',{type:'checkbox',autocomplete:'off',disabled:true,onchange:validate});
+  const publish=button('Post to GitHub',submit,'reviews','primary');
+  const cancel=button('Cancel',()=>dialog.close());
+  const reload=button('Refresh preview',load,'refresh','small');
+  const destination=run.repo+' #'+run.number;
+  const dialog=modal('Preview GitHub report',h('div','',
+    h('div','dialog-content',
+      h('div','stack',h('strong','inline',icon('reviews'),destination),
+        h('small','inline','Base',hash(run.base),icon('right',13),'Head',hash(run.head),
+          run.status==='partial' && badge('Partial review','amber',false))),
+      note(project.private===true?'Anyone with access to this private repository can read the comment.':
+        'This comment will be publicly visible on GitHub. Check the preview for private information.','amber'),
+      h('div','stack',h('div','github-contents',mode,counts),
+        h('small','','Argus updates its existing PR comment or creates one. Publishing replaces the previous report.')),
+      body,error,
+      h('label','check-field',approval,h('strong','','I approve posting this exact comment to '+destination+'.'))),
+    h('div','dialog-actions',cancel,reload,publish)),'github-preview');
+  let permit='',approvedMode='',generation=0;
+  dialog.addEventListener('close',()=>{generation++;clear();},{once:true});
+  load();
+
+  function validate() {
+    publish.disabled=!(dialog.open && permit && mode.value===approvedMode && approval.checked && !approval.disabled);
+  }
+
+  function clear() {
+    permit=approvedMode='';
+    approval.checked=false;
+    approval.disabled=publish.disabled=true;
+    counts.textContent=body.textContent=error.textContent='';
+    body.hidden=reload.hidden=error.hidden=true;
+  }
+
+  function unavailable(message) {
+    clear();
+    error.textContent=message;
+    error.hidden=reload.hidden=false;
+  }
+
+  async function load() {
+    if (!dialog.open || dialog.hasAttribute('aria-busy')) return;
+    const current=++generation;
+    const requested=mode.value;
+    clear();
+    counts.textContent='Checking the current revision…';
+    try {
+      const result=await ctx.post(path+'/preview',{mode:requested});
+      if (!dialog.open || current!==generation) return;
+      if (result?.repo!==run.repo || result.number!==run.number || !validRevision(result.head) || !validRevision(result.base) ||
+          result.head!==run.head || result.base!==run.base || result.mode!==requested ||
+          !validCount(result.shown) || !validCount(result.withheld) ||
+          typeof result.permit!=='string' || !result.permit.trim() ||
+          typeof result.body!=='string' || !result.body.trim() || result.body.includes(result.permit)) {
+        unavailable('The preview does not match this saved review. Refresh the run and check both commits.');
+        return;
+      }
+      permit=result.permit;
+      approvedMode=requested;
+      counts.textContent=reportCounts(result);
+      body.textContent=result.body;
+      body.hidden=false;
+      body.scrollTop=0;
+      approval.disabled=false;
+    } catch {
+      if (dialog.open && current===generation) unavailable('Preview unavailable. Check repository access and confirm that this PR still has the same head and base.');
+    }
+  }
+
+  async function submit() {
+    validate();
+    if (publish.disabled || dialog.hasAttribute('aria-busy')) return;
+    const data={permit,mode:approvedMode};
+    permit='';
+    publish.disabled=cancel.disabled=approval.disabled=mode.disabled=true;
+    dialog.setAttribute('aria-busy','true');
+    publish.textContent='Posting…';
+    try {
+      await ctx.change(path,data,'GitHub report submitted');
+      dialog.close();
+    } catch {
+      if (dialog.open) unavailable('Delivery could not be confirmed. Check the PR before requesting another preview.');
+    } finally {
+      data.permit='';
+      dialog.removeAttribute('aria-busy');
+      mode.disabled=cancel.disabled=false;
+      publish.textContent='Post to GitHub';
+    }
+  }
+}
+
 export function reviewDetail(ctx, id) {
   const run = ctx.runs.find(r => r.id === id);
   const back = anchor('reviews','All runs','back','left');
   if (!run) return [back, empty('search', 'Run unavailable', 'Check the selected organization and refresh the review list.')];
   const project = ctx.projects.find(p => p.id === run.projectId);
   const canRerun = !ctx.demo && ctx.system.github && !ctx.system.offline && project?.enabled && (!run.number || reviewerAvailable(ctx.system,project));
+  const canReport=!ctx.demo && ctx.system.github && ctx.system.githubReports && !ctx.system.offline && project?.enabled &&
+    run.restricted && run.number>0 && run.coverage?.verified>0 && run.reason==='manual' && ['completed','partial'].includes(run.status);
   const gitLink = run.number > 0 && /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(run.repo) &&
     h('a', {href:'https://github.com/' + run.repo + '/pull/' + run.number, target:'_blank', rel:'noopener noreferrer', class:'button'}, 'GitHub', icon('external'));
   // Feedback addresses the stored finding index, even when display order differs.
@@ -259,11 +387,13 @@ export function reviewDetail(ctx, id) {
     back,
     heading(run.repo + ' ' + runName(run), h('span', 'inline', state(run.status), 'Requested ' + date(run.createdAt)),
       !ctx.demo && gitLink,
+      canReport && button('Preview GitHub report',()=>previewReport(ctx,project,run),'eye'),
       !ctx.demo && running(run) && button('Cancel run', () => cancel(ctx, run), 'stop', 'danger'),
       !running(run) && canRerun && button(run.number ? 'Run again' : 'Rebuild map',
         () => runDialog(ctx, project, !run.number, run.number, {head:run.head,base:run.base,baseRef:run.baseRef}), 'refresh', 'primary')),
     runProgress(ctx,run),
     reviewProgressSummary(run),
+    run.number>0 && reportDelivery(ctx,run),
     run.message && !(active && run.coverage?.parallel) && note(run.message, run.status === 'failed' ? 'red' : run.status === 'partial' ? 'amber' : 'blue'),
     h('div', 'split',
       panel('Run details', null, h('dl', 'settings-list',

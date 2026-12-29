@@ -34,18 +34,19 @@ type permit struct {
 }
 
 type revisionPreview struct {
-	Number       int      `json:"number"`
-	Passes       int      `json:"passes,omitempty"`
-	Head         string   `json:"head"`
-	Base         string   `json:"base"`
-	BaseRef      string   `json:"baseRef"`
-	Restricted   bool     `json:"restricted"`
-	Private      bool     `json:"private"`
-	Draft        bool     `json:"draft"`
-	Allowed      bool     `json:"allowed"`
-	Permit       string   `json:"permit"`
-	SupplyRun    string   `json:"supplyRun,omitempty"`
-	SupplyChecks []string `json:"supplyChecks,omitempty"`
+	GitHubReports bool     `json:"githubReports"`
+	Number        int      `json:"number"`
+	Passes        int      `json:"passes,omitempty"`
+	Head          string   `json:"head"`
+	Base          string   `json:"base"`
+	BaseRef       string   `json:"baseRef"`
+	Restricted    bool     `json:"restricted"`
+	Private       bool     `json:"private"`
+	Draft         bool     `json:"draft"`
+	Allowed       bool     `json:"allowed"`
+	Permit        string   `json:"permit"`
+	SupplyRun     string   `json:"supplyRun,omitempty"`
+	SupplyChecks  []string `json:"supplyChecks,omitempty"`
 }
 
 type approvalRequest struct {
@@ -247,8 +248,12 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	restricted := pr.NeedsApproval(meta)
+	if restricted && project.GitHubReports && meta.Private != project.Private {
+		reject(w, 409, "Repository visibility changed. Refresh this project before authorizing publication.")
+		return
+	}
 	out := revisionPreview{Number: req.number, Passes: req.passes, Head: pr.Head.SHA, Base: pr.Base.SHA, BaseRef: pr.Base.Ref,
-		Restricted: restricted, Private: meta.Private, Draft: pr.Draft, Allowed: !restricted || a.fileOnly}
+		Restricted: restricted, GitHubReports: restricted && project.GitHubReports, Private: meta.Private, Draft: pr.Draft, Allowed: !restricted || a.fileOnly}
 	s.mu.Lock()
 	s.pruneApprovals(s.db)
 	_, current := s.approvals[key]
