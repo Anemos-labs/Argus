@@ -13,11 +13,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/anemos-labs/sleipnir/internal/core"
+	"github.com/anemos-labs/sleipnir/internal/kv"
+	"github.com/anemos-labs/sleipnir/internal/provider"
 	"io"
 	"math"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/acp"
@@ -131,6 +136,85 @@ func (s *JSONSink) argusEmit(v map[string]any) error {
 	return nil
 }
 
+// A provider response ends a request, not necessarily a worker. Sleipnir
+// may correct chat markup or request another turn before accepting a report.
+// Only Tree.Wait can authorize the final answer. Keep intermediate text and
+// reasoning out of the pipe, and account each provider turn exactly once.
+type argusSink struct {
+	*JSONSink
+	guard   sync.Mutex
+	workers map[string]argusTurn
+	invalid bool
+}
+
+type argusTurn struct {
+	lastPulse time.Time
+	answer    string
+	rejected  bool
+}
+
+func (s *argusSink) Text(id, delta string) {
+	if delta == "" {
+		return
+	}
+	s.guard.Lock()
+	defer s.guard.Unlock()
+	w := s.workers[id]
+	if time.Since(w.lastPulse) < 250*time.Millisecond {
+		return
+	}
+	w.lastPulse = time.Now()
+	s.workers[id] = w
+	if s.argusEmit(map[string]any{"type": "argus_pulse", "agent": id}) != nil {
+		s.invalid = true
+	}
+}
+func (*argusSink) Thinking(string, string) {}
+func (*argusSink) Reset(string)            {}
+func (s *argusSink) Notice(_, _, message string) {
+	if strings.Contains(strings.ToLower(message), "fallback model") {
+		s.guard.Lock()
+		s.invalid = true
+		s.guard.Unlock()
+	}
+}
+func (s *argusSink) Response(id string, r *provider.Response, _ float64) {
+	s.guard.Lock()
+	defer s.guard.Unlock()
+	if r == nil || r.Stop == core.StopToolUse || len(r.Turn.ToolCalls()) != 0 {
+		s.invalid = true
+		return
+	}
+	w := s.workers[id]
+	// A continuation suffix is not an independent answer.
+	w.rejected = w.rejected || r.Stop != core.StopEnd || r.Usage.TotalInput() < 1 || r.Usage.OutputTokens < 1
+	w.answer = ""
+	if !w.rejected {
+		text := strings.TrimSpace(kv.AnswerText(r.Turn))
+		if len(text) <= 64<<10 && utf8.ValidString(text) {
+			w.answer = text
+		}
+	}
+	s.workers[id] = w
+	if s.argusEmit(map[string]any{"type": "argus_turn", "agent": id, "usage": r.Usage}) != nil {
+		s.invalid = true
+	}
+}
+
+func (s *argusSink) finish(st tree.Status) (bool, error) {
+	s.guard.Lock()
+	defer s.guard.Unlock()
+	w := s.workers[st.ID]
+	if s.invalid {
+		return false, errArgusBatch
+	}
+	if st.State != tree.StateIdle || st.Error != "" || st.Turns != 1 || st.Stop != acp.StopEndTurn ||
+		w.rejected || w.answer == "" || w.answer != strings.TrimSpace(st.Report) {
+		return false, nil
+	}
+	return true, s.argusEmit(map[string]any{"type": "argus_answer", "agent": st.ID, "text": w.answer})
+}
+
 // RunArgusBatch is the marker-only branch of cmdRun. No path calls Run
 // on the root. The ordinary CLI's process-wide tree defaults stay intact.
 func RunArgusBatch(ctx context.Context, o Options, prompt string) error {
@@ -146,6 +230,8 @@ func RunArgusBatch(ctx context.Context, o Options, prompt string) error {
 	// fixed model. MaxChildren and MaxTotal belong to this session alone.
 	o.Agents = &tree.Policy{MaxChildren: n, MaxTotal: n}
 	o.Offline = true // no incidental provider catalogue lookups
+	sink := &argusSink{JSONSink: o.Sink.(*JSONSink), workers: make(map[string]argusTurn, n)}
+	o.Sink = sink
 	s, err := New(ctx, o)
 	if err != nil {
 		return errArgusBatch
@@ -154,7 +240,7 @@ func RunArgusBatch(ctx context.Context, o Options, prompt string) error {
 	if !s.argusBatchReady(o.Model, n) {
 		return errArgusBatch
 	}
-	sink := o.Sink.(*JSONSink)
+
 	ids := make([]string, n)
 	for i, task := range tasks {
 		if ctx.Err() != nil {
@@ -172,27 +258,49 @@ func RunArgusBatch(ctx context.Context, o Options, prompt string) error {
 			return errArgusBatch
 		}
 	}
-	statuses, err := s.Tree.Wait(ctx, RootAgent, ids, false)
-	if err != nil || ctx.Err() != nil || len(statuses) != n {
-		return errArgusBatch
+	// Wait on each child independently so a slow peer never delays the
+	// live completion counters. The terminal roster stays in task order.
+	type outcome struct {
+		ok  bool
+		err error
 	}
+	outcomes := make([]outcome, n)
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			list, err := s.Tree.Wait(ctx, RootAgent, []string{id}, false)
+			if err != nil || len(list) != 1 {
+				outcomes[i].err = errArgusBatch
+				return
+			}
+			st := list[0]
+			if st.ID != id || st.Work != tree.WorkReview || st.Model != o.Model || st.Isolation != tree.IsoReadOnly ||
+				st.Children != 0 || (st.State != tree.StateIdle && st.State != tree.StateFailed) {
+				outcomes[i].err = errArgusBatch
+				return
+			}
+			outcomes[i].ok, outcomes[i].err = sink.finish(st)
+		}()
+	}
+	wg.Wait()
 	var failed []string
-	for i, st := range statuses {
-		// Untrusted routing, cancellation or a missing final state invalidates
-		// the entire roster. An individual provider failure only invalidates
-		// that assignment, even if it streamed text before failing.
-		if st.ID != ids[i] || st.Work != tree.WorkReview || st.Model != o.Model ||
-			st.Isolation != tree.IsoReadOnly || st.Children != 0 ||
-			(st.State != tree.StateIdle && st.State != tree.StateFailed) {
+	for i, r := range outcomes {
+		if r.err != nil {
 			return errArgusBatch
 		}
-		if st.State != tree.StateIdle || st.Error != "" || st.Turns != 1 ||
-			st.Stop != acp.StopEndTurn || strings.TrimSpace(st.Report) == "" {
-			failed = append(failed, st.ID)
+		if !r.ok {
+			failed = append(failed, ids[i])
 		}
 	}
 	spend := s.Cost()
 	if spend < 0 || math.IsNaN(spend) || math.IsInf(spend, 0) || s.Close() != nil || ctx.Err() != nil {
+		return errArgusBatch
+	}
+	sink.guard.Lock()
+	defer sink.guard.Unlock()
+	if sink.invalid {
 		return errArgusBatch
 	}
 	if len(failed) != 0 {

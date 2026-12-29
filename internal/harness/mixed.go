@@ -178,6 +178,14 @@ func GroupFailure(err error) string {
 func (g *group) failure(err error) error {
 	reason := "Sleipnir did not return a complete result."
 	switch {
+	case errors.Is(err, errBatchFormat):
+		reason = "A worker record had missing or unexpected fields."
+	case errors.Is(err, errBatchOrder):
+		reason = "A worker sent duplicate or out-of-order completion records."
+	case errors.Is(err, errBatchIdentity):
+		reason = "The worker identity or task index did not match the roster."
+	case errors.Is(err, errBatchProtocol):
+		reason = "The restricted launcher emitted an unsupported record type."
 	case errors.Is(err, errBatchLedger):
 		reason = "The final assignment list did not match the dispatched workers."
 	case errors.Is(err, errBatchExit):

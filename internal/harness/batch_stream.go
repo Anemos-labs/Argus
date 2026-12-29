@@ -10,18 +10,24 @@ import (
 )
 
 var (
-	errBatchLedger = errors.New("invalid task ledger")
-	errBatchStop   = errors.New("unexpected response stop reason")
-	errBatchUsage  = errors.New("invalid usage record")
-	errBatchExit   = errors.New("worker exited before ledger")
+	errBatchFormat   = errors.New("invalid batch frame")
+	errBatchOrder    = errors.New("unexpected batch event order")
+	errBatchIdentity = errors.New("unexpected batch identity")
+	errBatchProtocol = errors.New("unexpected batch record type")
+	errBatchLedger   = errors.New("invalid task ledger")
+	errBatchStop     = errors.New("unexpected response stop reason")
+	errBatchUsage    = errors.New("invalid usage record")
+	errBatchExit     = errors.New("worker exited before ledger")
 )
 
 // Child output can arrive before the parent has written argus_started.
 // Presence means observed, true means the explicit start was also seen.
 // Neither arrival order nor an agent's name determines its task index.
 type batchEvidence struct {
-	order []string
-	seen  map[string]bool
+	native bool
+	turns  map[string]bool
+	order  []string
+	seen   map[string]bool
 	// Discard all text from interrupted turns, including any continuation.
 	discarded map[string]bool
 	missing   int
@@ -62,6 +68,14 @@ type batchRecord struct {
 
 func (s *Stream) batchEvent(kind string, line []byte) {
 	b := s.batch
+	if b.native {
+		switch kind {
+		case "argus_started", "argus_pulse", "argus_turn", "argus_answer", "argus_batch", "argus_partial":
+		default:
+			s.reject(errBatchProtocol)
+			return
+		}
+	}
 	partial := kind == "argus_partial"
 	terminal := kind == "argus_batch" || partial
 	var e batchRecord
@@ -72,10 +86,10 @@ func (s *Stream) batchEvent(kind string, line []byte) {
 		(e.Index != nil) != (kind == "argus_started") ||
 		(e.Agents != nil) != terminal ||
 		(e.CostUSD != nil) != terminal || (e.Failed != nil) != partial ||
-		(e.Usage != nil) != (kind == "response") ||
-		e.Text != "" && kind != "text" && kind != "thinking" ||
+		(e.Usage != nil) != (kind == "response" || kind == "argus_turn") ||
+		e.Text != "" && kind != "text" && kind != "thinking" && kind != "argus_answer" ||
 		e.Stop != "" && kind != "response" || e.HitRatio < 0 || e.HitRatio > 1 {
-		s.reject(errStream)
+		s.reject(errBatchFormat)
 		return
 	}
 	if e.Model != "" && e.Model != s.mixedModel && e.Model != strings.TrimPrefix(s.mixedModel, "heimdallm/") ||
@@ -118,20 +132,20 @@ func (s *Stream) batchEvent(kind string, line []byte) {
 		return
 	}
 	if e.Agent == "main" || !workerID.MatchString(e.Agent) {
-		s.reject(errStream)
+		s.reject(errBatchIdentity)
 		return
 	}
 	started, observed := b.seen[e.Agent]
 	if !observed {
 		if len(b.seen) >= len(b.order) {
-			s.reject(errStream)
+			s.reject(errBatchIdentity)
 			return
 		}
 		b.seen[e.Agent] = false
 	}
 	if kind == "argus_started" {
 		if started || *e.Index < 0 || *e.Index >= len(b.order) || b.order[*e.Index] != "" {
-			s.reject(errStream)
+			s.reject(errBatchIdentity)
 			return
 		}
 		b.seen[e.Agent], b.order[*e.Index] = true, e.Agent
@@ -146,10 +160,53 @@ func (s *Stream) batchEvent(kind string, line []byte) {
 		return
 	}
 	if _, replied := s.workers[e.Agent]; replied {
-		s.reject(errStream)
+		s.reject(errBatchOrder)
 		return
 	}
 	switch kind {
+	case "argus_pulse":
+		s.textActivity(e.Agent)
+	case "argus_turn":
+		u := e.Usage.usage
+		if !u.valid() || e.Usage.Reasoning < 0 {
+			s.reject(errBatchUsage)
+			return
+		}
+		s.addUsage(u)
+		if b.turns == nil {
+			b.turns = make(map[string]bool)
+		}
+		b.turns[e.Agent] = true
+		if u.inputTokens() < 1 || u.Output < 1 {
+			b.discarded[e.Agent] = true
+		}
+		s.responseActivity(e.Agent, false, u)
+	case "argus_answer":
+		if !b.turns[e.Agent] || b.discarded[e.Agent] || len(e.Text) > answerSize || strings.TrimSpace(e.Text) == "" {
+			s.reject(errBatchOrder)
+			return
+		}
+		a := s.answer(e.Agent)
+		if a == nil || a.hasText {
+			s.reject(errBatchOrder)
+			return
+		}
+		a.append(e.Text)
+		a.commit()
+		if s.workers == nil {
+			s.workers = make(map[string]struct{}, len(b.order))
+		}
+		s.workers[e.Agent] = struct{}{}
+		s.stats.Workers = len(s.workers)
+		s.stats.Steps++
+		if s.Progress != nil {
+			if agent := s.agentEvent(e.Agent); agent != nil {
+				agent.Replied = true
+			}
+			s.activity.Events++
+			s.activity.Workers = s.stats.Workers
+			s.emitActivity()
+		}
 	case "thinking":
 		// Never save notices or private reasoning.
 	case "reset":

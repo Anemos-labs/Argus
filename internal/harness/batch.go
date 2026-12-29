@@ -57,6 +57,7 @@ func Batch(ctx context.Context, cfg Config, binary, keyFile, src, parent, model 
 			}
 		}
 		g := group{config: c, model: model, goal: goal, batch: newBatchEvidence(c.Team)}
+		g.batch.native = true
 		if err := g.run(ctx, path, key, src, parent); err != nil {
 			if ctx.Err() != nil {
 				return nil, g.stats, ctx.Err()

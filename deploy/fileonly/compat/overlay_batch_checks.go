@@ -188,20 +188,17 @@ func TestArgusBatchConcurrent256(t *testing.T) {
 				t.Fatal("invalid assignment identity or order")
 			}
 			started = append(started, event.Agent)
-		case "reset":
-			text[event.Agent] = ""
-		case "text":
-			if event.Agent == RootAgent || answers[event.Agent] {
-				t.Fatal("unexpected root or late text")
-			}
-			text[event.Agent] += event.Text
-		case "response":
-			if event.Agent == RootAgent || answers[event.Agent] || event.Stop != string(core.StopEnd) ||
-				text[event.Agent] == "" || event.Usage.TotalInput() != 24 || event.Usage.OutputTokens != 8 {
-				t.Fatal("missing or repeated native child evidence")
+		case "argus_pulse":
+		case "argus_turn":
+			if event.Agent == RootAgent || answers[event.Agent] || event.Usage.TotalInput() != 24 || event.Usage.OutputTokens != 8 {
+				t.Fatal("invalid native usage")
 			}
 			answers[event.Agent] = true
-		case "notice", "thinking":
+		case "argus_answer":
+			if !answers[event.Agent] || text[event.Agent] != "" || event.Text == "" {
+				t.Fatal("missing or repeated answer")
+			}
+			text[event.Agent] = event.Text
 		case "argus_batch":
 			if len(started) != n || !slices.Equal(event.Agents, started) || event.Cost == nil || *event.Cost != n*argusFixturePrice {
 				t.Fatal("incorrect ordered roster or native spend")
@@ -333,5 +330,43 @@ func TestArgusBatchFraming(t *testing.T) {
 		if _, err := argusBatchTasks(frame, 1); err == nil {
 			t.Fatal("invalid transport accepted")
 		}
+	}
+}
+
+// A provider can finish a request before Sleipnir accepts the answer.
+// Simulate a gateway returning leaked formatting, which triggers a second
+// provider request in the same worker's single read-only assignment.
+type argusCorrectionProvider struct {
+	*argusBatchProvider
+}
+
+func (f argusCorrectionProvider) Do(ctx context.Context, r *provider.Request, on func(provider.Event)) (*provider.Response, error) {
+	var i int
+	fmt.Sscanf(r.Label, "review-%d", &i)
+
+	answer := argusReply(i - 1)
+	if r.Label == "review-10.1" {
+		answer = "intermediate <|channel|> discarded"
+	}
+	on(provider.Event{Kind: provider.EvStart})
+	on(provider.Event{Kind: provider.EvText, Text: answer})
+	price := argusFixturePrice
+	return &provider.Response{Model: argusFixtureModel, Stop: core.StopEnd, CostUSD: &price,
+		Usage: core.Usage{InputTokens: 20, OutputTokens: 8},
+		Turn:  core.Turn{Role: core.RoleAssistant, Blocks: []core.Block{core.Text(answer)}, Origin: core.OriginModel}}, nil
+}
+func TestArgusCorrection(t *testing.T) {
+	o, f, out, prompt := argusBatchFixture(t, 128)
+	o.Provider = argusCorrectionProvider{f}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	err := RunArgusBatch(ctx, o, prompt)
+	argusWriteFixture(t, "ARGUS_CORRECT", out.Bytes())
+	if bytes.Contains(out.Bytes(), []byte("intermediate")) || bytes.Count(out.Bytes(), []byte(`"type":"argus_turn"`)) != 129 ||
+		bytes.Count(out.Bytes(), []byte(`"type":"argus_answer"`)) != 128 || !bytes.Contains(out.Bytes(), []byte(`"type":"argus_batch"`)) {
+		t.Fatal("provider correction lost or duplicated answers")
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }
