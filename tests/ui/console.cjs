@@ -14,6 +14,10 @@ const role = (page, name) => page.getByRole('button', {name, exact:true});
 const link = (page, name) => page.getByRole('link', {name, exact:true});
 const heading = (page, name) => page.getByRole('heading', {name, exact:true});
 const last = calls => calls.at(-1);
+const revision = (number,changes = {}) => ({
+  number,head:'a'.repeat(40),base:'b'.repeat(40),baseRef:'main',private:true,restricted:false,draft:false,
+  allowed:true,permit:'synthetic-approval-' + number,...changes
+});
 const project = (repo, id) => ({
   repo, id, branch:'main', installation:42, repositoryId:100, private:true, enabled:true,
   automatic:false, depth:'standard', team:8, budget:4, timeoutMinutes:90, memoryDays:30,
@@ -67,7 +71,7 @@ async function session(t, {state = fixture(), signedIn = true, respond, respondS
       }
       const call = {target, method:req.method(), data:req.postDataJSON()};
       calls.push(call);
-      return route.fulfill(respond?.(call) || {json:{ok:true}});
+      return route.fulfill(respond?.(call) || {json:target.endsWith('/preview') ? revision(call.data.number) : {ok:true}});
     }
     const file = url.pathname.slice(1) || 'index.html';
     if (!/^[a-z0-9.-]+$/.test(file) || file.startsWith('.')) {
@@ -97,6 +101,15 @@ async function navigate(page, target) {
 async function submit(page, label) {
   const dialog = page.getByRole('dialog');
   await role(dialog, label).click();
+  await dialog.waitFor({state:'hidden'});
+}
+
+async function approveReview(page) {
+  await role(page,'Preview revision').click();
+  const dialog = page.getByRole('dialog',{name:'Confirm review'});
+  assert.equal(await role(dialog,'Start review').isDisabled(),true);
+  await dialog.getByLabel(/I approve reviewing PR/).check();
+  await role(dialog,'Start review').click();
   await dialog.waitFor({state:'hidden'});
 }
 
@@ -263,8 +276,8 @@ test('reviews and baseline maps are distinct jobs and failures remain visible', 
   const {page,calls} = await session(t,{state});
   await role(page,'Run review').click();
   await page.getByLabel('Pull request number').fill('44');
-  await submit(page,'Start review');
-  assert.deepEqual(last(calls),{target:'/api/projects/p1/run',method:'POST',data:{number:44}});
+  await approveReview(page);
+  assert.deepEqual(last(calls),{target:'/api/projects/p1/run',method:'POST',data:{number:44,permit:revision(44).permit}});
   await link(page,'Lyra/merchant #44').click();
   await heading(page,'Safeguard failures').waitFor();
   assert.equal(await page.locator('[data-plain]').count(),0);
@@ -307,8 +320,8 @@ test('opening, searching and selecting an open PR still requires a separate revi
   assert.match(await review.innerText(),/publish comments on GitHub/);
   assert.equal(await review.locator('.pull-preview bdi').first().innerText(),pulls[0].title);
   assert.deepEqual(calls,[{target:'/api/projects/p1/pulls',method:'GET',data:null}]);
-  await submit(page,'Start review');
-  assert.deepEqual(last(calls),{target:'/api/projects/p1/run',method:'POST',data:{number:42}});
+  await approveReview(page);
+  assert.deepEqual(last(calls),{target:'/api/projects/p1/run',method:'POST',data:{number:42,permit:revision(42).permit}});
 });
 
 test('PR picker resets on project change, handles empty and failed lists, and keeps manual entry available', async t => {
@@ -343,8 +356,167 @@ test('PR picker resets on project change, handles empty and failed lists, and ke
   await role(picker,'Enter a number manually').click();
   assert.equal(await input.inputValue(),'12');
   assert.equal(calls.filter(call => call.method !== 'GET').length,0);
-  await submit(page,'Start review');
-  assert.deepEqual(last(calls),{target:'/api/projects/p2/run',method:'POST',data:{number:12}});
+  await approveReview(page);
+  assert.deepEqual(last(calls),{target:'/api/projects/p2/run',method:'POST',data:{number:12,permit:revision(12).permit}});
+});
+
+async function previewDialog(page, number) {
+  await role(page,'Run review').click();
+  await page.getByLabel('Pull request number').fill(String(number));
+  await role(page,'Preview revision').click();
+  const dialog = page.getByRole('dialog',{name:'Confirm review'});
+  await dialog.waitFor();
+  return dialog;
+}
+
+test('restricted previews require a file-only deployment and never offer confirmation when blocked', async t => {
+  const state = fixture();
+  const preview = revision(72,{allowed:false,permit:'',restricted:true,private:false,draft:true,baseRef:'<b data-plain>main</b>'});
+  const {page,calls} = await session(t,{state,respond:()=>({json:preview})});
+  const dialog = await previewDialog(page,72);
+  await dialog.getByText(/Review blocked/).waitFor();
+  await dialog.getByText('Draft').waitFor();
+  assert.equal(await dialog.locator('[data-plain]').count(),0);
+  assert.match(await dialog.innerText(),/Project memory is excluded/);
+  assert.equal(await dialog.getByRole('checkbox').count(),0);
+  assert.equal(await role(dialog,'Start review').count(),0);
+  await role(dialog,'Cancel').click();
+  assert.deepEqual(calls,[{target:'/api/projects/p1/preview',method:'POST',data:{number:72}}]);
+});
+
+test('review permits are ephemeral, commit-bound and single-use even after failed submission', async t => {
+  const first = revision(37);
+  const second = revision(37,{head:'c'.repeat(64),permit:'synthetic-second-use'});
+  let previews = 0, runs = 0;
+  const {page,calls} = await session(t,{respond:call => {
+    if (call.target.endsWith('/preview')) return {json:++previews === 1 ? first : second};
+    if (++runs === 1) return {status:409,json:{error:'The head changed.'}};
+  }});
+  const dialog = await previewDialog(page,37);
+  const start = role(dialog,'Start review');
+  const approve = dialog.getByLabel(/I approve reviewing PR #37/);
+  assert.equal(await start.isDisabled(),true);
+  assert.equal((await page.content()).includes(first.permit),false);
+  assert.equal(page.url().includes(first.permit),false);
+  assert.equal(await page.evaluate(()=>localStorage.length + sessionStorage.length),0);
+  await dialog.getByText(first.head,{exact:true}).waitFor();
+  await dialog.getByText(first.base,{exact:true}).waitFor();
+  await approve.check();
+  assert.equal(calls.length,1);
+  await start.evaluate(button => {button.click();button.click();});
+  await dialog.getByText(/The head changed/).waitFor();
+  assert.equal(runs,1);
+  assert.equal(await start.count(),0);
+  assert.equal(await approve.isChecked(),false);
+  assert.deepEqual(last(calls).data,{number:37,permit:first.permit});
+  await role(dialog,'Refresh preview').click();
+  await dialog.getByText(second.head,{exact:true}).waitFor();
+  await dialog.getByText(/commits changed since your last view/).waitFor();
+  assert.equal(await approve.isChecked(),false);
+  assert.equal(await start.isDisabled(),true);
+  await approve.check();
+  await start.click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(last(calls).data,{number:37,permit:second.permit});
+  assert.equal(previews,2);
+  assert.equal(runs,2);
+});
+
+test('abandoned or expired revision approvals do not queue reviews', async t => {
+  const {page,calls} = await session(t);
+  await page.clock.install();
+  let dialog = await previewDialog(page,16);
+  await dialog.getByLabel(/I approve reviewing/).check();
+  await role(dialog,'Cancel').click();
+  dialog = await previewDialog(page,17);
+  await dialog.getByLabel(/I approve reviewing/).check();
+  await page.clock.fastForward(301000);
+  await dialog.getByText(/This preview expired/).waitFor();
+  assert.equal(await role(dialog,'Start review').count(),0);
+  assert.ok(calls.every(c=>c.target.endsWith('/preview')));
+  assert.equal(calls.length,2);
+});
+
+test('mismatched previews keep the entered PR number and never expose an approval', async t => {
+  const {page,calls} = await session(t,{respond:()=>({json:revision(76)})});
+  await role(page,'Run review').click();
+  await page.getByLabel('Pull request number').fill('75');
+  await role(page,'Preview revision').click();
+  await page.getByRole('alert').waitFor();
+  assert.equal(await page.getByLabel('Pull request number').inputValue(),'75');
+  assert.equal(await role(page,'Start review').count(),0);
+  assert.equal(calls.length,1);
+  assert.equal((await page.content()).includes(revision(76).permit),false);
+});
+
+function supplyFixture() {
+  const state = fixture();
+  const preview = revision(81,{restricted:true,private:false,supplyRun:'prior'});
+  state.system.runtime = 'file-only';
+  state.runs = [{id:'prior',number:81,projectId:'p1',repo:state.projects[0].repo,status:'completed',
+    createdAt:new Date().toISOString(),finishedAt:new Date().toISOString(),depth:'standard',team:8,
+    head:preview.head,base:preview.base,baseRef:preview.baseRef,restricted:true,
+    findings:[{path:'src/file.go',line:1,title:'Missing total',severity:'medium',confirms:2}],
+    supplyChain:[{name:'Dependency change',path:'package-lock.json',reason:'Verify the publisher.'}]}];
+  return {state,preview};
+}
+
+test('supply verification is separate from approval, optional, and valid only for the exact prior revision', async t => {
+  const {state,preview} = supplyFixture();
+  let count = 0;
+  const {page,calls} = await session(t,{state,width:320,respond:call=>{
+    if (call.target.endsWith('/preview')) {
+      ++count;
+      const changes = [{base:'d'.repeat(40)},{baseRef:'release'},{private:true,restricted:false}];
+      return {json:{...preview,permit:'approval-'+count,...changes[count-3]}};
+    }
+  }});
+  await page.evaluate(axe.source);
+  for (const verify of [false,true]) {
+    const dialog = await previewDialog(page,81);
+    await dialog.getByText('Dependency change').waitFor();
+    const approval = dialog.getByLabel(/I approve reviewing PR/);
+    const attestation = dialog.getByLabel(/I independently verified/);
+    assert.equal(await attestation.isChecked(),false);
+    assert.equal(await approval.isChecked(),false);
+    assert.deepEqual(await auditLayout(page),[]);
+    if (verify) await attestation.check();
+    assert.equal(await role(dialog,'Start review').isDisabled(),true);
+    await approval.check();
+    await role(dialog,'Start review').click();
+    await dialog.waitFor({state:'hidden'});
+    assert.deepEqual(last(calls),{method:'POST',target:'/api/projects/p1/run',data:{
+      number:81,permit:'approval-'+count,...(verify ? {supplyRun:'prior'} : {})}});
+  }
+  for (let i=0;i<3;i++) {
+    const dialog = await previewDialog(page,81);
+    assert.equal(await dialog.getByLabel(/I independently verified/).count(),0);
+    await dialog.getByText(/prior supply-chain report is unavailable/).waitFor();
+    await role(dialog,'Cancel').click();
+  }
+});
+
+test('supply alerts are independent of merge checks and restricted reviews omit memory shortcuts', async t => {
+  const {state} = supplyFixture();
+  const {page,calls} = await session(t,{state});
+  await link(page,'1 PR needs a merge check or safeguard review').click();
+  await page.getByLabel('Outcome').selectOption('supply');
+  await page.getByText('Supply verification',{exact:true}).waitFor();
+  await page.getByLabel('Search runs').fill('package-lock.json');
+  await link(page,'Lyra/merchant #81').click();
+  await heading(page,'Review safeguards').waitFor();
+  await page.getByText(/Findings stay local/).waitFor();
+  await page.getByText('Verify the publisher.').waitFor();
+  assert.equal(await role(page,'Write project memory').count(),0);
+  assert.equal(await role(page,'Rate finding').count(),1);
+  state.runs.unshift({...state.runs[0],id:'verified',createdAt:new Date(Date.now()+1000).toISOString(),supplyReviewed:'prior'});
+  await page.reload();
+  await navigate(page,'reviews/verified');
+  await link(page,'View prior review').click();
+  await page.waitForURL('**/#/reviews/prior');
+  await navigate(page,'overview');
+  assert.equal(await link(page,'1 PR needs a merge check or safeguard review').count(),0);
+  assert.equal(calls.length,0);
 });
 
 test('project memories require distinct files, organization policies send no project evidence', async t => {
@@ -869,6 +1041,24 @@ test('history compares E with E only even when depth, team and impact match D', 
   await page.getByText(/No shared configuration/).waitFor();
   await role(page,'Inspect').first().click();
   await page.getByText(/Eight independent Astra/).waitFor();
+});
+
+test('evidence-only comparisons require matching evidence-only reports', async t => {
+  const rows = ['a','b','c'].map((id,i) => {
+    const item = report(id,0.9-i*0.1,{runtime:i === 2 ? 'file-only' : 'evidence-only'});
+    Object.assign(item.configs[0],{id:'E',depth:'standard',impact:true});
+    return item;
+  });
+  const {page} = await session(t,{respond:call => call.target.endsWith('/history') ?
+    {json:{items:rows,limit:24}} : {json:rows[0]}});
+  await navigate(page,'evaluations/history');
+  await page.locator('.comparison-table').getByText('+10 pp').first().waitFor();
+  assert.equal(await page.locator('.history-table').getByText('Evidence-only runtime').count(),2);
+  await page.getByLabel('Reference evaluation').selectOption(rows[2].id);
+  await page.getByText(/hidden because.*runtime/).waitFor();
+  await role(page,'Inspect').first().click();
+  await page.getByText(/supplied change evidence in an empty workspace/).waitFor();
+  assert.equal(await page.getByText(/4 KiB of extra/).count(),0);
 });
 
 test('bounded summary import rejects malformed files locally then opens the saved report', async t => {

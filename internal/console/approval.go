@@ -1,0 +1,275 @@
+package console
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"reflect"
+	"slices"
+	"time"
+
+	"github.com/anemos-labs/argus/internal/github"
+	"github.com/anemos-labs/argus/internal/webhook"
+)
+
+const (
+	permitLifetime = 5 * time.Minute
+	maxPermits     = 128
+)
+
+// A permit is scoped to the authenticated control plane. Neither the token
+// nor the project and App snapshot is persisted in review history.
+type permit struct {
+	app      *github.App
+	project  Project
+	fileOnly bool
+	number   int
+	expires  time.Time
+	approval webhook.Approval // an empty head denotes an in-flight preview
+}
+
+type revisionPreview struct {
+	Number     int    `json:"number"`
+	Head       string `json:"head"`
+	Base       string `json:"base"`
+	BaseRef    string `json:"baseRef"`
+	Restricted bool   `json:"restricted"`
+	Private    bool   `json:"private"`
+	Draft      bool   `json:"draft"`
+	Allowed    bool   `json:"allowed"`
+	Permit     string `json:"permit"`
+	SupplyRun  string `json:"supplyRun,omitempty"`
+}
+
+type approvalRequest struct {
+	number    int
+	permit    string
+	supplyRun string
+}
+
+// Reject repeated keys, aliases, nulls and missing numbers. Zero is an
+// intentional map request, so it must never be inferred from an omission.
+func (v *approvalRequest) UnmarshalJSON(data []byte) error {
+	invalid := errors.New("invalid review request")
+	d := json.NewDecoder(bytes.NewReader(data))
+	if token, err := d.Token(); err != nil || token != json.Delim('{') {
+		return invalid
+	}
+	in := approvalRequest{number: -1}
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return invalid
+		}
+		switch key {
+		case "number":
+			if in.number >= 0 || d.Decode(&in.number) != nil || in.number < 0 || in.number > 2147483647 {
+				return invalid
+			}
+		case "permit":
+			if in.permit != "" || d.Decode(&in.permit) != nil || in.permit == "" || len(in.permit) > 128 {
+				return invalid
+			}
+		case "supplyRun":
+			if in.supplyRun != "" || d.Decode(&in.supplyRun) != nil || in.supplyRun == "" || len(in.supplyRun) > 128 {
+				return invalid
+			}
+		default:
+			return invalid
+		}
+	}
+	if _, err := d.Token(); err != nil || in.number < 0 {
+		return invalid
+	}
+	*v = in
+	return nil
+}
+
+func permitKey(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return string(sum[:])
+}
+
+// Map refreshes do not change the settings the operator agreed to. Capture
+// every other project field, including newly added policy fields.
+func approvalProject(p Project) Project {
+	p.Map, p.MapAt = nil, nil
+	return p
+}
+
+// Checked again at worker dispatch. Expiry applies to submission only.
+func approvalCurrent(p Project, a permit, app *github.App, fileOnly bool) bool {
+	return app != nil && app == a.app && p.Enabled && fileOnly == a.fileOnly &&
+		(!a.approval.Restricted || fileOnly) && reflect.DeepEqual(approvalProject(p), a.project)
+}
+
+// Called under s.mu at catalog commits and before reservations. Also invalidate
+// in-flight previews if a project is removed and added back with the same ID.
+func (s *Service) pruneApprovals(next catalog) {
+	now := time.Now()
+	for key, a := range s.approvals {
+		p := next.project(a.project.ID)
+		if !s.cfg.Live || !now.Before(a.expires) || p == nil || !approvalCurrent(*p, a, s.app, s.cfg.Review.FileOnly) {
+			delete(s.approvals, key)
+		}
+	}
+}
+
+// Only complete evidence for the exact reviewed commits is eligible. The
+// operator must separately opt into using it when submitting the permit.
+func (a permit) matchesSupply(run *Run) bool {
+	return run != nil && run.ID != "" && len(run.ID) <= 128 && run.ProjectID == a.project.ID &&
+		run.Repo == a.project.Repo && run.Number == a.number && run.Restricted == a.approval.Restricted &&
+		run.Head == a.approval.Head && run.Base == a.approval.Base && run.BaseRef == a.approval.BaseRef &&
+		run.FinishedAt != nil && run.Status == "completed" && len(run.SupplyChain) > 0 && run.SupplyReviewed == ""
+}
+
+func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var req approvalRequest
+	if !body(w, r, &req) {
+		return
+	}
+	if req.number == 0 || req.permit != "" || req.supplyRun != "" {
+		reject(w, 400, "Choose a positive pull request number.")
+		return
+	}
+	s.mu.Lock()
+	p := s.db.project(r.PathValue("id"))
+	if p == nil {
+		s.mu.Unlock()
+		reject(w, 404, "Project not found.")
+		return
+	}
+	if !s.cfg.Live || s.app == nil || !p.Enabled {
+		s.mu.Unlock()
+		reject(w, 409, "Enable this project on a connected deployment first.")
+		return
+	}
+	s.pruneApprovals(s.db)
+	if len(s.approvals) >= maxPermits {
+		s.mu.Unlock()
+		reject(w, 429, "Too many active previews. Wait a few minutes and try again.")
+		return
+	}
+	a := permit{app: s.app, project: approvalProject(*p), fileOnly: s.cfg.Review.FileOnly,
+		number: req.number, expires: time.Now().Add(permitLifetime)}
+	a.project.Models = slices.Clone(p.Models)
+	a.project.Rules = slices.Clone(p.Rules)
+	token := rand.Text()
+	key := permitKey(token)
+	if s.approvals == nil {
+		s.approvals = make(map[string]permit)
+	}
+	s.approvals[key] = a
+	s.mu.Unlock()
+
+	// The reservation bounds simultaneous requests and records revocation
+	// across remote calls. A failed or blocked preview leaves no permit.
+	issued := false
+	defer func() {
+		if !issued {
+			s.mu.Lock()
+			delete(s.approvals, key)
+			s.mu.Unlock()
+		}
+	}()
+	project := a.project
+	client, err := a.app.InboxClientFor(r.Context(), project.Installation, project.Repo)
+	if err != nil {
+		reject(w, 502, "Could not get read access for this project.")
+		return
+	}
+	meta, err := client.Repository(r.Context(), project.Repo)
+	if err != nil || meta.Installation != project.Installation || meta.ID != project.RepositoryID || meta.Disabled || meta.Archived {
+		reject(w, 502, "Could not verify the GitHub repository. Refresh the project and retry.")
+		return
+	}
+	// ReadPR checks the number, owner/name, both commit IDs and base ref.
+	pr, err := client.ReadPR(r.Context(), project.Repo, req.number)
+	if err != nil || pr.Base.Repo.ID != project.RepositoryID {
+		reject(w, 502, "Could not verify this pull request for the selected project.")
+		return
+	}
+	if pr.State != "open" {
+		reject(w, 409, "This pull request is closed.")
+		return
+	}
+	restricted := pr.NeedsApproval(meta)
+	out := revisionPreview{Number: req.number, Head: pr.Head.SHA, Base: pr.Base.SHA, BaseRef: pr.Base.Ref,
+		Restricted: restricted, Private: meta.Private, Draft: pr.Draft, Allowed: !restricted || a.fileOnly}
+	s.mu.Lock()
+	s.pruneApprovals(s.db)
+	_, current := s.approvals[key]
+	if !current || r.Context().Err() != nil {
+		s.mu.Unlock()
+		reject(w, 409, "Project access changed. Preview this pull request again.")
+		return
+	}
+	if out.Allowed {
+		a.approval = webhook.Approval{Head: out.Head, Base: out.Base, BaseRef: out.BaseRef, Restricted: restricted}
+		for i := range s.db.Runs {
+			if run := &s.db.Runs[i]; a.matchesSupply(run) {
+				out.SupplyRun = run.ID
+				a.approval.SupplyRun = run.ID
+				break
+			}
+		}
+		a.expires = time.Now().Add(permitLifetime)
+		s.approvals[key] = a
+		out.Permit, issued = token, true
+	}
+	s.mu.Unlock()
+	response(w, 200, out)
+}
+
+func (s *Service) start(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var req approvalRequest
+	if !body(w, r, &req) {
+		return
+	}
+	if req.number == 0 && (req.permit != "" || req.supplyRun != "") || req.number > 0 && req.permit == "" {
+		reject(w, 400, "Preview a pull request before review, or send only zero for a map.")
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var a permit
+	if req.number > 0 {
+		// Consume before validating or queuing. Concurrent retries and failed
+		// admissions always require fresh operator confirmation.
+		key := permitKey(req.permit)
+		a = s.approvals[key]
+		delete(s.approvals, key)
+	}
+	p := s.db.project(r.PathValue("id"))
+	if p == nil {
+		reject(w, 404, "Project not found.")
+		return
+	}
+	job := webhook.Job{Installation: p.Installation, RepositoryID: p.RepositoryID, Repo: p.Repo, Number: req.number, Reason: "manual"}
+	if req.number > 0 {
+		if a.number != req.number || a.approval.Head == "" || !time.Now().Before(a.expires) ||
+			!approvalCurrent(*p, a, s.app, s.cfg.Review.FileOnly) || r.Context().Err() != nil ||
+			req.supplyRun != "" && (req.supplyRun != a.approval.SupplyRun || !a.matchesSupply(s.db.run(req.supplyRun))) {
+			reject(w, 409, "This approval is no longer valid. Preview the pull request again.")
+			return
+		}
+		a.approval.SupplyRun = req.supplyRun
+		approval := a.approval
+		job.Approval, job.Head = &approval, approval.Head
+	}
+	if !s.enqueue(*p, job) {
+		reject(w, 409, "Check project status, worker availability and queue capacity.")
+		return
+	}
+	if job.Approval != nil {
+		s.approvedJobs[job.Approval] = a
+	}
+	ok(w)
+}

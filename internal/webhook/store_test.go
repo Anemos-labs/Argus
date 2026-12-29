@@ -57,7 +57,7 @@ func TestReplayRestartAndPrivacy(t *testing.T) {
 	cases := []struct{ event, body string }{
 		{"pull_request", fmt.Sprintf(prEvent, "opened", "false")},
 		{"pull_request", fmt.Sprintf(prEvent, "closed", "false")},
-		{"issue_comment", `{"action":"created","installation":{"id":7},"repository":{"id":22,"full_name":"o/r"},"issue":{"number":12,"pull_request":{}},"comment":{"id":27,"body":"@argus review private example","author_association":"OWNER","user":{"type":"User"}}}`},
+		{"issue_comment", `{"action":"created","installation":{"id":7},"repository":` + privateRepo + `,"issue":{"number":12,"pull_request":{}},"comment":{"id":27,"body":"@argus review private example","author_association":"OWNER","user":{"type":"User"}}}`},
 		{"push", fmt.Sprintf(`{"installation":{"id":7},"repository":{"id":22,"full_name":"o/r","default_branch":"main"},"ref":"refs/heads/main","after":%q}`, validHead)},
 	}
 	for _, tc := range cases {

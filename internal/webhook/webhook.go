@@ -30,6 +30,17 @@ type Job struct {
 	Head      string
 	Reason    string
 	CommentID int64
+	// Approval is created only by the authenticated control plane. An
+	// incoming delivery can never attach a manual approval to a job.
+	Approval *Approval `json:"-"`
+}
+
+// Approval binds a manual review decision to the exact revisions and base
+// branch the operator inspected. This is an internal control-plane value.
+type Approval struct {
+	Head, Base, BaseRef string
+	Restricted          bool
+	SupplyRun           string
 }
 
 // Handler serves the webhook endpoint. Use one instance for all requests and
@@ -219,22 +230,51 @@ func verify(secret, body []byte, header string) (digest, bool) {
 	return sha256.Sum256(signature[:]), true
 }
 
+// These fields come only from the signed body. A missing or null private flag
+// has the zero value and never qualifies a repository for review.
+type deliveryRepository struct {
+	ID            int64   `json:"id"`
+	FullName      string  `json:"full_name"`
+	DefaultBranch string  `json:"default_branch"`
+	Private       bool    `json:"private"`
+	Visibility    *string `json:"visibility"`
+	Fork          bool    `json:"fork"`
+}
+
+func (r deliveryRepository) private() bool {
+	return r.Private && (r.Visibility == nil || *r.Visibility == "private")
+}
+
+func (r deliveryRepository) matches(target deliveryRepository) bool {
+	return r.private() && !r.Fork && r.ID == target.ID && ValidRepo(r.FullName) &&
+		strings.EqualFold(r.FullName, target.FullName)
+}
+
+type deliveryRef struct {
+	SHA  string             `json:"sha"`
+	Repo deliveryRepository `json:"repo"`
+}
+
 type payload struct {
 	Action       string `json:"action"`
 	Installation struct {
 		ID int64 `json:"id"`
 	} `json:"installation"`
-	Repository struct {
-		ID            int64  `json:"id"`
-		FullName      string `json:"full_name"`
-		DefaultBranch string `json:"default_branch"`
-	} `json:"repository"`
+	Sender struct {
+		Type string `json:"type"`
+	} `json:"sender"`
+	Repository  deliveryRepository `json:"repository"`
 	PullRequest *struct {
-		Number int  `json:"number"`
-		Draft  bool `json:"draft"`
-		Head   struct {
-			SHA string `json:"sha"`
-		} `json:"head"`
+		Number            int         `json:"number"`
+		Draft             bool        `json:"draft"`
+		Head              deliveryRef `json:"head"`
+		Base              deliveryRef `json:"base"`
+		AuthorAssociation string      `json:"author_association"`
+		User              struct {
+			ID    int64  `json:"id"`
+			Type  string `json:"type"`
+			Login string `json:"login"`
+		} `json:"user"`
 	} `json:"pull_request"`
 	Issue *struct {
 		Number      int       `json:"number"`
@@ -264,8 +304,13 @@ const (
 
 var (
 	repositoryRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,38}/[a-zA-Z0-9_.-]{1,100}$`)
+	authorRE     = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$`)
 	commitRE     = regexp.MustCompile(`^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$`)
 )
+
+func trustedAssociation(association string) bool {
+	return association == "OWNER" || association == "MEMBER" || association == "COLLABORATOR"
+}
 
 // ValidRepo checks the owner/name form before use in URLs or file names.
 func ValidRepo(name string) bool {
@@ -306,7 +351,7 @@ func parse(event string, body []byte, bot string) (Job, route, string) {
 	if err := json.Unmarshal(body, &p); err != nil {
 		return Job{}, ignore, "not JSON"
 	}
-	if p.Installation.ID <= 0 || p.Repository.ID < 0 || !ValidRepo(p.Repository.FullName) {
+	if p.Installation.ID <= 0 || p.Repository.ID <= 0 || !ValidRepo(p.Repository.FullName) {
 		return Job{}, ignore, "invalid installation or repository"
 	}
 	j := Job{Installation: p.Installation.ID, RepositoryID: p.Repository.ID, Repo: p.Repository.FullName}
@@ -323,14 +368,27 @@ func parse(event string, body []byte, bot string) (Job, route, string) {
 		default:
 			return Job{}, ignore, "unsupported action"
 		}
-		if !validCommit(j.Head) {
-			return Job{}, ignore, "invalid commit"
-		}
+		// A signed close or draft can still stop existing work after the
+		// head repository disappears or the project's visibility changes.
 		if p.PullRequest.Draft {
 			if p.Action == "synchronize" {
 				return j, cancel, "draft"
 			}
 			return Job{}, ignore, "draft"
+		}
+		if !validCommit(j.Head) {
+			return Job{}, ignore, "invalid commit"
+		}
+		if !p.Repository.private() {
+			return Job{}, ignore, "repository is not explicitly private"
+		}
+		pr := p.PullRequest
+		if p.Repository.Fork || !pr.Head.Repo.matches(p.Repository) || !pr.Base.Repo.matches(p.Repository) {
+			return Job{}, ignore, "pull request must stay within the same private repository"
+		}
+		if p.Sender.Type == "Bot" || pr.User.Type != "User" || pr.User.ID <= 0 || !authorRE.MatchString(pr.User.Login) ||
+			strings.EqualFold(pr.User.Login, "ghost") || !trustedAssociation(pr.AuthorAssociation) {
+			return Job{}, ignore, "untrusted pull request author"
 		}
 		return j, review, ""
 
@@ -339,12 +397,15 @@ func parse(event string, body []byte, bot string) (Job, route, string) {
 			p.Issue.PullRequest == nil || p.Comment == nil || p.Comment.ID <= 0 {
 			return Job{}, ignore, "not a new comment on a pull request"
 		}
+		// An issue_comment identifies the commenter, not the PR author or
+		// head repository. The worker must check the live PR before review.
+		if !p.Repository.private() {
+			return Job{}, ignore, "repository is not explicitly private"
+		}
 		if p.Comment.User.Type != "User" {
 			return Job{}, ignore, "a bot's comment or unknown account"
 		}
-		switch p.Comment.AuthorAssociation {
-		case "OWNER", "MEMBER", "COLLABORATOR":
-		default:
+		if !trustedAssociation(p.Comment.AuthorAssociation) {
 			return Job{}, ignore, "author may not command reviews"
 		}
 		if !Commands(bot, p.Comment.Body) {

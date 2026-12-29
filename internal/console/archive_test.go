@@ -137,7 +137,7 @@ func TestConsoleRemoveScopesStorageAndHistory(t *testing.T) {
 	f.call(atlasAPI+"memory", memory.Input{Text: "shared policy", Org: true}, 200)
 	removedMap := archivedMap(t, f, target)
 	retainedMap := archivedMap(t, f, sibling)
-	f.call(atlasAPI+"run", map[string]int{"number": 52}, 200)
+	f.manual(atlasAPI, 52)
 	f.next().result <- review.Outcome{Status: "completed", Message: "private project history"}
 	f.idle()
 	f.call(atlasAPI+"remove", confirmRemoval(target.Repo), 200)
@@ -182,7 +182,7 @@ func TestConsoleRemoveBlocksUntilWorkerExits(t *testing.T) {
 		<-release
 		return review.Outcome{Status: "canceled"}
 	}
-	f.call(atlasAPI+"run", map[string]int{"number": 17}, 200)
+	f.manual(atlasAPI, 17)
 	var active string
 	select {
 	case active = <-started:

@@ -22,7 +22,7 @@ function differences(a,b) {
   const fields = [['protocol','protocol'],['assessment','assessment'],['model','model'],['effort','effort'],['corpus','corpus']];
   const issues = fields.filter(([key]) => !a[key] || a[key] !== b[key]).map(([,name]) => name);
   if (!splits(a) || splits(a) !== splits(b)) issues.push('split');
-  if (runtime(a) !== runtime(b) || !['docker','file-only'].includes(runtime(a))) issues.push('runtime');
+  if (runtime(a) !== runtime(b) || !['docker','file-only','evidence-only'].includes(runtime(a))) issues.push('runtime');
   return issues;
 }
 

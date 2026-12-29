@@ -17,8 +17,14 @@ func gateResult(mode string, out Outcome) (string, string) {
 	if len(out.PolicyFailures) > 0 {
 		return "failure", fmt.Sprintf("%d required project rules need attention. See Argus for details.", len(out.PolicyFailures))
 	}
+	if out.supplyPending() {
+		return "action_required", "Independent verification of dependency or build inputs is required in Argus for this revision."
+	}
 	for _, f := range out.Findings {
 		if mode == "all" || f.Severity == "critical" || f.Severity == "high" {
+			if out.Restricted {
+				return "failure", "The review threshold was reached. Check the private results in Argus."
+			}
 			return "failure", "A corroborated finding met the selected threshold. See the pull request review."
 		}
 	}

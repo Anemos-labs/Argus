@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anemos-labs/argus/internal/changes"
 	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/github"
 	"github.com/anemos-labs/argus/internal/harness"
@@ -22,6 +21,7 @@ import (
 // Config contains deployment settings and the effective project policy for
 // one review. Neither repository content nor a webhook can set these values.
 type Config struct {
+	Restricted                                 bool
 	FileOnly                                   bool
 	RelatedPaths                               []string
 	Panel                                      bool
@@ -36,12 +36,16 @@ type Config struct {
 }
 
 func (c Config) Harness() harness.Config {
-	return harness.Config{FileOnly: c.FileOnly, Team: c.Team, Depth: c.Depth, Image: c.Image, Budget: c.Budget}
+	return harness.Config{FileOnly: c.FileOnly, NoRecon: c.Restricted, Team: c.Team, Depth: c.Depth, Image: c.Image, Budget: c.Budget}
 }
 
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
 // traces, command output and credentials never go into the job history.
 type Outcome struct {
+	Restricted     bool             `json:"restricted,omitempty"`
+	SupplyChain    []policy.Failure `json:"supplyChain,omitempty"`
+	SupplyReviewed string           `json:"supplyReviewed,omitempty"`
+	BaseRef        string           `json:"baseRef,omitempty"`
 	CostUSD        float64          `json:"costUsd"`
 	GateConclusion string           `json:"gateConclusion,omitempty"`
 	PolicyFailures []policy.Failure `json:"policyFailures"`
@@ -139,34 +143,44 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if j.Installation < 1 || j.RepositoryID < 1 || !github.ValidRepo(j.Repo) || j.Number < 0 || rn.App == nil {
 		return fail("Invalid installation or project.")
 	}
+	// Do not obtain a write grant, start Git, or contact a model while the
+	// provenance and revision of a PR are still unverified.
 	var err error
+	var metadata *github.Client
 	if j.Number == 0 {
-		gh, err = rn.App.ReadOnlyClientFor(ctx, j.Installation, j.Repo)
+		metadata, err = rn.App.ReadOnlyClientFor(ctx, j.Installation, j.Repo)
 	} else {
-		gh, err = rn.App.ClientFor(ctx, j.Installation, j.Repo)
+		metadata, err = rn.App.InboxClientFor(ctx, j.Installation, j.Repo)
 	}
 	if err != nil {
 		return fail("Could not obtain a repository-scoped GitHub credential.")
 	}
-	repo, err := gh.Repository(ctx, j.Repo)
+	repo, err := metadata.Repository(ctx, j.Repo)
 	if err != nil || repo.ID != j.RepositoryID || repo.Disabled || repo.Archived {
 		return fail("Project identity or access changed. Refresh the GitHub installation.")
 	}
-	trusted, err := gh.BranchSHA(ctx, j.Repo, repo.DefaultBranch)
-	if err != nil {
-		return fail("Could not read the default branch.")
-	}
-	out.Base = trusted
 	var pr *github.PullRequest
+	reader := metadata
 	if j.Number != 0 {
-		pr, err = gh.PR(ctx, j.Repo, j.Number)
+		pr, err = metadata.ReadPR(ctx, j.Repo, j.Number)
 		if err != nil || pr.Base.Repo.ID != j.RepositoryID {
 			return fail("Could not verify this pull request.")
 		}
-		if pr.State != "open" || (pr.Draft && j.Reason != "command" && j.Reason != "manual") {
-			return finish("skipped", "The pull request is closed or a draft.")
+		out.Head, out.Base, out.BaseRef = pr.Head.SHA, pr.Base.SHA, pr.Base.Ref
+		out.Restricted = pr.NeedsApproval(repo)
+		if !admitted(j, pr, repo, rn.Cfg.FileOnly) {
+			return finish("skipped", "The revision or its origin is ineligible. Preview the current pull request in Argus.")
 		}
-		out.Head, out.Base = pr.Head.SHA, pr.Base.SHA
+		reader, err = rn.App.ReadOnlyClientFor(ctx, j.Installation, j.Repo)
+		if err != nil {
+			return fail("Could not obtain a read-only credential for the approved revision.")
+		}
+	}
+	trusted, err := reader.BranchSHA(ctx, j.Repo, repo.DefaultBranch)
+	if err != nil {
+		return fail("Could not read the default branch.")
+	}
+	if pr != nil {
 		if rn.Cfg.Gate != "" && rn.Cfg.Gate != "off" {
 			check, err = rn.App.ChecksClientFor(ctx, j.Installation, j.Repo)
 			if err == nil {
@@ -176,12 +190,18 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 				return fail("Could not start the required check. Verify Checks write permission.")
 			}
 		}
-		if j.CommentID != 0 {
-			_ = gh.React(ctx, j.Repo, j.CommentID, "eyes")
+		if !out.Restricted {
+			gh, err = rn.App.ClientFor(ctx, j.Installation, j.Repo)
+			if err != nil {
+				return fail("Could not obtain review publication permission.")
+			}
+			if j.CommentID != 0 {
+				_ = gh.React(ctx, j.Repo, j.CommentID, "eyes")
+			}
+			walk = rn.walkthrough(ctx, gh, j, nil, fmt.Sprintf("Reviewing %s with %d agents at %s depth.", short(pr.Head.SHA), rn.Cfg.Team, rn.Cfg.Depth))
 		}
-		walk = rn.walkthrough(ctx, gh, j, nil, fmt.Sprintf("Reviewing %s with %d agents at %s depth.", short(pr.Head.SHA), rn.Cfg.Team, rn.Cfg.Depth))
 	} else {
-		out.Head = trusted
+		out.Head, out.Base = trusted, trusted
 	}
 	progress("Fetching and verifying Git revisions.")
 	dir, err := os.MkdirTemp(rn.Cfg.Work, "job-")
@@ -190,18 +210,18 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	}
 	defer os.RemoveAll(dir)
 	src := filepath.Join(dir, "src")
-	token, err := gh.FetchToken(ctx)
+	token, err := reader.FetchToken(ctx)
 	if err != nil {
 		return fail("The read-only checkout credential is unavailable.")
 	}
-	mergeBase, err := checkout(ctx, token, j.Repo, repo.DefaultBranch, trusted, src, pr)
+	mergeBase, err := checkout(ctx, token, j.Repo, repo.DefaultBranch, trusted, src, pr, out.Restricted)
 	if err != nil {
 		return fail("The checkout could not be verified. The branch may have moved.")
 	}
-	progress("Mapping dependencies and checking memory against the default branch.")
+	progress("Mapping dependencies against verified Git objects.")
 	// Only default-branch objects can establish memory evidence. Project access
 	// is bound to stable installation and repository IDs as well as full name.
-	if current, e := gh.BranchSHA(ctx, j.Repo, repo.DefaultBranch); e != nil || current != trusted {
+	if current, e := reader.BranchSHA(ctx, j.Repo, repo.DefaultBranch); e != nil || current != trusted {
 		return finish("skipped", "The default branch changed during checkout. Refresh the map.")
 	}
 	scope := memory.Scope{Installation: j.Installation, RepositoryID: j.RepositoryID, Repo: j.Repo}
@@ -218,7 +238,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		return fail("Could not build a verified dependency map.")
 	}
 	out.Map = &mapping
-	if rn.Memory != nil {
+	if rn.Memory != nil && !out.Restricted {
 		focus := append(append([]string(nil), mapping.ChangedPaths...), mapping.ImpactedPaths...)
 		out.Memory, err = rn.Memory.ValidateFor(ctx, scope, src, trusted, focus)
 		if err != nil {
@@ -235,19 +255,8 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		}
 		return finish("completed", "Default branch indexed and memory revalidated.")
 	}
-	if len(rn.Cfg.Rules) > 0 {
-		diff, e := changes.Read(ctx, src, mergeBase, pr.Head.SHA)
-		if e != nil || diff.Partial {
-			return finish("partial", "Could not check the complete set of files against the required project rules.")
-		}
-		var all, evidence []string
-		for _, f := range diff.Files {
-			all = append(all, f.Path)
-			if f.Evidence {
-				evidence = append(evidence, f.Path)
-			}
-		}
-		out.PolicyFailures = policy.EvaluateWithEvidence(rn.Cfg.Rules, all, evidence)
+	if !rn.requirements(ctx, src, mergeBase, j, &out) {
+		return finish("partial", "Could not verify the complete set of changes for dependency and project requirements.")
 	}
 	progress("Reviewing the change and its callers with Sleipnir.")
 	report, err = rn.scan(ctx, src, dir, pr, mergeBase, &out)
@@ -258,23 +267,24 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		return finish("partial", "The review did not finish all required checks. Nothing was published.")
 	}
 	items, withheld := report.actionable()
-	progress("Rechecking the pull request before posting.")
-	latest, err := gh.PR(ctx, j.Repo, j.Number)
+	progress("Rechecking the pull request and project before completing the review.")
+	latest, err := metadata.ReadPR(ctx, j.Repo, j.Number)
 	if err != nil {
 		return fail("Could not confirm the pull request is still current.")
 	}
 	if !sameRevision(pr, latest) {
 		return finish("skipped", "The pull request changed. Stale results were withheld.")
 	}
+	currentRepo, e := metadata.Repository(ctx, j.Repo)
+	if e != nil {
+		return fail("Could not recheck the project before completing the review.")
+	}
+	if currentRepo.ID != repo.ID || currentRepo.DefaultBranch != repo.DefaultBranch || currentRepo.Private != repo.Private ||
+		!admitted(j, latest, currentRepo, rn.Cfg.FileOnly) {
+		return finish("skipped", "Project access, visibility or review authorization changed. Preview the current revision again.")
+	}
 	if out.Memory.Included > 0 {
-		currentRepo, e := gh.Repository(ctx, j.Repo)
-		if e != nil {
-			return fail("Could not recheck the project before publishing.")
-		}
-		if currentRepo.ID != repo.ID || currentRepo.DefaultBranch != repo.DefaultBranch || currentRepo.Archived || currentRepo.Disabled {
-			return finish("skipped", "Project access or the default branch changed. Refresh the project and review again.")
-		}
-		target, e := gh.BranchSHA(ctx, j.Repo, currentRepo.DefaultBranch)
+		target, e := reader.BranchSHA(ctx, j.Repo, currentRepo.DefaultBranch)
 		if e != nil {
 			return fail("Could not recheck the default branch before publishing.")
 		}
@@ -306,6 +316,17 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		at := f.at()
 		out.Findings = append(out.Findings, Summary{Confirms: f.Confirms, SupportingModels: out.supportingModels(f), Severity: bound(f.Severity, 24), Category: bound(f.Category, 96), Title: bound(f.Title, 240), Path: bound(at.File, 320), Line: at.Line})
 	}
+	// Public, external, automated and ambiguous changes never receive
+	// comments, model text or memory. Only our fixed check can leave Argus.
+	if out.Restricted {
+		if withheld > 0 {
+			return finish("partial", "Some findings lacked evidence. Review this revision manually.")
+		}
+		if out.supplyPending() {
+			return finish("completed", "Independent supply chain verification is required. Findings remain in Argus.")
+		}
+		return finish("completed", "Restricted review complete. Findings remain in Argus.")
+	}
 	out.Posted, err = rn.post(ctx, gh, latest, report)
 	if err != nil {
 		return fail("GitHub did not accept the review. Check permissions and retry.")
@@ -313,6 +334,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	state := ""
 	if len(out.PolicyFailures) > 0 {
 		state = fmt.Sprintf("%d required project rules need attention. See Argus for details.", len(out.PolicyFailures))
+	}
+	if out.supplyPending() {
+		state = strings.TrimSpace(state + " Independent supply chain verification is required in Argus.")
 	}
 	if !rn.update(ctx, gh, j, walk, report, state) {
 		return fail("Could not publish the final walkthrough.")
@@ -323,6 +347,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if withheld > 0 {
 		walk = 0
 		return finish("partial", fmt.Sprintf("%d findings posted. %d lacked sufficient publication evidence.", out.Posted, withheld))
+	}
+	if out.supplyPending() {
+		return finish("completed", "Independent supply chain verification is required. Check the flagged inputs in Argus.")
 	}
 	if len(out.PolicyFailures) > 0 {
 		return finish("completed", fmt.Sprintf("%d project rules require attention. %d new findings posted.", len(out.PolicyFailures), out.Posted))
@@ -354,6 +381,7 @@ func complete(r *Report) bool {
 func (rn *Runner) scan(ctx context.Context, src, dir string, pr *github.PullRequest, mergeBase string, out *Outcome) (*Report, error) {
 	hints := out.Map.Context(12288) + "\n" + out.Memory.Context
 	cfg := rn.Cfg
+	cfg.Restricted = out.Restricted
 	cfg.RelatedPaths = out.Map.ImpactedPaths
 	report, stats, err := assess(ctx, cfg, src, dir, mergeBase, pr.Head.SHA, hints, out)
 	out.Workers, out.InputTokens, out.OutputTokens, out.CostUSD = stats.Workers, stats.InputTokens, stats.OutputTokens, stats.CostUSD

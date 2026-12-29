@@ -31,7 +31,11 @@ func TestValid(t *testing.T) {
 	}
 }
 
-const prEvent = `{"action":"%s","installation":{"id":7},"repository":{"id":22,"full_name":"o/r"},"pull_request":{"number":12,"draft":%s,"head":{"sha":"abcdeabcdeabcdeabcdeabcdeabcdeabcdeabcde"}}}`
+const privateRepo = `{"id":22,"full_name":"o/r","private":true,"fork":false}`
+const prEvent = `{"action":"%s","installation":{"id":7},"repository":` + privateRepo + `,
+	"pull_request":{"number":12,"draft":%s,"author_association":"MEMBER",
+	"user":{"id":4,"type":"User","login":"member"},
+	"head":{"repo":` + privateRepo + `,"sha":"` + validHead + `"},"base":{"repo":` + privateRepo + `}}}`
 
 func TestParse(t *testing.T) {
 	cases := []struct {
@@ -43,10 +47,10 @@ func TestParse(t *testing.T) {
 		{"pull_request", strings.Replace(strings.Replace(prEvent, "%s", "synchronize", 1), "%s", "false", 1), true, ""},
 		{"pull_request", strings.Replace(strings.Replace(prEvent, "%s", "opened", 1), "%s", "true", 1), false, "draft"},
 		{"pull_request", strings.Replace(strings.Replace(prEvent, "%s", "closed", 1), "%s", "false", 1), false, "action closed"},
-		{"issue_comment", `{"action":"created","installation":{"id":7},"repository":{"id":22,"full_name":"o/r"},"issue":{"number":12,"pull_request":{}},"comment":{"id":5,"body":"thanks\n@reviewer review please","author_association":"MEMBER","user":{"type":"User"}}}`, true, ""},
-		{"issue_comment", `{"action":"created","installation":{"id":7},"repository":{"id":22,"full_name":"o/r"},"issue":{"number":12,"pull_request":{}},"comment":{"id":5,"body":"@reviewer review","author_association":"NONE","user":{"type":"User"}}}`, false, "may not command"},
-		{"issue_comment", `{"action":"created","installation":{"id":7},"repository":{"id":22,"full_name":"o/r"},"issue":{"number":12},"comment":{"id":5,"body":"@reviewer review","author_association":"OWNER","user":{"type":"User"}}}`, false, "not a new comment on a pull request"},
-		{"issue_comment", `{"action":"created","installation":{"id":7},"repository":{"id":22,"full_name":"o/r"},"issue":{"number":12,"pull_request":{}},"comment":{"id":5,"body":"@reviewer review","author_association":"OWNER","user":{"type":"Bot"}}}`, false, "a bot's comment"},
+		{"issue_comment", `{"action":"created","installation":{"id":7},"repository":` + privateRepo + `,"issue":{"number":12,"pull_request":{}},"comment":{"id":5,"body":"thanks\n@reviewer review please","author_association":"MEMBER","user":{"type":"User"}}}`, true, ""},
+		{"issue_comment", `{"action":"created","installation":{"id":7},"repository":` + privateRepo + `,"issue":{"number":12,"pull_request":{}},"comment":{"id":5,"body":"@reviewer review","author_association":"NONE","user":{"type":"User"}}}`, false, "may not command"},
+		{"issue_comment", `{"action":"created","installation":{"id":7},"repository":` + privateRepo + `,"issue":{"number":12},"comment":{"id":5,"body":"@reviewer review","author_association":"OWNER","user":{"type":"User"}}}`, false, "not a new comment on a pull request"},
+		{"issue_comment", `{"action":"created","installation":{"id":7},"repository":` + privateRepo + `,"issue":{"number":12,"pull_request":{}},"comment":{"id":5,"body":"@reviewer review","author_association":"OWNER","user":{"type":"Bot"}}}`, false, "a bot's comment"},
 		{"push", `{"installation":{"id":7},"repository":{"id":22,"full_name":"o/r"}}`, false, "event push"},
 	}
 	for _, c := range cases {

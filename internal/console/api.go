@@ -21,7 +21,6 @@ import (
 	"github.com/anemos-labs/argus/internal/github"
 	"github.com/anemos-labs/argus/internal/harness"
 	"github.com/anemos-labs/argus/internal/memory"
-	"github.com/anemos-labs/argus/internal/webhook"
 )
 
 //go:embed web
@@ -38,6 +37,7 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	api.HandleFunc("POST /api/projects", s.register)
 	api.HandleFunc("POST /api/projects/{id}/settings", s.settings)
 	api.HandleFunc("POST /api/projects/{id}/remove", s.removeProject)
+	api.HandleFunc("POST /api/projects/{id}/preview", s.preview)
 	api.HandleFunc("POST /api/projects/{id}/run", s.start)
 	api.HandleFunc("POST /api/runs/{id}/cancel", s.cancel)
 	api.HandleFunc("POST /api/projects/{id}/runs/{run}/feedback", s.findingFeedback)
@@ -372,31 +372,6 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
 	ok(w)
 }
 
-func (s *Service) start(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Number *int `json:"number"`
-	}
-	if !body(w, r, &req) {
-		return
-	}
-	if req.Number == nil || *req.Number < 0 || *req.Number > 2147483647 {
-		reject(w, 400, "Choose a positive PR number or zero for a map.")
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p := s.db.project(r.PathValue("id"))
-	if p == nil {
-		reject(w, 404, "Project not found.")
-		return
-	}
-	job := webhook.Job{Installation: p.Installation, RepositoryID: p.RepositoryID, Repo: p.Repo, Number: *req.Number, Reason: "manual"}
-	if !s.enqueue(*p, job) {
-		reject(w, 409, "Check project status, worker availability and queue capacity.")
-		return
-	}
-	ok(w)
-}
 func (s *Service) cancel(w http.ResponseWriter, r *http.Request) {
 	if !body(w, r, &struct{}{}) {
 		return

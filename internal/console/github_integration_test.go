@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -46,6 +47,7 @@ type localGitHub struct {
 	grants     map[string]localGrant
 	partial    bool
 	beforeList func()
+	editPR     func(*github.PullRequest)
 }
 
 type localGrant struct {
@@ -145,6 +147,25 @@ func (g *localGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"head": map[string]any{"sha": strings.Repeat("a", 40)},
 				"base": map[string]any{"sha": strings.Repeat("b", 40), "ref": repo.DefaultBranch, "repo": repo},
 			}})
+			return
+		}
+		if number, ok := strings.CutPrefix(r.URL.Path, "/repos/"+repo.FullName+"/pulls/"); grant.inbox && grant.ID == repo.ID && ok {
+			n, err := strconv.Atoi(number)
+			if err != nil || n <= 0 {
+				w.WriteHeader(404)
+				return
+			}
+			pr := github.PullRequest{Number: n, State: "open", Title: "private-fixture-title",
+				Body: "private-fixture-body", URL: "private-fixture-url", AuthorAssociation: "MEMBER",
+				User: github.User{ID: 55, Login: "private-fixture-author", Type: "User"}}
+			pr.Base.Ref, pr.Base.SHA = repo.DefaultBranch, strings.Repeat("c", 40)
+			pr.Head.Ref, pr.Head.SHA = "private-fixture-branch", strings.Repeat("d", 40)
+			pr.Base.Repo.ID, pr.Base.Repo.FullName, pr.Base.Repo.Private = repo.ID, repo.FullName, repo.Private
+			pr.Head.Repo = pr.Base.Repo
+			if g.editPR != nil {
+				g.editPR(&pr)
+			}
+			reply(pr)
 			return
 		}
 		allowed = append(allowed, repo)
@@ -325,6 +346,25 @@ func (f *githubConsole) register(install int, repo string, want int) {
 	f.call("/api/projects", map[string]any{"installation": install, "repo": repo}, want)
 }
 
+func (f *githubConsole) preview(path string, number int) revisionPreview {
+	f.t.Helper()
+	raw := f.call(path+"preview", map[string]int{"number": number}, 200)
+	var out revisionPreview
+	if err := json.Unmarshal(raw, &out); err != nil || out.Number != number || bytes.Contains(raw, []byte("private-fixture-")) {
+		f.t.Fatal("invalid preview or exposed private GitHub metadata")
+	}
+	return out
+}
+
+func (f *githubConsole) manual(path string, number int) {
+	f.t.Helper()
+	v := f.preview(path, number)
+	if !v.Allowed || v.Permit == "" {
+		f.t.Fatal("missing approval for manual review")
+	}
+	f.call(path+"run", map[string]any{"number": number, "permit": v.Permit}, 200)
+}
+
 func (f *githubConsole) next() consoleExecution {
 	f.t.Helper()
 	select {
@@ -374,9 +414,10 @@ func signedConsoleDelivery(h http.Handler, key, event string, data []byte) int {
 }
 
 func consoleDelivery(action string, pr int, head string) map[string]any {
+	repo := map[string]any{"id": 701, "full_name": "atlas/beacon", "default_branch": "main", "private": true}
 	payload := map[string]any{
 		"action": action, "installation": map[string]int{"id": 71},
-		"repository": map[string]any{"id": 701, "full_name": "atlas/beacon", "default_branch": "main"},
+		"repository": repo,
 	}
 	switch action {
 	case "push":
@@ -387,7 +428,9 @@ func consoleDelivery(action string, pr int, head string) map[string]any {
 		payload["comment"] = map[string]any{"id": 31, "body": "@argus review", "author_association": "MEMBER", "user": map[string]string{"type": "User"}}
 	default:
 		payload["number"] = pr
-		payload["pull_request"] = map[string]any{"number": pr, "head": map[string]string{"sha": head}}
+		payload["pull_request"] = map[string]any{"number": pr, "author_association": "MEMBER",
+			"user": map[string]any{"id": 55, "login": "member", "type": "User"},
+			"head": map[string]any{"sha": head, "repo": repo}, "base": map[string]any{"repo": repo}}
 	}
 	return payload
 }
@@ -448,13 +491,15 @@ func TestConsoleGitHubInbox(t *testing.T) {
 		t.Error("expected one scoped inbox grant per project")
 	}
 
-	// The admin action carries just a number. The worker must resolve the
-	// current head instead of trusting a stale selection from the browser.
+	// The fresh approval must carry the newly resolved head and base, even
+	// when the inbox selection was made against an earlier revision.
 	f.call(atlasAPI+"run", map[string]any{"number": 701, "head": strings.Repeat("a", 40)}, 400)
-	f.call(atlasAPI+"run", map[string]int{"number": 701}, 200)
+	f.call(atlasAPI+"run", map[string]int{"number": 701}, 400)
+	f.manual(atlasAPI, 701)
 	work := f.next()
 	if work.job.Number != 701 || work.job.RepositoryID != 701 || work.job.Installation != 71 ||
-		work.job.Repo != "Atlas/Beacon" || work.job.Head != "" || work.job.Reason != "manual" {
+		work.job.Repo != "Atlas/Beacon" || work.job.Head != strings.Repeat("d", 40) || work.job.Reason != "manual" ||
+		work.job.Approval == nil || work.job.Approval.Head != work.job.Head || work.job.Approval.Base != strings.Repeat("c", 40) {
 		t.Fatal("manual review trusted browser metadata or crossed projects")
 	}
 	work.result <- review.Outcome{Status: "completed"}
@@ -653,7 +698,7 @@ func TestConsoleGitHubPolicyAndMemoryIsolation(t *testing.T) {
 		t.Error("organization revocation affected project memory")
 	}
 
-	f.call(atlasAPI+"run", map[string]int{"number": 19}, 200)
+	f.manual(atlasAPI, 19)
 	work := f.next()
 	if work.cfg.Gate != "high" || work.cfg.Timeout != 41*time.Minute || work.cfg.Team != 12 || work.cfg.Budget != 6.25 ||
 		work.cfg.Depth != "deep" || !reflect.DeepEqual(work.cfg.Rules, p.Rules) {
@@ -681,7 +726,7 @@ func TestConsoleGitHubPolicyAndMemoryIsolation(t *testing.T) {
 	f.remote.mu.Unlock()
 	f.register(71, "Atlas/Beacon", 409)
 	event := consoleDelivery("opened", 21, strings.Repeat("c", 40))
-	event["repository"] = map[string]any{"id": 799, "full_name": "Atlas/Beacon"}
+	event["repository"].(map[string]any)["id"] = 799
 	f.deliver("pull_request", event, 202)
 	view = f.state()
 	if len(view.Projects) != 3 || len(view.Runs) != 1 || len(view.project(t, "71-701").Memories) != 1 ||
@@ -750,7 +795,7 @@ func TestConsoleSignedPRAndDefaultBranchAdmission(t *testing.T) {
 	pr["installation"] = map[string]int{"id": 72}
 	f.deliver("pull_request", pr, 202)
 	pr["installation"] = map[string]int{"id": 71}
-	pr["repository"] = map[string]any{"id": 701, "full_name": "Atlas/Wrong"}
+	pr["repository"].(map[string]any)["full_name"] = "Atlas/Wrong"
 	f.deliver("pull_request", pr, 202)
 	if len(f.state().Runs) != 2 {
 		t.Fatal("wrong installation or owner/name admitted")
@@ -776,7 +821,7 @@ func TestConsoleSignedPRAndDefaultBranchAdmission(t *testing.T) {
 	if first.ctx.Err() == nil || second.job.Head != a || second.job.Reason != "synchronize" {
 		t.Fatal("new head failed to supersede the running review")
 	}
-	f.call(atlasAPI+"run", map[string]int{"number": 3}, 200)
+	f.manual(atlasAPI, 3)
 	f.deliver("pull_request", consoleDelivery("closed", 3, a), 202)
 	view = f.idle()
 	if len(view.Runs) != 5 {
@@ -794,10 +839,10 @@ func TestConsoleManualRerunsProjectDisableAndRestart(t *testing.T) {
 	f.register(71, "Atlas/Beacon", 200)
 	f.register(72, "Hera/Beacon", 200)
 	pr := map[string]int{"number": 14}
-	f.call(atlasAPI+"run", pr, 200)
+	f.manual(atlasAPI, 14)
 	first := f.next()
-	f.call(atlasAPI+"run", pr, 200)
-	f.call(atlasAPI+"run", pr, 200)
+	f.manual(atlasAPI, 14)
+	f.manual(atlasAPI, 14)
 	view := f.state()
 	if len(view.Runs) != 3 || view.Runs[1].Status != "canceled" || view.Runs[0].Status != "queued" || view.System.Waiting != 1 {
 		t.Fatal("queued replacement did not cancel exactly its predecessor")
@@ -808,8 +853,8 @@ func TestConsoleManualRerunsProjectDisableAndRestart(t *testing.T) {
 	if next.job.ID != view.Runs[0].ID || first.ctx.Err() == nil {
 		t.Fatal("canceling active run affected the queued rerun")
 	}
-	f.call(atlasAPI+"run", map[string]int{"number": 15}, 200)
-	f.call("/api/projects/72-801/run", pr, 200)
+	f.manual(atlasAPI, 15)
+	f.manual("/api/projects/72-801/", 14)
 	p := view.project(t, "71-701")
 	p.Enabled, p.Automatic = false, true
 	f.call(atlasAPI+"settings", p.Policy, 200)
@@ -817,7 +862,7 @@ func TestConsoleManualRerunsProjectDisableAndRestart(t *testing.T) {
 	if other.job.Installation != 72 || other.job.Number != 14 || next.ctx.Err() == nil {
 		t.Fatal("disabling a project interrupted another tenant or retained disabled work")
 	}
-	f.call(atlasAPI+"run", pr, 409)
+	f.call(atlasAPI+"preview", pr, 409)
 	f.deliver("pull_request", consoleDelivery("opened", 14, strings.Repeat("a", 40)), 202)
 	f.deliver("push", consoleDelivery("push", 0, strings.Repeat("b", 40)), 202)
 	view = f.state()
@@ -832,7 +877,7 @@ func TestConsoleManualRerunsProjectDisableAndRestart(t *testing.T) {
 
 	// Restore the last durable snapshot before orderly shutdown to emulate
 	// an abrupt restart with both running and queued work.
-	f.call("/api/projects/72-801/run", pr, 200)
+	f.manual("/api/projects/72-801/", 14)
 	path := filepath.Join(f.cfg.State, "catalog.json")
 	snapshot, err := os.ReadFile(path)
 	if err != nil {
@@ -855,7 +900,7 @@ func TestConsoleManualRerunsProjectDisableAndRestart(t *testing.T) {
 			t.Error("restart replayed work or treated interrupted work as complete")
 		}
 	}
-	f.call("/api/projects/72-801/run", pr, 200)
+	f.manual("/api/projects/72-801/", 14)
 	retry := f.next()
 	if retry.job.ID == other.job.ID || retry.job.Installation != 72 {
 		t.Fatal("post-restart rerun lost tenant or job identity")
@@ -876,9 +921,10 @@ func TestConsoleSignedBackpressureAndPolicyWhileQueued(t *testing.T) {
 	p := f.state().project(t, "71-701").Policy
 	p.Automatic = true
 	f.call(atlasAPI+"settings", p, 200)
-	f.call(atlasAPI+"run", map[string]int{"number": 1}, 200)
+	f.manual(atlasAPI, 1)
 	first := f.next()
-	f.call(atlasAPI+"run", map[string]int{"number": 2}, 200)
+	// An automatic request uses the latest project policy at dispatch.
+	f.deliver("pull_request", consoleDelivery("opened", 2, strings.Repeat("e", 40)), 202)
 	body := consoleDelivery("opened", 3, strings.Repeat("f", 40))
 	f.deliver("pull_request", body, 503)
 	if view := f.state(); len(view.Runs) != 2 || view.System.Waiting != 1 {

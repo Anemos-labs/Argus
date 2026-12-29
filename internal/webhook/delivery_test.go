@@ -275,6 +275,7 @@ func TestTransportBoundaries(t *testing.T) {
 
 func FuzzParse(f *testing.F) {
 	f.Add("pull_request", fmt.Sprintf(prEvent, "opened", "false"))
+	f.Add("issue_comment", commandEvent)
 	f.Add("issue_comment", "{}")
 	f.Add("push", "")
 	f.Fuzz(func(t *testing.T, event, body string) {
@@ -282,7 +283,7 @@ func FuzzParse(f *testing.F) {
 		if !ok {
 			return
 		}
-		if j.Installation <= 0 || !ValidRepo(j.Repo) || j.Number <= 0 || j.ID != "" ||
+		if j.Installation <= 0 || j.RepositoryID <= 0 || !ValidRepo(j.Repo) || j.Number <= 0 || j.ID != "" || j.Approval != nil ||
 			(j.CommentID <= 0 && !validCommit(j.Head)) {
 			t.Fatal("invalid PR admitted")
 		}

@@ -2,6 +2,21 @@
 
 The webhook receiver verifies GitHub's HMAC over the original request bytes before handling events or consulting receipts. It accepts pull requests, explicitly authorized review comments, and optional default-branch updates. A close or conversion to draft cancels work. A draft synchronization also stops an outdated command review. Delivery IDs and event names come from headers, so the receiver never uses them as proof of identity.
 
+## Which deliveries can request a review
+
+Automatic reviews and comment commands require an explicit `private: true` on the signed repository object. If a visibility string is supplied, it must be `private`. Public, internal, unknown and contradictory visibility data cannot start a review. A missing installation ID, repository ID or valid owner/name also prevents admission.
+
+| Event | Additional requirements |
+| --- | --- |
+| `pull_request` | The action is `opened`, `reopened`, `synchronize` or `ready_for_review`. The PR is ready, with a valid head commit. The PR author is a named `User` with a positive numeric ID and association `OWNER`, `MEMBER` or `COLLABORATOR`. Bot senders, bot authors, missing accounts and deleted-user placeholders are excluded. |
+| `issue_comment` | A new comment on a PR contains the configured command, such as `@argus review`. Its author must be a `User` with one of the same three associations. A trusted comment on a public repository still cannot request a review. |
+
+For a pull request, the head and base must each report the same repository ID and case-insensitive owner/name as the signed repository. Both must explicitly report private visibility. Forks, missing head or base repositories, or contradictory identities are ignored before queue admission.
+
+An issue comment alone does not establish the PR author's identity or the origin of the changes. The worker must recheck the live repository and PR before reviewing. A webhook can never provide the approval reserved for a manual action in the authenticated console.
+
+An ignored request receives `204` and creates no review or admission receipt. Signed close and draft events can still cancel work if the head disappears or visibility changes. Signed, non-deletion pushes to the current default branch can still request a map update. Neither route starts a PR review.
+
 ## Receipts
 
 The receiver keeps at most **8,192 successful deliveries for 24 hours** by default. It discards the earliest expiration first when the window fills. A receipt contains a one-way digest of the verified authenticator and an expiration in UTC. No raw signatures, delivery IDs, request bodies, repository names, webhook secrets, or credentials are stored. Rotating the webhook secret starts a new identity for deliveries signed under the replacement secret.

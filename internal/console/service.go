@@ -36,6 +36,8 @@ type Config struct {
 // Service locks catalog mutations and queue admission together. No GitHub API
 // calls, indexing, or model operations execute while the lock is held.
 type Service struct {
+	approvals    map[string]permit
+	approvedJobs map[*webhook.Approval]permit
 	models       func(context.Context) (modelcatalog.Snapshot, error)
 	heimdallm    bool
 	cfg          Config
@@ -73,7 +75,8 @@ func Open(ctx context.Context, c Config) (*Service, error) {
 		return nil, err
 	}
 	c.Review.CacheDir = filepath.Join(c.State, "maps")
-	s := &Service{cfg: c, mem: mem, db: db, execute: func(ctx context.Context, r *review.Runner, j webhook.Job) review.Outcome { return r.Run(ctx, j) }}
+	s := &Service{cfg: c, mem: mem, db: db,
+		approvals: make(map[string]permit), approvedJobs: make(map[*webhook.Approval]permit), execute: func(ctx context.Context, r *review.Runner, j webhook.Job) review.Outcome { return r.Run(ctx, j) }}
 	s.engineStatus = "Offline deployment. Review execution and GitHub access are disabled."
 	if c.Live {
 		s.models = modelcatalog.New().List
@@ -134,6 +137,9 @@ func Open(ctx context.Context, c Config) (*Service, error) {
 func (s *Service) credentialsDir() string { return filepath.Join(s.cfg.State, "credentials") }
 
 func (s *Service) configure(app *github.App, secret, name string) {
+	// No confirmation survives a change of GitHub App credentials.
+	clear(s.approvals)
+	clear(s.approvedJobs)
 	s.app, s.appName = app, name
 	if name == "" {
 		s.appName = fmt.Sprintf("GitHub App %d", app.ID)
@@ -182,6 +188,13 @@ func (s *Service) commit(next catalog) bool {
 		s.cfg.Log.Error("project catalog update failed")
 		return false
 	}
+	s.pruneApprovals(next)
+	for key, a := range s.approvedJobs {
+		p := next.project(a.project.ID)
+		if p == nil || !approvalCurrent(*p, a, s.app, s.cfg.Review.FileOnly) {
+			delete(s.approvedJobs, key)
+		}
+	}
 	s.db = next
 	return true
 }
@@ -193,7 +206,7 @@ func (s *Service) admit(j webhook.Job) bool {
 	if p == nil || !p.Enabled || !strings.EqualFold(p.Repo, j.Repo) {
 		return true
 	}
-	if j.Number > 0 && !p.Automatic && j.Reason != "command" {
+	if j.Number > 0 && (!p.Private || !p.Automatic && j.Reason != "command") {
 		return true
 	}
 	return s.enqueue(*p, j)
@@ -228,6 +241,18 @@ func (s *Service) enqueue(p Project, j webhook.Job) bool {
 }
 
 func (s *Service) persist() {
+	// A superseded or canceled request may leave the queue before dispatch.
+	// Only queued or just-starting jobs can still consume a confirmation.
+	if len(s.approvedJobs) != 0 {
+		waiting, running := s.q.Snapshot()
+		kept := make(map[*webhook.Approval]permit)
+		for _, job := range append(waiting, running...) {
+			if a, ok := s.approvedJobs[job.Approval]; ok {
+				kept[job.Approval] = a
+			}
+		}
+		s.approvedJobs = kept
+	}
 	s.db.prune()
 	if s.db.save(s.cfg.State) != nil {
 		s.cfg.Log.Error("could not save job status")
@@ -255,13 +280,13 @@ func (s *Service) stop(id string) bool {
 	return true
 }
 
-// A queued job picks up the latest policy at dispatch. An in-flight
+// Automatic jobs pick up the latest policy at dispatch. An in-flight
 // job must not publish as if the operator's new policy had been used.
 func (s *Service) currentPolicy(p Project, job string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	live, run := s.db.project(p.ID), s.db.run(job)
-	if live == nil || !live.Enabled || live.scope() != p.scope() || live.Branch != p.Branch || run == nil || run.ProjectID != p.ID || run.FinishedAt != nil {
+	if live == nil || !live.Enabled || live.Private != p.Private || live.scope() != p.scope() || live.Branch != p.Branch || run == nil || run.ProjectID != p.ID || run.FinishedAt != nil {
 		return false
 	}
 	return live.Gate == p.Gate && live.Depth == p.Depth && live.Team == p.Team &&
@@ -280,6 +305,22 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 		return
 	}
 	p := *project
+	if j.Number > 0 && j.Reason == "manual" {
+		a, ok := s.approvedJobs[j.Approval]
+		delete(s.approvedJobs, j.Approval)
+		if !ok || j.Approval == nil || a.number != j.Number || a.approval != *j.Approval ||
+			j.Approval.SupplyRun != "" && !a.matchesSupply(s.db.run(j.Approval.SupplyRun)) || !approvalCurrent(p, a, s.app, s.cfg.Review.FileOnly) {
+			s.db.finish(j.ID, "canceled", "Review authorization or project settings changed. Preview this revision again.")
+			s.persist()
+			s.mu.Unlock()
+			return
+		}
+	} else if j.Approval != nil || j.Number > 0 && (!p.Private || !p.Automatic && j.Reason != "command") {
+		s.db.finish(j.ID, "canceled", "Automatic review is unavailable under the current project settings.")
+		s.persist()
+		s.mu.Unlock()
+		return
+	}
 	cfg := s.cfg.Review
 	cfg.Gate, cfg.Models, cfg.Rules = p.Gate, p.Models, p.Rules
 	run.Models = p.Models

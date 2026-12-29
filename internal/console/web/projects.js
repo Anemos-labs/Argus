@@ -1,6 +1,7 @@
 import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, field, select, table,
   muted, hash, capitalize, date, relative, fmt, formDialog, modal, runtimeLabel, fileOnlyInfo} from './ui.js';
 import {feedbackSummary} from './feedback.js';
+import {previewReview} from './revision.js';
 
 const projectPath = project => 'projects/' + encodeURIComponent(project.id);
 const setting = (label, value) => h('div', 'setting', h('dt', '', label), h('dd', '', value));
@@ -282,16 +283,20 @@ async function pickPull(ctx, project, selectPull) {
   }
 }
 
-export function runDialog(ctx, project, map = false, number = null) {
+export function runDialog(ctx, project, map = false, number = null, previous = null) {
   const options = ctx.projects.filter(p => p.enabled && (map || reviewerAvailable(ctx.system,p)));
   if (!options.length) return;
   const summary = h('div', 'run-info');
   const preview = h('div', {class:'pull-preview', 'aria-live':'polite'});
+  function clearChoice() {
+    previous = null;
+    preview.replaceChildren();
+  }
   const pr = h('input', {type:'number', name:'number', min:1, max:2147483647, placeholder:'e.g. 42', required:true,
-    value:number, autofocus:true, inputmode:'numeric', oninput:() => preview.replaceChildren()});
+    value:number, autofocus:true, inputmode:'numeric', oninput:clearChoice});
   const choose = select('Project', options.map(p => [p.id, p.repo]), project?.id || options[0].id, () => {
     pr.value = '';
-    preview.replaceChildren();
+    clearChoice();
     summarize();
   }, {name:'project'});
   function browse() {
@@ -299,6 +304,7 @@ export function runDialog(ctx, project, map = false, number = null) {
     if (current) pickPull(ctx, current, pull => {
       if (current.id !== choose.value) return;
       pr.value = pull.number;
+      previous = {head:pull.head,base:pull.base,baseRef:pull.baseRef};
       preview.replaceChildren(pullSummary(pull));
       pr.focus();
     });
@@ -316,16 +322,16 @@ export function runDialog(ctx, project, map = false, number = null) {
     if (!map && ctx.system.runtime === 'file-only') summary.append(h('small','', 'File-only · ',fileOnlyInfo));
   }
   summarize();
-  formDialog(map ? 'Build code map' : 'Run review', [
+  const dialog = formDialog(map ? 'Build code map' : 'Run review', [
     field('Project', choose),
     !map && h('div', 'pull-field', h('div','pull-input', field('Pull request number', pr),
       button('Browse open PRs', browse, 'reviews')), preview),
     summary,
-    !map && note('This starts a Sleipnir review of the current PR head and can publish comments on GitHub.', 'amber')
-  ], map ? 'Start indexing' : 'Start review', async data => {
+    !map && note('Preview the exact commits before approving a review. Eligible private reviews can publish comments on GitHub.', 'amber')
+  ], map ? 'Start indexing' : 'Preview revision', async data => {
     const selected = options.find(p => p.id === data.get('project'));
-    await ctx.change(projectPath(selected) + '/run', {number: map ? 0 : Number(data.get('number'))},
-      map ? 'Code map queued' : 'Review queued', 'reviews');
+    if (!map) return previewReview(ctx,selected,Number(data.get('number')),dialog,previous);
+    await ctx.change(projectPath(selected) + '/run', {number:0},'Code map queued','reviews');
   });
 }
 
@@ -467,7 +473,7 @@ function editProject(ctx, project) {
   const dialog = formDialog('Review settings', [
     initial,
     checkbox('enabled', 'Enable project', 'Turning this off stops queued and active project jobs.', project.enabled),
-    checkbox('automatic', 'Automatic PR reviews', 'Queue reviews when GitHub sends eligible pull request events.', project.automatic),
+    checkbox('automatic', 'Automatic PR reviews', 'Only eligible private, same-repository PRs from trusted users can run automatically. Public, forked, bot or unverified contributions require manual review.', project.automatic),
     h('div', 'fields',
       field('Review depth', depth),
       team,

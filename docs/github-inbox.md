@@ -9,9 +9,18 @@ and an available reviewer. Automatic triggers still need
    **Browse open PRs**.
 2. Filter by number, title, target branch or head commit. Select a row to
    preview it. You can also enter a PR number directly.
-3. Check the project, review settings and PR number. **Start review** queues a
-   review of the current head, including for a draft. This can post comments
-   and, if enabled for the project, update a GitHub check.
+3. Request the current revision, then check the full head, base and target
+   branch. For each manual review, confirm those exact commits and select
+   **Start review**. A new revision requires fresh confirmation.
+4. If Argus shows [supply-chain checks](supply-chain.md) from a prior review of
+   the exact same commits, verify the changes independently before selecting
+   the separate confirmation. Leaving it unchecked permits another review
+   with the verification still pending.
+
+A public repository, fork, bot or unverifiable contribution requires
+[restricted review](evidence.md). The console blocks these reviews on
+deployments without the file-only worker. Only a generic check, if enabled,
+can go to GitHub. Findings stay in Argus. Ordinary reviews can post comments.
 
 Browsing alone never starts a review, calls a model or writes to a repository.
 Reopen the picker to refresh the list. Filtering uses only the rows already
@@ -54,10 +63,18 @@ catalog and review history. Treat titles and branch names as untrusted text.
 The picker limits titles to 1,024 bytes and normalizes whitespace and control
 characters for display.
 
-Starting a review sends only the number, such as `{"number":42}`, to
-`POST /api/projects/{id}/run`. The worker resolves the current PR and checks its
-revision again before publishing findings. A displayed commit can become
-outdated between selection and execution.
+The confirmation dialog sends the number (for example `{"number":42}`) to
+`POST /api/projects/{id}/preview`. A second read-only request to GitHub
+verifies the full revision, current project identity and origin. A permitted
+response contains a one-use value that expires in five minutes. It is held in
+memory and consumed on submission, even if the queue refuses the job.
+`POST /api/projects/{id}/run` takes the number and `permit`, plus an optional
+`supplyRun` identifier for explicit verification. Never log these requests.
+A default-branch map still uses `{"number":0}` without a permit.
+
+The worker verifies current permissions before starting. It rechecks the
+project, both commits and policy before publishing. Start again from the
+preview when a revision moves or access changes.
 
 ## Limits and recovery
 

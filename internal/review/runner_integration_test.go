@@ -288,6 +288,9 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var grant string
+		if in.Permissions["pull_requests"] == "read" {
+			grant = "inbox"
+		}
 		for scope, need := range map[string]string{"pull_requests": "write", "contents": "read", "checks": "write"} {
 			if in.Permissions[scope] == need {
 				grant = scope
@@ -317,6 +320,8 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		want = "checks"
 	case suffix == "/branches/main" || a.tc.number == 0:
 		want = "contents"
+	case r.Method == "GET" && (suffix == "" || suffix == pr):
+		want = "inbox"
 	}
 	if auth != "Bearer "+pipelineToken+want {
 		a.t.Errorf("wrong credential scope for %s %s", r.Method, suffix)
@@ -329,7 +334,7 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.tc.change == "late-rename" && a.branches >= 2 {
 			name = "trunk"
 		}
-		respond(github.Repository{ID: 41, FullName: pipelineRepo, DefaultBranch: name})
+		respond(github.Repository{ID: 41, FullName: pipelineRepo, DefaultBranch: name, Private: a.tc.change != "public" && a.tc.change != "wrong-mode" && (a.tc.change != "late-public" || a.prs < 2)})
 	case "GET /branches/main":
 		a.branches++
 		sha := a.h.main
@@ -339,10 +344,17 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respond(map[string]any{"name": "main", "commit": map[string]string{"sha": sha}})
 	case "GET " + pr:
 		a.prs++
-		p := github.PullRequest{State: "open", Number: a.tc.number}
+		p := github.PullRequest{State: "open", Number: a.tc.number, User: github.User{ID: 13, Type: "User", Login: "maintainer"}, AuthorAssociation: "MEMBER"}
 		p.Base.Ref, p.Base.SHA = a.target()
 		p.Base.Repo.ID, p.Base.Repo.FullName = 41, pipelineRepo
 		p.Head.Ref, p.Head.SHA = "proposal", a.head()
+		p.Head.Repo = p.Base.Repo
+		if a.tc.change == "bot" {
+			p.User = github.User{ID: 23, Login: "dependabot[bot]", Type: "Bot"}
+		}
+		if a.tc.change == "fork" || a.tc.change == "late-fork" && a.prs > 1 {
+			p.Head.Repo.ID = 81
+		}
 		if a.tc.change == "wrong-ref" || (a.tc.change == "head-moved" && a.prs > 1) {
 			p.Head.SHA = a.h.moved
 		}
@@ -465,6 +477,14 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 		}
 	}
 	job := webhook.Job{Repo: pipelineRepo, Installation: 9, RepositoryID: 41, Number: tc.number, Reason: "manual"}
+	if job.Number != 0 {
+		ref, base := a.target()
+		job.Head = a.head()
+		if tc.change == "wrong-ref" {
+			job.Head = a.h.moved
+		}
+		job.Approval = &webhook.Approval{Base: base, BaseRef: ref, Head: job.Head}
+	}
 	out := runner.Run(t.Context(), job)
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -606,6 +626,8 @@ func TestRunnerLocalPipeline(t *testing.T) {
 		{"policy-needs-new-tests", "high", 8, "", "completed", "failure", true},
 		{"actual-test-change", "all", 9, "", "completed", "success", false},
 		{"non-default-target", "off", 7, "release", "completed", "", true},
+		{"visibility-changed", "high", 7, "late-public", "skipped", "cancelled", false},
+		{"provenance-changed", "high", 7, "late-fork", "skipped", "cancelled", false},
 		{"superseded-head", "high", 7, "head-moved", "skipped", "cancelled", false},
 		{"superseded-base", "high", 7, "base-moved", "skipped", "cancelled", false},
 		{"default-changed-during-fetch", "all", 7, "default-moved", "skipped", "cancelled", false},

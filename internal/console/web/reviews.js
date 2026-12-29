@@ -3,6 +3,7 @@ import {h, svg, icon, anchor, button, actions, heading, panel, badge, empty, not
 import {connectButton, runControl, runDialog, reviewerAvailable, modelList} from './projects.js';
 import {findingActions} from './feedback.js';
 import {projectNoteButton} from './knowledge.js';
+import {reviewSafety, pendingSupply} from './revision.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
   critical:'red', high:'orange', medium:'amber', low:'blue'};
@@ -25,7 +26,8 @@ const runName = run => run.number ? '#' + run.number : 'Code map';
 const localDay = ms => new Date(ms).toLocaleDateString(undefined, {month:'short', day:'numeric'});
 
 function needsAttention(run) {
-  return run.gateConclusion === 'failure' || run.gateConclusion === 'action_required' || run.policyFailures?.length > 0;
+  return run.gateConclusion === 'failure' || run.gateConclusion === 'action_required' ||
+    run.policyFailures?.length > 0 || pendingSupply(run);
 }
 
 // One PR can have many historical failures. The attention filter includes
@@ -42,7 +44,8 @@ function latestFailures(runs) {
 
 function runState(run) {
   const label = {success:'Check passed', failure:'Check failed', action_required:'Action required', cancelled:'Check canceled'};
-  const check = label[run.gateConclusion] || (run.policyFailures?.length ? 'Safeguard failed' : '');
+  const check = pendingSupply(run) ? 'Supply verification' : label[run.gateConclusion] ||
+    (run.policyFailures?.length ? 'Safeguard failed' : '');
   return h('div', 'run-state', state(run.status), check && h('small', needsAttention(run) ? 'red' :
     run.gateConclusion === 'success' ? 'green' : 'muted', check));
 }
@@ -242,6 +245,7 @@ export function reviews(ctx) {
     view.type || '', event => { view.type = event.target.value; filter(); });
   const failed = latestFailures(ctx.runs);
   const focusOptions = [['','All outcomes'],['attention','Latest check issues'],['rules','Safeguard failures'],
+    ['supply','Latest supply issues'],
     ['critical','High or critical'],['findings','Any findings']];
   if (!focusOptions.some(([key]) => key === view.focus)) view.focus = '';
   const outcome = select('Outcome',focusOptions,view.focus,event => {
@@ -252,7 +256,8 @@ export function reviews(ctx) {
   function matches(run) {
     switch (view.focus) {
       case 'attention': return failed.has(run.id);
-      case 'rules': return run.policyFailures?.length > 0;
+      case 'rules': return run.policyFailures?.length > 0 || pendingSupply(run);
+      case 'supply': return failed.has(run.id) && pendingSupply(run);
       case 'critical': return run.findings?.some(f => ['high','critical'].includes(f.severity));
       case 'findings': return run.findings?.length > 0;
       default: return true;
@@ -266,7 +271,8 @@ export function reviews(ctx) {
     const items = ctx.runs.filter(run => matches(run) &&
       (!view.status || view.status === run.status) && (!view.type || (run.number ? 'review' : 'map') === view.type) &&
       [run.repo, runName(run), run.head, ...(run.findings || []).map(f => [f.title,f.path,f.category].join(' ')),
-        ...(run.policyFailures || []).map(f => [f.name,f.path].join(' '))].join(' ').toLowerCase().includes(term));
+        ...(run.policyFailures || []).map(f => [f.name,f.path].join(' ')),
+        ...(run.supplyChain || []).map(f => [f.name,f.path].join(' '))].join(' ').toLowerCase().includes(term));
     view.index = Math.min(Math.max(0, Math.ceil(items.length / size) - 1), page);
     const start = view.index * size;
     if (!items.length) {
@@ -318,18 +324,20 @@ export function reviewDetail(ctx, id) {
       !ctx.demo && gitLink,
       !ctx.demo && running(run) && button('Cancel run', () => cancel(ctx, run), 'stop', 'danger'),
       !running(run) && canRerun && button(run.number ? 'Run again' : 'Rebuild map',
-        () => runDialog(ctx, project, !run.number, run.number), 'refresh', 'primary')),
+        () => runDialog(ctx, project, !run.number, run.number, {head:run.head,base:run.base,baseRef:run.baseRef}), 'refresh', 'primary')),
     run.message && note(run.message, run.status === 'failed' ? 'red' : run.status === 'partial' ? 'amber' : 'blue'),
     h('div', 'split',
       panel('Run details', null, h('dl', 'settings-list',
         item('Trigger', run.reason || '—'), item('Started', date(run.startedAt)), item('Finished', date(run.finishedAt)),
         item('Duration', runDuration(run)), run.number > 0 && item('Review policy', capitalize(run.depth) + ' · ' + run.team + ' agents'))),
       panel('Code context', run.map && anchor('map/' + encodeURIComponent('run:' + run.id), 'Explore map', 'text-link'),
-        h('dl', 'settings-list', item('Base', hash(run.base || run.map?.base)), item('Head', hash(run.head || run.map?.head)),
+        h('dl', 'settings-list', run.baseRef && item('Base branch', h('bdi','',run.baseRef)),
+          item('Base', hash(run.base || run.map?.base)), item('Head', hash(run.head || run.map?.head)),
           item('Indexed files', fmt(run.map?.files)), item('Changed files', fmt(run.map?.changed)), item('Impacted files', fmt(run.map?.impacted))))),
     run.gateConclusion && panel('Merge check', badge(capitalize(run.gateConclusion.replaceAll('_', ' ')),
       run.gateConclusion === 'success' ? 'green' : run.gateConclusion === 'failure' ? 'red' : 'amber'),
       h('p', 'panel-copy', 'GitHub enforces this result only when Argus / review is required by branch rules.')),
+    run.number > 0 && reviewSafety(ctx,run),
     run.policyFailures?.length > 0 && panel('Safeguard failures', badge(fmt(run.policyFailures.length),'red'),
       h('ul', 'findings', run.policyFailures.map(rule => h('li','', icon('warning'),
         h('div', 'stack', h('strong','', rule.name), h('code','',rule.path), h('p','',rule.reason)))))),
@@ -338,6 +346,8 @@ export function reviewDetail(ctx, id) {
         item('Models', modelList(run)),
         item('Workers observed', fmt(run.workers)), item('Input tokens', fmt(run.inputTokens)),
         item('Response tokens', fmt(run.outputTokens)), item('Reported cost', cost(run)), item('Comments posted', fmt(run.posted)))),
+      run.restricted ? panel('Review memory',badge('Excluded','neutral',false),
+        h('p','panel-copy','Project memories are excluded from restricted reviews.')) :
       panel('Review memory', project && anchor('memory/' + encodeURIComponent(project.id), 'View memory', 'text-link'),
         h('dl', 'settings-list', item('Included', fmt(run.memory?.included)), item('Active', fmt(run.memory?.active)),
           item('Pending', fmt(run.memory?.pending)), item('Stale or expired', run.memory ? fmt(run.memory.stale + run.memory.expired) : '—')))),
@@ -346,7 +356,7 @@ export function reviewDetail(ctx, id) {
       findings.length ? h('ol', 'findings', findings.map(({finding:f,index}) =>
         h('li', '', state(findingLevel(f)), h('div', 'stack', h('strong', '', f.title || f.category || 'Finding'),
           h('small', '', f.category && f.category + ' · ', f.path && h('code', '', f.path + (f.line ? ':' + f.line : ''))),
-          findingEvidence(f),findingActions(ctx,project,run,index,projectNoteButton(ctx,project,f.path)))))) :
+          findingEvidence(f),findingActions(ctx,project,run,index,!run.restricted && projectNoteButton(ctx,project,f.path)))))) :
         empty('shield', 'No findings recorded', run.status === 'completed' ? 'This run returned no findings.' :
           'An unfinished review cannot establish that a pull request is clear.'))
   ];

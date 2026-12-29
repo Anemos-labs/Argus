@@ -11,7 +11,8 @@ const label = config => h('div', 'arm', h('strong', '', config.id),
   config.id === 'E' ?
     h('div','stack','Independent panel',h('small','amber','Experimental · ' + config.team + ' workers')) :
     h('div', 'stack', capitalize(config.depth) + (config.impact ? ' + map' : ''), h('small', '', config.team + ' agents')));
-const panelDetails = 'E uses standard depth and an impact map. Eight independent Astra 6.3 Medium worker sessions run before a separate coordinator session. ' +
+const panelArchitecture = 'E uses standard depth and an impact map. Eight independent Astra 6.3 Medium worker sessions run before a separate coordinator session.';
+const panelDetails = panelArchitecture + ' ' +
   'Up to 4 KiB of extra source context can include affected callers, so comparisons with D also reflect differences in evidence.';
 
 // Keep a common zero baseline. Report undefined rates separately so a
@@ -173,7 +174,9 @@ function reportPanel(ctx,summary) {
           muted(fmt(summary.failed) + ' failed · ' + fmt(summary.retries) + ' retries')),
         h('div', 'stack', date(summary.generated_at), muted('Corpus ', hash(summary.corpus)))),
       summary.runtime === 'file-only' && h('p','panel-copy',fileOnlyInfo),
-      configs.some(c => c.id === 'E') && h('p','panel-copy',badge('Experimental','amber',false),' ',panelDetails)),
+      summary.runtime === 'evidence-only' && h('p','panel-copy','Workers receive supplied change evidence in an empty workspace, without a repository checkout or remembered project hints. D and E both receive map context.'),
+      configs.some(c => c.id === 'E') && h('p','panel-copy',badge('Experimental','amber',false),' ',
+        summary.runtime === 'evidence-only' ? panelArchitecture : panelDetails)),
     !complete && note('Results are incomplete. Quality metrics use completed trials. Recall floor includes missed labels on failed and unstarted trials.', 'amber'),
     comparisonChart(ctx,configs),
     panel('Review quality', null, quality(configs), h('p', 'panel-copy',

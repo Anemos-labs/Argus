@@ -113,7 +113,7 @@ export function tokensPer(config, count) {
 export const hash = sha => sha ? h('code', {title: sha}, sha.slice(0, 8)) : '—';
 export const capitalize = text => text ? text.slice(0, 1).toUpperCase() + text.slice(1) : '—';
 export const runtimeLabel = runtime => runtime === 'docker' ? 'Docker' : runtime === 'file-only' ? 'File-only' :
-  runtime === 'offline' ? 'Offline' : 'Unknown runtime';
+  runtime === 'evidence-only' ? 'Evidence-only' : runtime === 'offline' ? 'Offline' : 'Unknown runtime';
 export const fileOnlyInfo = 'Read-only source review with shell execution disabled.';
 export const date = iso => iso && Number.isFinite(Date.parse(iso)) ?
   new Date(iso).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : '—';

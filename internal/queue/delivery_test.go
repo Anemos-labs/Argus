@@ -30,7 +30,10 @@ func TestBackpressureAndCancellation(t *testing.T) {
 		defer q.Close()
 		h := &webhook.Handler{Secret: []byte("fixture"), Admit: q.TryAdd, Cancel: func(j webhook.Job) { q.CancelJob(j) }}
 		deliver := func(number int, action string) int {
-			body := fmt.Sprintf(`{"action":%q,"installation":{"id":1},"repository":{"id":2,"full_name":"o/r"},"pull_request":{"number":%d,"head":{"sha":%q}}}`, action, number, strings.Repeat("a", 40))
+			const repo = `{"id":2,"full_name":"o/r","private":true,"fork":false}`
+			body := fmt.Sprintf(`{"action":%q,"installation":{"id":1},"repository":%s,"pull_request":{
+				"number":%d,"author_association":"MEMBER","user":{"id":3,"login":"member","type":"User"},
+				"head":{"sha":%q,"repo":%s},"base":{"repo":%s}}}`, action, repo, number, strings.Repeat("a", 40), repo, repo)
 			req := httptest.NewRequest(http.MethodPost, "/webhook", strings.NewReader(body))
 			m := hmac.New(sha256.New, h.Secret)
 			_, _ = m.Write([]byte(body))
