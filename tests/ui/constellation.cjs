@@ -25,6 +25,12 @@ test('live topology updates without losing the selected dependency or map contro
   const {page}=await session(t,{state});
   const scene=page.locator('.orbit');
   await scene.waitFor();
+  // A visible DOM container alone is insufficient. Verify the renderer
+  // painted a non-empty center even if initial visibility records coalesced.
+  await page.waitForFunction(()=>{
+    const c=document.querySelector('.orbit canvas');
+    return c.width>300 && c.getContext('2d').getImageData((c.width+205*devicePixelRatio)/2,c.height/2,1,1).data[3]>0;
+  });
   const select=scene.locator('select');
   const live=state.runs[0].live;
   if (process.env.ARGUS_TEST_PREVIEW) {

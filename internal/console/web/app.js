@@ -208,7 +208,7 @@ async function refresh(manual = false) {
     // threshold of a project that has stopped checking GitHub.
     if (manual || changed || Date.now() >= view.revalidateAt) {
       // A background update must not disrupt an editor, search box or dialog.
-      if (!manual && (document.querySelector('dialog[open]') || document.activeElement.matches('input, select, textarea'))) {
+      if (!manual && (document.querySelector('dialog[open]') || document.activeElement.matches('input, textarea, select:not(.orbit select)'))) {
         pending = true;
       } else render();
     }
@@ -478,7 +478,7 @@ document.addEventListener('keydown', event => {
 document.addEventListener('close', () => { if (pending && !document.querySelector('dialog[open]')) render(); }, true);
 function poll() {
   if (document.hidden || demo || !snapshot || updating) return;
-  if (pending && !document.querySelector('dialog[open]') && !document.activeElement.matches('input, select, textarea')) render();
+  if (pending && !document.querySelector('dialog[open]') && !document.activeElement.matches('input, textarea, select:not(.orbit select)')) render();
   refresh();
 }
 document.addEventListener('visibilitychange', poll);
@@ -488,10 +488,10 @@ setInterval(() => { if (!document.hidden) tickLive(Date.now()); }, 1000);
 // stage, pass or run requires a matching coverage and project snapshot.
 async function sampleActivity() {
   if (document.hidden || demo || !snapshot || updating || sampling ||
-      !['overview','reviews','map'].includes(document.querySelector('main')?.dataset.page)) return;
+      !document.querySelector('.live-board')) return;
   const active = snapshot.runs.filter(run => run.status === 'running');
   if (!active.length && !snapshot.runs.some(run=>run.status==='queued')) return;
-  if (!snapshot.system.activityFeed || failure || !active.length || !document.querySelector('.live-board')) {
+  if (!snapshot.system.activityFeed || failure || !active.length) {
     poll();
     return;
   }

@@ -178,8 +178,8 @@ export function activityScene(run, saved = false) {
     }
     if (scene.w && scene.h) drawOrbit(ctx,scene,paused);
   }
-  const observer = new IntersectionObserver(([entry])=>{
-    visible = entry.isIntersecting;
+  const observer = new IntersectionObserver(entries=>{
+    visible = entries.at(-1).isIntersecting;
     if (!root.isConnected) { observer.disconnect(); resize.disconnect(); }
     else if (visible && !frame) {invalidate(); frame=requestAnimationFrame(animate);}
   });
