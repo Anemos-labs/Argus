@@ -88,7 +88,45 @@ func ValidateAuthorization(raw string, port int) (state string, err error) {
 	return q["state"], nil
 }
 
-// ValidateCallback binds the pasted one-time answer to the expected
+// BrowserCallback accepts OpenAI's optional scope echo on a new registration.
+// Only the token response establishes grants. Remove the echo before passing
+// the answer through the narrower adapter protocol, keeping all other fields
+// byte-for-byte intact.
+func BrowserCallback(raw string, port int, state string) (string, error) {
+	base := callbackURL(port)
+	q := query(raw, base, 5)
+	if q == nil {
+		return "", errAddress
+	}
+	if echo, present := q["scope"]; present {
+		if len(echo) > len(scopes) {
+			return "", errAddress
+		}
+		allowed := make(map[string]bool)
+		for scope := range strings.SplitSeq(scopes, " ") {
+			allowed[scope] = true
+		}
+		for scope := range strings.SplitSeq(echo, " ") {
+			if !allowed[scope] {
+				return "", errAddress
+			}
+			delete(allowed, scope)
+		}
+		parts := make([]string, 0, len(q)-1)
+		for item := range strings.SplitSeq(raw[len(base)+1:], "&") {
+			if !strings.HasPrefix(item, "scope=") {
+				parts = append(parts, item)
+			}
+		}
+		raw = base + "?" + strings.Join(parts, "&")
+	}
+	if err := ValidateCallback(raw, port, state); err != nil {
+		return "", err
+	}
+	return raw, nil
+}
+
+// ValidateCallback binds the adapter's one-time answer to the expected
 // loopback endpoint, client registration and authorization challenge.
 func ValidateCallback(raw string, port int, state string) error {
 	q := query(raw, callbackURL(port), 4)

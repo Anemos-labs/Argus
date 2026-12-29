@@ -50,6 +50,10 @@ func providerTestCallback() string {
 	return "/auth/callback?client_id=fixture&state=" + privateMarker(1) + "&code=private-marker"
 }
 
+func providerTestBrowserReturn() string {
+	return providerTestCallback() + "&scope=chatgpt.tokens.use.direct+email+offline_access+openid+profile+resource.invoke"
+}
+
 // There is no issuer, account or subprocess. The test only exchanges synthetic
 // challenges with the HTTP controller and writes to a throwaway private store.
 func syntheticSignIn(ctx context.Context, port int, p providerlogin.Prompts) error {
@@ -205,7 +209,8 @@ func TestManagedProviderBrowser(t *testing.T) {
 	if state := providerViewFor(t, f, c); state.Phase != "authorize" {
 		t.Fatal("unrelated callback ended sign-in")
 	}
-	providerRedirect(t, f, providerTestCallback(), "")
+	providerRedirect(t, f, providerTestBrowserReturn(), "")
+	providerWait(t, f, c, "confirm")
 	providerRedirect(t, f, providerTestCallback(), "")
 	w = providerCall(t, f, nil, "/auth/received", nil, 200)
 	if !strings.Contains(w.Body.String(), "Return to Argus") || w.Header().Get("Referrer-Policy") != "no-referrer" {

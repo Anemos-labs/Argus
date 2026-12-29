@@ -177,3 +177,36 @@ func TestDeniedCallback(t *testing.T) {
 		t.Fatal("unmatched attempt canceled")
 	}
 }
+
+func TestBrowserCallbackIgnoresOnlyDocumentedScopeEcho(t *testing.T) {
+	const echo = "chatgpt.tokens.use.direct+email+offline_access+openid+profile+resource.invoke"
+	prefix := fixtureRedirect(fixturePort) + "?code=fixture%2Bonly&"
+	end := "state=" + field(1) + "&client_id=oaiapp_fixture"
+	iss := "&iss=https%3A%2F%2Fauth.openai.com"
+	for _, extra := range []string{"", iss} {
+		for _, scope := range []string{"", "scope=" + echo + "&", "scope=" + strings.ReplaceAll(echo, "+", "%20") + "&", "scope=openid+email&"} {
+			raw := prefix + scope + end + extra
+			got, err := BrowserCallback(raw, fixturePort, field(1))
+			if err != nil || got != prefix+end+extra || ValidateCallback(got, fixturePort, field(1)) != nil {
+				t.Fatal("browser return did not reach the strict adapter intact")
+			}
+			if scope != "" && ValidateCallback(raw, fixturePort, field(1)) == nil {
+				t.Fatal("adapter should not receive browser-only metadata")
+			}
+		}
+	}
+	base := prefix + "scope=" + echo + "&" + end
+	for _, raw := range []string{
+		base + "&state=" + field(1), base + "&iss=https://other.invalid", base + "&error=access_denied",
+		base + "&scope=email", base + "&unexpected=value", base + "&code=test", base + "&client_id=again",
+		prefix + end + "&scope=", prefix + end + "&sc%6fpe=email", prefix + end + "&scope=openid+openid",
+		prefix + end + "&scope=unknown", prefix + end + "&scope=openid++email", prefix + end + "&scope=%00",
+		prefix + end + "&scope=" + strings.Repeat("x", maxURLBytes), prefix + "scope=email&state=" + field(1),
+		strings.Replace(base, field(1), field(2), 1), strings.Replace(base, "oaiapp_fixture", dynamicID, 1),
+		strings.Replace(base, "32001", "32002", 1),
+	} {
+		if got, err := BrowserCallback(raw, fixturePort, field(1)); got != "" || err != errAddress {
+			t.Error("invalid authorization response passed to adapter")
+		}
+	}
+}

@@ -147,7 +147,7 @@ func TestBrowserSignInLoop(t *testing.T) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = io.WriteString(w, `<!doctype html><title>Test issuer</title><a href="/grant" rel="noreferrer">Approve synthetic account</a>`)
 		case "/grant":
-			w.Header().Set("Location", base+providerTestCallback())
+			w.Header().Set("Location", base+providerTestBrowserReturn())
 			w.WriteHeader(http.StatusSeeOther)
 		case "/favicon.ico":
 			w.WriteHeader(http.StatusNoContent)

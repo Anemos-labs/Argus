@@ -173,10 +173,11 @@ func (s *Service) loginCallback(w http.ResponseWriter, r *http.Request) {
 		op.browser.phase == "authorize" {
 		b := op.browser
 		raw := "http://" + r.Host + "/auth/callback?" + r.URL.RawQuery
+		callback, err := providerlogin.BrowserCallback(raw, b.port, b.state)
 		switch {
-		case providerlogin.ValidateCallback(raw, b.port, b.state) == nil:
+		case err == nil:
 			b.phase, b.authorizeURL, b.state = "exchanging", "", ""
-			b.callback <- raw
+			b.callback <- callback
 		case providerlogin.DeniedCallback(raw, b.port, b.state):
 			b.authorizeURL, b.state = "", ""
 			op.cancel()
