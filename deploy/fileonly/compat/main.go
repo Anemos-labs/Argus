@@ -23,7 +23,7 @@ const (
 		"Argus file-only build for Linux/amd64. Business Source License 1.1 applies.\n" +
 		"This build verifies private login and session temporary files, requires a shared\n" +
 		"renewal lock and supplies the pinned executable path for the Git guard.\n" +
-		"See SLEIPNIR-LICENSE for the complete license and production-use conditions.\n"
+		"See /usr/local/share/licenses/sleipnir/LICENSE for production-use conditions.\n"
 )
 
 //go:embed guard/check_linux.go

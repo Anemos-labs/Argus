@@ -4,11 +4,13 @@ Choose this optional Linux/amd64 profile when a review can run from source files
 
 ## Deployment boundary
 
+Follow the [isolation guide](isolation.md) to prepare a dedicated worker and approved egress pins. Select `prepare-live.sh --file-only`, `kernel.sh build-fileonly` and `kernel.sh up-fileonly "$PINS"` from [deploy/isolated](../deploy/isolated/). The [Compose overlay](../deploy/isolated/fileonly.yml) selects `ARGUS_WORKER_MODE=file-only` and omits the Docker worker socket and image setting. Use the same mode for any comparison runs. The [benchmark CLI](benchmarks.md) selects this launcher with `-file-only`.
+
 Run the worker as a nonroot UID and GID with all capabilities dropped, a read-only image, no new privileges, a private writable `/tmp`, and explicit memory, CPU, process and disk limits. Keep the Docker socket, host directories and other projects out of this worker. Only the trusted service should choose the working directory, home, provider, CLI arguments and proxy. Use a disposable, standalone checkout without pre-existing Sleipnir settings or Git credentials. Keep it immutable while reviews run.
 
 The launcher requires [Landlock ABI 4 or later](https://docs.kernel.org/userspace-api/landlock.html), [seccomp filters](https://docs.kernel.org/userspace-api/seccomp_filter.html), [close_range](https://man7.org/linux/man-pages/man2/close_range.2.html) and [execveat](https://man7.org/linux/man-pages/man2/execveat.2.html). The container runtime must permit these operations. A host security policy can block them even on a recent kernel. Keep the outer security policy enabled. If any required operation fails, leave this profile disabled.
 
-Landlock restricts opening files and listing directories. It leaves some [path metadata queries](https://docs.kernel.org/userspace-api/landlock.html#filesystem-flags) outside that boundary. The Go runtime needs `stat` on paths, so the trusted binary could still learn whether a guessed path exists and some of its metadata. Use a separate per-job filesystem namespace wherever names or metadata are sensitive. Avoid mounting unrelated state and service credentials. The launcher cannot make authorized source or the selected provider credential confidential from Sleipnir itself.
+Landlock restricts opening files and listing directories. It leaves some [path metadata queries](https://docs.kernel.org/userspace-api/landlock.html#filesystem-flags) outside that boundary. The Go runtime needs `stat` on paths, so the trusted binary could still learn whether a guessed path exists and some of its metadata. Use a separate per-job filesystem namespace wherever names or metadata are sensitive. The bundled profile shares a container with the trusted Argus service. That service mounts its state and admin token. The confined child gets no file-content grant for either. The launcher cannot make authorized source or the selected provider credential confidential from Sleipnir itself.
 
 ## Readiness
 
@@ -53,7 +55,7 @@ go build -trimpath -buildvcs=false \
   -o /out/argus-fileonly ./deploy/fileonly
 ```
 
-Install the two root-owned executables at mode 0555 under `/usr/local/bin`. Ship and prominently display the complete `/out/SLEIPNIR-LICENSE` and `/out/SLEIPNIR-PROVENANCE` with this modified build.
+Install the two root-owned executables at mode 0555 under `/usr/local/bin`. Ship and prominently display the complete `/out/SLEIPNIR-LICENSE` and `/out/SLEIPNIR-PROVENANCE` with this modified build. The packaged image installs them as `LICENSE` and `PROVENANCE` under `/usr/local/share/licenses/sleipnir/`.
 
 The [pinned source](https://github.com/Anemos-labs/Sleipnir/tree/v1.22.2) has Go module checksum `h1:gLeTZDlJ6QH1Dmt61y9rYwJz7iLG8n6EJr+mT6VQOuk=`. The build helper verifies the [Go h1 directory checksum](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#Hash1) across the entire copied tree before editing. A different release, cache edit, existing staging directory or ambiguous replacement aborts preparation.
 
