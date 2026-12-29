@@ -2,6 +2,7 @@ package console
 
 import (
 	"compress/gzip"
+	"crypto/rand"
 	"crypto/sha256"
 	"embed"
 	"encoding/json"
@@ -67,6 +68,7 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	static.HandleFunc("GET /healthz", s.health)
 	static.HandleFunc("GET /auth/callback", s.loginCallback)
 	static.HandleFunc("GET /auth/received", s.loginReceipt)
+	static.HandleFunc("GET /auth/chatgpt", loginHandoff)
 	files := http.FileServerFS(root)
 	static.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		// A stale JS module must revalidate on deployment. All UI routes use a
@@ -151,6 +153,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	evaluation := s.eval.snapshot()
 	system["modelPause"] = s.pauseStatus()
 	system["providerSetup"] = s.providerView(adminauth.Current(r), evaluation.running)
+	watches := s.watchViews()
 	s.mu.Unlock()
 	available, running, status, summary := s.eval.status(evaluation)
 	if db.ModelPause != "" && !running {
@@ -160,6 +163,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	system["planCorpora"] = evaluation.planCorpora()
 	system["benchmark"], system["benchmarkRunning"], system["benchmarkStatus"] = available, running, status
 	type view struct {
+		Watch *watchView `json:"watchStatus,omitempty"`
 		Project
 		FeedbackSummary FeedbackSummary        `json:"feedbackSummary"`
 		Memories        []memory.Entry         `json:"memories"`
@@ -187,7 +191,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		if entries == nil {
 			entries = []memory.Entry{}
 		}
-		projects = append(projects, view{Project: p, FeedbackSummary: ratings[p.ID], Memories: entries,
+		projects = append(projects, view{Project: p, Watch: watches[p.ID], FeedbackSummary: ratings[p.ID], Memories: entries,
 			Health: memory.Health(entries, now), Breakdown: memory.ExplainHealth(entries, now)})
 	}
 	// Keep the observation time out of the body so unchanged state can
@@ -250,9 +254,24 @@ func (s *Service) setup(w http.ResponseWriter, r *http.Request) {
 		reject(w, 409, "This deployment supplies GitHub credentials.")
 		return
 	}
-	var values appconfig.Input
-	if !body(w, r, &values) {
+	var request struct {
+		AppID                 int64  `json:"appId"`
+		PrivateKey            string `json:"privateKey"`
+		WebhookSecret         string `json:"webhookSecret"`
+		GenerateWebhookSecret bool   `json:"generateWebhookSecret"`
+	}
+	if !body(w, r, &request) {
 		return
+	}
+	values := appconfig.Input{AppID: request.AppID, PrivateKey: request.PrivateKey, WebhookSecret: request.WebhookSecret, WebhookDisabled: request.GenerateWebhookSecret}
+	if request.GenerateWebhookSecret {
+		if values.WebhookSecret != "" {
+			reject(w, 400, "Choose one webhook secret option.")
+			return
+		}
+		// Outbound-only installations have no delivery endpoint. Keep a
+		// unique unknown signing key until the operator enables deliveries.
+		values.WebhookSecret = rand.Text() + rand.Text()
 	}
 	app, err := values.Validate(s.cfg.API)
 	if err != nil {
@@ -282,7 +301,12 @@ func (s *Service) setup(w http.ResponseWriter, r *http.Request) {
 		reject(w, 500, "Could not save the GitHub App configuration.")
 		return
 	}
-	s.configure(app, values.WebhookSecret, name)
+	s.configure(app, values, name)
+	if len(s.db.Watches) > 0 {
+		s.pauseWatches()
+		s.persist()
+	}
+	s.wakeWatch()
 	ok(w)
 }
 
@@ -382,6 +406,9 @@ func (s *Service) register(w http.ResponseWriter, r *http.Request) {
 			existing.Map, existing.MapAt = nil, nil
 		}
 		existing.Branch, existing.Private = p.Branch, p.Private
+		if !p.Private && existing.Polling {
+			existing.Polling, existing.Automatic = false, false
+		}
 	} else {
 		if len(next.Projects) >= maxProjects {
 			reject(w, 409, "The project limit has been reached.")
@@ -414,6 +441,10 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request) {
 	p := next.project(r.PathValue("id"))
 	if p == nil {
 		reject(w, 404, "Project not found.")
+		return
+	}
+	if cfg.Polling && (!p.Private || !s.cfg.Live || !s.cfg.Review.FileOnly || s.watcher == nil || s.app == nil) {
+		reject(w, 409, "Outbound review checks require a connected private project with file-only workers.")
 		return
 	}
 	if cfg.Enabled && len(cfg.Models) > 0 && !s.heimdallm {

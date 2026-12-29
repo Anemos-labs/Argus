@@ -476,6 +476,123 @@ function readRules(data) {
   });
 }
 
+const reviewModes = {manual:'Manual', polling:'Check GitHub automatically', signed:'Signed webhooks'};
+const savedMode = project => project.automatic ? (project.polling ? 'polling' : 'signed') : 'manual';
+const canPoll = (system, project) => project.private === true && system?.runtime === 'file-only' && system.offline === false;
+const cadence = 'About every 3 minutes, Argus checks up to 100 open PRs and can queue one new eligible revision for this project.';
+const baselineHelp = 'The first complete check records eligible open PRs without reviewing them. Re-enabling checks, the project or model work repeats this step.';
+const eligibleHelp = 'Only trusted, non-draft PRs in the same private repository qualify. Public, forked, bot and unverified PRs never run automatically.';
+const signedHelp = 'Signed commands still require an active handler and delivery from GitHub.';
+
+const watchResults = new Map([
+  ['baseline', ['Baseline saved','blue','Argus recorded the eligible open PRs without queuing reviews.']],
+  ['current', ['No new revisions','green','The last check found no new eligible revision.']],
+  ['queued', ['Review queued','green','One new revision was queued for review.']],
+  ['limited', ['More pending','blue','One revision was queued. More eligible revisions are waiting for a later check.']],
+  ['incomplete', ['Incomplete check','amber','Argus could not check the full list of open PRs. It retries with a delay. Check for more than 100 open PRs.']],
+  ['capacity', ['History full','amber','The revision history has reached its limit. Use manual reviews for new PRs.']],
+  ['unavailable', ['Check failed','red','GitHub or the account is unavailable. Check access in Settings. Failed requests retry with a delay.']],
+  ['storage', ['Save failed','red','Argus could not save the check result. Review pending PRs manually and check the service status.']],
+  ['stale', ['Policy changed','amber','The project policy changed during the check. Wait for another check.']],
+  ['busy', ['Project busy','blue','Work is already active for this project or the review queue is full. Argus will check again later.']]
+]);
+
+// Show the last reported outcome, never infer that all open PRs were reviewed.
+function watchState(ctx, project) {
+  const s = ctx.system;
+  const status = project.watchStatus;
+  if (!project.enabled) return ['Project paused','amber','Enable the project to resume automatic checks.'];
+  if (s.modelPause?.paused) return ['Reviews paused','amber','Model work is paused for every project.'];
+  if (!canPoll(s,project)) return ['Unavailable','amber','Automatic GitHub checks require a private project on a live file-only deployment.'];
+  if (!s.github || !reviewerAvailable(s,project)) return ['Setup needed','amber','Review GitHub and provider availability in Settings.'];
+  if (status?.inFlight) return ['Checking GitHub','blue','A check is in progress. The recorded times below reflect previous activity.'];
+  if (watchResults.has(status?.reason)) return watchResults.get(status.reason);
+  if (typeof status?.baseline !== 'boolean' || status.reason) return ['Status unavailable','neutral','Refresh the console to check the latest status.'];
+  return status.baseline ? ['Waiting','neutral','Waiting for the next GitHub check.'] :
+    ['Baseline pending','blue','Argus is waiting for the first complete list of open PRs.'];
+}
+
+function watchSummary(ctx, project, compact = false) {
+  const [label,tone,description] = watchState(ctx,project);
+  const status = project.watchStatus || {};
+  const receipts = Number.isInteger(status.seen) && status.limit > 0 ? fmt(status.seen) + ' of ' + fmt(status.limit) : '—';
+  const metric = (name,value) => h('div','',h('dt','',name),h('dd','',value));
+  const checks = h('div','watch-heading',
+    h(compact ? 'strong' : 'h2','inline',icon('refresh',17),compact ? 'Saved check status' : 'Outbound PR checks'),
+    badge(label,tone));
+  const details = h('dl','watch-metrics',
+    metric('Last check',date(status.lastCheck)),metric('Last success',date(status.lastSuccess)),
+    metric('Next due',!project.enabled || ctx.system.modelPause?.paused ? 'Paused' : date(status.nextDue)),
+    metric('Baseline',status.baseline === true ? 'Saved' : status.baseline === false ? 'Pending' : '—'),
+    metric('Revisions recorded',receipts),metric('Consecutive failures',fmt(status.failures)));
+  if (compact) return h('div','watch-compact',checks,h('p','',description),details);
+  return h('section',{class:'panel project-watch','aria-label':'Outbound PR checks'},
+    checks,h('p','watch-message',description),details,
+    h('details','guide',h('summary','','How automatic checks work'),
+      h('div','watch-help',h('p','',cadence,' ',baselineHelp),h('p','',eligibleHelp),
+        h('p','','Argus keeps up to 1,024 revision records per project. A record can mark a skipped or queued revision. ',
+          'See ',anchor('reviews','Reviews','text-link'),' for actual results. ',signedHelp))));
+}
+
+function reviewMode(ctx, project, warning) {
+  const initial = savedMode(project);
+  const isPrivate = project.private === true;
+  const polling = canPoll(ctx.system,project);
+  const detail = h('div',{class:'mode-detail','aria-live':'polite'});
+  const descriptions = {
+    manual:'Choose a PR and approve its revision.',
+    polling:!isPrivate ? 'Requires a private project.' : !polling ? 'Requires a live file-only deployment.' :
+      'No public webhook needed.',
+    signed:!isPrivate ? 'Requires a private project.' : 'Start reviews from signed PR events.'
+  };
+  const choices = Object.entries(reviewModes).map(([value,label]) => {
+    const disabled = value === 'polling' ? !polling : value === 'signed' && !isPrivate;
+    const id = 'mode-' + value;
+    const control = h('input',{type:'radio',name:'reviewMode',value,disabled,checked:value === initial,
+      autocomplete:'off','aria-label':label,'aria-describedby':id,onchange:() => describe(value)});
+    return h('label','mode-choice',control,h('span','stack',h('strong','',label),h('small',{id},descriptions[value])));
+  });
+  function describe(value) {
+    detail.replaceChildren();
+    warning.hidden = true;
+    if (value === 'manual') return;
+    if (!isPrivate || (value === 'polling' && !polling)) {
+      detail.append(note('The saved mode is unavailable here. Select a different review mode to save changes.','amber'));
+      return;
+    }
+    if (value === 'polling') {
+      detail.append(h('p','',cadence),h('p','',baselineHelp),
+        h('p','','This replaces automatic webhook scheduling. ',signedHelp));
+    } else {
+      detail.append(h('p','',ctx.system.webhook && !ctx.system.offline ?
+        'The webhook handler is active. GitHub must deliver signed pull request events for reviews to start.' :
+        'The webhook handler is inactive. Automatic reviews need an active handler and signed pull request deliveries.'));
+    }
+    detail.append(h('p','',eligibleHelp));
+    warning.hidden = false;
+    if (value === 'polling' && initial === 'polling') detail.append(watchSummary(ctx,project,true));
+  }
+  describe(initial);
+  return h('fieldset','review-mode',h('legend','','Review mode'),h('div','mode-choices',choices),detail);
+}
+
+function readMode(ctx, project, data) {
+  const value = data.get('reviewMode');
+  if (!Object.hasOwn(reviewModes,value) || (value !== 'manual' && project.private !== true) ||
+      (value === 'polling' && !canPoll(ctx.currentSystem(),project))) {
+    throw new Error('This review mode is unavailable. Choose a supported mode or refresh the project.');
+  }
+  const polling = value === 'polling';
+  return {automatic:value !== 'manual',...(polling || project.polling ? {polling} : {})};
+}
+
+function modeCell(ctx, project) {
+  const mode = savedMode(project);
+  if (mode !== 'polling') return reviewModes[mode];
+  const [label,tone] = watchState(ctx,project);
+  return h('div','stack watch-cell',h('span','','Checks GitHub'),badge(label,tone));
+}
+
 function editProject(ctx, project) {
   const team = numberField('Workers per review', 'team', project.team, 8, 32);
   const depth = select('Review depth', [['survey','Survey'],['standard','Standard'],['deep','Deep']],
@@ -498,27 +615,39 @@ function editProject(ctx, project) {
   provider.addEventListener('change', explainSessions);
   explainSessions();
   const check = field('GitHub merge check', select('GitHub merge check', gates, project.gate || 'off', null, {name:'gate'}));
+  // Keep the effect of the selected mode next to Save, including on a phone
+  // when the operator has scrolled past the scheduling controls.
+  const warning = h('div',{class:'review-activation',id:'review-activation',role:'status',hidden:true},
+    icon('warning',16),h('span','','Automatic reviews can use your provider plan, incur charges and publish on GitHub without further approval.'));
   const dialog = formDialog('Review settings', [
     initial,
     checkbox('enabled', 'Enable project', 'Turning this off stops queued and active project jobs.', project.enabled),
-    checkbox('automatic', 'Automatic PR reviews', 'Only eligible private, same-repository PRs from trusted users can run automatically. Public, forked, bot or unverified contributions require manual review.', project.automatic),
+    reviewMode(ctx,project,warning),
     h('div', 'fields',
       field('Review depth', depth),
       team,
-      numberField('Budget (USD)', 'budget', project.budget, 0.1, 100, 0.01),
+      numberField('Heimdallm budget (USD)', 'budget', project.budget, 0.1, 100, 0.01),
       numberField('Timeout (minutes)', 'timeoutMinutes', project.timeoutMinutes, 1, 240),
       numberField('Memory life (days)', 'memoryDays', project.memoryDays, 1, 90)),
-    h('small', '', 'Choose 8–32 workers, $0.10–100 per review, a 1–240 minute timeout and a 1–90 day memory lifetime.'),
+    h('small', '', 'Choose 8–32 workers, a 1–240 minute timeout and a 1–90 day memory lifetime. The $0.10–100 budget applies to Heimdallm reviews only.'),
     models, independent, check,
     h('p', 'policy-help', 'Enabled checks fail on incomplete reviews, safeguard failures and confirmed findings at the selected severity. Give the App Checks write permission and require ', h('strong', '', 'Argus / review'), ' in GitHub branch rules to enforce the result.'),
     ruleEditor(project)
   ], 'Save settings', data => ctx.change(projectPath(project) + '/settings', {
-    enabled: data.has('enabled'), automatic: data.has('automatic'), depth: data.get('depth'),
+    enabled: data.has('enabled'), ...readMode(ctx,project,data), depth: data.get('depth'),
     team: Number(data.get('team')), budget: Number(data.get('budget')),
     timeoutMinutes: Number(data.get('timeoutMinutes')), memoryDays: Number(data.get('memoryDays')),
     gate: data.get('gate'), rules: readRules(data), models:readModels(ctx,data),
     ...(data.has('panel') || project.panel ? {panel:data.has('panel')} : {})
   }, 'Review settings saved'), {cls:'policy-dialog'});
+  dialog.querySelector('.dialog-actions').prepend(warning);
+  const save = dialog.querySelector('button[type=submit]');
+  function describeSave() {
+    if (warning.hidden) save.removeAttribute('aria-describedby');
+    else save.setAttribute('aria-describedby',warning.id);
+  }
+  dialog.querySelector('.review-mode').addEventListener('change',describeSave);
+  describeSave();
   const jump = (text, target) => button(text, () => {
     const focus = target.querySelector('select') || target;
     target.scrollIntoView({block:'start'});
@@ -556,13 +685,15 @@ function projectDetail(ctx, p) {
       p.private && badge('Private', 'neutral', false)),
       !ctx.demo && button('Edit settings', () => editProject(ctx, p), 'settings'), runControl(ctx, p)),
     reviewNotice(ctx,p),
+    savedMode(p) === 'polling' && watchSummary(ctx,p),
     h('div', 'split',
       panel('Review policy', ready(p.enabled, 'Enabled', 'Paused'),
-        h('dl', 'settings-list', setting('Automatic reviews', p.automatic ? 'On' : 'Off'),
+        h('dl', 'settings-list', setting('Review mode', reviewModes[savedMode(p)]),
           setting('Review depth', capitalize(p.depth)), setting('Workers', fmt(p.team)),
           setting('Sessions', p.panel ? 'Independent panel' : 'Delegated'),
           setting('Models', modelList(p)),
-          setting('Budget per review', '$' + fmt(p.budget)), setting('Timeout', p.timeoutMinutes + ' min'),
+          p.models?.length ? setting('Budget per review', '$' + fmt(p.budget)) : setting('Billing', 'ChatGPT subscription'),
+          setting('Timeout', p.timeoutMinutes + ' min'),
           setting('Memory lifetime', p.memoryDays + ' days'),
           setting('Merge check', gates.find(([id]) => id === p.gate)?.[1] || 'Off'))),
       panel('Project context', null, h('dl', 'settings-list',
@@ -597,7 +728,7 @@ export function projects(ctx, id) {
     list.replaceChildren(filtered.length ? table(['Repository', 'Status', 'Reviews', 'Policy', 'Code map', 'Memory', ''],
       filtered.map(p => [
         h('div', 'stack', anchor(projectPath(p), p.repo, 'row-link'), h('small', 'inline', icon('branch', 13), p.branch)),
-        ready(p.enabled, 'Enabled', 'Paused'), p.automatic ? 'Automatic' : 'Manual',
+        ready(p.enabled, 'Enabled', 'Paused'), modeCell(ctx,p),
         h('div', 'stack', capitalize(p.depth), h('small', '', p.team + ' workers · ' + (p.models?.length ? 'Heimdallm' : 'Astra'))),
         p.mapAt ? relative(p.mapAt) : muted('Not built'), fmt(p.memories?.length || 0),
         ctx.demo ? anchor(projectPath(p), 'Details', 'text-link') :

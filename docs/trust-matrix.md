@@ -9,7 +9,10 @@ processing only. GitHub enforces merge rules separately.
 ## Admission matrix
 
 The project must be enabled and its worker ready. The automatic column
-assumes automation is enabled. The command column assumes a new
+assumes automation is enabled. [Outbound checks](outbound-reviews.md)
+also require a private, non-fork repository on a file-only worker, a
+complete snapshot and a new eligible revision after the initial baseline.
+The command column assumes a signed delivery of a new
 `@argus review` comment by a GitHub user with `OWNER`, `MEMBER` or
 `COLLABORATOR` association. A bot's own comment is ignored. The same three
 associations qualify a PR author with a valid GitHub `User` account for

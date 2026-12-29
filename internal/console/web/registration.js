@@ -39,7 +39,7 @@ function validOwner(value) {
   return value.length <= 39 && /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(value) && value.toLowerCase() !== 'localhost';
 }
 
-function registrationURL(owner) {
+function registrationURL(owner, checks) {
   if (!validOwner(owner)) return null;
   const url = new URL('https://github.com/organizations/' + owner + '/settings/apps/new');
   url.search = new URLSearchParams({
@@ -47,6 +47,7 @@ function registrationURL(owner) {
     public:'false', webhook_active:'false', request_oauth_on_install:'false',
     contents:'read', pull_requests:'write'
   }).toString();
+  if (checks) url.searchParams.set('checks','write');
   return url.href;
 }
 
@@ -64,11 +65,13 @@ function registrationDialog(ctx, launch) {
   const owner = h('input', {type:'text', required:true, autocomplete:'off', autocapitalize:'off', autocorrect:'off',
     spellcheck:'false', placeholder:'example-org', 'aria-label':'GitHub organization', 'aria-describedby':'registration-hint'});
   const hint = h('span', {id:'registration-hint',role:'status'});
-  let openedFor = '';
+  const checks = h('input',{type:'checkbox',autocomplete:'off',onchange:update});
+  let openedTarget = '';
   function active() {
     if (current() && launch.isConnected && eligible(ctx)) return true;
-    owner.value = openedFor = '';
-    next.hidden = open.disabled = owner.disabled = true;
+    owner.value = openedTarget = '';
+    checks.checked = false;
+    next.hidden = open.disabled = owner.disabled = checks.disabled = true;
     hint.className = 'form-error';
     hint.textContent = changed;
     return false;
@@ -77,26 +80,27 @@ function registrationDialog(ctx, launch) {
     if (!event.isTrusted || !active()) return;
     // Build the destination only on an explicit click. An external link in
     // the DOM could cause speculative requests while the operator is typing.
-    const target = registrationURL(owner.value);
+    const target = registrationURL(owner.value,checks.checked);
     if (!target) return;
     window.open(target, '_blank', 'noopener,noreferrer');
-    openedFor = owner.value;
+    openedTarget = target;
     next.hidden = false;
     open.classList.remove('primary');
     hint.textContent = 'Finish registration on GitHub, then return here with the App ID and PEM file.';
     next.focus();
   }, 'external', 'primary');
   const next = button('Continue to credentials', event => {
-    if (!event.isTrusted || !active() || !validOwner(owner.value) || owner.value !== openedFor) return;
+    if (!event.isTrusted || !active() || !openedTarget ||
+        registrationURL(owner.value,checks.checked) !== openedTarget) return;
     dialog.close();
     setup(ctx);
   }, 'arrow', 'primary');
   function update() {
     const value = owner.value;
-    openedFor = '';
+    openedTarget = '';
     next.hidden = true;
     open.classList.add('primary');
-    open.disabled = !validOwner(value);
+    open.disabled = checks.disabled = !validOwner(value);
     owner.setAttribute('aria-invalid', String(Boolean(value) && open.disabled));
     hint.className = value && open.disabled ? 'form-error' : '';
     hint.textContent = !value ? 'Enter the organization handle only. GitHub will open in a new tab.' :
@@ -104,21 +108,29 @@ function registrationDialog(ctx, launch) {
       open.disabled ? 'Use 1–39 letters or digits with single hyphens between them.' :
       'App owner and homepage · github.com/' + value;
   }
-  owner.addEventListener('input', update);
+  owner.addEventListener('input', () => {
+    checks.checked = false;
+    update();
+  });
   update();
   const row = (name, value) => h('div', 'setting', h('dt', '', name), h('dd', '', value));
   const dialog = modal('Register a GitHub App', h('div', '',
     h('div', 'dialog-content',
-      h('p', '', 'Create a private App for manual reviews. On GitHub, choose a unique name and confirm the suggested permissions.'),
+      h('p', '', 'A private App supports manual reviews and optional outbound PR checks without a public webhook. Only the owning organization can install it.'),
       field('GitHub organization', owner, hint),
       h('div', 'run-info',
         h('strong', 'inline', icon('shield'), 'Permissions', badge('Private App', 'blue', false)),
         h('dl', '', row('Contents and metadata', 'Read'), row('Pull requests', 'Read and write')),
-        h('p', '', 'Only this organization can install the App. Webhooks, OAuth and merge checks stay off.')),
-      note('Install on selected repositories. In the GitHub App settings, copy the numeric App ID and generate a private key. Keep the downloaded PEM file for the next step.'),
+        h('p', '', 'Webhooks and OAuth stay off.')),
+      h('label','check-field',checks,h('span','',h('strong','','Request Checks write access'),
+        h('small','','Only needed for merge checks. Enable them separately in project settings.'))),
+      note('Choose a unique name on GitHub and install on selected repositories. Copy the App ID and download a new private key for the next step.'),
       next),
     h('div', 'dialog-actions', button('Close', () => dialog.close()), open)));
-  const current = watch(dialog,() => { owner.value = openedFor = hint.textContent = ''; });
+  const current = watch(dialog,() => {
+    owner.value = openedTarget = hint.textContent = '';
+    checks.checked = false;
+  });
   owner.focus();
 }
 
@@ -151,9 +163,19 @@ export function setup(ctx) {
   const key = h('input', {type:'file', accept:'.pem,.key', required:true, name:'key', autocomplete:'off'});
   const secret = h('input', {type:'password', name:'secret', required:true, autocomplete:'new-password',
     spellcheck:'false', autocapitalize:'off', autocorrect:'off', maxlength:512, placeholder:'32–512 bytes'});
+  const supplied = field('Webhook secret', secret, 'Use a private 32–512 byte value matching the secret in GitHub.');
+  // A configured handler cannot tell us whether the App delivers events.
+  // Generating a secret is always an explicit choice, even on replacement.
+  const generate = h('input',{type:'checkbox',name:'generateWebhookSecret',autocomplete:'off',onchange:chooseSecret});
   const confirm = replacing && h('input',{name:'confirm',type:'checkbox',required:true,autocomplete:'off'});
+  function chooseSecret() {
+    secret.value = '';
+    supplied.hidden = secret.disabled = generate.checked;
+    secret.required = !generate.checked;
+  }
   function discard() {
     id.value = key.value = secret.value = '';
+    generate.checked = false;
     if (confirm) confirm.checked = false;
   }
   const dialog = formDialog(replacing ? 'Replace GitHub App credentials' : 'Connect GitHub App', [
@@ -162,24 +184,37 @@ export function setup(ctx) {
     ctx.system.offline && note('You can save credentials offline. GitHub verification, repository discovery and reviews are unavailable in this deployment.', 'amber'),
     field('Numeric App ID', id, 'Find the App ID in the GitHub App settings.'),
     field('Private key', key, 'Choose the PEM file downloaded from GitHub. Use one RSA key of at least 2048 bits, up to 16 KiB.'),
-    field('Webhook secret', secret, 'Choose a private 32–512 byte value even for manual reviews. If deliveries are enabled, use the same secret in GitHub.'),
+    h('label','check-field',generate,h('span','',h('strong','','Webhooks are off. Generate a private secret.'),
+      h('small','','Argus generates it on the server. Deliveries will fail until you replace the credentials with a secret that matches GitHub.'))),
+    supplied,
     replacing && h('label','check-field',confirm,h('span','','Replace the stored credentials for all connected projects.')),
     h('small','','Argus stores App credentials in a private, unencrypted file. Saved keys and secrets cannot be viewed here.')
   ], replacing ? 'Replace credentials' : 'Save credentials', async data => {
     discard();
+    try { await save(data); }
+    finally { chooseSecret(); }
+  });
+  const current = watch(dialog,discard);
+  async function save(data) {
     if (!current() || !editable(ctx)) throw new Error(changed);
     if (replacing && !data.has('confirm')) throw new Error('Confirm replacement before saving.');
     const appId = Number(data.get('appId'));
     if (!/^\d+$/.test(data.get('appId')) || !Number.isSafeInteger(appId) || appId <= 0) {
       throw new Error('Enter the positive numeric GitHub App ID.');
     }
-    const webhookSecret = String(data.get('secret'));
-    const bytes = new TextEncoder().encode(webhookSecret).length;
-    if (bytes < 32 || bytes > 512 || webhookSecret.trim() !== webhookSecret || /\p{Cc}/u.test(webhookSecret)) {
-      throw new Error('Use 32–512 bytes without surrounding spaces or control characters.');
+    const credentials = {appId};
+    if (data.has('generateWebhookSecret')) {
+      if (data.has('secret')) throw new Error('Choose one webhook secret option.');
+      credentials.generateWebhookSecret = true;
+    } else {
+      const value = data.get('secret') || '';
+      const bytes = new TextEncoder().encode(value).length;
+      if (bytes < 32 || bytes > 512 || value.trim() !== value || /\p{Cc}/u.test(value)) {
+        throw new Error('Use 32–512 bytes without surrounding spaces or control characters.');
+      }
+      credentials.webhookSecret = value;
     }
-    let privateKey;
-    try { privateKey = await readKey(data.get('key')); }
+    try { credentials.privateKey = await readKey(data.get('key')); }
     catch (err) {
       if (!current()) return dialog.close();
       throw err;
@@ -187,12 +222,11 @@ export function setup(ctx) {
     if (!current()) return dialog.close();
     if (!editable(ctx)) throw new Error(changed);
     try {
-      await ctx.change('setup', {appId,privateKey,webhookSecret}, 'GitHub App credentials saved');
+      await ctx.change('setup', credentials, 'GitHub App credentials saved');
       if (current()) ctx.go('settings');
     } catch (err) {
       if (!current()) return dialog.close();
       throw new Error(saveErrors[err.status] || 'Could not confirm the save. Refresh Settings before trying again.');
     }
-  });
-  const current = watch(dialog,discard);
+  }
 }

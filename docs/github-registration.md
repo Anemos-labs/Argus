@@ -1,8 +1,8 @@
-# Connect a GitHub organization for manual reviews
+# Connect a GitHub organization
 
-Keep the admin console private. Manual reviews need outbound access to GitHub
-and the configured model provider. They work without a public endpoint,
-OAuth callback or webhook delivery.
+Keep the admin console private. Manual reviews and [automatic outbound
+checks](outbound-reviews.md) need access to GitHub and the configured model
+provider. Both work without a public endpoint or webhook delivery.
 
 ## Register and install
 
@@ -19,8 +19,9 @@ OAuth callback or webhook delivery.
    [register the App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app).
    Choose a unique name and verify the settings before creating it.
    Select **Only on this account**, read access to Metadata and Contents,
-   and read/write access to Pull requests for publishing reviews. Leave
-   webhooks, user authorization and all additional permissions off.
+   and read/write access to Pull requests for publishing reviews. Select
+   Checks write if you plan to publish [merge checks](review-trust.md).
+   Leave webhooks, user authorization and other permissions off.
 4. [Install the App](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app)
    on selected repositories. Get owner approval if GitHub requests it.
    A [private App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private)
@@ -32,17 +33,22 @@ OAuth callback or webhook delivery.
 ## Connect and verify
 
 Generate a [private key](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps).
-Return to **Settings → Connect GitHub** with the numeric App ID, downloaded
-RSA PEM and a fresh random 32–512 byte webhook secret. Argus requires this
-local secret even when delivery is off. Protect the state volume. The
-console stores these credentials in a private, unencrypted file.
+Return to **Settings → Connect GitHub** with the numeric App ID and downloaded
+RSA PEM. For outbound operation choose **Webhooks are off. Generate a
+private secret.** Argus disables the handler and keeps the generated value
+private. Protect the state volume. The console stores the credentials in
+a private, unencrypted file.
 
 In **Projects → Add project**, select one authorized repository. Build a
 code map and [preview a known PR](github-inbox.md). Starting a review sends
 source evidence to the provider and can publish comments on GitHub.
 
-For later automation, expose only HTTPS `POST /webhook` through the
-[separate webhook socket](isolation.md). Configure the matching secret in
-GitHub and review [delivery controls](webhooks.md) and
-[optional merge checks](review-trust.md). Change repository access or
+For unattended private reviews, select **Check GitHub automatically**
+in the project's review mode. You can close the dashboard afterward.
+
+If you already operate a [separate webhook endpoint](isolation.md), you
+can instead choose **Signed webhooks**. Replace the App credentials with
+a fresh random 32–512 byte secret matching GitHub. Route only HTTPS
+`POST /webhook` to the webhook socket. Review [delivery controls](webhooks.md)
+and [optional merge checks](review-trust.md). Change repository access or
 suspend the installation [on GitHub](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps).

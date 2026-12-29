@@ -1,7 +1,7 @@
 import {h, svg, icon, anchor, button, heading, panel, badge, empty, note, field, select, muted, hash,
   capitalize, date, relative, fmt, formDialog} from './ui.js';
 import {connectButton, runControl, projectSelector} from './projects.js';
-import {memoryHealth} from './memoryhealth.js';
+import {instant, memoryHealth} from './memoryhealth.js';
 import {traceExplorer} from './trace.js';
 
 const getProject = (ctx, id) => id ? ctx.projects.find(p => p.id === id) : ctx.projects[0];
@@ -10,6 +10,7 @@ const noProject = page => empty('projects','Project unavailable','Select a proje
 const memoryPath = project => 'projects/' + encodeURIComponent(project.id) + '/memory';
 const numBytes = text => new TextEncoder().encode(text).length;
 const statuses = {active:'green', pending:'blue', stale:'amber', expired:'red'};
+const wrapPath = path => path.split('/').map((part,i) => i ? ['/', h('wbr'), part] : part);
 
 const validEvidence = path => typeof path === 'string' && numBytes(path) <= 256 && !/[\\\u0000-\u001f\u007f]/.test(path) &&
   path.split('/').every(part => part && part !== '.' && part !== '..');
@@ -77,42 +78,67 @@ function modifyMemory(ctx, project, entry, revoke) {
 function evidenceList(entry) {
   return h('ul', 'file-list', (entry.paths || []).map(path => {
     const item = entry.evidence?.find(e => e.path === path);
-    return h('li', '', icon('file', 15), h('code', '', path), entry.changedPaths?.includes(path) && badge('Changed', 'amber'), item && muted(item.mode + ' · ', hash(item.blob)));
+    return h('li', '', icon('file', 15), h('code', '', wrapPath(path)),
+      entry.changedPaths?.includes(path) && badge('Check file', 'amber'), item && muted(item.mode + ' · ', hash(item.blob)));
   }));
 }
 
 function memoryRow(ctx, project, entry) {
-  const details = h('details', 'memory-details',
-    h('summary', '', entry.org ? 'Policy dates' : 'Evidence · ' + (entry.paths?.length || 0) + (entry.paths?.length === 1 ? ' file' : ' files')),
+  const open = ctx.view.openNotes ||= new Set();
+  const changed = entry.changedPaths?.length || 0;
+  const hasExpiry = instant(entry.expiresAt) !== null;
+  const guidance = entry.org ? 'Renewal applies to all ' + project.repo.split('/')[0] + ' projects in this installation.' :
+    entry.status === 'pending' ? 'The next trusted default-branch check will look for all listed files.' :
+    entry.status === 'stale' || entry.status === 'expired' ?
+      'Check the claim and every path on the default branch. Reconfirm only if they still apply. Otherwise, revoke the note and replace it.' :
+      'Changed or missing evidence makes the whole note stale. File checks do not extend its expiry.';
+  const details = h('details', {class:'memory-details',open:open.has(entry.id),ontoggle:event => {
+    if (!event.currentTarget.isConnected) return;
+    if (event.currentTarget.open) open.add(entry.id);
+    else open.delete(entry.id);
+  }},
+    h('summary', '', entry.org ? 'Policy dates' : 'Evidence · ' + (entry.paths?.length || 0) +
+      (entry.paths?.length === 1 ? ' file' : ' files') + (changed ? ' · ' + fmt(changed) + ' to check' : '')),
+    h('small','evidence-guide',guidance),
+    entry.reason && h('small','evidence-guide',entry.reason),
     !entry.org && evidenceList(entry),
     h('div', 'memory-dates',
       h('span', '', 'Confirmed ', date(entry.confirmedAt || entry.createdAt)),
-      entry.verifiedAt && h('span', '', 'Verified ', date(entry.verifiedAt), ' · ', hash(entry.baseSHA)),
-      entry.checkedSHA && h('span', '', 'Checked at ', hash(entry.checkedSHA)),
-      h('span', '', 'Expires ', date(entry.expiresAt))));
+      !entry.org && instant(entry.verifiedAt) !== null && h('span', '', 'Verified ', date(entry.verifiedAt), entry.baseSHA && [' · ',hash(entry.baseSHA)]),
+      entry.checkedSHA && h('span', '', 'Invalidated at ', hash(entry.checkedSHA)),
+      h('span', '', hasExpiry ? 'Expires ' + date(entry.expiresAt) : 'Expiry unavailable')));
   return h('li', 'memory-entry',
     h('div', 'memory-content',
       h('div', 'inline', badge(capitalize(entry.status), statuses[entry.status] || 'neutral'),
         h('small', 'inline', icon(entry.org ? 'org' : 'projects', 14), entry.org ? 'Organization policy' : 'Project'),
-        h('small', '', entry.status === 'expired' ? 'Expired ' : 'Expires ', relative(entry.expiresAt))),
-      h('p', '', entry.text), entry.reason && h('small', '', entry.reason), details),
+        hasExpiry && h('small', '', entry.status === 'expired' ? 'Expired ' : 'Expires ', relative(entry.expiresAt))),
+      h('p', '', entry.text), details),
     !ctx.demo && h('div', 'actions', button('Reconfirm', () => modifyMemory(ctx, project, entry, false), 'refresh','small'),
       button('Revoke', () => modifyMemory(ctx, project, entry, true), null, 'small quiet danger-text')));
 }
 
-function health(ctx, project) {
+function health(ctx, project, counts) {
   const info = project.memoryHealth;
   const overdue = info?.verificationDue > 0;
   const renewal = info?.expiringSoon > 0;
-  return h('div', 'memory-info', h('div', 'stack', h('strong', '', 'Evidence checks'),
-    muted('Only active memories are eligible. Rebuild the code map to check evidence on the default branch.'),
-    info && h('small', 'health-detail', fmt(info.evidencePaths) + (info.evidencePaths === 1 ? ' evidence path · ' : ' evidence paths · ') + fmt(info.shared) + (info.shared === 1 ? ' shared policy' : ' shared policies'),
-      info.nextExpiry && [' · Next expiry ', relative(info.nextExpiry)]),
+  const waiting = counts.pending || info?.pending;
+  const human = counts.stale || counts.expired;
+  const update = latestUpdate(ctx,project);
+  const underway = update?.status === 'queued' || update?.status === 'running';
+  return h('div', 'knowledge-checks', h('div', 'stack', h('h2', '', 'Evidence checks'),
+    h('p','',underway ? 'A code map update is ' + update.status + '. Check these counts again when it finishes.' :
+      overdue || waiting ? 'Build the code map to check pending and active notes on the default branch.' :
+      human ? 'Inspect stale and expired memories before renewing or revoking them.' :
+      'Only active memories can reach a review. Project evidence is checked against the default branch.'),
+    info && h('small', 'health-detail', fmt(info.evidencePaths) + (info.evidencePaths === 1 ? ' evidence path · ' : ' evidence paths · ') + fmt(info.shared) + (info.shared === 1 ? ' shared policy' : ' shared policies')),
     overdue && h('small', 'amber', fmt(info.verificationDue) +
       (info.verificationDue === 1 ? ' project note' : ' project notes') + ' last checked at least seven days ago.'),
     renewal && h('small', 'amber', fmt(info.expiringSoon) + (info.expiringSoon === 1 ? ' memory' : ' memories') + ' nearing expiry. Verify before reconfirming.')),
-    runControl(ctx, project, true, overdue || info?.pending ? 'primary' : ''));
+    underway ? anchor('reviews/' + encodeURIComponent(update.id),'View update','button','right') :
+      runControl(ctx, project, true, overdue || waiting ? 'primary' : ''));
 }
+
+const decisionOrder = {stale:0,expired:1,pending:2,active:3};
 
 export function memory(ctx, id) {
   const project = getProject(ctx, id);
@@ -122,37 +148,86 @@ export function memory(ctx, id) {
   if (!project) return [title, panel(null, null, empty('memory', 'Choose a repository first',
     'Each project keeps its own notes. You can also share policies across one organization’s installation.', connectButton(ctx)))];
   const entries = project.memories || [];
-  const list = h('div', '');
+  // Reuse the server observation time and the chart's full timestamp
+  // precision. A client clock change must not reorder the renewal queue.
+  const observed = instant(project.memoryHealthAsOf);
+  const expiries = new Map();
+  for (const entry of entries) {
+    const expiry = instant(entry.expiresAt);
+    if (entry.status === 'active' && expiry !== null && (observed === null || expiry > observed)) expiries.set(entry,expiry);
+  }
+  function firstExpiry(a,b) {
+    const left = expiries.get(a), right = expiries.get(b);
+    if (left === right) return 0;
+    return right === undefined || (left !== undefined && left < right) ? -1 : 1;
+  }
+  const counts = Object.fromEntries(Object.keys(statuses).map(key => [key,entries.filter(e => e.status === key).length]));
+  const list = h('div', {id:'memory-results'});
+  const next = h('div','memory-next');
   const search = h('input', {type:'search', placeholder:'Search notes and paths', 'aria-label':'Search memory', value:ctx.view.query || ''});
   const controls = new Map();
   const status = select('Memory status', [['', 'All statuses'], ...Object.keys(statuses).map(key => [key, capitalize(key)])],
     ctx.view.status || '', filter);
+  const order = select('Memory order', [['','Project notes first'],['expiry','Next active expiry'],['decision','Decisions first']],
+    ctx.view.order || '', filter);
   const healthView = memoryHealth(ctx, project, {status, search, list, filter});
+  // Keep reminders immediately visible. When there is nothing to act on,
+  // start with the list and leave the time-window controls one click away.
+  const timingCount = h('small','');
+  const quiet = counts.active === entries.length && !project.memoryHealth?.verificationDue && !project.memoryHealth?.expiringSoon;
+  let timing = healthView.element;
+  if (timing && quiet) {
+    timing = h('details',{class:'knowledge-timing',open:ctx.view.timingOpen,ontoggle:event => {
+      if (event.currentTarget.isConnected) ctx.view.timingOpen = event.currentTarget.open;
+    }},h('summary','','Expiry and confirmation filters',timingCount),timing);
+  } else if (timing) ctx.view.timingOpen = true;
   function filter() {
     ctx.view.query = search.value;
     ctx.view.status = status.value;
+    ctx.view.order = order.value;
     for (const [key,control] of controls) control.setAttribute('aria-pressed', String(key === status.value));
     const term = search.value.trim().toLowerCase();
-    const filtered = entries.filter(e => healthView.matches(e) && (!status.value || e.status === status.value) &&
+    const byHealth = entries.filter(healthView.matches);
+    timingCount.textContent = byHealth.length < entries.length ? ' · ' + fmt(byHealth.length) + ' of ' + fmt(entries.length) + ' selected' : '';
+    const filtered = byHealth.filter(e => (!status.value || e.status === status.value) &&
       [e.text, ...(e.paths || [])].join(' ').toLowerCase().includes(term));
+    if (order.value === 'expiry') filtered.sort(firstExpiry);
+    if (order.value === 'decision') filtered.sort((a,b) => decisionOrder[a.status] - decisionOrder[b.status] || firstExpiry(a,b));
     list.replaceChildren(filtered.length ? h('ul', 'memory-list', filtered.map(e => memoryRow(ctx, project, e))) :
       empty('search', 'No matching memories', 'Try another status or search term.'));
+    const upcoming = filtered.reduce((best,e) => firstExpiry(e,best) < 0 ? e : best,null);
+    next.hidden = !upcoming;
+    next.replaceChildren();
+    if (upcoming) {
+      const row = list.querySelectorAll('.memory-entry')[filtered.indexOf(upcoming)];
+      const inspect = button('Inspect next expiry',() => {
+        const details = row.querySelector('details');
+        details.open = true;
+        row.scrollIntoView({block:'nearest'});
+        details.querySelector('summary').focus({preventScroll:true});
+      },'down','small quiet');
+      inspect.setAttribute('aria-controls',list.id);
+      const scope = upcoming.org ? 'Organization policy' : 'Project note';
+      next.append(h('span','inline',icon('calendar',15), (filtered.length < entries.length ? 'In results · ' : '') +
+        scope + ' expires ' + date(upcoming.expiresAt)),inspect);
+    }
     healthView.sync(filtered.length);
   }
   search.addEventListener('input', filter);
   filter();
-  return [title,
-    entries.length > 0 && h('div', 'status-filters',
+  const summary = h('section',{class:'panel knowledge-memory','aria-label':'Project memory overview'},
+    health(ctx,project,counts),
+    entries.length > 0 && h('div', {class:'status-filters',role:'group','aria-label':'Filter by status'},
       Object.keys(statuses).map(key => {
-        const control = button([h('span', 'dot ' + statuses[key]), capitalize(key), h('strong', '', fmt(entries.filter(e => e.status === key).length))],
+        const control = button([h('span', 'dot ' + statuses[key]), capitalize(key), h('strong', '', fmt(counts[key]))],
           () => {status.value = status.value === key ? '' : key; filter();}, null, 'status-filter');
         controls.set(key,control);
         control.setAttribute('aria-pressed', String(key === status.value));
         return control;
       })),
-    health(ctx, project),
-    healthView.element,
-    entries.length ? panel(null, null, h('div', 'filters', search, status), list) :
+    next, timing);
+  return [title, (entries.length > 0 || project.memoryHealth?.verificationDue || project.memoryHealth?.expiringSoon) ? summary : null,
+    entries.length ? h('section',{class:'panel knowledge-list','aria-label':'Saved memories'}, h('div', 'filters', search, status,order),list) :
       panel(null, null, empty('memory', 'No memories yet',
         'Add a project note with supporting files, or share a time-limited policy with this installation.'))
   ];
@@ -160,11 +235,11 @@ export function memory(ctx, id) {
 
 const nameOf = path => path.split('/').at(-1);
 const shorten = (path, limit) => path.length > limit ? '…' + path.slice(1-limit) : path;
+const shown = 5;
 
 // Draw the actual one-hop neighborhood, oriented consumer → dependency.
 // The lower list keeps every sampled edge reachable even at high fan-out.
 function neighborhood(file, incoming, outgoing, kind, choose) {
-  const shown = 5;
   const neighbors = list => [...new Set(list)].slice(0, shown);
   const before = neighbors(incoming.map(link => link.from));
   const after = neighbors(outgoing.map(link => link.to));
@@ -197,7 +272,7 @@ function neighborhood(file, incoming, outgoing, kind, choose) {
   });
   const group = {role:'group', 'aria-label':'Direct connections of ' + file};
   const wide = svg('svg', {class:'wide-graph', viewBox:'0 0 740 ' + height, ...group},
-    svg('text',{x:100,y:20}, 'Consumers'), svg('text',{x:370,y:20}, 'Selected file'), svg('text',{x:640,y:20}, 'Dependencies'),
+    svg('text',{x:100,y:20}, 'Callers'), svg('text',{x:370,y:20}, 'Selected file'), svg('text',{x:640,y:20}, 'Dependencies'),
     lines, nodes, node(370,mid,file,true));
 
   // Narrow panes route both groups through a central vertical channel.
@@ -212,7 +287,7 @@ function neighborhood(file, incoming, outgoing, kind, choose) {
     const up = direction < 0;
     const first = up ? 48 : center + 78;
     const last = first + (Math.ceil(paths.length/2)-1)*47;
-    compact.append(svg('text', {x:182, y:up ? 17 : last + 40}, up ? 'Consumers' : 'Dependencies'),
+    compact.append(svg('text', {x:182, y:up ? 17 : last + 40}, up ? 'Callers' : 'Dependencies'),
       svg('path',{class:'edge', d:'M182 ' + center + ' V' + (up ? first : last)}));
     if (up) compact.append(svg('path',{class:'arrow-tip',d:'M178 ' + (center-27) + ' l4 8 4 -8z'}));
     paths.forEach((path,i) => {
@@ -234,48 +309,121 @@ function neighborhood(file, incoming, outgoing, kind, choose) {
   return h('div', 'graph-scroll', wide, compact);
 }
 
+// A file may use the same dependency in more than one way. Count the file
+// once and retain the kinds of connection alongside the complete path.
+function neighbors(name, links, side, option, indexed) {
+  const files = new Map();
+  for (const link of links) {
+    if (!files.has(link[side])) files.set(link[side],new Set());
+    if (link.kind) files.get(link[side]).add(link.kind);
+  }
+  const items = [...files].map(([path,kinds]) => h('li','',option(path),h('small','',[...kinds].join(', '))));
+  return h('section',{'aria-label':name},
+    h('h4','',name + ' · ' + fmt(files.size)),
+    files.size ? h('ul','',items.slice(0,shown)) : muted(indexed ? 'None returned' : 'None in this sample'),
+    items.length > shown && h('details','',
+      h('summary','',fmt(items.length - shown) + ' more ' + name.toLowerCase()),
+      h('ul','',items.slice(shown))));
+}
+
 function explorer(ctx, project, report, canSearch) {
   const changed = new Set(report.changed_paths || []);
   const impacted = new Set(report.impacted_paths || []);
   const links = report.links || [];
-  const tests = report.test_paths || [];
+  const tests = [...new Set(report.test_paths || [])];
   const paths = [...new Set([...changed, ...impacted, ...(report.paths || []), ...tests, ...links.flatMap(link => [link.from,link.to])])];
   if (!paths.length && !canSearch) return empty('map','No files in the sample','This report did not return any file paths or links.');
+  const previous = ctx.view.mapPosition;
+  if (previous?.id !== project.id || previous?.base !== report.base || previous?.head !== report.head ||
+      previous?.canSearch !== canSearch) {
+    ctx.view.mapPosition = {id:project.id,base:report.base,head:report.head,canSearch,trail:[],group:''};
+    delete ctx.view.trace;
+    delete ctx.view.lookup;
+    delete ctx.view.query;
+    delete ctx.view.node;
+  }
+  const position = ctx.view.mapPosition;
+  const groups = new Map([['',paths],['changed',[...changed]],['impacted',[...impacted]],['tests',tests]]);
+  const names = {'':'All paths',changed:'Changed',impacted:'Impacted',tests:'Test paths'};
+  const group = select('File group', [...groups].filter(([,items]) => items.length)
+    .map(([key,items]) => [key,names[key] + ' · ' + fmt(items.length)]),position.group,() => {
+      position.group = group.value;
+      search.value = '';
+      filter();
+    });
   const kind = path => changed.has(path) ? 'changed' : impacted.has(path) ? 'impacted' : 'indexed';
-  const search = h('input', {type:'search', 'aria-label':'Find file', placeholder:'Find file…', value:ctx.view.query || ''});
+  const search = h('input', {type:'search', 'aria-label':'Find file', placeholder:'Find a path…', value:ctx.view.query || '',
+    autocomplete:'off',spellcheck:'false'});
   const files = h('div', 'map-files');
   const detail = h('div', 'map-inspector');
   const status = h('small', {role:'status'});
   const submit = button('Search full index', () => lookup(search.value), 'search','small');
   const reset = button('Show sample', () => {search.value = ''; filter();}, null,'quiet small');
   let seq = 0, cached = null, trace = null, stale = false;
-  const markStale = () => { stale = true; delete ctx.view.trace; };
+  const markStale = () => {
+    stale = submit.disabled = true;
+    delete ctx.view.trace;
+    delete ctx.view.lookup;
+    position.trail.length = 0;
+    detail.querySelectorAll('.map-navigation button').forEach(el => el.disabled = true);
+    if (cached) {
+      // A failed consistency check invalidates indexed links, including
+      // those available through Back. Keep the original sample usable.
+      cached = null;
+      search.value = ctx.view.query = '';
+      group.value = position.group = '';
+      inspect(paths.includes(ctx.view.node) ? ctx.view.node : paths[0]);
+      status.textContent = 'The index changed or is unavailable. Refresh before searching.';
+    }
+  };
   const pathOption = path => h('button', {type:'button', title:path, class:'file-option',
     'aria-pressed':String(path === ctx.view.node), onclick:() => choose(path)},
-    h('span', 'dot ' + kind(path)), h('span', '', path));
-  const edgeRow = (link, consumer) => h('li', '', icon(consumer ? 'left' : 'right', 14), pathOption(consumer ? link.from : link.to),
-    h('small', '', link.kind));
+    h('span', 'dot ' + kind(path)), h('span', '', wrapPath(path)));
+
+  function sample() {
+    const term = search.value.trim().toLowerCase();
+    return (groups.get(group.value) || paths).filter(path => path.toLowerCase().includes(term));
+  }
+
+  // Backtracking uses only responses already obtained for this project
+  // and this pair of revisions. It never sends another search or trace.
+  function remember() {
+    if (!ctx.view.node || stale) return;
+    position.trail.push({path:ctx.view.node,query:search.value,group:group.value,cached});
+    if (position.trail.length > 16) position.trail.shift();
+  }
+
+  function back() {
+    if (stale || !files.isConnected || !position.trail.length) return;
+    const prior = position.trail.pop();
+    search.value = ctx.view.query = prior.query;
+    group.value = position.group = prior.group;
+    cached = ctx.view.lookup = prior.cached;
+    inspect(prior.path);
+    detail.querySelector('h3')?.focus({preventScroll:true});
+  }
 
   function showFiles() {
-    const term = search.value.trim().toLowerCase();
-    const filtered = cached ? cached.matches || [] : paths.filter(path => path.toLowerCase().includes(term));
+    const filtered = cached ? cached.matches || [] : sample();
     const top = files.scrollTop;
     files.replaceChildren(...filtered.map(pathOption));
     files.scrollTop = top;
     if (!filtered.length) files.append(h('small', '', cached ? 'No matching paths.' : 'No matches in the sample.'));
     reset.hidden = !cached;
-    status.textContent = cached ? fmt(filtered.length) + ' of ' + fmt(cached.total) + ' matches' : 'Sample · ' + fmt(filtered.length) + ' files';
+    group.hidden = Boolean(cached);
+    status.textContent = cached ? 'Index · ' + fmt(filtered.length) + ' of ' + fmt(cached.total) + ' matches' :
+      'Sample · ' + fmt(filtered.length) + (filtered.length === 1 ? ' file' : ' files');
   }
 
   function filter() {
     ctx.view.query = search.value;
     cached = ctx.view.lookup = null;
-    const match = paths.find(path => path.toLowerCase().includes(search.value.trim().toLowerCase()));
-    inspect(match);
+    files.scrollTop = 0;
+    inspect(sample()[0]);
   }
 
   async function lookup(query, mode = 'search') {
-    if (!query || !canSearch || !files.isConnected) return;
+    if (!query || !canSearch || !files.isConnected || stale) return;
     if (numBytes(query) > 320) {
       status.textContent = 'Use a query up to 320 bytes.';
       return;
@@ -287,17 +435,21 @@ function explorer(ctx, project, report, canSearch) {
     delete ctx.view.trace;
     status.textContent = 'Searching…';
     submit.disabled = true;
+    const load = detail.querySelector('.map-load');
+    if (load) load.disabled = true;
     try {
       const result = await ctx.get('projects/' + encodeURIComponent(project.id) + '/map?' + new URLSearchParams({q:query}));
       if (current !== seq || !files.isConnected) return;
       if (result.base !== report.base || (mode !== 'search' && result.focus !== query)) {
         markStale();
-        throw new Error('The map changed. Refresh before searching.');
+        status.textContent = 'The map changed. Refresh before searching.';
+        return;
       }
       if (mode === 'neighbor' && cached) {
         result.matches = cached.matches;
         result.total = cached.total;
       }
+      if (mode !== 'search') remember();
       cached = ctx.view.lookup = result;
       if (mode === 'center') search.value = ctx.view.query = query;
       inspect(result.focus);
@@ -305,20 +457,27 @@ function explorer(ctx, project, report, canSearch) {
     } catch (err) {
       if (current === seq && files.isConnected) {
         if (err.status === 409) markStale();
-        inspect(ctx.view.node);
+        if (current === seq) inspect(ctx.view.node);
         status.textContent = err.message;
       }
     }
   }
 
   function choose(path) {
-    if (cached) lookup(path, 'neighbor');
-    else inspect(path);
+    if (!files.isConnected || ctx.view.node === path) return;
+    if (cached && !stale) return lookup(path,'neighbor');
+    remember();
+    if (!sample().includes(path)) {
+      search.value = ctx.view.query = '';
+      group.value = position.group = '';
+    }
+    cached = ctx.view.lookup = null;
+    inspect(path);
   }
 
   function inspect(path) {
     seq++;
-    submit.disabled = !search.value.trim();
+    submit.disabled = stale || !search.value.trim();
     if (path !== ctx.view.node) delete ctx.view.trace;
     ctx.view.node = path;
     const focused = detail.contains(document.activeElement);
@@ -331,18 +490,24 @@ function explorer(ctx, project, report, canSearch) {
     }
     const incoming = cached ? cached.incoming || [] : links.filter(link => link.to === path);
     const outgoing = cached ? cached.outgoing || [] : links.filter(link => link.from === path);
-    const heading = h('h3', {tabindex:-1}, path);
-    trace = canSearch && report.base && !ctx.failure && (!report.head || report.head === report.base) ?
+    const heading = h('h3', {tabindex:-1}, wrapPath(path));
+    trace = canSearch ?
       stale ? note('The saved map changed. Refresh the console to trace files again.', 'amber') :
         traceExplorer(ctx, project, report, path, paths, next => lookup(next, 'center'), markStale) : null;
-    const list = (name, edges, consumer) => h('div', '', h('h4', '', name + ' · ' + edges.length),
-      edges.length ? h('ul', '', edges.map(link => edgeRow(link, consumer))) : muted(cached ? 'None returned' : 'None in this sample'));
+    const connected = incoming.length + outgoing.length > 0;
+    const navigation = h('div','map-navigation',
+      position.trail.length > 0 && button('Previous file',back,'left','small quiet'),
+      h('small','',cached ? 'Saved index' : 'Sampled links'),
+      canSearch && !cached && !stale && button('Load indexed links',() => lookup(path,'center'),'search','small map-load'));
     detail.replaceChildren(h('div', 'inspector-title', heading, badge(capitalize(kind(path)), kind(path))),
+      navigation,
       cached?.truncated || cached?.partial ? note('Some files or links are omitted. Verify in source.', 'amber') : '',
-      incoming.length + outgoing.length > 0 ? neighborhood(path, incoming, outgoing, kind, choose) :
+      connected ? neighborhood(path, incoming, outgoing, kind, choose) :
         h('p', 'panel-copy', cached ? 'No direct links returned for this file.' : 'No direct links to this file in the sample.'),
+      connected && h('div', 'edge-lists',
+        neighbors('Direct callers',incoming,'from',pathOption,cached),
+        neighbors('Dependencies',outgoing,'to',pathOption,cached)),
       trace ?? '',
-      h('div', 'edge-lists', list('Used by', incoming, true), list('Depends on', outgoing, false)),
       !ctx.demo && !changed.has(path) ? button('Add memory for file', () => addMemory(ctx, project, path), 'plus', 'small') : '');
     if (focused) heading.focus({preventScroll:true});
     if (selected) files.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
@@ -357,20 +522,62 @@ function explorer(ctx, project, report, canSearch) {
   });
   submit.disabled = !search.value.trim();
   if (canSearch && ctx.view.lookup?.base === report.base) cached = ctx.view.lookup;
-  inspect(cached ? cached.focus : paths.includes(ctx.view.node) ? ctx.view.node : [...changed][0] || links[0]?.from || paths[0]);
+  const candidates = sample();
+  const first = !group.value && !search.value && !changed.size ? links[0]?.from : null;
+  inspect(cached ? cached.focus : candidates.includes(ctx.view.node) ? ctx.view.node : first || candidates[0]);
   return [tests.length > 0 && h('details', 'guide test-hints',
     h('summary', '', 'Suggested tests · ' + fmt(tests.length)),
     h('small', '', 'Ranked by static connections to the change. Listing a test does not mean it ran.'),
     h('div', 'test-options', tests.map(path => button(path, () => {
+      remember();
       search.value = '';
       ctx.view.query = '';
+      position.group = group.value = 'tests';
       cached = ctx.view.lookup = null;
       inspect(path);
       detail.scrollIntoView({block:'nearest'});
       detail.querySelector('h3')?.focus({preventScroll:true});
     }, 'file', 'small')))),
-    h('div', 'map-layout', h('div', 'map-browser', search,
+    h('div', 'map-layout', h('div', 'map-browser', group.options.length > 1 && group,search,
       canSearch && h('div', 'map-search', submit, reset), status, files), detail)];
+}
+
+function latestUpdate(ctx, project) {
+  return ctx.runs.find(r => r.projectId === project.id && r.number === 0);
+}
+
+function mapUpdate(ctx, project) {
+  const build = latestUpdate(ctx, project);
+  if (!build) return null;
+  const pending = build.status === 'queued' || build.status === 'running';
+  const finished = instant(build.finishedAt), saved = instant(project.mapAt);
+  const failed = build.status === 'failed' && (!project.map || (finished !== null && saved !== null && finished > saved));
+  if (!pending && !failed) return null;
+  return h('div','map-update',h('span','inline',icon(failed ? 'warning' : 'clock',15),
+    failed ? 'The last update failed.' : 'A map update is ' + build.status + '.',
+    project.map && ' Showing the previous snapshot.'),
+    anchor('reviews/' + encodeURIComponent(build.id),'View update','text-link','right'));
+}
+
+function snapshot(ctx, project, run, report) {
+  const impact = Boolean(run?.number || report.head && report.head !== report.base);
+  const finished = instant(run?.finishedAt) !== null;
+  const stamp = run ? (finished ? run.finishedAt : run.createdAt) : project.mapAt;
+  const metrics = impact ?
+    [['Changed files',report.changed],['Impacted files',report.impacted],['Base files',report.files],['Base links',report.edges]] :
+    [['Indexed files',report.files],['Links',report.edges],['Reused files',report.reused],['Parsed files',report.parsed]];
+  const stats = metrics.filter(([,n]) => Number.isFinite(n));
+  return h('section',{class:'panel knowledge-snapshot','aria-label':'Map snapshot'},
+    h('div','map-meta',
+      h('span','inline',icon('branch',15),run ? 'Run snapshot' : h('bdi','',project.branch || 'Default branch')),
+      report.base && h('span','inline','Base ',hash(report.base)),
+      report.head && h('span','inline','Head ',hash(report.head)),
+      h('span','inline',icon('clock',15),instant(stamp) !== null ? [run ? (finished ? 'Finished ' : 'Created ') : 'Updated ',relative(stamp)] : 'Update time unavailable'),
+      run && project.map && anchor('map/' + encodeURIComponent(project.id),'Saved branch map','text-link','map')),
+    stats.length > 0 && h('dl','map-statistics',stats.map(([label,n]) => h('div','',h('dt','',label),h('dd','',fmt(n))))),
+    impact && h('p','map-scope','Impact includes callers up to three links away. Connections can come from either side of the change.',
+      Number.isFinite(report.head_parsed) && ' ' + fmt(report.head_parsed) + (report.head_parsed === 1 ? ' file' : ' files') + ' parsed at the head.'),
+    !run && mapUpdate(ctx,project));
 }
 
 export function codeMap(ctx, id) {
@@ -381,31 +588,29 @@ export function codeMap(ctx, id) {
   if (id && !project) return noProject('map');
   const report = run?.map || project?.map;
   const title = heading(run ? 'Impact map' : 'Code map',
-    run ? run.repo + (run.number ? ' #' + run.number : ' · Default branch') : 'Explore which files depend on a change.',
+    run ? run.repo + (run.number ? ' #' + run.number : ' · Default branch') : 'Follow a file’s callers and dependencies on the default branch.',
     project && !run && projectSelector(ctx, project, 'map'), project && !run && runControl(ctx, project, true));
   if (!project) return [title, panel(null, null, empty('map','Add a project to build its map',
     'Index a default branch once and reuse unchanged files across review runs.', connectButton(ctx)))];
   if (!report) return [title, panel(null,null,empty('map','No code map yet',
-    'Build a map of ' + project.branch + ' to trace dependencies. Future scans reuse unchanged files.'))];
-  const metric = (name, number, caption) => h('div', 'metric', h('div', 'metric-label', name),
-    h('strong', '', fmt(number)), h('small', '', caption));
+    'Build a map of ' + project.branch + ' to trace dependencies and check memory evidence. Future scans reuse unchanged files.'),
+    mapUpdate(ctx,project))];
   const types = Object.entries(report.languages || {}).sort((a,b) => b[1]-a[1]);
   return [
     run && anchor('reviews/' + encodeURIComponent(run.id), 'Back to run', 'back', 'left'), title,
-    h('div', 'inline map-meta', icon('commit'), 'Base ', hash(report.base),
-      report.head && [' Head ', hash(report.head)], !run && project.mapAt && [' Updated ', relative(project.mapAt)]),
-    h('div', 'metrics',
-      metric('Indexed files', report.files, fmt(report.edges) + ' links'),
-      metric('Reused files', report.reused, fmt(report.parsed) + ' parsed'),
-      metric('Changed files', report.changed, fmt(report.head_parsed || 0) + ' parsed at head'),
-      metric('Impacted files', report.impacted, 'Up to 3 reverse hops')),
+    snapshot(ctx,project,run,report),
     (report.truncated || report.partial) && note([
       report.partial && 'Coverage is incomplete. ' + fmt(report.skipped) + ' files skipped. ',
       report.truncated && 'This sample reached the path, link or traversal limit. ',
       'Verify relationships in source.'], 'amber'),
-    panel('File explorer', h('div', 'inline', badge('Changed','changed'), badge('Impacted','impacted'), badge('Indexed','indexed')),
-      explorer(ctx, project, report, !ctx.demo && !run),
-      h('p', 'panel-copy', 'Arrows point from consumers to dependencies. Up to five neighbors per side are drawn. Select a path to follow its sampled links.')),
-    types.length > 0 && panel('Languages', null, h('div', 'language-list', types.map(([language, count]) =>
-      h('div', 'inline', h('strong', '', language), muted(fmt(count))))))];
+    h('section','panel knowledge-explorer',
+      h('div','panel-top',h('h2','','File explorer'),
+        h('div','inline',report.changed_paths?.length > 0 && badge('Changed','changed'),
+          report.impacted_paths?.length > 0 && badge('Impacted','impacted'),badge('Indexed','indexed'))),
+      explorer(ctx, project, report, Boolean(!ctx.demo && !run && !ctx.failure && report.base &&
+        (!report.head || report.head === report.base))),
+      h('p', 'panel-copy', 'Callers have a direct static link to the selected file. Arrows point to dependencies. The diagram shows up to five files per side.')),
+    types.length > 0 && h('details','panel knowledge-languages',h('summary','','Languages · ' + fmt(types.length)),
+      h('div', 'language-list', types.map(([language, count]) =>
+        h('div', 'inline', h('strong', '', language), muted(fmt(count))))))];
 }

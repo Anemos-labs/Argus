@@ -1,4 +1,4 @@
-import {h, icon, button, anchor, heading, panel, badge, eyebrow, note, muted, date, fmt,
+import {h, icon, button, anchor, heading, panel, badge, note, muted, date, fmt,
   runtimeLabel, fileOnlyInfo} from './ui.js';
 import {connectButton, setup, reviewerAvailable} from './projects.js';
 import {registrationButton} from './registration.js';
@@ -21,8 +21,8 @@ export function serviceStatus(ctx) {
   return panel('Service status', anchor('settings', 'View setup', 'text-link', 'settings'),
     h('dl', 'settings-list',
       setting('GitHub App', configured(s)), setting('Worker mode',workerMode(s)),
-      setting('Astra login',local(s,s.engine,'Check setup')),
-      setting('Heimdallm key',local(s,s.heimdallm,'Unavailable')),
+      setting('ChatGPT',s.providerSetup?.managed && !s.providerSetup.chatgpt ? muted('Not connected') : local(s,s.engine,'Check setup')),
+      setting('Heimdallm',s.providerSetup?.managed && !s.providerSetup.heimdallm ? muted('Not connected') : local(s,s.heimdallm,'Unavailable')),
       setting('Webhook handler',handler(s))),
     h('p', 'panel-copy', live(s) ?
       'Local configuration checks cannot confirm model access or webhook delivery.' :
@@ -34,38 +34,29 @@ function guide(ctx, id, title, ...steps) {
   const open = ctx.view.guides ||= {};
   return h('details', {id,class:'guide',open:open[id],
     ontoggle:event => { open[id] = event.currentTarget.open; }},
-    h('summary', '', title), h('ol', '', steps.map(step => h('li', '', step))));
-}
-
-function guideLink(id, label) {
-  return button(label, () => {
-    const target = document.getElementById(id);
-    if (!target) return;
-    target.open = true;
-    target.querySelector('summary').focus({preventScroll:true});
-    target.scrollIntoView({block:'nearest'});
-  },'down');
+    h('summary',id === 'app-guide' ? {role:'button','aria-label':'Setup guide'} : '',title), h('ol', '', steps.map(step => h('li', '', step))));
 }
 
 function application(ctx) {
   const s = ctx.system;
-  return panel(h('span','inline',icon('key',19),'GitHub App'), configured(s),
-    h('dl', 'settings-list',
-      setting('App', s.appName || '—'),
-      setting('Bot mention', s.bot ? '@' + s.bot : '—'),
-      setting('Credentials', s.setupLocked ? 'Read-only' : 'Console-managed')),
-    h('p','setup-copy', s.setupLocked ? 'App credentials are read-only in this console. ' :
-      'App credentials apply to all organizations. ',
-      live(s) ? 'Discover projects to check access to installed repositories.' :
-        'Repository discovery is unavailable offline.'),
-    !ctx.demo && !s.setupLocked && h('div', 'panel-actions',
-      s.github ? button('Replace credentials', () => setup(ctx), 'key') : [connectButton(ctx),registrationButton(ctx)]),
+  const editable = !ctx.demo && !s.setupLocked;
+  return h('section',{id:'github-access',class:'panel app-access','aria-label':'GitHub App'},
+    h('div','app-row',
+      h('div','stack',
+        h('div','inline',h('h2','inline',icon('org',18),'GitHub App'),configured(s)),
+        h('p','',s.setupLocked ? 'App credentials are read-only in this console. ' : '',
+          s.github ? [h('strong','',s.appName || 'GitHub'), s.bot ? ' · @'+s.bot : '', ' · Applies to all organizations'] :
+            'Use an App installed on selected repositories.')),
+      h('div','actions',
+        !s.github && editable && [connectButton(ctx),registrationButton(ctx)],
+        s.github && editable && button('Replace credentials',()=>setup(ctx),'key'),
+        s.github && !ctx.demo && live(s) && connectButton(ctx,'outline'))),
     guide(ctx, 'app-guide', 'GitHub App setup guide',
       'A GitHub admin creates an App with read access to Metadata and Contents, plus read and write access to Pull requests.',
       'Grant Issues write access for command reactions and Checks write access for merge checks. To enforce a check, require Argus / review in the branch rules.',
-      'Generate an RSA private key and install the App on selected repositories. Choose a private 32–512 byte webhook secret for Argus even if deliveries are off.',
+      'Generate an RSA private key and install the App on selected repositories. For inactive webhooks, let Argus generate a secret. For deliveries, supply the matching GitHub secret.',
       s.setupLocked ? 'The App credentials for this installation are read-only. Use an existing installation to add a repository.' :
-        'Use Connect GitHub to save the App ID, PEM key and matching webhook secret. Argus stores these credentials in a private, unencrypted file.',
+        'Use Connect GitHub to save the App ID, PEM key and delivery option. Argus stores these credentials in a private, unencrypted file.',
       'With the live profile enabled, choose Add project in Projects. Confirm the repository and build its first code map.'));
 }
 
@@ -88,39 +79,12 @@ function webhooks(ctx) {
   const s = ctx.system;
   return panel(h('span','inline',icon('activity',19),'Webhook delivery'), muted('Optional'),
     h('dl', 'settings-list', setting('Local handler',handler(s)),setting('Endpoint',code('/webhook'))),
-    h('p','setup-copy','Delivery is unverified here. Manual reviews and code maps work without public ingress. Automatic reviews, push refreshes and comment commands need signed events.'),
+    h('p','setup-copy','Delivery is unverified here. Webhooks support immediate reviews, push updates and comment commands. Outbound PR checks work without public ingress.'),
     guide(ctx, 'webhook-guide', 'Verify signed deliveries',
-      ['For automatic delivery, use the approved public HTTPS webhook URL ending in ',code('/webhook'),'. Keep the console address private. If there is no webhook URL, use manual reviews.'],
+      ['For webhook delivery, use your approved public HTTPS endpoint ending in ',code('/webhook'),'. Keep the console address private. Without a webhook URL, choose outbound checks or manual reviews.'],
       'A GitHub admin sets the matching secret and subscribes to Pull request, Issue comment and Push events on the App.',
       'In GitHub App settings, check recent deliveries for a successful signed ping. Confirm the intended endpoint responded before enabling automatic reviews in a project.',
       'Only eligible private, same-repository pull requests from trusted human contributors qualify for automatic reviews.'));
-}
-
-function nextStep(ctx) {
-  const s = ctx.system;
-  function step(owner, title, detail, action) {
-    return h('section','setup-next',h('div','stack',eyebrow(owner),h('h2','',title),h('p','',detail)),action);
-  }
-  if (ctx.demo) return null;
-  if (!live(s)) return step('Offline setup','This deployment is offline',
-    'You can save GitHub App settings, explore sample data and import evaluation reports. Repository discovery and live reviews are unavailable.',
-    anchor('evaluations','Open reports','button','evaluations'));
-  if (managedProviders(ctx) && ['starting','authorize','exchanging','confirm','saving'].includes(s.providerSetup.phase)) return null;
-  if (!s.github) return step('Repository access','Set up the GitHub App',
-    s.setupLocked ? 'This installation uses read-only App credentials. Repository discovery is unavailable until the App is configured.' :
-      'Install the App on selected repositories, then save its credentials below. Start with manual reviews.',
-    guideLink('app-guide','Setup guide'));
-  if (!ctx.data.projects.length) return step('Projects','Add your first repository',
-    provider(s) ? 'Choose an installation, build the code map and test an approved pull request. Manual reviews need no webhook.' :
-      'You can build a code map before connecting a review provider.',connectButton(ctx));
-  if (!provider(s) || s.modelPause?.paused) return null;
-  const active = ctx.data.projects.filter(project => project.enabled);
-  if (!active.some(project => reviewerAvailable(s,project))) return step('Console','Check project settings',
-    'Enable a project whose selected provider passes local checks. Review the organization’s data-sharing policy before changing providers.',
-    anchor('projects','Manage projects','button','projects'));
-  return step('Console','Test a manual review',
-    'Pick an approved pull request and confirm its exact revision. Check the result and worker responses to verify access. Eligible reviews can publish to GitHub.',
-    anchor('reviews','Open reviews','button','reviews'));
 }
 
 function checkControl(ctx) {
@@ -151,15 +115,24 @@ function checkNotice(ctx) {
 
 export function settings(ctx) {
   const s = ctx.system;
+  const paused = s.modelPause?.paused;
+  const runtime = h('section',{id:'runtime',class:'split setup-panels','aria-label':'Runtime and delivery'},
+    webhooks(ctx),isolation(ctx));
   return [
-    heading('Settings', 'Shared integrations and review infrastructure for all organizations.',checkControl(ctx)),
-    emergencyPause(ctx), checkNotice(ctx), nextStep(ctx),
+    heading('Settings', 'Connections and review controls for all organizations.',checkControl(ctx)),
+    !live(s) && h('div','setup-next',h('div','stack',h('h2','','This deployment is offline'),
+      h('p','','You can save GitHub App settings and import reports. Live reviews are disabled.')),
+      anchor('evaluations','Open reports','button','evaluations')),
+    paused && emergencyPause(ctx),checkNotice(ctx),
+    application(ctx),
     reviewProviders(ctx,guide),
-    h('div','split setup-panels',application(ctx),webhooks(ctx),isolation(ctx),
-      panel('Console', mode(s),
-      h('dl','settings-list console-stats',setting('Version',s.version || '—'),setting('Review workers',fmt(s.workers)),
-        setting('Active jobs',fmt(s.active)),setting('Waiting jobs',fmt(s.waiting)),
-        setting('Review policies',anchor('projects','Manage projects','text-link','projects')),
-        setting('Last map',date(ctx.data.projects.map(p => p.mapAt).filter(Boolean).sort().at(-1)))))),
+    !paused && emergencyPause(ctx),
+    runtime,
+    h('div','console-strip',
+      h('strong','inline',icon('engine',16),'Argus',s.version || '—'),mode(s),
+      muted(fmt(s.workers)+' review '+(s.workers===1?'worker':'workers')),
+      muted(fmt(s.active)+' active · '+fmt(s.waiting)+' waiting'),
+      muted('Last map · ',date(ctx.data.projects.map(p => p.mapAt).filter(Boolean).sort().at(-1))),
+      anchor('projects','Manage projects','text-link','projects'))
   ];
 }

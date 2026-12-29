@@ -1,0 +1,56 @@
+/* Project scheduling shares the policy dialog's native form and focus order. */
+.review-mode {min-width:0;border:0;margin:0;padding:0}
+.review-mode legend {padding:0;margin-bottom:9px;font:700 15px/1.3 var(--title)}
+.mode-choices {display:grid;grid-template-columns:1fr 1.35fr 1.1fr;gap:9px}
+.mode-choice {
+  display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:9px;
+  padding:12px;cursor:pointer;border:1px solid #394150;border-radius:10px;background:var(--rail)
+}
+.mode-choice strong {color:var(--soft);font-size:13px;line-height:1.45}
+.mode-choice:has(:checked) {border-color:#b99857;background:var(--gold-bg)}
+.mode-choice:has(:checked) strong {color:var(--gold)}
+.mode-choice:has(:disabled) {cursor:default;border-style:dashed;background:#12161e}
+.mode-choice:has(:disabled) strong {color:var(--muted)}
+.mode-choice:has(:focus-visible) {outline:2px solid var(--gold);outline-offset:3px}
+.mode-choice:has(:enabled):hover {border-color:var(--gold)}
+.review-mode .mode-choice input[type=radio] {
+  width:16px;height:16px;min-height:0;margin:2px 0 0;padding:0;accent-color:var(--gold);box-shadow:none
+}
+.mode-detail {display:grid;gap:8px;font-size:13px}
+.mode-detail:not(:empty) {margin-top:12px}
+.mode-detail>.note {padding:11px 13px}
+.review-activation {display:flex;align-items:flex-start;gap:8px;color:var(--gold);font-size:12px;line-height:1.45}
+.review-activation .icon {margin-top:1px}
+.policy-dialog:has(.review-activation:not([hidden])) {scroll-padding-bottom:130px}
+.watch-cell {align-items:flex-start;gap:6px}
+.watch-heading {display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.watch-heading .icon {color:var(--muted)}
+.project-watch .watch-heading {padding:17px var(--pad) 8px}
+.project-watch .watch-message {padding:0 var(--pad) 17px;font-size:13px}
+.watch-metrics {
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  padding:16px var(--pad);gap:15px;border-top:1px solid var(--rule);font-size:13px
+}
+.watch-metrics dt {color:var(--muted);font-size:12px}
+.watch-metrics dd {font-weight:550;margin-top:4px;overflow-wrap:anywhere}
+.project-watch .watch-help {margin-top:12px;display:grid;gap:10px;font-size:13px;max-width:80ch}
+.watch-compact {display:grid;gap:10px;padding:14px;background:#131821;border-radius:10px;border:1px solid var(--border)}
+.watch-compact .watch-metrics {padding:12px 0 0;grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:655px) {
+  .mode-choices {grid-template-columns:minmax(0,1fr)}
+  .mode-choice {padding:11px 12px}
+  .policy-dialog:has(.review-activation:not([hidden])) {scroll-padding-bottom:195px}
+  .policy-dialog .dialog-actions:has(.review-activation) {flex-wrap:wrap}
+  .review-activation {flex-basis:100%}
+  .project-watch .watch-metrics,.watch-compact .watch-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:440px) {
+  .project-watch .watch-metrics,.watch-compact .watch-metrics {grid-template-columns:minmax(0,1fr);gap:10px}
+  .watch-metrics div {display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .watch-metrics dd {margin:0 0 0 auto;text-align:right}
+  .watch-heading .badge {white-space:normal}
+}
+@media (max-height:495px) {
+  .policy-dialog:has(.review-mode) .dialog-heading,.policy-dialog:has(.review-mode) .dialog-actions {position:static}
+  .policy-dialog:has(.review-mode),.policy-dialog:has(.review-activation:not([hidden])) {scroll-padding-block:12px}
+}

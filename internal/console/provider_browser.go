@@ -127,6 +127,22 @@ func privateNavigation(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 }
 
+// A new no-opener tab can arrive with a cross-site fetch classification.
+// Give it a static local document first. This route neither inspects the
+// current session nor discloses whether there is a pending sign-in.
+func loginHandoff(w http.ResponseWriter, r *http.Request) {
+	privateNavigation(w)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = io.WriteString(w, `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>ChatGPT sign-in · Argus</title>
+<link rel="stylesheet" href="/styles.css"><script src="/login-handoff.js" defer></script></head>
+<body><main class="loading"><img src="/icon.svg" alt="Argus" width="44" height="44">
+<h1>ChatGPT sign-in</h1><p id="status" role="status">Checking the request from Argus…</p>
+<a id="continue" class="button primary" href="/api/providers/chatgpt/open" referrerpolicy="no-referrer" hidden>Continue to ChatGPT</a>
+<noscript>Enable JavaScript in this tab to continue from Argus.</noscript></main></body></html>`)
+}
+
 func (s *Service) openChatGPT(w http.ResponseWriter, r *http.Request) {
 	privateNavigation(w)
 	s.mu.Lock()

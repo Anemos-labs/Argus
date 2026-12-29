@@ -4,6 +4,8 @@ import {h, anchor, button, heading, panel, badge, empty, note, field, select, ta
 const sourceNames = {console:'Console', pilot:'Pilot', previous:'Previous', archive:'Archive', import:'Operator import'};
 const source = item => sourceNames[item.source] || 'Unknown source';
 const complete = item => item.planned > 0 && item.completed === item.planned && item.failed === 0;
+const hasFailures = item => item.failed > 0 || item.configs?.some(config =>
+  Object.values(config.failures || {}).some(n => n > 0));
 const splits = item => [...(item.splits || [])].sort().join(' + ');
 // The arm ID identifies a panel's instructions and map format. Depth,
 // impact and team size alone are identical for D and every panel.
@@ -27,6 +29,43 @@ const signed = n => (n > 0 ? '+' : '') + fmt(n);
 const delta = (a,b,unit = ' pp') => Number.isFinite(a) && Number.isFinite(b) ?
   signed((b-a)*(unit === ' pp' ? 100 : 1)) + unit : '—';
 
+// Keep state on the route. A polling refresh or a changed chart metric
+// should restore the same tab. The bigger report tables render on demand.
+export function evaluationTabs(prefix, title, state, sections) {
+  const items = sections.filter(Boolean);
+  const selected = Math.max(0,items.findIndex(item => item.key === state.tab));
+  const tabs = items.map(({key,label,count,unit},i) => h('button',{
+    type:'button', role:'tab', id:prefix + '-tab-' + key, 'aria-controls':prefix + '-panel-' + key,
+    'aria-description':Number.isFinite(count) ? fmt(count) + ' ' + (unit || label.toLowerCase()) : null,
+    onclick:() => activate(i,true), onkeydown:event => {
+      const target = {ArrowLeft:(i+items.length-1)%items.length, ArrowRight:(i+1)%items.length,
+        Home:0, End:items.length-1}[event.key];
+      if (!Number.isInteger(target) || event.altKey || event.metaKey || event.ctrlKey) return;
+      event.preventDefault();
+      activate(target,true);
+    }
+  },label,Number.isFinite(count) && h('span',{'aria-hidden':'true'},fmt(count),unit && ' ' + unit)));
+  const areas = items.map(({key},i) => h('div',{role:'tabpanel',id:prefix + '-panel-' + key,
+    'aria-labelledby':tabs[i].id, tabindex:0, class:'evaluation-pane'}));
+  function populate(index) {
+    const area = areas[index];
+    if (!area.childElementCount) area.append(h('div','evaluation-sections',items[index].content()));
+  }
+  function activate(index, focus) {
+    state.tab = items[index].key;
+    tabs.forEach((tab,i) => {
+      tab.tabIndex = index === i ? 0 : -1;
+      tab.setAttribute('aria-selected',String(index === i));
+      areas[i].hidden = index !== i;
+    });
+    populate(index);
+    if (focus) tabs[index].focus();
+  }
+  items.forEach(({eager},i) => { if (eager) populate(i); });
+  activate(selected,false);
+  return h('div','evaluation-tabs',h('div',{class:'evaluation-tablist',role:'tablist','aria-label':title},tabs),areas);
+}
+
 // A plan ID includes configuration choices and limits. A change of plan or
 // harness may be worth inspecting, but it is not an isolated experiment.
 function differences(a,b) {
@@ -40,6 +79,29 @@ function differences(a,b) {
 function comparable(a, b) {
   return a.id === b.id && a.team === b.team && a.depth === b.depth && Boolean(a.impact) === Boolean(b.impact) &&
     a.planned === b.planned && a.planned_labels === b.planned_labels;
+}
+
+// Call out opposing movements only. Avoid ranking configurations, rounding
+// an unavailable metric to zero, or interpreting a tiny displayed zero.
+function tradeoffs(matches) {
+  const changes = [];
+  for (const [before,after] of matches) {
+    const up = [], down = [];
+    const measure = (a,b,scale,better,worse) => {
+      if (!Number.isFinite(a) || !Number.isFinite(b) || Math.abs((b-a)*scale) < .005) return;
+      if ((b-a)*scale > 0) up.push(better);
+      else down.push(worse);
+    };
+    measure(before.f1,after.f1,100,'higher F1','lower F1');
+    measure(before.recall,after.recall,100,'higher recall','lower recall');
+    measure(before.clean_false_alarm_rate,after.clean_false_alarm_rate,-100,'lower false alarm rate','higher false alarm rate');
+    measure(before.median_seconds,after.median_seconds,-1,'shorter median time','longer median time');
+    measure(tokensPer(before,before.completed),tokensPer(after,after.completed),-1,'fewer tokens per review','more tokens per review');
+    if (up.length && down.length) changes.push(h('li','',
+      h('strong','',before.id),h('span','',up.join(', '),' · ',down.join(', '))));
+  }
+  return changes.length > 0 && h('div','evaluation-tradeoffs',
+    h('h3','','Candidate trade-offs'),h('ul','',changes));
 }
 
 function compare(reference, candidate, running) {
@@ -61,7 +123,8 @@ function compare(reference, candidate, running) {
   return [
     (reference.plan_id !== candidate.plan_id || reference.sleipnir_version !== candidate.sleipnir_version) &&
       note('The plan or Sleipnir version changed. Budgets, timeouts or case selection may also differ.', 'amber'),
-    table(['Configuration','Reference F1','Candidate F1','ΔF1','ΔRecall','ΔFalse alarms','ΔMedian time','ΔTokens / review'],
+    tradeoffs(matches),
+    table(['Configuration','Reference F1','Candidate F1','Δ F1','Δ Recall','Δ False alarms','Δ Median time','Δ Tokens / review'],
       matches.map(([a,b]) => [
         panelVariants.has(a.id) ? h('div','stack',h('strong','', a.id + ' · ' + panelVariants.get(a.id).name),h('small','amber','Experimental')) :
           h('strong', '', a.id + ' · ' + a.depth + (a.impact ? ' + map' : '')),
@@ -76,7 +139,8 @@ function compare(reference, candidate, running) {
 
 function comparison(state, running) {
   const items = state.list.items;
-  if (items.length < 2) return null;
+  if (items.length < 2) return panel('Compare reports',null,
+    empty('evaluations','Two reports needed','Compare complete reports from the same corpus and runtime. You can import existing summaries.'));
   const preferred = items.filter(item => complete(item) && !(running && item.source === 'console'));
   const candidate = items.find(row => row.id === state.candidate) || preferred[0] || items[0];
   const compatible = preferred.filter(item => item !== candidate && !differences(candidate,item).length);
@@ -102,7 +166,10 @@ function comparison(state, running) {
     result.replaceChildren(h('div', 'comparison-result', (imported(a) || imported(b)) && warning(), compare(a,b,running)));
   }
   render();
-  return panel('Compare reports', null,
+  return panel('Compare reports', button('Swap reports',() => {
+    [before.value,after.value] = [after.value,before.value];
+    render();
+  },'caret','small'),
     h('div','fields history-choices',
       h('div','stack',field('Reference',before),beforeInfo),h('div','stack',field('Candidate',after),afterInfo)),result);
 }
@@ -128,6 +195,7 @@ function importDialog(ctx, state, refresh) {
     // Preserve the exact upload so duplicate fields and numeric precision
     // remain visible to the server's strict validator.
     const result = await ctx.post('evaluations/history',bytes);
+    state.lastImport = result.id;
     state.candidate = result.id;
     state.reference = '';
     toast('Report saved to history');
@@ -137,9 +205,29 @@ function importDialog(ctx, state, refresh) {
 
 function historyTable(state, inspect, running) {
   const list = state.list;
-  const rows = list.items.map(item => {
+  const receipt = item => Date.parse(item.savedAt) || 0;
+  const imports = list.items.filter(imported).sort((a,b) => receipt(b) - receipt(a));
+  // Creation time belongs to the uploaded document. Use the server's
+  // receipt time when available, including after another operator imports.
+  const latest = imports[0]?.savedAt ? imports[0] : imports.find(item => item.id === state.lastImport) || imports[0];
+  const filters = list.items.length > 1;
+  const origin = select('Report source',[['','All sources'],['import','Imports'],['local','Local reports']],
+    filters && state.origin || '',render);
+  const status = select('Report status',[['','All statuses'],['complete','Complete'],['incomplete','Incomplete'],
+    ['failures','With failed attempts']],
+    filters && state.status || '',render);
+  const tableArea = h('div','evaluation-history-list');
+  const count = h('small',{role:'status'});
+  const reset = button('Clear filters',() => {
+    status.value = origin.value = '';
+    render();
+    origin.focus();
+  },null,'small');
+  function row(item) {
     const active = running && item.source === 'console';
     const experiments = panelIDs(item);
+    const open = active ? anchor('evaluations','View live','text-link') : button('Inspect', () => inspect(item),'right','small');
+    open.setAttribute('aria-description',caption(item));
     return [
       h('div', 'stack', h('strong','',date(item.generated_at)), muted(hash(item.id))),
       h('div', 'stack', h('span', imported(item) ? 'amber' : '', source(item)),
@@ -149,20 +237,49 @@ function historyTable(state, inspect, running) {
       h('div', 'stack', (item.configs || []).map(arm => arm.id).join(' / '), muted(splits(item) || '—'),
         experiments.length > 0 && h('small','amber',experiments.join(', ') + (experiments.length === 1 ? ' · Experimental panel' : ' · Experimental panels'))),
       h('div', 'stack', active ? badge('Running','blue') : complete(item) ? badge('Complete','green') : badge('Incomplete','amber'),
-        h('small','',fmt(item.completed) + ' of ' + fmt(item.planned))),
-      active ? anchor('evaluations','View live','text-link') : button('Inspect', () => inspect(item),'right','small')
+        h('small','',fmt(item.completed) + ' of ' + fmt(item.planned)),
+        item.failed > 0 ? h('small','amber',fmt(item.failed) + ' failed') :
+          hasFailures(item) && h('small','','Earlier attempts failed')),
+      open
     ];
-  });
+  }
+  function render() {
+    state.origin = origin.value;
+    state.status = status.value;
+    const filtered = list.items.filter(item => {
+      if (state.origin && imported(item) !== (state.origin === 'import')) return false;
+      if (state.status === 'failures') return hasFailures(item);
+      return !state.status || complete(item) === (state.status === 'complete');
+    });
+    reset.hidden = !state.origin && !state.status;
+    count.textContent = fmt(filtered.length) + ' of ' + fmt(list.items.length) + ' reports';
+    tableArea.replaceChildren(filtered.length ?
+      table(['Generated','Source','Model','Configurations','Trials',''],filtered.map(row),'history-table') :
+      list.items.length ? empty('search','No matching reports','Clear filters to see all saved reports.') :
+      empty('evaluations','No saved reports','You can import an existing summary. Evaluations are optional for pull request reviews.'));
+  }
+  render();
   const retained = list.items.filter(row=>row.retained).length;
   return panel('Saved reports', muted(fmt(retained) + ' / ' + fmt(list.limit) + ' retained'),
-    rows.length ? table(['Generated','Source','Model','Configurations','Trials',''],rows,'history-table') :
-      empty('evaluations','No saved reports','Start an evaluation or import a summary to compare results here.'));
+    latest && h('div','evaluation-import',
+      h('div','stack',h('strong','',receipt(latest) ? 'Imported ' + date(latest.savedAt) :
+        'Generated ' + date(latest.generated_at)),muted('Report ',hash(latest.id),' · Origin unverified')),
+      button(receipt(latest) || latest.id === state.lastImport ? 'Open latest import' : 'Open imported report',
+        () => inspect(latest),'right','small')),
+    filters && h('div','filters evaluation-filters',origin,status,reset,count),tableArea);
 }
 
 export function historyPage(ctx, reportPanel) {
   const state = ctx.view.history ||= {};
   const frame = h('div','history-page');
   state.generation ||= 0;
+  function focus(selector) {
+    if (!frame.isConnected) return;
+    const target = frame.querySelector(selector);
+    if (target?.matches('h1')) target.tabIndex = -1;
+    target?.focus({preventScroll:true});
+    window.scrollTo(0,0);
+  }
 
   function show() {
     const content = [];
@@ -172,21 +289,22 @@ export function historyPage(ctx, reportPanel) {
       content.push(button('Evaluation history', () => {
         state.report = null;
         show();
-        window.scrollTo(0,0);
+        focus('[aria-selected="true"]');
       }, 'left','quiet'),
       heading('Saved evaluation', caption(item), state.list.items.length > 1 && button('Compare this run', () => {
         state.candidate = item.id;
         state.reference = '';
+        state.tab = 'compare';
         state.report = null;
         show();
-        window.scrollTo(0,0);
+        focus('[aria-selected="true"]');
       }, 'evaluations')),
       imported(item) && warning(),
       h('div','map-meta inline',item.protocol, ' · ',item.assessment, ' · ',splits(item), ' · Plan ',hash(item.plan_id)),
       reportPanel(ctx,summary));
     } else {
       content.push(anchor('evaluations','Current evaluation','back','left'),
-        heading('Evaluation history','Inspect saved reports and compare matching configurations.',
+        heading('Evaluation history','Inspect saved summaries or compare two completed reports.',
           button('Refresh history', () => refresh(), 'refresh'),
           button('Import report', () => importDialog(ctx, state, refresh),'plus','primary')));
       if (state.error) content.push(note(state.error,'red'));
@@ -194,7 +312,11 @@ export function historyPage(ctx, reportPanel) {
       else if (state.list) {
         if (state.list.skipped) content.push(note(fmt(state.list.skipped) +
           (state.list.skipped === 1 ? ' report' : ' reports') + ' could not be validated or loaded.', 'amber'));
-        content.push(comparison(state,active),historyTable(state,inspect,active));
+        content.push(evaluationTabs('evaluation-history','Evaluation history',state,[
+          {key:'saved',label:'Saved reports',count:state.list.items.length,eager:true,
+            content:() => historyTable(state,inspect,active)},
+          {key:'compare',label:'Compare reports',content:() => comparison(state,active)}
+        ]));
       }
     }
     frame.replaceChildren(h('div','history-page',content));
@@ -210,13 +332,15 @@ export function historyPage(ctx, reportPanel) {
       if (current !== state.generation) return;
       state.report = {item,summary};
       ctx.view.metric = ctx.view.split = ctx.view.language = ctx.view.suite = ctx.view.paired = '';
-      if (frame.isConnected) window.scrollTo(0,0);
+      ctx.view.reportTabs = {};
+      ctx.view.showCounts = false;
     } catch (err) {
       if (current === state.generation) state.error = err.message;
     } finally {
       if (current === state.generation) {
         state.loading = false;
         show();
+        if (state.report) focus('h1');
       }
     }
   }

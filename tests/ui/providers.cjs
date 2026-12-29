@@ -72,7 +72,7 @@ test('native ChatGPT sign-in waits for deliberate handoff and masked account con
   await refresh(page);
   const open=link(panel,'Open ChatGPT');
   await open.waitFor();
-  assert.equal(await open.getAttribute('href'),'/api/providers/chatgpt/open');
+  assert.equal(await open.getAttribute('href'),'/auth/chatgpt');
   assert.equal(await open.getAttribute('rel'),'noopener noreferrer');
   assert.equal(await open.getAttribute('referrerpolicy'),'no-referrer');
   assert.equal(await open.getAttribute('target'),'_blank');
@@ -91,7 +91,7 @@ test('native ChatGPT sign-in waits for deliberate handoff and masked account con
   await popup.close();
   await page.bringToFront();
   await page.context().unroute('**/*');
-  assert.deepEqual(opened,[[origin+'/api/providers/chatgpt/open','GET',undefined]]);
+  assert.deepEqual(opened,[[origin+'/auth/chatgpt','GET',undefined]]);
   cfg.phase='exchanging';
   await refresh(page);
   await panel.getByText('Waiting for ChatGPT').waitFor();

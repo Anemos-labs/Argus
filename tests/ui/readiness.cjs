@@ -151,7 +151,7 @@ test('runtime checks are unavailable offline, in the sample workspace and across
   const access = page.getByLabel('Console access token');
   await access.fill('synthetic-token');
   await role(page,'Sign in').click();
-  await heading(page,'Security overview').waitFor();
+  await heading(page,'Set up Argus').waitFor();
   await navigate(page,'settings');
   assert.equal(await page.getByText(/Local check completed|Session ended|Checking runtime/).count(),0);
   assert.equal(await role(page,'Recheck runtime').isEnabled(),true);
@@ -173,7 +173,7 @@ test('a delayed 401 from a prior session cannot sign out the current operator', 
   await role(page,'Sign out').click();
   await page.getByLabel('Console access token').fill('synthetic-token');
   await role(page,'Sign in').click();
-  await heading(page,'Security overview').waitFor();
+  await heading(page,'Set up Argus').waitFor();
   await navigate(page,'settings');
   const reply = page.waitForResponse(res => res.url().endsWith('/api/engine/refresh'));
   release();

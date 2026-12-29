@@ -191,7 +191,7 @@ test('project review settings validate duplicate rules, preserve models and send
   await dialog.getByLabel('GitHub merge check').selectOption('high');
   await dialog.getByLabel('Workers per review').fill('12');
   await dialog.getByLabel('Review depth').selectOption('deep');
-  await dialog.getByLabel(/Automatic PR reviews/).check();
+  await dialog.getByRole('radio',{name:'Signed webhooks',exact:true}).check();
   for (const name of ['Tests','tests']) {
     await role(dialog,'Add rule').click();
     await dialog.getByLabel('Rule name').last().fill(name);
@@ -952,7 +952,9 @@ test('configuration comparison preserves null rates and distinguishes unknown to
   await page.getByLabel('Compare metric').selectOption('per_match');
   assert.equal(await rows.first().locator('strong').last().innerText(),'500');
   assert.equal(await rows.last().locator('strong').last().innerText(),'—');
+  await page.getByRole('tab',{name:'Usage and cost'}).click();
   assert.equal(await page.locator('.cost-table tbody tr').last().locator('td').nth(4).innerText(),'—');
+  await page.getByRole('tab',{name:'Paired trials'}).click();
   assert.equal(await page.locator('.paired-table tbody tr td').last().innerText(),'—');
 });
 
@@ -1049,6 +1051,7 @@ test('evaluation history distinguishes imported provenance and hides incompatibl
   await navigate(page,'evaluations');
   await link(page,'History').click();
   await page.getByText(/2 reports could not/).waitFor();
+  await page.getByRole('tab',{name:'Compare reports'}).click();
   await page.getByText(/origin and execution are unverified/).waitFor();
   await page.locator('.comparison-result').first().getByText('+12.5 pp').first().waitFor();
   await page.evaluate(axe.source);
@@ -1068,6 +1071,7 @@ test('evaluation history distinguishes imported provenance and hides incompatibl
   assert.equal(await page.locator('.comparison-table').count(),0);
   await reference.selectOption(rows[7].id);
   await page.locator('.comparison-result').first().getByText('+12.5 pp').first().waitFor();
+  await page.getByRole('tab',{name:'Saved reports'}).click();
   await page.locator('.history-table').getByText('File-only runtime').waitFor();
   await role(page,'Inspect').first().click();
   await heading(page,'Saved evaluation').waitFor();
@@ -1088,11 +1092,14 @@ test('history compares E with E only even when depth, team and impact match D', 
   const {page} = await session(t,{respond:call => call.target.endsWith('/history') ?
     {json:{items:rows,limit:24}} : {json:rows[0]}});
   await navigate(page,'evaluations/history');
+  await page.getByRole('tab',{name:'Compare reports'}).click();
   await page.locator('.comparison-result').first().getByText('E · Independent panel').waitFor();
   assert.equal(await page.locator('.history-table').getByText('E · Experimental panel').count(),2);
   await page.getByLabel('Reference evaluation').selectOption(rows[2].id);
   await page.getByText(/No shared configuration/).waitFor();
+  await page.getByRole('tab',{name:'Saved reports'}).click();
   await role(page,'Inspect').first().click();
+  await page.getByRole('tab',{name:'Run details'}).click();
   await page.getByText(/Eight independent Astra/).waitFor();
 });
 
@@ -1105,6 +1112,7 @@ test('evidence-only comparisons require matching evidence-only reports', async t
   const {page} = await session(t,{respond:call => call.target.endsWith('/history') ?
     {json:{items:rows,limit:24}} : {json:rows[0]}});
   await navigate(page,'evaluations/history');
+  await page.getByRole('tab',{name:'Compare reports'}).click();
   await page.locator('.comparison-table').getByText('+10 pp').first().waitFor();
   assert.equal(await page.locator('.history-table').getByText('Evidence-only runtime').count(),2);
   const selectors = page.locator('.history-choices');
@@ -1113,6 +1121,7 @@ test('evidence-only comparisons require matching evidence-only reports', async t
   await page.getByLabel('Reference evaluation').selectOption(rows[2].id);
   await selectors.getByText('File-only runtime').waitFor();
   await page.getByText(/hidden because.*runtime/).waitFor();
+  await page.getByRole('tab',{name:'Saved reports'}).click();
   await role(page,'Inspect').first().click();
   await page.getByText(/supplied change evidence in an empty workspace/).waitFor();
   assert.equal(await page.getByText(/4 KiB of extra/).count(),0);

@@ -85,3 +85,28 @@ test('worker estimates cannot exceed the selected number of trials', async t => 
   assert.equal(await consent.isChecked(),false);
   assert.equal(calls.length,1);
 });
+
+test('restore defaults clears advanced selections and edits without making a request', async t => {
+  const {dialog,cap,corpus,calls} = await open(t);
+  const variants = dialog.locator('.panel-experiments');
+  await corpus.selectOption('continuity');
+  await cap.selectOption('128');
+  await variants.locator('summary').click();
+  await dialog.locator('input[value=H]').check();
+  await dialog.locator('input[value=A]').uncheck();
+  await dialog.getByLabel('Evidence-only review').check();
+  await role(dialog,'Restore defaults').click();
+  assert.equal(await corpus.inputValue(),'fixtures');
+  assert.equal(await dialog.getByLabel('Split').inputValue(),'dev');
+  assert.equal(await dialog.getByLabel('Cases per configuration').inputValue(),'2');
+  assert.equal(await cap.inputValue(),'1');
+  assert.equal(await dialog.getByLabel('Evidence-only review').isChecked(),false);
+  assert.equal(await variants.evaluate(el => el.open),false);
+  assert.deepEqual(await dialog.locator('input[name=arm]:checked').evaluateAll(rows=>rows.map(el=>el.value)),['A','B','C']);
+  assert.deepEqual(calls,[]);
+  await role(dialog,'Preview plan').click();
+  await dialog.getByText('1 trial selected',{exact:true}).waitFor();
+  assert.deepEqual(calls.map(({target,data})=>[target,data]),[
+    ['/api/evaluations/preview',{configs:'A,B,C',split:'dev',limit:2,maxNewTrials:1}]
+  ]);
+});

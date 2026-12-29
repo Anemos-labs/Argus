@@ -50,6 +50,10 @@ func (a *App) InboxClientFor(ctx context.Context, installation int64, repo strin
 // OpenPullRequests takes the repository ID from an existing project. Resolve
 // it before listing, so even a successful empty list has a verified identity.
 func (c *Client) OpenPullRequests(ctx context.Context, repo string, repositoryID int64) (Inbox, error) {
+	return c.openPullRequests(ctx, repo, repositoryID, nil)
+}
+
+func (c *Client) openPullRequests(ctx context.Context, repo string, repositoryID int64, watch *watchState) (Inbox, error) {
 	if !c.allows(inbox) {
 		return Inbox{}, errScope
 	}
@@ -58,7 +62,11 @@ func (c *Client) OpenPullRequests(ctx context.Context, repo string, repositoryID
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	meta, err := c.Repository(ctx, repo)
+	resolve := c.Repository
+	if watch != nil {
+		resolve = c.watchRepository
+	}
+	meta, err := resolve(ctx, repo)
 	if err != nil {
 		return Inbox{}, err
 	}
@@ -70,7 +78,7 @@ func (c *Client) OpenPullRequests(ctx context.Context, repo string, repositoryID
 	var oldest time.Time
 	for page := 1; page <= inboxPages; page++ {
 		suffix := fmt.Sprintf("/pulls?state=open&sort=updated&direction=desc&per_page=%d&page=%d", inboxPageSize, page)
-		p := inboxPage{repo: meta}
+		p := inboxPage{repo: meta, watch: watch}
 		if err := c.request(ctx, repo, inbox, http.MethodGet, suffix, nil, &p); err != nil {
 			return Inbox{}, err
 		}
@@ -115,6 +123,7 @@ func (c *Client) OpenPullRequests(ctx context.Context, repo string, repositoryID
 
 type inboxPage struct {
 	repo  *Repository
+	watch *watchState
 	pulls []PullSummary
 	more  bool
 }
@@ -164,6 +173,14 @@ func (p *inboxPage) decodePage(data []byte, status int, links []string) error {
 	for d.More() {
 		if len(p.pulls) >= inboxPageSize {
 			return errSize
+		}
+		if p.watch != nil {
+			pr, err := p.watch.read(d, p.repo)
+			if err != nil {
+				return err
+			}
+			p.pulls = append(p.pulls, pr)
+			continue
 		}
 		var row struct {
 			Number    int       `json:"number"`

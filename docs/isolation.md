@@ -90,7 +90,7 @@ go run ./deploy/isolated/egress resolve > "$PINS"
 ```
 
 5. Keep approved pins outside the repository. Exclude addresses belonging to the host, LAN or internal services, including publicly routed ranges used locally. The kernel enforces destination IPs. The trusted host controls routing and NAT. A public IPv4 address alone cannot prove where the host routes a packet.
-6. Route only the GitHub webhook endpoint through a TLS reverse proxy to `$ARGUS_HOME/webhook/github.sock`. The ingress must preserve the original request body and GitHub signature headers. It must never receive access to the admin socket, login directory or state.
+6. Skip public ingress for manual reviews or [outbound checks](outbound-reviews.md). For signed events only, route the GitHub webhook endpoint through a TLS reverse proxy to `$ARGUS_HOME/webhook/github.sock`. The ingress must preserve the original request body and GitHub signature headers. It must never receive access to the admin socket, login directory or state.
 
 Build on a trusted build machine. Both [live images](../deploy/isolated/Dockerfile.live) fetch the pinned Sleipnir v1.22.2 module and verify its content digest. They include Git for the reviewer and the synthetic evaluation corpus. Only the gateway image includes the RPC shim. The proxy uses a separate scratch image. The images contain no account credentials. For a disconnected host, transfer these images through the same trusted release channel using Docker image save and load.
 

@@ -1,24 +1,16 @@
-import {h, svg, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table, eyebrow,
+import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table,
   muted, hash, capitalize, date, relative, fmt, duration, formDialog} from './ui.js';
-import {connectButton, runControl, runDialog, reviewerAvailable, modelList, providerHelp, reviewNotice} from './projects.js';
-import {registrationButton} from './registration.js';
+import {runControl, runDialog, reviewerAvailable, modelList, reviewNotice} from './projects.js';
 import {findingActions} from './feedback.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
 import {reviewSafety, pendingSupply} from './revision.js';
-import {serviceStatus} from './readiness.js';
-import {safeguardsOverview} from './triage.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
   critical:'red', high:'orange', medium:'amber', low:'blue'};
 const state = status => badge(capitalize(status), tone[status] || 'neutral');
 const severity = ['critical','high','medium','low','other'];
 const findingLevel = finding => severity.includes(finding.severity) ? finding.severity : 'other';
-const groupFindings = runs => {
-  const counts = {critical:0, high:0, medium:0, low:0, other:0};
-  for (const run of runs) for (const finding of run.findings || []) counts[findingLevel(finding)]++;
-  return counts;
-};
 const runPath = run => 'reviews/' + encodeURIComponent(run.id);
 const running = run => run.status === 'running' || run.status === 'queued';
 const elapsed = run => run.startedAt && (run.finishedAt || run.status === 'running') ?
@@ -27,7 +19,6 @@ const runDuration = run => run.status === 'running' && run.startedAt ?
   h('time', {datetime:run.startedAt,'data-timer':true}, duration(elapsed(run))) : duration(elapsed(run));
 const cost = run => run.models?.length ? (run.costUsd > 0 ? '$' + run.costUsd.toFixed(4) : '—') : 'Subscription · no estimate';
 const runName = run => run.number ? '#' + run.number : 'Code map';
-const localDay = ms => new Date(ms).toLocaleDateString(undefined, {month:'short', day:'numeric'});
 
 function needsAttention(run) {
   return run.gateConclusion === 'failure' || run.gateConclusion === 'action_required' ||
@@ -54,7 +45,7 @@ function runState(run) {
     run.gateConclusion === 'success' ? 'green' : 'muted', check));
 }
 
-function reviewTable(runs) {
+export function reviewTable(runs) {
   const rows = runs.map(run => {
     const findings = run.findings || [];
     const worst = severity.find(key => findings.some(f => findingLevel(f) === key));
@@ -72,18 +63,6 @@ function reviewTable(runs) {
     ];
   });
   return table(['Run', 'Status', 'Findings', 'Duration', 'Requested', ''], rows, 'runs-table');
-}
-
-function memoryAttention(ctx) {
-  const projects = ctx.projects.filter(p => p.memories?.some(m => ['stale','expired'].includes(m.status)));
-  const due = ctx.projects.filter(p => p.memoryHealth?.verificationDue || p.memoryHealth?.expiringSoon);
-  if (!projects.length && !due.length) return null;
-  return note(h('div', 'attention',
-    projects.length > 0 && anchor('memory/' + encodeURIComponent(projects[0].id),
-      projects.length + (projects.length === 1 ? ' project has' : ' projects have') + ' stale or expired memory', 'text-link'),
-    !projects.length && due.length > 0 && anchor('memory/' + encodeURIComponent(due[0].id),
-      due.length + (due.length === 1 ? ' project needs' : ' projects need') + ' a memory check', 'text-link')
-  ), 'amber');
 }
 
 function teams(run) {
@@ -106,138 +85,6 @@ function findingEvidence(finding) {
   return h('div', 'evidence-badges',
     finding.confirms > 0 && badge(fmt(finding.confirms) + (finding.confirms === 1 ? ' confirmation' : ' confirmations'), 'green', false),
     models.map(name => h('code', '', name)));
-}
-
-function onboarding(ctx) {
-  const s = ctx.system;
-  const available = !s.offline && s.github;
-  const provider = !s.offline && (s.engine || s.heimdallm);
-  const step = (done, glyph, title, desc) => h('li', '',
-    h('div', 'mini-icon ' + (done ? 'green' : ''), icon(done ? 'check' : glyph, 18)),
-    h('div', 'stack', h('strong', '', title), h('span', 'muted', desc)));
-  return [
-    heading('Security overview', 'Pull request reviews and project context across your workspace.'),
-    h('section', 'intro',
-      h('div', 'intro-content', eyebrow('Getting started'),
-        h('h2', '', !s.github ? (s.setupLocked ? 'GitHub connection unavailable' : 'Connect your GitHub App') :
-          available ? 'Choose a repository' : 'GitHub credentials saved'),
-        h('p', '', !s.github ? s.setupLocked ? 'GitHub credentials are managed externally. Check Settings for the current connection status.' :
-          s.offline ? 'You can save App credentials offline. Repository discovery and live reviews are unavailable.' :
-          'Connect an existing App or register a private App for selected repositories. Manual reviews work without a public webhook.' :
-          available ? 'Add a project to map its default branch. Review policies and project memory stay scoped to each repository.' :
-          'This deployment is offline. GitHub verification and repository discovery are unavailable.'),
-        actions(connectButton(ctx), registrationButton(ctx), button('Explore sample data', ctx.toggleDemo, 'eye'))),
-      h('img', {src:'./illustration.svg', alt:''})),
-    h('div', 'overview-grid',
-      panel('Setup checklist', muted((Number(Boolean(s.github)) + Number(Boolean(provider))) + ' of 4'),
-        h('ol', 'steps',
-          step(s.github, 'key', 'Connect GitHub', s.setupLocked ? 'App credentials are managed externally.' :
-            s.github ? 'App credentials saved.' : 'Save the numeric App ID, PEM file and webhook secret.'),
-          step(false, 'projects', 'Add a project', 'Select a repository from the installation and build its code map.'),
-          step(provider, 'engine', 'Check the review runtime', provider ? 'Local checks passed. A test run can verify provider access.' :
-            providerHelp(ctx)),
-          step(false, 'reviews', 'Test a manual review', 'Confirm a known pull request revision. Eligible reviews can publish to GitHub.'))),
-      serviceStatus(ctx))];
-}
-
-function historyChart(runs, count) {
-  const days = Array.from({length:count}, (_, i) => {
-    const date = new Date();
-    date.setHours(0, 0, 0, 0);
-    date.setDate(date.getDate() - (count - i - 1));
-    return {date, completed:0, incomplete:0, other:0};
-  });
-  const lookup = new Map(days.map(day => [day.date.toDateString(), day]));
-  for (const run of runs) {
-    const day = lookup.get(new Date(run.createdAt).toDateString());
-    if (!day) continue;
-    if (run.status === 'completed') day.completed++;
-    else if (run.status === 'failed' || run.status === 'partial') day.incomplete++;
-    else day.other++;
-  }
-  const keys = {completed:'Completed', incomplete:'Failed or partial', other:'Other'};
-  const total = day => day.completed + day.incomplete + day.other;
-  const top = Math.max(4, Math.ceil(Math.max(...days.map(total)) / 4) * 4);
-  const description = day => localDay(day.date) + ' · ' + Object.keys(keys).map(key => day[key] + ' ' + keys[key].toLowerCase()).join(' · ');
-  const caption = h('div', {class:'chart-caption', 'aria-live':'polite'}, description(days.at(-1)));
-  const bars = days.map((day, index) => {
-    let y = 120;
-    const parts = Object.keys(keys).map(key => {
-      const height = day[key] * 120 / top;
-      y -= height;
-      return svg('rect', {x:0, y, width:28, height, class:key});
-    });
-    const show = () => caption.textContent = description(day);
-    const label = index % Math.ceil(count / 7) === 0;
-    return h('button', {class:'bar', type:'button', 'aria-label':description(day), title:description(day),
-      onfocus:show, onmouseenter:show, onclick:show},
-      svg('svg', {'aria-hidden':'true', viewBox:'0 0 28 120', preserveAspectRatio:'none'}, parts),
-      h('span', '', label ? count > 7 ? day.date.getDate() : day.date.toLocaleDateString(undefined, {weekday:'short'}) : ''));
-  });
-  return h('div', 'chart',
-    h('div', 'chart-legend', Object.keys(keys).map(key => h('span', 'inline', h('i', 'dot ' + key), keys[key]))),
-    h('div', 'plot',
-      h('div', 'grid-lines', [4,3,2,1,0].map(n => h('div', '', fmt(top*n/4)))),
-      h('div', 'bars', bars)),
-    caption);
-}
-
-function breakdown(counts) {
-  const total = Object.values(counts).reduce((a,b) => a + b, 0);
-  let start = 0;
-  const circles = severity.filter(level => counts[level] > 0).map(level => {
-    const part = counts[level] * 100 / total;
-    const size = part < 100 ? Math.max(part * 0.8, part - 1.4) : 100;
-    const circle = svg('circle', {cx:60, cy:60, r:50, pathLength:100, fill:'none',
-      'stroke-width':12, class:tone[level] || 'neutral', stroke:'currentColor',
-      'stroke-dasharray':size + ' ' + (100-size), 'stroke-dashoffset': -start, transform:'rotate(-90 60 60)'});
-    start += part;
-    return circle;
-  });
-  return h('div', 'breakdown',
-    h('div', 'donut', svg('svg', {viewBox:'0 0 120 120', 'aria-hidden':'true'},
-      svg('circle', {cx:60, cy:60, r:50, fill:'none', 'stroke-width':12, class:'track'}), circles),
-      h('div', '', h('strong', '', fmt(total)), muted('Findings'))),
-    h('dl', 'distribution', severity.filter(level => level !== 'other' || counts.other).map(level =>
-      h('div', '', h('dt', 'inline', h('span', 'dot ' + (tone[level] || 'neutral')), capitalize(level)),
-        h('dd', '', fmt(counts[level]))))));
-}
-
-export function overview(ctx) {
-  if (!ctx.projects.length && !ctx.runs.length && !ctx.demo) return onboarding(ctx);
-  const range = ctx.view.days || 14;
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate()-range+1);
-  const reviews = ctx.runs.filter(run => run.number && Date.parse(run.createdAt) >= start.getTime());
-  const done = reviews.filter(run => run.status === 'completed');
-  const counts = groupFindings(reviews);
-  const elapsedTimes = done.map(elapsed).filter(t => Number.isFinite(t) && t >= 0).sort((a,b) => a-b);
-  const half = Math.floor(elapsedTimes.length/2);
-  const median = elapsedTimes.length % 2 ? elapsedTimes[half] : (elapsedTimes[half-1] + elapsedTimes[half])/2;
-  const metric = (label, value, text, glyph) => h('div', 'metric',
-    h('div', 'metric-label', icon(glyph, 16), label), h('strong', '', value), h('small', '', text));
-  const active = ctx.runs.filter(r => r.status === 'running').length;
-  const waiting = ctx.runs.filter(r => r.status === 'queued').length;
-  return [
-    heading('Security overview', (ctx.scope || 'All organizations') + ' · Retained review history',
-      select('Date range', [[7,'Last 7 days'],[14,'Last 14 days'],[30,'Last 30 days']], range,
-        event => ctx.update({days:Number(event.target.value)})), runControl(ctx)),
-    reviewNotice(ctx),
-    memoryAttention(ctx),
-    h('section', {class:'metrics', 'aria-label':'Review metrics'},
-      metric('PR reviews', fmt(reviews.length), fmt(done.length) + ' completed', 'reviews'),
-      metric('Findings', fmt(Object.values(counts).reduce((a,b) => a+b, 0)), (counts.critical + counts.high) + ' critical or high', 'shield'),
-      metric('Median time', duration(median), 'Completed reviews', 'clock'),
-      metric('Live queue', fmt(active + waiting), active + ' running · ' + waiting + ' waiting', 'activity')),
-    safeguardsOverview(ctx),
-    h('div', 'overview-grid',
-      panel('Review activity', muted('By request date'), historyChart(reviews, range)),
-      panel('Finding severity', null, breakdown(counts))),
-    panel('Recent runs', anchor('reviews', 'View all', 'text-link'),
-      ctx.runs.length ? reviewTable(ctx.runs.slice(0, 6)) :
-        empty('reviews', 'No runs yet', 'Queue a review or build a code map from the Projects page.', anchor('projects','Open projects','button')))
-  ];
 }
 
 export function reviews(ctx) {

@@ -259,7 +259,7 @@ func TestEngineRefreshPinnedExecutable(t *testing.T) {
 	}
 	missing := engineConsole(t, c, checks)
 	missing.call(refreshPath, struct{}{}, 503)
-	if state := providerState(t, missing, false, false); calls != 1 || !strings.Contains(state.System.EngineStatus, "restart") {
+	if state := providerState(t, missing, false, false); calls != 1 || state.System.EngineStatus != missingExecutable {
 		t.Fatal("an unresolved startup name was probed again or lacked recovery guidance")
 	}
 }

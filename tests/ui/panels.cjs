@@ -91,11 +91,14 @@ test('all eight configurations retain labels and paired trial orientation throug
   }
   const rows = page.locator('.paired-table tbody tr');
   const filter = page.getByLabel('Filter paired trials');
+  await page.getByRole('tab',{name:'Paired trials'}).click();
   assert.equal(await rows.count(),28);
   await filter.selectOption('G');
   assert.deepEqual(await rows.locator('td:first-child').allTextContents(),
     ['A vs G','B vs G','C vs G','D vs G','E vs G','F vs G','G vs H']);
+  await page.getByRole('tab',{name:'Review quality'}).click();
   await page.getByLabel('Compare metric').selectOption('median_seconds');
+  await page.getByRole('tab',{name:'Paired trials'}).click();
   assert.equal(await filter.inputValue(),'G');
   assert.equal(await rows.count(),7);
   await page.evaluate(axe.source);
@@ -109,6 +112,7 @@ test('history pairs only identical panel IDs and keeps explicit choices across i
   const items = [report('a','FH'),report('b','EG'),report('c','FH'),report('d','H',{runtime:'evidence-only'})];
   const {page} = await session(t,{respond:()=>({json:{items,limit:24}})});
   await navigate(page,'evaluations/history');
+  await page.getByRole('tab',{name:'Compare reports'}).click();
   const reference = page.getByLabel('Reference evaluation');
   const comparison = page.locator('.comparison-result').first();
   await comparison.getByText('F · Explicit guidance').waitFor();
@@ -139,8 +143,10 @@ test('imported evidence-only reports preserve all panel labels and avoid ordinar
   await heading(page,'Saved evaluation').waitFor();
   await page.getByText(/origin and execution are unverified/).waitFor();
   await page.getByText('Evidence-only runtime').waitFor();
+  await page.getByRole('tab',{name:'Run details'}).click();
   await page.locator('.panel-method').getByText('G · Balanced map').waitFor();
   assert.equal(await page.getByText(/4 KiB of extra/).count(),0);
+  await page.getByRole('tab',{name:'Paired trials'}).click();
   assert.equal(await page.locator('.paired-table tbody tr').count(),28);
   assert.deepEqual(calls.filter(c=>c.method==='POST').map(c=>c.data.configs.map(arm=>arm.id)),[[...'ABCDEFGH']]);
 });

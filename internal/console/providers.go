@@ -135,6 +135,11 @@ func (s *Service) beginProvider(r *http.Request, revision string, port int) *pro
 		op.browser = newBrowserSignIn(ctx, port)
 	}
 	p.pending = op
+	for _, project := range s.db.Projects {
+		if project.Polling {
+			s.watcher.forget(project.ID)
+		}
+	}
 	p.revision = rand.Text()
 	p.resultOwner = adminauth.Binding{}
 	clear(s.approvals)
@@ -204,6 +209,11 @@ func (s *Service) finishProvider(op *providerChange) {
 		}
 	}
 	p.pending = nil
+	if op.touched && len(s.db.Watches) > 0 {
+		s.pauseWatches()
+		s.persist()
+	}
+	s.wakeWatch()
 	p.revision = rand.Text()
 	s.eval.unlockProviders()
 }

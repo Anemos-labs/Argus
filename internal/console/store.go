@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/anemos-labs/argus/internal/memory"
 	"github.com/anemos-labs/argus/internal/policy"
 	"github.com/anemos-labs/argus/internal/review"
+	"github.com/anemos-labs/argus/internal/watchstate"
 )
 
 const (
@@ -37,6 +39,7 @@ type Policy struct {
 
 	Enabled        bool    `json:"enabled"`
 	Automatic      bool    `json:"automatic"`
+	Polling        bool    `json:"polling,omitempty"`
 	Depth          string  `json:"depth"`
 	Team           int     `json:"team"`
 	Budget         float64 `json:"budget"`
@@ -49,7 +52,7 @@ func panelAllowed(depth string, models []string) bool {
 }
 
 func (p Policy) valid() bool {
-	if p.Panel && !panelAllowed(p.Depth, p.Models) {
+	if p.Polling && !p.Automatic || p.Panel && !panelAllowed(p.Depth, p.Models) {
 		return false
 	}
 	return harness.ValidateModels(p.Models) == nil && policy.Validate(p.Rules) == nil && (p.Gate == "off" || p.Gate == "all" || p.Gate == "high") && p.Team >= 8 && p.Team <= 32 && (p.Depth == "survey" || p.Depth == "standard" || p.Depth == "deep") &&
@@ -93,7 +96,8 @@ type Run struct {
 }
 
 type catalog struct {
-	Version int `json:"version"`
+	Watches map[string]watchstate.State `json:"watchReceipts,omitempty"`
+	Version int                         `json:"version"`
 	// An empty revision admits work under the normal project policy.
 	ModelPause string    `json:"modelPause,omitempty"`
 	Projects   []Project `json:"projects"`
@@ -142,6 +146,8 @@ func (db *catalog) prune() {
 func (db catalog) clone() catalog {
 	db.Projects = slices.Clone(db.Projects)
 	db.Runs = slices.Clone(db.Runs)
+	// Ledger operations replace their receipt slices instead of modifying them.
+	db.Watches = maps.Clone(db.Watches)
 	return db
 }
 
@@ -175,10 +181,16 @@ func load(dir string) (catalog, error) {
 	db = *disk
 	ids := make(map[string]bool)
 	for _, p := range db.Projects {
-		if !p.valid() || !github.ValidRepo(p.Repo) || strings.TrimSpace(p.Branch) == "" || p.Installation <= 0 || p.RepositoryID <= 0 || p.ID != projectID(p.Installation, p.RepositoryID) || ids[p.ID] {
+		if !p.valid() || p.Polling && !p.Private || !github.ValidRepo(p.Repo) || strings.TrimSpace(p.Branch) == "" || p.Installation <= 0 || p.RepositoryID <= 0 || p.ID != projectID(p.Installation, p.RepositoryID) || ids[p.ID] {
 			return catalog{}, errors.New("invalid stored project")
 		}
 		ids[p.ID] = true
+	}
+	for id, ledger := range db.Watches {
+		p := db.project(id)
+		if p == nil || ledger.Validate() != nil || ledger.Ready && (!p.Enabled || !p.Polling || db.ModelPause != "") {
+			return catalog{}, errors.New("invalid automatic review record")
+		}
 	}
 	for i := range db.Runs {
 		r := &db.Runs[i]

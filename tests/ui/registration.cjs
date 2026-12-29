@@ -28,7 +28,7 @@ async function setup(t, options = {}) {
   return {page, calls, expire, opened:() => page.evaluate(() => window.opened)};
 }
 
-test('organization registration is opt-in and only prefills manual review permissions', async t => {
+test('organization registration is opt-in and defaults to minimal review permissions', async t => {
   const {page, calls, opened} = await setup(t);
   await role(page, 'Register App').click();
   const dialog = page.getByRole('dialog', {name:'Register a GitHub App'});
@@ -62,6 +62,36 @@ test('organization registration is opt-in and only prefills manual review permis
   await role(page, 'Register App').click();
   assert.equal(await owner.inputValue(), '');
   assert.equal(await open.isDisabled(), true);
+});
+
+test('Checks write access is an explicit permission and changing the organization resets it', async t => {
+  const {page,calls,opened} = await setup(t,{width:320});
+  await role(page,'Register App').click();
+  const dialog = page.getByRole('dialog');
+  const owner = dialog.getByLabel('GitHub organization',{exact:true});
+  const checks = dialog.getByLabel(/Request Checks write access/);
+  const next = role(dialog,'Continue to credentials');
+  const open = role(dialog,'Open GitHub');
+  await dialog.getByText(/manual reviews and optional outbound PR checks.*owning organization/).waitFor();
+  assert.equal(await checks.isChecked(),false);
+  await owner.fill('Example-77');
+  await open.click();
+  await next.waitFor();
+  await checks.check();
+  assert.equal(await next.count(),0);
+  assert.equal((await opened()).length,1);
+  await open.click();
+  await next.waitFor();
+  const [original,added] = await opened();
+  const expected = new URL(original[0]);
+  expected.searchParams.set('checks','write');
+  assert.deepEqual(added,[expected.href,'_blank','noopener,noreferrer']);
+  await owner.fill('Another-Org');
+  assert.equal(await checks.isChecked(),false);
+  assert.equal(await next.count(),0);
+  await open.click();
+  assert.equal(new URL((await opened())[2][0]).searchParams.has('checks'),false);
+  assert.deepEqual(calls,[]);
 });
 
 test('registration validates the organization again at click and fits a narrow screen', async t => {
@@ -180,7 +210,8 @@ test('new App registration leads to a blank, file-only credential form with manu
   assert.equal(await input(dialog,'secret').getAttribute('type'),'password');
   assert.equal(await input(dialog,'secret').getAttribute('autocomplete'),'new-password');
   assert.equal(await dialog.getByRole('button',{name:/reveal|show secret/i}).count(),0);
-  await dialog.getByText(/even for manual reviews/).waitFor();
+  assert.equal(await input(dialog,'generateWebhookSecret').isChecked(),false);
+  await dialog.getByText(/matching the secret in GitHub/).waitFor();
   await dialog.getByText(/private, unencrypted file/).waitFor();
   await fillApp(dialog);
   await page.evaluate(axe.source);
@@ -306,4 +337,63 @@ test('navigation and session expiry during a file read do not submit a stale req
     assert.deepEqual(calls,[]);
     assert.equal(await page.evaluate(value=>document.body.innerHTML.includes(value),synthetic),false);
   }
+});
+
+test('inactive webhooks can use a server-generated secret without ever submitting a typed value', async t => {
+  const {page,calls,opened} = await setup(t,{width:320});
+  await role(page,'Connect GitHub').click();
+  const dialog = page.getByRole('dialog');
+  const generate = dialog.getByLabel(/Webhooks are off/);
+  const secret = input(dialog,'secret');
+  assert.equal(await generate.isChecked(),false);
+  await fillApp(dialog);
+  await generate.check();
+  await dialog.getByText(/Deliveries will fail until you replace/).waitFor();
+  assert.equal(await secret.isDisabled(),true);
+  assert.equal(await secret.isVisible(),false);
+  assert.equal(await secret.inputValue(),'');
+  await generate.uncheck();
+  assert.equal(await secret.isEnabled(),true);
+  assert.equal(await secret.inputValue(),'');
+  assert.equal(await secret.getAttribute('type'),'password');
+  await role(dialog,'Save credentials').click();
+  assert.equal(calls.length,0);
+  await generate.check();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await submit(page,'Save credentials');
+  assert.deepEqual(calls,[{method:'POST',target:'/api/setup',data:{
+    appId:42,privateKey:keyText,generateWebhookSecret:true}}]);
+  assert.deepEqual(await opened(),[]);
+  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length),0);
+});
+
+test('server generation still requires replacement approval and is cleared after rejection', async t => {
+  const {page,calls} = await setup(t,{state:unconfigured({github:true,webhook:true}),respond:call=>
+    call.data.generateWebhookSecret ? {status:409,json:{error:'Untrusted response detail'}} : undefined});
+  await role(page,'Replace credentials').click();
+  const dialog = page.getByRole('dialog');
+  const generate = input(dialog,'generateWebhookSecret');
+  const confirm = dialog.getByLabel(/Replace the stored credentials/);
+  assert.equal(await generate.isChecked(),false);
+  await fillApp(dialog,{secret:''});
+  await generate.check();
+  await role(dialog,'Replace credentials').click();
+  assert.deepEqual(calls,[]);
+  await confirm.check();
+  await role(dialog,'Replace credentials').click();
+  await dialog.getByRole('alert').filter({hasText:/Refresh Settings/}).waitFor();
+  assert.equal(await dialog.getByText(/Untrusted response detail/).count(),0);
+  await blank(dialog);
+  assert.equal(await generate.isChecked(),false);
+  assert.equal(await confirm.isChecked(),false);
+  assert.equal(await input(dialog,'secret').isEnabled(),true);
+  assert.deepEqual(calls,[{method:'POST',target:'/api/setup',data:{
+    appId:42,privateKey:keyText,generateWebhookSecret:true}}]);
+  await fillApp(dialog);
+  await confirm.check();
+  await submit(page,'Replace credentials');
+  assert.deepEqual(calls[1],{method:'POST',target:'/api/setup',data:{
+    appId:42,privateKey:keyText,webhookSecret:synthetic}});
+  assert.equal(calls.length,2);
 });

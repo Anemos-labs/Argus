@@ -1,7 +1,7 @@
 import {h, svg, anchor, button, formDialog, field, heading, panel, badge, empty, note, table, select, muted, hash,
   capitalize, date, fmt, pct, duration, tokensPer, runtimeBadge, fileOnlyInfo} from './ui.js';
 
-import {historyPage, panelVariants} from './history.js';
+import {historyPage, panelVariants, evaluationTabs} from './history.js';
 import {liveCorpus, planDialog} from './plan.js';
 
 const money = value => Number.isFinite(value) ? '$' + value.toFixed(4) : '—';
@@ -192,20 +192,30 @@ function runMatrix(ctx, available) {
       'All available cases for ' + selected + (selected === 1 ? ' configuration.' : ' configurations.') :
       selected * cases + ' planned trials, one at a time.';
   }
+  const experiments = h('details','panel-experiments',
+    h('summary','',h('span','','Advanced configurations · F–H'),extraCount),
+    h('small','','Each variant changes E independently. Select E as well to include the original panel.'),
+    variants);
+  function defaults() {
+    corpus.selectedIndex = 0;
+    fixtureSplit = 'dev';
+    limit.value = '';
+    batch.value = '1';
+    for (const input of inputs) input.checked = input.defaultChecked;
+    if (restricted) restricted.checked = false;
+    experiments.open = false;
+    configureCorpus();
+  }
   configureCorpus();
   planDialog(ctx, [
+    h('div','plan-tools',h('small','','These settings apply only to this benchmark.'),
+      button('Restore defaults',defaults,'refresh','small quiet')),
     h('div', 'stack', h('div', 'evaluation-options', field('Corpus', corpus), field('Split', split),
-      field('Cases per configuration', limit)), holdout),
-    h('fieldset', 'matrix', h('legend', '', 'Configurations'),standard,
-      h('details','panel-experiments',
-        h('summary','',h('span','','More experiments · F–H'),extraCount),
-        h('small','','Each variant changes E independently. Select E as well to include the original panel.'),
-        variants),
-      panelInfo),
+      field('Cases per configuration', limit), field('Maximum new trials',batch)), holdout),
+    h('fieldset', 'matrix', h('legend', '', 'Configurations'),standard,experiments,panelInfo),
     restricted && h('label', 'check-field', restricted, h('span', '', h('strong', '', 'Evidence-only review'), runtime)),
-    h('div', 'stack trial-count', count, field('Maximum new trials',batch),cost,
-      h('small', '', 'Each trial requests eight Astra 6.3 Medium workers and a coordinator. The preview checks which trials remain and how many retries fit in the batch.')),
-    note('Previewing uses no model capacity. Launching a live evaluation requires a separate confirmation.')
+    h('div', 'stack trial-count',count,cost,
+      h('small', '', 'Astra 6.3 Medium · The preview checks remaining trials and retries without using model capacity. A live launch requires separate confirmation.'))
   ], data => {
     if (!data.has('arm')) throw new Error('Choose at least one configuration.');
     // Disabled controls are absent from FormData. Read the locked values
@@ -230,59 +240,114 @@ export function evaluations(ctx, route) {
   const {benchmark, benchmarkRunning, benchmarkStatus} = ctx.system;
   const available = availableCorpora(ctx.system);
   const live = available.some(item => liveCorpus(ctx.system,item.id));
-  const title = [heading('Evaluations', 'Compare review configurations on the same benchmark cases.',
+  const title = [heading('Evaluations', 'Optional benchmarks for quality, speed and cost. Pull request reviews work independently.',
     !ctx.demo && anchor('evaluations/history','History','button','clock'),
     !ctx.demo && (benchmarkRunning ? button('Cancel evaluation', () => stopMatrix(ctx), 'stop', 'danger') :
       available.length > 0 && button(live ? 'Start evaluation' : 'Preview plan',
-        () => runMatrix(ctx,available), live ? 'play' : 'eye', 'primary'))),
+        () => runMatrix(ctx,available), live ? 'plus' : 'eye'))),
     !ctx.demo && benchmark && !benchmarkRunning && !available.length && note('No supported benchmark corpus is available.', 'amber'),
     !ctx.demo && benchmarkStatus && note(benchmarkStatus, benchmarkRunning ? 'blue' : 'neutral')];
   const configs = summary?.configs || [];
   if (!summary || !configs.length) return [title, panel(null,null,
     empty('evaluations', benchmarkRunning ? 'Evaluation in progress' : 'No benchmark results yet',
       benchmarkRunning ? 'Metrics appear after the first trial finishes.' :
-      'A completed benchmark summary will show precision, recall, runtime and cost for each configuration.',
-      ctx.demo || benchmarkRunning || benchmark ? null : anchor('settings','View service status','button','settings')))];
+      'Open history to inspect an imported report or add an existing benchmark summary.',
+      !ctx.demo && !benchmarkRunning && anchor('evaluations/history','View saved reports','button','clock')))];
   return [title,reportPanel(ctx,summary)];
+}
+
+const failureLabels = {
+  timeout:'Trial timed out', interrupted:'Work interrupted', workspace:'Workspace unavailable', checkout:'Checkout unavailable',
+  map:'Impact map unavailable', stream:'Incomplete event stream', subscription:'Unexpected subscription route',
+  workers:'Too few responders', report:'Report unavailable', report_identity:'Revision mismatch',
+  invalid_anchor:'Invalid source location', coordinator_answer:'Invalid coordinator response',
+  worker_answers:'Too few usable responses', credentials:'Reviewer profile unavailable', cli:'Reviewer process failed',
+  missing_result:'Missing result', model_drift:'Model or effort changed', unfinished:'Review unfinished',
+  diff:'No verifiable changes', incomplete_report:'Incomplete report', inconsistent_report:'Inconsistent report',
+  cleanup:'Cleanup failed', panel_session:'Panel session failed', panel_evidence:'Invalid panel evidence',
+  panel_workers:'Panel responses rejected', evidence_mode:'Unsupported evidence mode', evidence_diff:'Incomplete change evidence',
+  evidence_data:'Invalid evidence data', evidence_job:'Evidence workspace unavailable'
+};
+
+function failuresPanel(failures) {
+  return panel('Failed attempts',null,
+    failures.length ? table(['Configuration','Cause','Attempts'],failures.map(([id,cause,n]) => [
+      h('strong','',id),h('div','stack',Object.hasOwn(failureLabels,cause) ? failureLabels[cause] : 'Review failed',
+        h('small','',h('code','',cause))),fmt(n)
+    ]),'comparison-table') : h('p','panel-copy','This summary does not include individual failure causes.'),
+    h('p','panel-copy','These counts include earlier failed attempts on trials that later succeeded. ',
+      'The run summary counts a failed trial only if its latest attempt failed.'));
+}
+
+function runDetails(summary,configs) {
+  const panels = configs.filter(c => panelVariants.has(c.id));
+  const variants = panels.filter(c => panelVariants.get(c.id).detail);
+  const details = [
+    ['Model',summary.model],['Effort',summary.effort],['Sleipnir',summary.sleipnir_version],
+    ['Protocol',summary.protocol],['Assessment',summary.assessment],['Corpus ID',summary.corpus],['Plan ID',summary.plan_id]
+  ];
+  return panel('Run details',null,
+    h('dl','evaluation-identities',details.map(([label,value]) =>
+      h('div','',h('dt','',label),h('dd','',h('code','',value || '—'))))),
+    panels.length > 0 && h('div','panel-copy panel-method',
+      h('p','',badge('Experimental','amber',false),' ',panelDetails(summary.runtime === 'evidence-only')),
+      variants.length > 0 && h('dl','',variants.map(({id}) => {
+        const variant = panelVariants.get(id);
+        return h('div','',h('dt','',id + ' · ' + variant.name),h('dd','',variant.detail));
+      }))));
 }
 
 function reportPanel(ctx,summary) {
   const configs = summary.configs || [];
-  const panels = configs.filter(c => panelVariants.has(c.id));
-  const variants = panels.filter(c => panelVariants.get(c.id).detail);
   const complete = summary.completed === summary.planned && summary.failed === 0 && summary.planned > 0;
-  const failures = configs.flatMap(c => Object.entries(c.failures || {}).map(([key,count]) => [c.id,key,fmt(count)]));
+  const failures = configs.flatMap(c => Object.entries(c.failures || {}).filter(([,n]) => n > 0)
+    .map(([key,count]) => [c.id,key,count])).sort((a,b) => b[2]-a[2]);
   const incomplete = configs.some(c => c.missing_usage > 0);
+  const remaining = summary.planned - summary.completed - summary.failed;
+  const sections = [
+    {key:'quality',label:'Review quality',content:() => [
+      comparisonChart(ctx,configs),
+      panel('Review quality', null, quality(configs), h('p', 'panel-copy',
+        'F1 balances precision and recall. False alarms are measured on clean controls. A dash indicates insufficient data.')),
+      h('details',{class:'panel evaluation-counts',open:ctx.view.showCounts,ontoggle:event => {
+        if (event.target.isConnected) ctx.view.showCounts = event.target.open;
+      }},h('summary','','Finding counts and control pairs'),
+        table(['Configuration','True positives','False positives','Missed','Duplicates','Unproven','Control cases','Twin pass rate'],
+          configs.map(c => [label(c), fmt(c.true_positives), fmt(c.false_positives), fmt(c.false_negatives),
+            fmt(c.duplicates),fmt(c.unproven),fmt(c.control_cases),pct(c.twin_pass_rate)]),'comparison-table'))
+    ]},
+    (failures.length > 0 || summary.failed > 0) &&
+      {key:'failures',label:'Failed attempts',count:failures.length ? failures.reduce((n,row) => n+row[2],0) : null,
+        content:() => failuresPanel(failures)},
+    summary.comparisons?.length > 0 &&
+      {key:'paired',label:'Paired trials',count:summary.comparisons.length,
+        unit:summary.comparisons.length === 1 ? 'comparison' : 'comparisons',content:() => comparisons(ctx,summary.comparisons)},
+    summary.breakdown?.length > 0 &&
+      {key:'benchmarks',label:'By benchmark',content:() => breakdown(ctx,summary.breakdown)},
+    {key:'usage',label:'Usage and cost',content:() => [
+      efficiency(configs),
+      panel('Usage and cost', null, costs(configs),
+        h('p', 'panel-copy', 'List estimates exclude subscription terms. Billed totals include all reported attempts. ',
+          incomplete && 'Some attempts lack usage data. Totals can understate costs.'))
+    ]},
+    {key:'details',label:'Run details',content:() => runDetails(summary,configs)}
+  ];
   return [
     ctx.demo && note('These illustrative numbers demonstrate the comparison view. They do not measure any model or product.', 'amber'),
-    panel('Benchmark run', complete ? badge('Complete','green') : badge('Incomplete','amber'),
-      h('div', 'bench-meta', h('div', 'stack', h('strong', '', summary.model || '—'),
-        muted(capitalize(summary.effort) + ' effort · ' + (summary.sleipnir_version || 'Sleipnir')),
-        runtimeBadge(summary.runtime || 'docker')),
-        h('div', 'stack', h('strong', '', fmt(summary.completed) + ' / ' + fmt(summary.planned) + ' completed'),
-          muted(fmt(summary.failed) + ' failed · ' + fmt(summary.retries) + ' retries')),
-        h('div', 'stack', date(summary.generated_at), muted('Corpus ', hash(summary.corpus)))),
-      summary.runtime === 'file-only' && h('p','panel-copy',fileOnlyInfo),
-      summary.runtime === 'evidence-only' && h('p','panel-copy',evidenceOnlyInfo),
-      panels.length > 0 && h('div','panel-copy panel-method',
-        h('p','',badge('Experimental','amber',false),' ',panelDetails(summary.runtime === 'evidence-only')),
-        variants.length > 0 && h('dl','',variants.map(({id}) => {
-          const variant = panelVariants.get(id);
-          return h('div','',h('dt','',id + ' · ' + variant.name),h('dd','',variant.detail));
-        })))),
-    !complete && note('Results are incomplete. Quality metrics use completed trials. Recall floor includes missed labels on failed and unstarted trials.', 'amber'),
-    comparisonChart(ctx,configs),
-    panel('Review quality', null, quality(configs), h('p', 'panel-copy',
-      'F1 balances precision and recall. False alarms are measured on clean controls. A dash indicates insufficient data.')),
-    panel('Finding counts', null, table(['Configuration','True positives','False positives','Missed','Duplicates','Unproven','Control cases','Twin pass rate'],
-      configs.map(c => [label(c), fmt(c.true_positives), fmt(c.false_positives), fmt(c.false_negatives),
-        fmt(c.duplicates),fmt(c.unproven),fmt(c.control_cases),pct(c.twin_pass_rate)]),'comparison-table')),
-    summary.comparisons?.length > 0 && comparisons(ctx,summary.comparisons),
-    efficiency(configs),
-    panel('Usage and cost', null, costs(configs),
-      h('p', 'panel-copy', 'List estimates exclude subscription terms. Billed totals include all reported attempts. ',
-        incomplete && 'Some attempts lack usage data. Totals can understate costs.')),
-    failures.length > 0 && panel('Failed attempts', null, table(['Configuration','Cause','Count'], failures)),
-    summary.breakdown?.length > 0 && breakdown(ctx, summary.breakdown)
+    h('section',{class:'evaluation-run','aria-label':'Benchmark run'},
+      h('div','evaluation-run-line',
+        h('div','inline',complete ? badge('Complete','green') : badge('Incomplete','amber'),
+          h('strong','',fmt(summary.completed) + ' / ' + fmt(summary.planned) + ' completed'),
+          h('span',summary.failed ? 'amber' : 'muted',fmt(summary.failed) + ' failed'),
+          muted(fmt(summary.retries) + ' retries'), remaining > 0 && muted(fmt(remaining) + ' unstarted')),
+        h('span','muted',date(summary.generated_at))),
+      h('div','evaluation-run-line',
+        h('div','inline',runtimeBadge(summary.runtime || 'docker'),summary.model || '—',
+          muted(capitalize(summary.effort) + ' effort · ' + (summary.sleipnir_version || 'Sleipnir'))),
+        muted('Corpus ',hash(summary.corpus))),
+      summary.runtime === 'file-only' && h('p','',fileOnlyInfo),
+      summary.runtime === 'evidence-only' && h('p','',evidenceOnlyInfo),
+      !complete && h('p','amber','Results are incomplete. Quality metrics use completed trials. Recall floor includes missed labels on failed and unstarted trials.')),
+    evaluationTabs('evaluation-results','Report views',ctx.view.reportTabs ||= {},sections)
   ];
 }

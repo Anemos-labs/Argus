@@ -50,3 +50,22 @@
   .provider-dialog .dialog-actions .button {flex:1 0 auto}
   .provider-dialog input[type=password] {font-size:16px}
 }
+
+.app-row,.console-strip {display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px}
+.app-row {justify-content:space-between;padding:16px var(--pad)}
+.app-row .stack {gap:5px}
+.app-row p {color:var(--muted);font-size:13px}
+.app-row .button {font-size:12.5px;min-height:34px;padding:6px 10px}
+.app-row .inline>.icon {color:var(--muted)}
+.app-access>.guide {padding-block:11px}
+.app-access>.guide:not([open]) summary {font-weight:480;color:var(--muted)}
+.console-strip {color:var(--soft);font-size:12px;padding:9px 0}
+.console-strip .text-link {margin-left:auto}
+.provider-card .setup-copy {max-width:68ch}
+.provider-card>.setup-copy+.panel-actions {margin-top:auto}
+.provider-card>.panel-actions+.guide {margin-top:0}
+.provider-card .panel-actions button {min-height:36px;padding:7px 13px}
+@media(max-width:570px) {
+  .app-row .actions,.app-row .button {width:100%}
+  .console-strip .text-link {margin-left:0}
+}

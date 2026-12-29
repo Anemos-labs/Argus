@@ -7,7 +7,10 @@ merge rules separately. Argus never approves or merges a pull request.
 
 The [admission matrix](trust-matrix.md) shows how visibility, origin, author and draft status affect each entry point.
 
-- **Automatic PR reviews** are off by default. When enabled, signed
+- **Automatic PR reviews** are off by default. On file-only workers,
+  [Check GitHub automatically](outbound-reviews.md) records current PRs
+  at setup, then checks for new eligible revisions without inbound delivery.
+  As an alternative, signed
   [webhooks](webhooks.md) can trigger reviews for non-draft PRs on open,
   push, reopen or readiness for review. Both branches must belong to the
   same private repository. The author needs a valid GitHub `User` identity

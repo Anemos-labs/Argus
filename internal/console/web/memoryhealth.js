@@ -9,7 +9,7 @@ const ranges = [
 
 // Keep the server's RFC3339Nano precision. Millisecond rounding can put a
 // note on the wrong side of a window or a reminder boundary.
-function instant(value) {
+export function instant(value) {
   const parts = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)$/.exec(value);
   if (!parts || parts[1].startsWith('0001-')) return null;
   const ms = Date.parse(parts[1] + parts[3]);

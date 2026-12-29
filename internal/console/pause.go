@@ -44,6 +44,7 @@ func (s *Service) pauseModel(w http.ResponseWriter, r *http.Request) {
 	}
 	// Prioritize stopping work, even if the catalog cannot be saved.
 	s.db.ModelPause = rand.Text()
+	s.pauseWatches()
 	clear(s.approvals)
 	clear(s.approvedJobs)
 	s.eval.setPaused(true)

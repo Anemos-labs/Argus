@@ -135,7 +135,7 @@ func TestHistoryAdminImportAndRetrieve(t *testing.T) {
 		t.Fatal("unexpected history length")
 	}
 	row := list.Items[0]
-	if row.Source != "import" || row.ID != id || !row.Retained || len(row.Splits) != 1 || row.Splits[0] != "dev" ||
+	if row.Source != "import" || row.ID != id || row.SavedAt == nil || row.SavedAt.IsZero() || !row.Retained || len(row.Splits) != 1 || row.Splits[0] != "dev" ||
 		row.GeneratedAt != s.GeneratedAt || row.PlanID != s.PlanID || row.Planned != s.Planned || !reflect.DeepEqual(row.Configs, s.Configs) {
 		t.Fatal("missing aggregate or provenance")
 	}

@@ -1,6 +1,6 @@
 import {h, icon, anchor, button, badge, field, modal, note, date, capitalize} from './ui.js';
 
-const openUrl = '/api/providers/chatgpt/open';
+const openUrl = '/auth/chatgpt';
 const keysUrl = 'https://staging.heimdallm.com/account?tab=keys';
 const external = {target:'_blank',rel:'noopener noreferrer',referrerpolicy:'no-referrer'};
 const localOrigin = () => location.protocol === 'http:' && location.hostname === '127.0.0.1' &&
@@ -219,6 +219,34 @@ function control(ctx,action,label,glyph,style='') {
   return item;
 }
 
+// Connect a deliberate click to one new tab. This is a throwaway local
+// channel name, unrelated to the provider state or the admin session.
+// Browsers without BroadcastChannel use a second explicit click instead.
+function authorizeTab(ctx,link) {
+  let channel;
+  const cleanup = () => {
+    channel?.close();
+    window.removeEventListener('pagehide',cleanup);
+  };
+  try {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    const id = Array.from(bytes,b => b.toString(16).padStart(2,'0')).join('');
+    channel = new BroadcastChannel('argus-login-' + id);
+    const deadline = performance.now() + 4000;
+    channel.onmessage = event => {
+      if (event.data === 'ready' && event.origin === location.origin &&
+          performance.now() < deadline && permitted(ctx,'open')) channel.postMessage('continue');
+      cleanup();
+    };
+    window.addEventListener('pagehide',cleanup,{once:true});
+    setTimeout(cleanup,4000);
+    link.href = openUrl + '#' + id;
+    setTimeout(() => { link.href = openUrl; },0);
+  } catch {
+    cleanup();
+  }
+}
+
 function signInFlow(ctx,state) {
   const {phase} = state;
   const step = phase === 'starting' ? 0 : phase === 'authorize' || phase === 'exchanging' ? 1 : 2;
@@ -232,10 +260,10 @@ function signInFlow(ctx,state) {
   const invalid = phase !== 'saving' && (expired(state) || !validID(state.flowId));
   const [title,detail] = invalid ? ['Sign-in unavailable','Refresh the status or cancel this attempt before starting again.'] : messages[phase];
   const open = permitted(ctx,'open') && h('a',{...external,href:openUrl,class:'button primary',onclick:event => {
-    if (!event.currentTarget.isConnected || !permitted(ctx,'open')) {
+    if (!event.isTrusted || !event.currentTarget.isConnected || !permitted(ctx,'open')) {
       event.preventDefault();
       ctx.refreshState();
-    }
+    } else authorizeTab(ctx,event.currentTarget);
   }},'Open ChatGPT',icon('external',15));
   return [
     h('div','provider-flow',
@@ -263,16 +291,16 @@ function providerCard(ctx,guide,chat) {
     badge(chat ? 'No login' : 'No key','neutral');
   const check = !online ? badge('Offline') : enabled ? badge('Local checks passed','green') :
     badge(saved ? 'Recheck runtime' : 'Unavailable',saved ? 'amber' : 'neutral');
-  const model = s.model === 'astra6.3' ? 'Astra 6.3' : s.model || 'Astra';
+  const model = ['astra6.3','chatgpt/gpt-6.3-astra'].includes(s.model) ? 'Astra 6.3' : s.model || 'Astra';
   const buttons = !managed ? null : flow ? signInFlow(ctx,state) : h('div','panel-actions',
     chat ? localOrigin() && control(ctx,'start',saved?'Replace login':'Sign in with ChatGPT','key',saved?'':'primary') :
       control(ctx,'key',saved?'Replace API key':'Add API key','key'),
     saved && control(ctx,chat?'chatgpt':'heimdallm','Disconnect ' + name,'logout','quiet'));
   return h('article',{class:'provider-card','aria-labelledby':title},
     h('header','',h('h3',{id:title},h('span','mini-icon',icon(chat?'engine':'branch',18)),name),presence),
-    h('p','setup-copy',chat ? model + ' · ' + capitalize(s.effort) + '. Uses the dedicated account’s subscription for reviews and evaluations.' :
+    h('p','setup-copy',chat ? model + ' · ' + capitalize(s.effort) + ' effort. Reviews and evaluations use your plan.' :
       'Optional paid models for selected projects. Review context is shared with the external provider.'),
-    h('dl','settings-list',h('div','setting',h('dt','',chat ? 'Astra login' : 'Heimdallm key'),h('dd','',check))),
+    (!managed || saved || enabled) && h('dl','settings-list',h('div','setting',h('dt','',chat ? 'Astra login' : 'Heimdallm key'),h('dd','',check))),
     managed && chat && !localOrigin() && h('p','setup-copy','To sign in, open Argus at ',
       h('code','','http://127.0.0.1:PORT'),' using this console’s local port (1024–65535), then return to Settings.'),
     managed && chat && state.phase === 'failed' && h('p',{class:'setup-copy',role:'status'},'The sign-in did not finish. Start again with the intended account.'),
@@ -311,7 +339,7 @@ export function reviewProviders(ctx,guide) {
     (state.phase === 'busy' || state.busy && !active.has(state.phase)) ?
       note('Wait for active work or another setup session to finish before changing credentials.') : null;
   const section = h('section',{id:'providers',class:'panel providers',tabindex:-1,'aria-labelledby':'providers-title'},
-    h('div','panel-top',h('h2',{id:'providers-title'},icon('key',18),'Review providers'),badge(mode,'neutral',false)),
+    h('div','panel-top',h('h2',{id:'providers-title'},icon('key',18),'Review providers'),(!managed || blocked) && badge(mode,'neutral',false)),
     h('p','setup-copy',explanation),status,
     h('div','provider-columns',providerCard(ctx,guide,true),providerCard(ctx,guide,false)),
     online && h('p','panel-copy','Recheck runtime inspects local configuration only. Login validity, quota and model access remain unverified by that check.'));

@@ -176,8 +176,14 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	}
 	var pr *github.PullRequest
 	reader := metadata
+	readPR := metadata.ReadPR
+	if j.Reason == "poll" {
+		// Both admission and publication require explicit visibility, draft
+		// and fork metadata when there is no signed event or operator preview.
+		readPR = metadata.ReadWatchPR
+	}
 	if j.Number != 0 {
-		pr, err = metadata.ReadPR(ctx, j.Repo, j.Number)
+		pr, err = readPR(ctx, j.Repo, j.Number)
 		if err != nil || pr.Base.Repo.ID != j.RepositoryID {
 			return fail("Could not verify this pull request.")
 		}
@@ -283,7 +289,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	}
 	items, withheld := report.actionable()
 	progress("Rechecking the pull request and project before completing the review.")
-	latest, err := metadata.ReadPR(ctx, j.Repo, j.Number)
+	latest, err := readPR(ctx, j.Repo, j.Number)
 	if err != nil {
 		return fail("Could not confirm the pull request is still current.")
 	}

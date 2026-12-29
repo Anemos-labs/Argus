@@ -34,6 +34,7 @@ type historyList struct {
 }
 
 type historyItem struct {
+	SavedAt     *time.Time      `json:"savedAt,omitempty"`
 	ID          string          `json:"id"`
 	Source      string          `json:"source"`
 	Retained    bool            `json:"retained"`
@@ -346,7 +347,9 @@ func (e *Evaluator) history(ctx context.Context, want string) (historyList, *ben
 			}
 			return
 		}
-		rows[id] = historyRow(id, source, retained || rows[id].Retained, s)
+		row := historyRow(id, source, retained || rows[id].Retained, s)
+		row.SavedAt = rows[id].SavedAt
+		rows[id] = row
 	}
 	h, err := e.openHistory(false)
 	if err == nil {
@@ -358,6 +361,11 @@ func (e *Evaluator) history(ctx context.Context, want string) (historyList, *ben
 			record, s, err := h.read(slot)
 			if err == nil {
 				add(record.ID, record.Source, true, s)
+				if want == "" {
+					row := rows[record.ID]
+					row.SavedAt = &record.SavedAt
+					rows[record.ID] = row
+				}
 			} else if !errors.Is(err, os.ErrNotExist) {
 				list.Skipped++
 			}

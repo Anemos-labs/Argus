@@ -140,7 +140,7 @@ test('embedded Argus serves fonts, loads a token file locally and saves offline 
   const paths = page.locator('.token-help code');
   assert.equal(await paths.first().isVisible(),false);
   await help.click();
-  assert.deepEqual(await paths.allTextContents(),['~/.local/share/argus/admin.token','~/.local/share/argus-reviewer/admin.token']);
+  assert.deepEqual(await paths.allTextContents(),['~/.local/share/argus-reviewer/admin.token','~/.local/share/argus/admin.token']);
   for (const width of [320,390,820,1400]) {
     await page.setViewportSize({width,height:680});
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),true);

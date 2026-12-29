@@ -5,7 +5,7 @@ Open the private Argus dashboard, sign in, and go to **Settings → Review provi
 ## ChatGPT through Sleipnir
 
 1. Open Argus with its existing private forwarding address, such as `http://127.0.0.1:7381/`. The numeric loopback address and original port must be preserved. A hostname alias, HTTPS origin or privileged port cannot receive this sign-in.
-2. Select **Sign in with ChatGPT**, then **Open ChatGPT**. The second tab goes to OpenAI. Sign in there with the authorized account. Keep passwords, verification codes and browser URLs out of Argus.
+2. Select **Sign in with ChatGPT**, then **Open ChatGPT**. A new tab opens through a local handoff page. If your browser blocks messages between tabs, choose **Continue to ChatGPT** only if you just started sign-in yourself. Sign in on OpenAI with the authorized account. Keep passwords, verification codes and browser URLs out of Argus.
 3. Return to Settings in the original tab. Choose **Confirm email** and type the intended account email. It stays masked. The native Sleipnir flow must verify the account and match that email before replacing the active profile.
 4. Wait for **Login saved**. For a replacement, a failed account match leaves the old profile in place. Start over if you cancel, sign out or take longer than five minutes.
 

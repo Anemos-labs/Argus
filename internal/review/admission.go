@@ -29,6 +29,11 @@ func admitted(j webhook.Job, pr *github.PullRequest, repo *github.Repository, fi
 			j.Head == pr.Head.SHA && a.Head == pr.Head.SHA && a.Base == pr.Base.SHA && a.BaseRef == pr.Base.Ref
 	case "command":
 		return !restricted && j.Approval == nil && j.CommentID > 0 && (j.Head == "" || j.Head == pr.Head.SHA)
+	case "poll":
+		if !fileOnly || j.CommentID != 0 || !pr.Head.Repo.Private || !pr.Base.Repo.Private {
+			return false
+		}
+		fallthrough
 	case "opened", "synchronize", "reopened", "ready_for_review":
 		return !restricted && j.Approval == nil && !pr.Draft && j.Head == pr.Head.SHA
 	default:

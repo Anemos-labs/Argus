@@ -29,11 +29,11 @@ type engineRefresh struct {
 
 const (
 	interruptedRefresh = "Local worker checks were interrupted. Recheck the provider setup."
-	missingExecutable  = "Sleipnir was unavailable at startup. Install " + harness.Version + " and restart the service."
+	missingExecutable  = "Sleipnir " + harness.Version + " was unavailable at startup. Model work is disabled."
 )
 
 // Only startup may resolve a configured command name. A refresh uses the
-// original absolute executable or fails closed with restart instructions.
+// original absolute executable or leaves model work disabled.
 // All status strings are local constants. Never surface provider or OS errors.
 func (c engineChecks) inspect(ctx context.Context, cfg review.Config, startup bool) engineReadiness {
 	if ctx.Err() != nil {
@@ -44,7 +44,7 @@ func (c engineChecks) inspect(ctx context.Context, cfg review.Config, startup bo
 	}
 	if cfg.FileOnly {
 		if cfg.Sleipnir != harness.FileOnlyBinary || cfg.Image != "" || c.isolation == nil || c.isolation(ctx) != nil {
-			return engineReadiness{status: "File-only isolation checks failed. Verify the packaged worker before retrying."}
+			return engineReadiness{status: "File-only isolation checks failed. Model work is disabled."}
 		}
 	}
 	if c.preflight == nil || ctx.Err() != nil {
@@ -56,7 +56,7 @@ func (c engineChecks) inspect(ctx context.Context, cfg review.Config, startup bo
 		if !filepath.IsAbs(cfg.Sleipnir) {
 			return engineReadiness{status: missingExecutable}
 		}
-		return engineReadiness{status: "Sleipnir preflight failed. Verify the installed " + harness.Version + " executable and restart if its path changed."}
+		return engineReadiness{status: "Sleipnir " + harness.Version + " failed local checks. Model work is disabled."}
 	}
 	// CheckAuth allows the worker's lock directory and transient rotation
 	// files. The credential itself stays unopened. The optional Heimdallm
@@ -76,7 +76,7 @@ func (c engineChecks) inspect(ctx context.Context, cfg review.Config, startup bo
 	if ready.astra {
 		ready.status += "Astra login files meet local requirements. Provider access is checked during reviews."
 	} else {
-		ready.status += "Configure the dedicated Sleipnir login to enable Astra."
+		ready.status += "Astra needs a ChatGPT login."
 	}
 	return ready
 }
@@ -125,6 +125,7 @@ func (s *Service) refreshEngine(w http.ResponseWriter, r *http.Request) {
 		s.revokeUnavailable()
 	}
 	s.refresh = nil
+	s.wakeWatch()
 	close(probe.done)
 	s.mu.Unlock()
 	if !ready.runtimeOK {

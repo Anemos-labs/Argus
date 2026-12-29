@@ -1,5 +1,6 @@
-import {h, icon, anchor, button, iconButton, eyebrow, field, modal, muted, toast, tick} from './ui.js';
-import {overview, reviews, reviewDetail} from './reviews.js';
+import {h, icon, anchor, button, iconButton, field, modal, muted, toast, tick} from './ui.js';
+import {overview} from './overview.js';
+import {reviews, reviewDetail} from './reviews.js';
 import {projects} from './projects.js';
 import {settings} from './readiness.js';
 import {memory, codeMap} from './knowledge.js';
@@ -33,7 +34,7 @@ let pending = false;
 let drawer;
 let runtimeCheck;
 
-const logo = () => h('div', 'brand', h('img', {src: './icon.svg', width: 37, height: 37, alt: ''}), 'Argus');
+const logo = () => h('div', 'brand', h('img', {src: './icon.svg', width: 29, height: 29, alt: ''}), 'Argus');
 const owner = repo => repo.split('/')[0];
 const organizations = projects => [...new Set(projects.map(project => owner(project.repo)))].sort();
 
@@ -86,7 +87,7 @@ function signIn(message = '') {
   const submit = h('button', {class: 'button primary', type: 'submit'}, 'Sign in', icon('arrow'));
   const fileState = h('small', {role:'status',hidden:true});
   const file = h('input', {type:'file',accept:'.token',hidden:true,'aria-label':'Admin token file'});
-  const selectFile = h('button',{type:'button',class:'text-link',onclick:() => file.click()},'Choose token file');
+  const selectFile = h('button',{type:'button',class:'button token-file',onclick:() => file.click()},icon('file',16),'Choose token file');
   const controls = [input, submit, selectFile, file];
   const busy = loading => controls.forEach(el => el.disabled = loading);
   const clear = () => {
@@ -123,14 +124,14 @@ function signIn(message = '') {
   const help = h('details', 'token-help',
     h('summary', '', 'Where do I find my token?'),
     h('div', 'stack',
-      h('span', '', 'Use the admin token created during Argus setup. On the server, the default file is'),
-      h('code', '', '~/.local/share/argus/admin.token'),
-      h('span', '', 'If you saved a private copy on this computer, check'),
+      h('span', '', 'If you have a private copy on this computer, choose this file'),
       h('code', '', '~/.local/share/argus-reviewer/admin.token'),
-      h('span', '', 'For a custom installation, ask your administrator. Keep this token out of chat and URLs.')));
+      h('span', '', 'The default location on the host running Argus is'),
+      h('code', '', '~/.local/share/argus/admin.token'),
+      h('span', '', 'Keep your token out of chat and URLs.')));
   const form = h('form', {method: 'post', class: 'signin-form'},
     h('h1', '', 'Sign in to Argus'),
-    h('p', '', 'Manage pull request reviews across your GitHub organizations.'),
+    h('p', '', 'Use your administrator token to open the dashboard.'),
     h('div', 'token-entry',
       h('div', 'token-field',field('Console access token',input)),
       h('div','token-source',selectFile,file,fileState)),
@@ -156,9 +157,7 @@ function signIn(message = '') {
     }
   });
   root.replaceChildren(h('main', 'signin', h('div', 'signin-box',
-    h('div', 'illustrated', logo(), h('img', {src: './illustration.svg', alt: ''}),
-      h('div', 'inscription', eyebrow('PR security'), h('p', '', 'A second look at every change.'))),
-    h('div', 'credentials', h('div', 'small-brand', logo()), form))));
+    h('div', 'credentials', logo(), form))));
   input.focus({preventScroll:true});
 }
 
@@ -319,29 +318,23 @@ function context() {
     update: patch => { Object.assign(view, patch); render(); }};
 }
 
+function organizationMenu(ctx) {
+  return h('div', 'org-select', icon('org', 16), h('span', 'ellipsis', scope || 'All organizations'), icon('caret', 14),
+    h('select', {'aria-label':'Organization', onchange: event => chooseScope(event.target.value)},
+      h('option', {value: '', selected: !scope}, 'All organizations'),
+      ctx.orgs.map(org => h('option', {value:org, selected:scope === org}, org))));
+}
+
 function navigation(ctx, current) {
   const active = ctx.runs.filter(item => item.status === 'running' || item.status === 'queued').length;
   const attention = ctx.projects.some(project => project.memoryHealth?.verificationDue || project.memoryHealth?.expiringSoon ||
     project.memories?.some(m => m.status === 'stale' || m.status === 'expired'));
-  const link = id => h('a', {href: '#/' + id, 'aria-current': current === id ? 'page' : null,
-    onclick: () => drawer?.close()}, icon(id, 18), pages[id][0],
+  const link = id => h('a', {href:'#/' + id, 'aria-current':current === id ? 'page' : null,
+    onclick:() => drawer?.close()}, icon(id,16), pages[id][0],
     id === 'reviews' && active > 0 && h('span', 'count', active),
-    id === 'memory' && attention && h('span', {class:'attention-dot', title: 'Memory needs attention', 'aria-label': 'Needs attention'}));
-  return h('div', 'rail-content', logo(),
-    h('div', 'org-select', icon('org', 19), h('span', 'ellipsis', scope || 'All organizations'), icon('caret', 15),
-      h('select', {'aria-label':'Organization', onchange: event => chooseScope(event.target.value)},
-        h('option', {value: '', selected: !scope}, 'All organizations'),
-        ctx.orgs.map(org => h('option', {value: org, selected: scope === org}, org)))),
-    h('nav', {'aria-label': 'Main'},
-      eyebrow('Workspace'), link('overview'), link('reviews'), link('projects'), link('operations'),
-      eyebrow('Intelligence'), link('map'), link('memory'), link('evaluations'),
-      eyebrow('Administration'), link('settings')),
-    h('div', 'rail-bottom',
-      ctx.demo ? button('Exit sample data', toggleDemo, 'close', 'outline') :
-        button('Explore sample data', toggleDemo, 'eye', 'quiet'),
-      h('div', 'account', h('div', 'mini-icon', icon('lock', 16)),
-        h('div', '', h('strong', '', 'Administrator'), muted('Console session')),
-        iconButton('logout', 'Sign out', logout))));
+    id === 'memory' && attention && h('span', {class:'attention-dot', title:'Memory needs attention','aria-label':'Needs attention'}));
+  return h('nav', {'aria-label':'Main',class:'main-nav'},
+    ['overview','reviews','projects','operations','map','memory','evaluations','settings'].map(link));
 }
 
 function header(ctx, current) {
@@ -349,13 +342,27 @@ function header(ctx, current) {
   search.append(h('kbd', '', /mac/i.test(navigator.platform) ? '⌘ K' : 'Ctrl K'));
   const refreshButton = iconButton('refresh', 'Refresh state', () => refresh(true));
   refreshButton.id = 'refresh';
-  return h('header', 'topbar',
-    iconButton('menu', 'Open navigation', () => {drawer = modal('Navigation', navigation(ctx, current), 'drawer');}, 'mobile-menu'),
-    h('div', 'breadcrumb', icon(current, 17), pages[current][0]),
-    h('div', 'top-actions', search,
-      !ctx.demo && h('div', 'sync', h('span', 'dot ' + (failure ? 'red' : 'green')),
-        h('span', {id: 'last-sync'}, failure ? 'Disconnected' : 'Synced ' + fetched)),
-      !ctx.demo && refreshButton));
+  const preview = () => ctx.demo ? button('Exit sample data', toggleDemo, 'close', 'quiet') :
+    button('Explore sample data', toggleDemo, 'eye', 'quiet');
+  const firstRun = current === 'overview' && !ctx.projects.length && !ctx.runs.length && !ctx.demo;
+  const mobile = () => {
+    drawer = modal('Navigation', h('div','rail-content',
+      organizationMenu(ctx), navigation(ctx,current),
+      h('div','rail-bottom',preview(),button('Sign out',logout,'logout','quiet'))), 'drawer');
+  };
+  return h('header', 'site-header',
+    h('div','topbar', iconButton('menu','Open navigation',mobile,'mobile-menu'),
+      h('a',{href:'#/overview','aria-label':'Argus home'},logo()),
+      h('div','desktop-scope',h('span', 'org-slash', '/'),organizationMenu(ctx)),
+      h('div','mobile-page',pages[current][0]),
+      h('div', 'top-actions',
+        !ctx.demo && h('div','sync', h('span','dot ' + (failure ? 'red' : 'green')),
+          h('span', {id:'last-sync'},failure ? 'Disconnected' : 'Synced ' + fetched)),
+        !ctx.demo && refreshButton, search,
+        h('div','session-actions',
+          !firstRun && iconButton(ctx.demo ? 'close' : 'eye',ctx.demo ? 'Exit sample data' : 'Explore sample data',toggleDemo),
+          iconButton('logout','Sign out',logout)))),
+    h('div','tabs-bar',navigation(ctx,current)));
 }
 
 function palette() {
@@ -417,9 +424,9 @@ function render(navigated = false) {
   const focused = document.activeElement;
   const focusKey = focused?.getAttribute('aria-label') || focused?.id;
   const content = current === 'reviews' && detail ? reviewDetail(ctx, detail) : page(ctx, detail);
-  const main = h('main', {id:'main', tabindex: -1}, content);
+  const main = h('main', {id:'main', 'data-page':current, tabindex: -1}, content);
   const skip = button('Skip to content', () => main.focus(), null, 'skip');
-  root.replaceChildren(skip, h('aside', 'rail', navigation(ctx, current)),
+  root.replaceChildren(skip,
     h('div', 'workspace', header(ctx, current),
       demo && h('div', 'banner sample', icon('eye'), 'Sample data · Read-only', button('Exit preview', toggleDemo, 'close', 'quiet')),
       !demo && ctx.system.modelPause?.paused && h('div', {class:'banner disconnected', role:'status'}, icon('stop'),
@@ -432,6 +439,11 @@ function render(navigated = false) {
   if (navigated) {
     window.scrollTo(0, 0);
     main.focus({preventScroll:true});
+    if (current === 'settings' && detail === 'providers') {
+      const section = main.querySelector('#providers');
+      section?.focus({preventScroll:true});
+      section?.scrollIntoView({block:'start'});
+    }
   } else if (focusKey && !focused.isConnected) {
     const matching = [...root.querySelectorAll('[aria-label], [id]')].find(el =>
       (el.getAttribute('aria-label') === focusKey || el.id === focusKey) && el.matches('select, button, input') && el.getClientRects().length);

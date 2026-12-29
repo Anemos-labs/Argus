@@ -38,6 +38,7 @@ type Config struct {
 // Service locks catalog mutations and queue admission together. No GitHub API
 // calls, indexing, or model operations execute while the lock is held.
 type Service struct {
+	watcher      *reviewWatch
 	approvals    map[string]permit
 	approvedJobs map[*webhook.Approval]permit
 	models       func(context.Context) (modelcatalog.Snapshot, error)
@@ -128,7 +129,7 @@ func openWithChecks(ctx context.Context, c Config, checks engineChecks) (*Servic
 		if e != nil {
 			return nil, e
 		}
-		s.configure(app, credentials.WebhookSecret, "")
+		s.configure(app, *credentials, "")
 	}
 	if err = s.db.save(c.State); err != nil {
 		return nil, err
@@ -136,12 +137,16 @@ func openWithChecks(ctx context.Context, c Config, checks engineChecks) (*Servic
 	s.eval = NewEvaluator(c.State, c.Corpus, s.cfg.Review, s.engine)
 	s.eval.setPaused(db.ModelPause != "")
 	s.q = queue.New(c.Workers, s.work)
+	if c.Live && c.Review.FileOnly {
+		s.watcher = newReviewWatch(ctx)
+		s.wakeWatch()
+	}
 	return s, nil
 }
 
 func (s *Service) credentialsDir() string { return filepath.Join(s.cfg.State, "credentials") }
 
-func (s *Service) configure(app *github.App, secret, name string) {
+func (s *Service) configure(app *github.App, credentials appconfig.Input, name string) {
 	// No confirmation survives a change of GitHub App credentials.
 	clear(s.approvals)
 	clear(s.approvedJobs)
@@ -149,7 +154,11 @@ func (s *Service) configure(app *github.App, secret, name string) {
 	if name == "" {
 		s.appName = fmt.Sprintf("GitHub App %d", app.ID)
 	}
-	s.hook = &webhook.Handler{Replay: s.replay, Secret: []byte(secret), Bot: s.cfg.Review.Bot, Log: s.cfg.Log, Admit: s.admit, Push: s.admit, Cancel: s.cancelPR}
+	if credentials.WebhookDisabled {
+		s.hook = nil
+		return
+	}
+	s.hook = &webhook.Handler{Replay: s.replay, Secret: []byte(credentials.WebhookSecret), Bot: s.cfg.Review.Bot, Log: s.cfg.Log, Admit: s.admit, Push: s.admit, Cancel: s.cancelPR}
 }
 
 func (s *Service) Close() {
@@ -159,7 +168,15 @@ func (s *Service) Close() {
 	s.eval.applyReadiness(evaluationReadiness{})
 	refresh := s.refresh
 	change := s.providers.pending
+	var readerDone chan struct{}
+	if w := s.watcher; w != nil {
+		w.cancel()
+		readerDone = w.done
+	}
 	s.mu.Unlock()
+	if readerDone != nil {
+		<-readerDone
+	}
 	if change != nil {
 		change.cancel()
 		<-change.done
@@ -203,6 +220,7 @@ func (s *Service) health(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Service) commit(next catalog) bool {
+	changed := s.watchChanges(&next)
 	next.prune()
 	if next.save(s.cfg.State) != nil {
 		s.cfg.Log.Error("project catalog update failed")
@@ -216,6 +234,10 @@ func (s *Service) commit(next catalog) bool {
 		}
 	}
 	s.db = next
+	for _, id := range changed {
+		s.watcher.forget(id)
+	}
+	s.wakeWatch()
 	s.pauseUnsaved = false
 	return true
 }
@@ -227,7 +249,7 @@ func (s *Service) admit(j webhook.Job) bool {
 	if p == nil || !p.Enabled || !strings.EqualFold(p.Repo, j.Repo) {
 		return true
 	}
-	if j.Number > 0 && (s.db.ModelPause != "" || !p.Private || !p.Automatic && j.Reason != "command") {
+	if j.Number > 0 && (s.db.ModelPause != "" || !p.Private || j.Reason != "command" && (!p.Automatic || p.Polling)) {
 		return true
 	}
 	return s.enqueue(*p, j)
@@ -248,9 +270,23 @@ func (s *Service) canStart(p Project, number int) bool {
 	return s.providerReady(p.Models)
 }
 
+type enqueueResult uint8
+
+const (
+	enqueueFailed enqueueResult = iota
+	enqueueBusy
+	enqueueDuplicate
+	enqueueQueued
+)
+
 func (s *Service) enqueue(p Project, j webhook.Job) bool {
-	if !s.canStart(p, j.Number) {
-		return false
+	result := s.enqueueDetail(p, j)
+	return result == enqueueQueued || result == enqueueDuplicate
+}
+
+func (s *Service) enqueueDetail(p Project, j webhook.Job) enqueueResult {
+	if !s.canStart(p, j.Number) || j.Reason == "poll" && !s.pollEligible(p) {
+		return enqueueFailed
 	}
 	j.ID = rand.Text()
 	j.Repo = p.Repo
@@ -263,24 +299,42 @@ func (s *Service) enqueue(p Project, j webhook.Job) bool {
 		run.Team = 0
 		run.Depth = "index"
 	}
+	previous := s.db.Watches
 	next := s.db.clone()
+	if !next.reserveWatch(p, j) {
+		return enqueueFailed
+	}
 	next.Runs = append([]Run{run}, next.Runs...)
 	// Persist admission before the worker can start. The worker also takes mu.
 	if !s.commit(next) {
-		return false
+		return enqueueFailed
 	}
 	accepted, superseded, duplicate := s.q.TryAddDetail(j)
 	if !accepted || duplicate {
 		s.db.Runs = s.db.Runs[1:]
+		if !accepted {
+			// No worker received this head. Service.mu still excludes other
+			// admissions, so rewind the copy-on-write ledger together with
+			// the tentative run and let a later observation retry.
+			s.db.Watches = previous
+			if !s.persist() {
+				return enqueueFailed
+			}
+			return enqueueBusy
+		}
+		// A duplicate retained the existing job. Keep its receipt even
+		// when it was first recorded by this admission.
 		s.persist()
-	} else if superseded != "" {
+		return enqueueDuplicate
+	}
+	if superseded != "" {
 		s.db.finish(superseded, "canceled", "A newer request replaced this queued job.")
 		s.persist()
 	}
-	return accepted
+	return enqueueQueued
 }
 
-func (s *Service) persist() {
+func (s *Service) persist() bool {
 	// A superseded or canceled request may leave the queue before dispatch.
 	// Only queued or just-starting jobs can still consume a confirmation.
 	if len(s.approvedJobs) != 0 {
@@ -296,9 +350,10 @@ func (s *Service) persist() {
 	s.db.prune()
 	if s.db.save(s.cfg.State) != nil {
 		s.cfg.Log.Error("could not save job status")
-	} else {
-		s.pauseUnsaved = false
+		return false
 	}
+	s.pauseUnsaved = false
+	return true
 }
 
 func (s *Service) cancelPR(j webhook.Job) {
@@ -332,6 +387,9 @@ func (s *Service) currentPolicy(p Project, job string) bool {
 		run == nil || run.ProjectID != p.ID || run.FinishedAt != nil || run.Number > 0 && !s.providerReady(p.Models) {
 		return false
 	}
+	if run.Number > 0 && run.Reason != "manual" && run.Reason != "command" && (!live.Automatic || live.Polling != (run.Reason == "poll")) {
+		return false
+	}
 	return live.Gate == p.Gate && live.Depth == p.Depth && live.Team == p.Team && live.Panel == p.Panel &&
 		live.Budget == p.Budget && live.TimeoutMinutes == p.TimeoutMinutes &&
 		slices.Equal(live.Models, p.Models) && slices.Equal(live.Rules, p.Rules)
@@ -358,7 +416,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 			s.mu.Unlock()
 			return
 		}
-	} else if j.Approval != nil || j.Number > 0 && (!p.Private || !p.Automatic && j.Reason != "command") {
+	} else if j.Approval != nil || j.Number > 0 && (!p.Private || j.Reason != "command" && (!p.Automatic || p.Polling != (j.Reason == "poll") || p.Polling && !s.cfg.Review.FileOnly)) {
 		s.db.finish(j.ID, "canceled", "Automatic review is unavailable under the current project settings.")
 		s.persist()
 		s.mu.Unlock()
@@ -395,6 +453,10 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 		}
 		outcome.Memory = outcome.Memory.Summary()
 		r.Outcome, r.FinishedAt = outcome, &end
+		if j.Number > 0 && j.Head == "" && r.Head != "" && p.Polling {
+			j.Head = r.Head
+			s.db.reserveWatch(p, j)
+		}
 		// A PR overlay belongs only to its run. Never replace a default-branch
 		// map in project state with an unmerged change.
 		if j.Number == 0 && outcome.Map != nil && (outcome.Status == "completed" || outcome.Status == "partial") {

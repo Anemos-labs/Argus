@@ -22,9 +22,10 @@ import (
 
 // Input is a write-only admin request. JSON responses expose only AppID.
 type Input struct {
-	AppID         int64  `json:"appId"`
-	PrivateKey    string `json:"privateKey"`
-	WebhookSecret string `json:"webhookSecret"`
+	AppID           int64  `json:"appId"`
+	PrivateKey      string `json:"privateKey"`
+	WebhookSecret   string `json:"webhookSecret"`
+	WebhookDisabled bool   `json:"webhookDisabled,omitempty"`
 }
 
 func (in Input) MarshalJSON() ([]byte, error) {

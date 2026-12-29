@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anemos-labs/argus/internal/appconfig"
 	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/github"
 	"github.com/anemos-labs/argus/internal/memory"
@@ -967,5 +968,25 @@ func TestConsoleSignedBackpressureAndPolicyWhileQueued(t *testing.T) {
 	if view.Runs[0].Status != "canceled" || view.Runs[0].StartedAt != nil ||
 		view.Runs[1].Status != "completed" || view.Runs[1].Team != 14 || view.Runs[1].Depth != "deep" {
 		t.Error("queued cancellation affected a live run or retained stale settings")
+	}
+}
+
+func TestGenerateInactiveWebhookSecret(t *testing.T) {
+	f := newGitHubConsole(t)
+	old, err := appconfig.Load(f.s.credentialsDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := map[string]any{"appId": old.AppID, "privateKey": old.PrivateKey, "generateWebhookSecret": true, "webhookSecret": old.WebhookSecret}
+	f.call("/api/setup", in, 400)
+	delete(in, "webhookSecret")
+	for range 2 {
+		body := f.call("/api/setup", in, 200)
+		current, err := appconfig.Load(f.s.credentialsDir())
+		if err != nil || !current.WebhookDisabled || f.s.hook != nil || len(current.WebhookSecret) < 32 || current.WebhookSecret == old.WebhookSecret ||
+			bytes.Contains(body, []byte(current.WebhookSecret)) || bytes.Contains(f.call("/api/state", nil, 200), []byte(current.WebhookSecret)) {
+			t.Fatal("expected fresh private signing material")
+		}
+		old = current
 	}
 }

@@ -4,7 +4,7 @@ Argus is a self-hosted GitHub App for pull request review. It uses [Sleipnir](ht
 
 The local console manages GitHub installations, review settings, path rules, model teams, jobs, repository maps, review memory and evaluations. A single console administrator can manage every connected organization. Repository data is scoped by installation and project. Do not share an administrator login with people who should see only one organization.
 
-The **Review queue** on Overview groups the latest retained requests by PR. Open [Performance](docs/operations.md) to compare wait times, outcomes and reported usage across projects. **Settings → Emergency pause** [stops new model work](docs/model-control.md) across every organization without disabling code maps.
+Use **Overview** for setup progress, project status and recent activity. Once a project uses [outbound checks](docs/outbound-reviews.md) or signed events, reviews continue with the dashboard closed. Open [Performance](docs/operations.md) to compare wait times, outcomes and reported usage across projects. **Settings → Emergency pause** [stops new model work](docs/model-control.md) across every organization without disabling code maps.
 
 ## Try the console
 
@@ -40,11 +40,11 @@ On a managed installation, [connect ChatGPT through Sleipnir or add a Heimdallm 
 
 ## Connect GitHub
 
-1. Use [Settings → Register App](docs/github-registration.md) for a private App with manual reviews, or create an App directly on GitHub. Generate a random webhook secret of 32 to 512 bytes for Argus even if you keep webhooks off. When enabling deliveries, set that secret on GitHub and forward only `https://<your-ingress>/webhook` to the separate webhook socket.
+1. Use [Settings → Register App](docs/github-registration.md) to create a private App, or use an existing App you administer. Leave webhooks off for manual reviews and automatic outbound checks.
 2. Grant **Metadata read**, **Contents read** and **Pull requests read and write**. Enable **Issues write** for optional command reactions. Enable **Checks write** if a project will publish a merge check. For webhook delivery subscribe to Pull request and Issue comment, plus Push for automatic default-branch map refresh.
-3. Install the App on the repositories you want to review. Open **Settings → Connect GitHub** and enter the App ID, RSA private key and webhook secret. UI-supplied credentials are stored in a private, unencrypted file. Protect the state volume. Supplying the App via deployment secrets locks credential changes in the UI.
+3. Install the App on the repositories you want to review. Open **Settings → Connect GitHub** and enter the App ID and RSA private key. With webhooks off, let Argus generate a private secret. For [signed deliveries](docs/webhooks.md), supply a matching 32–512 byte secret and forward only HTTPS `/webhook` to the separate webhook socket. UI-supplied credentials are stored in a private, unencrypted file. Protect the state volume. Supplying the App via deployment secrets locks credential changes in the UI.
 4. Open **Projects → Add project**. Argus checks each installation and verifies the selected repository again before registration. Projects start with automatic PR reviews off. Use **Build code map** and select a known test PR via [Browse open PRs](docs/github-inbox.md). Confirm the exact head, target branch and base. Check the walkthrough and reported coverage. Eligible private reviews can publish comments.
-5. Enable automatic reviews per project when ready. Only verified, private, same-repository PRs from eligible human contributors qualify. Owners, members and collaborators can request another eligible review with `@argus review`.
+5. Choose **Check GitHub automatically** or **Signed webhooks** per project when ready. Only verified, private, same-repository PRs from eligible human contributors qualify. With signed command deliveries, owners, members and collaborators can request another eligible review with `@argus review`.
 
 ### Untrusted pull requests
 
