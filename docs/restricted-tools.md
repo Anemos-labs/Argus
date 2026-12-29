@@ -4,12 +4,12 @@ Restricted reviews use the [file-only worker](file-only.md) with an empty checko
 
 | Session | Tools offered to the model |
 | --- | --- |
-| Restricted E panel member or adjudicator | None |
+| Restricted E panel reviewer or coordinator | None |
 | Restricted delegated reviewer | None |
-| Restricted coordinator | Only `agent` with `spawn`, `send`, `wait`, `status`, `cancel` and `close` |
+| Restricted delegated coordinator | Only `agent` with `spawn`, `send`, `wait`, `status`, `cancel` and `close` |
 | Ordinary review | Existing Sleipnir registry, subject to the selected worker’s execution restrictions |
 
-The coordinator can start independent reviewers, collect answers and request corrections. Every spawn uses review work, fresh context, read-only isolation and the single internal model selected by the harness. The coordinator must give each child the supplied evidence. The adapter rejects external questions, model and agent-definition overrides, worktree operations, merges and destructive close options. A missing detail in the packet stays unknown. Require manual assessment when the evidence is insufficient.
+The delegated coordinator can start independent reviewers, collect answers and request corrections. Every spawn uses review work, fresh context, read-only isolation and the single internal model selected by the harness. The coordinator must give each child the supplied evidence. The adapter rejects external questions, model and agent-definition overrides, worktree operations, merges and destructive close options. A missing detail in the packet stays unknown. Require manual assessment when the evidence is insufficient.
 
 ## Implementation
 
