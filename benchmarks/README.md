@@ -41,6 +41,8 @@ Watch both sides of a pair. A reviewer that flags both heads catches a defect an
 
 ## Stress-test context retrieval
 
+The [position and path generator](variation/README.md) moves the same eight development pairs to new line numbers, paths or both. It verifies the outputs and adjusts the reference locations. These variants measure sensitivity to presentation. Count each family once when describing the independent examples.
+
 The optional [context generator](fixtures/stress.py) varies two things independently. It can move relevant context behind up to 24 additional imports and add up to 64 disconnected modules with similar function names. It uses only the six development context cases. The changed files, expected findings and case IDs stay fixed. Each generated set is a separate corpus and needs its own benchmark output directory.
 
 Start with a clean temporary directory. These commands run the behavioral checks locally and validate the benchmark plans offline.
