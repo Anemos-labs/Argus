@@ -26,18 +26,122 @@ export function modelList(p) {
   }));
 }
 
+const validModelID = value => typeof value === 'string' && value.length <= 200 &&
+  /^heimdallm\/[a-z0-9]+([._-][a-z0-9]+)*\/[a-z0-9]+([._-][a-z0-9]+)*$/.test(value);
+
+// Loading public metadata is opt-in. Searching, filtering and paging the
+// snapshot stay local, as does editing a roster until Save settings.
+async function pickModels(ctx, existing, choose) {
+  if (ctx.demo || ctx.system.offline || !ctx.system.heimdallm) return;
+  const status = h('small', {role:'status'}, 'Loading the Heimdallm catalog…');
+  const content = h('div', 'dialog-content', status);
+  const picker = modal('Heimdallm models', content, 'model-picker');
+  let snapshot;
+  try {
+    snapshot = await ctx.get('models/heimdallm');
+  } catch (err) {
+    if (!picker.open) return;
+    status.replaceChildren(note(err.message, 'red'));
+    content.append(button('Enter an ID manually', () => picker.close(), 'left'));
+    return;
+  }
+  if (!picker.open) return;
+  const models = (snapshot.models || []).filter(model => validModelID(model.id));
+  const search = h('input', {type:'search', 'aria-label':'Search models', placeholder:'Search model IDs or names',
+    autocomplete:'off', spellcheck:'false', oninput:() => render()});
+  const tools = h('input', {type:'checkbox', onchange:() => render()});
+  const list = h('div', 'picker-list');
+  const previous = button('Previous', () => render(page-1), 'left', 'small');
+  const next = button('Next', () => render(page+1), 'right', 'small');
+  const paging = actions(previous,next);
+  const selected = new Set();
+  const limit = 8 - existing.length;
+  const counter = h('small', {role:'status'});
+  const clear = button('Clear', () => {selected.clear(); sync();}, null, 'small quiet');
+  const accept = button('Add to team', () => {
+    picker.close();
+    choose([...selected]);
+  }, 'check', 'primary');
+  const size = 40;
+  let page = 0;
+  function sync() {
+    counter.textContent = selected.size + ' of ' + limit + ' selected';
+    clear.disabled = accept.disabled = !selected.size;
+    const ids = [...selected];
+    for (const item of list.querySelectorAll('[data-model]')) {
+      const index = ids.indexOf(item.dataset.model);
+      item.disabled = index < 0 && selected.size >= limit;
+      item.setAttribute('aria-pressed', String(index >= 0));
+      item.querySelector('.model-index').replaceChildren(index < 0 ? icon('plus') : badge('#' + (index+1),'green',false));
+    }
+  }
+  function row(model) {
+    const used = existing.includes(model.id);
+    const toolInfo = model.tools === true ? 'Tools listed' : model.tools === false ? 'Tools not listed' : 'Tool support unknown';
+    return h('button', {type:'button',class:'picker-item model-choice','data-model':used ? null : model.id,disabled:used,onclick:() => {
+      if (selected.has(model.id)) selected.delete(model.id);
+      else if (selected.size < limit) selected.add(model.id);
+      sync();
+    }}, h('span','stack', model.title && h('strong','', h('bdi', '', model.title)), h('code','',model.id),
+      h('small','', toolInfo, model.contextWindow > 0 && ' · Up to ' + fmt(model.contextWindow) + ' context tokens')),
+      used ? badge('In team','green',false) : h('span',{'aria-hidden':'true',class:'model-index'}));
+  }
+  function render(index = 0) {
+    const query = search.value.trim().toLowerCase();
+    const matches = models.filter(model => (!tools.checked || model.tools === true) &&
+      [model.id,model.title].join(' ').toLowerCase().includes(query));
+    page = Math.max(0,Math.min(index,Math.ceil(matches.length/size)-1));
+    const start = page*size;
+    const end = Math.min(start+size,matches.length);
+    status.textContent = matches.length ? fmt(start+1) + '–' + fmt(end) + ' of ' + fmt(matches.length) :
+      models.length ? 'No matching models.' : 'No compatible model IDs. Enter an ID manually.';
+    paging.hidden = matches.length <= size;
+    previous.disabled = !page;
+    next.disabled = end >= matches.length;
+    list.replaceChildren(...matches.slice(start,end).map(row));
+    sync();
+    list.scrollTop = 0;
+  }
+  const stale = snapshot.status === 'stale';
+  content.replaceChildren(
+    h('small', '', 'Heimdallm reports tool support and maximum context. These hints do not guarantee compatibility or account access.'),
+    h('div','inline', badge(stale ? 'Stale catalog' : 'Current catalog',stale ? 'amber' : 'neutral'),
+      h('small','', 'Fetched ',date(snapshot.fetchedAt))),
+    h('div','catalog-search',search,h('label','inline',tools,'Tools listed')),
+    h('div','catalog-range',status,paging), list);
+  if (snapshot.truncated) list.before(note('The catalog is truncated. Search covers the loaded IDs only.', 'amber'));
+  picker.append(h('div','dialog-actions catalog-actions',counter,clear,accept));
+  render();
+  search.focus();
+}
+
 function providers(ctx, project, team) {
   const provider = select('Review provider',
     [['astra','Astra 6.3 · Medium (ChatGPT)'],['heimdallm','Heimdallm · custom models']],
     project.models?.length ? 'heimdallm' : 'astra', update, {name:'provider'});
   const rows = h('div', 'model-inputs');
   const add = button('Add model', () => append(''), 'plus', 'small');
+  const browse = !ctx.demo && !ctx.system.offline && ctx.system.heimdallm &&
+    button('Browse models', () => {
+      const inputs = [...rows.querySelectorAll('input')];
+      const blank = inputs.filter(input => !input.value.trim());
+      pickModels(ctx, inputs.map(input => input.value.trim()).filter(Boolean), values => {
+        let first;
+        for (const value of values) {
+          const field = blank.shift() || append(value);
+          field.value = value;
+          first ||= field;
+        }
+        update();
+        first?.focus();
+      });
+    }, 'search','small');
   const subscription = h('small', '', 'All workers use Astra 6.3 at medium effort. The timeout limits subscription use. Dollar caps do not apply.');
   const external = h('div', 'model-settings',
     !ctx.system.heimdallm && note('Heimdallm is unavailable. Configure its key and access on the host before saving these models.', 'red'),
     note('Heimdallm receives review context, including code and eligible memories. Model usage can incur external charges.', 'amber'),
     h('small', '', 'Add 1–8 unique model IDs. Each model has a coordinator and uses its default effort. Workers are split evenly, with extras assigned from the top.'),
-    rows, add);
+    rows, actions(add,browse));
   const input = team.querySelector('input');
   function update() {
     const selected = provider.value === 'heimdallm';
@@ -53,6 +157,7 @@ function providers(ctx, project, team) {
       row.querySelector('small').textContent = input.validity.valid ? count + (count === 1 ? ' worker' : ' workers') : '—';
     }
     add.disabled = size >= 8;
+    if (browse) browse.disabled = size >= 8 && [...rows.querySelectorAll('input')].every(id => id.value.trim());
   }
   function append(value) {
     if (rows.childElementCount >= 8) return;
@@ -63,9 +168,11 @@ function providers(ctx, project, team) {
     rows.append(row);
     update();
     if (!value) id.focus();
+    return id;
   }
   for (const id of project.models || []) append(id);
   input.addEventListener('input', update);
+  rows.addEventListener('input', update);
   update();
   return h('div', 'model-settings', field('Review provider',provider), subscription, external);
 }
@@ -75,7 +182,7 @@ function readModels(ctx, data) {
   if (!ctx.system.heimdallm) throw new Error('Heimdallm must be configured on the host before saving this provider.');
   const models = data.getAll('model').map(value => value.trim());
   if (!models.length || models.length > 8 || new Set(models).size !== models.length ||
-      models.some(value => value.length > 200 || !/^heimdallm\/[a-z0-9]+([._-][a-z0-9]+)*\/[a-z0-9]+([._-][a-z0-9]+)*$/.test(value))) {
+      !models.every(validModelID)) {
     throw new Error('Use 1–8 distinct lowercase model IDs in the form heimdallm/author/model.');
   }
   return models;
@@ -135,7 +242,7 @@ function pullSummary(pull) {
 // Keep its search outside the review form so Enter cannot start a review.
 async function pickPull(ctx, project, selectPull) {
   if (blocked(ctx, 'review', project)) return;
-  const list = h('div', 'pull-list');
+  const list = h('div', 'picker-list');
   const status = h('small', {role:'status'}, 'Loading open pull requests…');
   const search = h('input', {type:'search', 'aria-label':'Search open pull requests',
     placeholder:'Filter by number, title, branch or commit', autocomplete:'off', disabled:true});
@@ -146,7 +253,7 @@ async function pickPull(ctx, project, selectPull) {
     if (!picker.open) return;
     const rows = (pulls || []).map(pull => ({
       terms: ['#' + pull.number, pull.title, pull.baseRef, pull.head, pull.draft && 'draft'].filter(Boolean).join(' ').toLowerCase(),
-      element: h('button', {type:'button', class:'pull-item', onclick: () => {
+      element: h('button', {type:'button', class:'picker-item pull-item', onclick: () => {
         picker.close();
         selectPull(pull);
       }}, pullSummary(pull), icon('right'))

@@ -17,6 +17,7 @@ import (
 	"github.com/anemos-labs/argus/internal/github"
 	"github.com/anemos-labs/argus/internal/harness"
 	"github.com/anemos-labs/argus/internal/memory"
+	"github.com/anemos-labs/argus/internal/modelcatalog"
 	"github.com/anemos-labs/argus/internal/queue"
 	"github.com/anemos-labs/argus/internal/review"
 	"github.com/anemos-labs/argus/internal/webhook"
@@ -34,6 +35,7 @@ type Config struct {
 // Service locks catalog mutations and queue admission together. No GitHub API
 // calls, indexing, or model operations execute while the lock is held.
 type Service struct {
+	models       func(context.Context) (modelcatalog.Snapshot, error)
 	heimdallm    bool
 	cfg          Config
 	q            *queue.Queue
@@ -73,6 +75,7 @@ func Open(ctx context.Context, c Config) (*Service, error) {
 	s := &Service{cfg: c, mem: mem, db: db, execute: func(ctx context.Context, r *review.Runner, j webhook.Job) review.Outcome { return r.Run(ctx, j) }}
 	s.engineStatus = "Offline deployment. Review execution and GitHub access are disabled."
 	if c.Live {
+		s.models = modelcatalog.New().List
 		s.replay, err = webhook.OpenReplayStore(filepath.Join(c.State, "webhooks", "receipts.json"), webhook.DefaultReplayWindow)
 		if err != nil {
 			return nil, err

@@ -82,7 +82,13 @@ async function session(t, {state = fixture(), signedIn = true, respond, respondS
 }
 
 async function navigate(page, target) {
-  await page.evaluate(target => {location.hash = '/' + target;}, target);
+  await page.evaluate(target => {
+    if (location.hash === '#/' + target) return;
+    return new Promise(resolve => {
+      window.addEventListener('hashchange', () => resolve(), {once:true});
+      location.hash = '/' + target;
+    });
+  }, target);
   await page.waitForFunction(target => (
     document.querySelector('nav a[aria-current]')?.getAttribute('href') === '#/' + target.split('/')[0]
   ), target);
@@ -450,6 +456,111 @@ test('provider selection validates model IDs, shows the split and scopes readine
   await submit(page,'Save settings');
   assert.deepEqual(last(calls).data.models,[]);
   assert.equal(await role(page,'Run review').isDisabled(),true);
+});
+
+test('model catalog loads explicitly, searches locally and fills only unclaimed team slots', async t => {
+  const state = fixture();
+  state.system.heimdallm = true;
+  const models = Array.from({length:45}, (_,i) => ({
+    id:'heimdallm/lyra/m-' + (i+1),title:'Example ' + (i+1),contextWindow:128000,
+    tools:i === 0 ? true : i === 1 ? false : undefined
+  }));
+  models[0].title = '<b data-plain>Orbit</b>';
+  models.push({id:'invalid',title:'Unsupported entry'});
+  const {page,calls} = await session(t,{state,width:320,respond:call => {
+    if (call.target === '/api/models/heimdallm') return {json:{
+      status:'stale',fetchedAt:new Date().toISOString(),ageSeconds:405,truncated:true,models}};
+  }});
+  await navigate(page,'projects/p1');
+  await role(page,'Edit settings').click();
+  const policy = page.getByRole('dialog',{name:'Review settings'});
+  const picker = page.getByRole('dialog',{name:'Heimdallm models'});
+  const browse = role(policy,'Browse models');
+  await policy.getByLabel('Review provider').selectOption('heimdallm');
+  const fields = policy.getByLabel('Heimdallm model ID');
+  await fields.first().fill(models[1].id);
+  await role(policy,'Add model').click();
+  assert.equal(calls.length,0);
+  await browse.click();
+  await picker.getByText('Stale catalog').waitFor();
+  assert.equal(await picker.locator('[data-plain]').count(),0);
+  assert.equal(await picker.locator('.model-choice').count(),40);
+  assert.equal(await picker.locator('.model-choice').nth(1).isDisabled(),true);
+  assert.match(await picker.innerText(),/Tools not listed/);
+  assert.match(await picker.innerText(),/Tool support unknown/);
+  assert.match(await picker.innerText(),/truncated/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await role(picker,'Next').click();
+  assert.equal(await picker.locator('.model-choice').count(),5);
+  await picker.locator('.model-choice').first().click();
+  await picker.getByText('1 of 7 selected').waitFor();
+  await role(picker,'Previous').click();
+  await picker.getByLabel('Search models').fill('LYRA/M-41');
+  assert.equal(await picker.locator('.model-choice').count(),1);
+  assert.equal(await picker.locator('.model-choice').getAttribute('aria-pressed'),'true');
+  await picker.getByLabel('Tools listed').check();
+  await picker.getByText('No matching models.').waitFor();
+  await picker.getByLabel('Search models').fill('orbit');
+  await picker.getByText(/128,000 context tokens/).waitFor();
+  await picker.locator('.model-choice').click();
+  await picker.getByText('2 of 7 selected').waitFor();
+  await role(picker,'Add to team').click();
+  assert.equal(await fields.count(),3);
+  assert.equal(await fields.first().inputValue(),models[1].id);
+  assert.equal(await fields.nth(1).inputValue(),models[40].id);
+  assert.equal(await fields.last().inputValue(),models[0].id);
+  assert.deepEqual(calls,[{target:'/api/models/heimdallm',method:'GET',data:null}]);
+  await submit(page,'Save settings');
+  assert.deepEqual(last(calls).data.models,[models[1].id,models[40].id,models[0].id]);
+});
+
+test('catalog failures leave model entry available, enforce team limits and skip offline requests', async t => {
+  const state = fixture();
+  state.system.heimdallm = true;
+  state.projects[0].models = Array.from({length:8},(_,i) => 'heimdallm/lyra/slot-' + i);
+  const {page,calls} = await session(t,{state,respond:() => ({status:503,json:{error:'Model catalog unavailable'}})});
+  await navigate(page,'projects/p1');
+  await role(page,'Edit settings').click();
+  const policy = page.getByRole('dialog',{name:'Review settings'});
+  const browse = role(policy,'Browse models');
+  assert.equal(await browse.isDisabled(),true);
+  const lastID = policy.getByLabel('Heimdallm model ID').last();
+  await lastID.fill('');
+  await browse.click();
+  await page.getByText('Model catalog unavailable').waitFor();
+  await role(page,'Enter an ID manually').click();
+  await lastID.fill('heimdallm/lyra/manual');
+  assert.equal(await browse.isDisabled(),true);
+  await role(policy,'Cancel').click();
+  state.system.offline = true;
+  await page.reload();
+  await role(page,'Edit settings').click();
+  assert.equal(await browse.count(),0);
+  assert.equal(calls.length,1);
+});
+
+test('catalog caps selections across search results and closing the picker discards unsaved choices', async t => {
+  const state = fixture();
+  state.system.heimdallm = true;
+  state.projects[0].models = Array.from({length:7},(_,i) => 'heimdallm/lyra/slot-' + i);
+  const {page,calls} = await session(t,{state,respond:()=>({json:{status:'fresh',fetchedAt:new Date().toISOString(),
+    models:[{id:'heimdallm/lyra/first'},{id:'heimdallm/lyra/second'}]}})});
+  await navigate(page,'projects/p1');
+  await role(page,'Edit settings').click();
+  await role(page,'Browse models').click();
+  const picker = page.getByRole('dialog',{name:'Heimdallm models'});
+  const options = picker.locator('.model-choice');
+  await options.first().click();
+  assert.equal(await options.last().isDisabled(),true);
+  await picker.getByLabel('Search models').fill('second');
+  assert.equal(await options.first().isDisabled(),true);
+  await role(picker,'Clear').click();
+  assert.equal(await role(picker,'Add to team').isDisabled(),true);
+  await options.first().click();
+  await role(picker,'Close dialog').click();
+  assert.equal(await page.getByLabel('Heimdallm model ID').count(),7);
+  assert.deepEqual(calls.map(call=>call.method),['GET']);
 });
 
 test('organization changes and invalid project routes never apply writes to the first project', async t => {

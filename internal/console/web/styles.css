@@ -147,14 +147,28 @@ body:has(dialog[open]) {overflow:hidden}
 .run-info p {font-size:13px;color:var(--muted);margin-top:4px}
 .pull-input {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:12px}
 .pull-input>.button {min-height:39px}
-.pull-picker {width:570px}
-.pull-picker .dialog-content {gap:12px}
-.pull-list {overflow:auto;max-height:min(430px,48dvh);scroll-padding:6px}
-.pull-list:empty {display:none}
-.pull-item {display:flex;align-items:center;justify-content:space-between;width:100%;padding:12px;gap:12px;text-align:left;border-radius:8px}
-.pull-item+.pull-item {border-top:1px solid var(--rule)}
-.pull-item:hover,.pull-item:focus-visible {background:var(--hover);color:var(--gold);outline-offset:-2px}
-.pull-item>.icon {color:var(--muted)}
+.pull-picker,.model-picker {width:570px}
+.pull-picker .dialog-content,.model-picker .dialog-content {gap:12px}
+.picker-list {overflow:auto;max-height:min(430px,48dvh);scroll-padding:6px}
+.picker-list:empty {display:none}
+.picker-item {display:flex;align-items:center;justify-content:space-between;width:100%;padding:12px;gap:12px;text-align:left;border-radius:8px}
+.picker-item+.picker-item {border-top:1px solid var(--rule)}
+.picker-item:hover:not(:disabled),.picker-item:focus-visible {background:var(--hover);color:var(--gold);outline-offset:-2px}
+.picker-item>.icon {color:var(--muted)}
+.model-choice:disabled {opacity:1;color:var(--muted)}
+.model-choice code {font-size:12px;color:var(--soft)}
+.model-choice[aria-pressed="true"] {background:#18302e}
+.model-choice[aria-pressed="false"]:disabled {opacity:.65}
+.model-index {flex:none;color:var(--muted)}
+.model-picker {scroll-padding-bottom:90px}
+.model-picker .picker-list {max-height:min(380px,40dvh)}
+.catalog-actions {position:sticky;bottom:0;background:var(--panel);gap:8px}
+.catalog-actions small {margin-right:auto}
+.catalog-search,.catalog-range {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.catalog-search>input {flex:1 1 220px}
+.catalog-search label {font-size:12.5px;cursor:pointer}
+.catalog-search label input {margin-top:0}
+.catalog-range .actions {gap:6px}
 .pull-preview:not(:empty) {padding:12px 0 0}
 .pull-summary {display:grid;gap:5px;min-width:0}
 .pull-title {font-weight:550}
@@ -163,8 +177,11 @@ body:has(dialog[open]) {overflow:hidden}
 .pull-details code {font-size:12px}
 @media(max-width:405px) {
   .pull-input {grid-template-columns:minmax(0,1fr)}
-  .pull-item {padding:10px 7px}
+  .picker-item {padding:10px 7px}
   .pull-details {gap:6px 9px}
+  .catalog-actions {padding:12px;gap:4px}
+  .catalog-actions .button {padding-inline:7px;font-size:12px}
+  .catalog-actions .icon {display:none}
 }
 #notices {position:fixed;display:grid;justify-items:center;bottom:26px;left:15px;right:15px;pointer-events:none;z-index:40}
 .toast {display:flex;align-items:center;gap:10px;background:var(--raised);border:1px solid #415064;color:var(--text);font-weight:540;padding:12px 16px;border-radius:10px;box-shadow:var(--shadow)}

@@ -11,7 +11,7 @@ npm test
 npm run test:embedded
 ```
 
-The first suite intercepts all browser requests and serves local assets with a restrictive Content Security Policy. It checks authentication, organization selection, project settings, model allocation, team activity, review triage and the on-demand GitHub PR picker. It also exercises map queries, suggested tests, memory health, evaluation controls, byte-preserving report imports and comparisons between compatible reports. It checks five viewport widths and flags serious or critical axe findings. These automated checks complement manual keyboard, screen reader and visual testing.
+The first suite intercepts all browser requests and serves local assets with a restrictive Content Security Policy. It checks authentication, organization selection, project settings, the Heimdallm catalog, model allocation, team activity, review triage and the on-demand GitHub PR picker. It also exercises map queries, suggested tests, memory health, evaluation controls, byte-preserving report imports and comparisons between compatible reports. It checks five viewport widths and flags serious or critical axe findings. These automated checks complement manual keyboard, screen reader and visual testing.
 
 The embedded suite builds the Go command, starts an offline loopback server with an isolated temporary state directory, and opens the actual console. It generates throwaway credentials and synthetic repository metadata for each test. The history check calls `bench.Preview` on the synthetic fixtures in this repository and imports its unstarted plan twice to check deduplication. The suite needs no existing deployment, GitHub installation or model access.
 

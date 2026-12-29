@@ -167,9 +167,12 @@ test('real offline API persists rules and scoped memory, then removes only the s
   await submit('Save memory');
   await page.reload();
   await page.getByText('Test new features').waitFor();
+  const projectNote = page.getByText('Review total calculation');
+  await projectNote.waitFor();
   await page.getByLabel('Project',{exact:true}).selectOption('44-101');
   await page.waitForURL('**/#/memory/44-101');
-  assert.equal(await page.getByText('Review total calculation').count(),0);
+  // WebKit can expose the new URL before dispatching hashchange to the app.
+  await projectNote.waitFor({state:'detached'});
   await page.getByText('Test new features').waitFor();
 
   await page.getByRole('link',{name:'Projects',exact:true}).click();

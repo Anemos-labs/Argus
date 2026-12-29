@@ -30,6 +30,7 @@ var assets embed.FS
 func (s *Service) Admin(token string) (http.Handler, error) {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/state", s.state)
+	api.HandleFunc("GET /api/models/heimdallm", s.heimdallmModels)
 	api.HandleFunc("POST /api/setup", s.setup)
 	api.HandleFunc("POST /api/discover", s.discover)
 	api.HandleFunc("POST /api/projects", s.register)
@@ -120,6 +121,28 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		projects = append(projects, view{p, entries, memory.Health(entries, now)})
 	}
 	snapshot(w, r, map[string]any{"system": system, "projects": projects, "runs": db.Runs, "evaluations": summary})
+}
+
+// The public list is never fetched when rendering status, switching
+// projects or opening the model settings. Manual entry remains available.
+func (s *Service) heimdallmModels(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	list, available := s.models, s.cfg.Live && s.heimdallm
+	s.mu.Unlock()
+	if !available || list == nil {
+		reject(w, 409, "Configure Heimdallm on a live deployment first.")
+		return
+	}
+	if r.URL.RawQuery != "" {
+		reject(w, 400, "Filter the model catalogue locally.")
+		return
+	}
+	catalog, err := list(r.Context())
+	if err != nil {
+		reject(w, 503, "The model catalogue is unavailable. Enter model IDs manually or try again later.")
+		return
+	}
+	snapshot(w, r, catalog)
 }
 
 func (s *Service) setup(w http.ResponseWriter, r *http.Request) {
