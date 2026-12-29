@@ -88,7 +88,8 @@ export const empty = (glyph, title, text, ...controls) =>
 export const note = (text, tone = 'blue') =>
   h('div', 'note ' + tone, icon(tone === 'amber' || tone === 'red' ? 'warning' : 'info'), h('div', '', text));
 export const field = (label, input, hint) =>
-  h('label', 'field', h('span', 'field-name', label), input, hint && h('small', '', hint));
+  h('label', 'field', h('span', 'field-name', label),
+    input instanceof HTMLSelectElement ? h('span','select-frame',input) : input, hint && h('small', '', hint));
 
 export function select(label, options, value, change, attrs = {}) {
   return h('select', {'aria-label': label, onchange: change, ...attrs},
@@ -103,6 +104,12 @@ export function table(headers, rows, cls = '') {
 
 export const fmt = num => Number.isFinite(num) ? num.toLocaleString('en-US', {maximumFractionDigits: 2}) : '—';
 export const pct = value => Number.isFinite(value) ? fmt(Math.round(value * 1000) / 10) + '%' : '—';
+// Match the benchmark's efficiency denominator. Any missing attempt
+// would make the configuration look cheaper than it was.
+export function tokensPer(config, count) {
+  const total = config.input_tokens + config.output_tokens;
+  return config.attempts > 0 && config.missing_usage === 0 && count > 0 && Number.isFinite(total) ? total / count : null;
+}
 export const hash = sha => sha ? h('code', {title: sha}, sha.slice(0, 8)) : '—';
 export const capitalize = text => text ? text.slice(0, 1).toUpperCase() + text.slice(1) : '—';
 export const date = iso => iso && Number.isFinite(Date.parse(iso)) ?

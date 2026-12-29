@@ -145,6 +145,27 @@ body:has(dialog[open]) {overflow:hidden}
 .dialog-actions {gap:10px;justify-content:flex-end;border-top:1px solid var(--border)}
 .run-info {background:var(--canvas);padding:15px;border:1px solid var(--border);border-radius:9px}
 .run-info p {font-size:13px;color:var(--muted);margin-top:4px}
+.pull-input {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:12px}
+.pull-input>.button {min-height:39px}
+.pull-picker {width:570px}
+.pull-picker .dialog-content {gap:12px}
+.pull-list {overflow:auto;max-height:min(430px,48dvh);scroll-padding:6px}
+.pull-list:empty {display:none}
+.pull-item {display:flex;align-items:center;justify-content:space-between;width:100%;padding:12px;gap:12px;text-align:left;border-radius:8px}
+.pull-item+.pull-item {border-top:1px solid var(--rule)}
+.pull-item:hover,.pull-item:focus-visible {background:var(--hover);color:var(--gold);outline-offset:-2px}
+.pull-item>.icon {color:var(--muted)}
+.pull-preview:not(:empty) {padding:12px 0 0}
+.pull-summary {display:grid;gap:5px;min-width:0}
+.pull-title {font-weight:550}
+.pull-title code {margin-right:8px;color:var(--gold)}
+.pull-details {display:flex;gap:12px;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:12px}
+.pull-details code {font-size:12px}
+@media(max-width:405px) {
+  .pull-input {grid-template-columns:minmax(0,1fr)}
+  .pull-item {padding:10px 7px}
+  .pull-details {gap:6px 9px}
+}
 #notices {position:fixed;display:grid;justify-items:center;bottom:26px;left:15px;right:15px;pointer-events:none;z-index:40}
 .toast {display:flex;align-items:center;gap:10px;background:var(--raised);border:1px solid #415064;color:var(--text);font-weight:540;padding:12px 16px;border-radius:10px;box-shadow:var(--shadow)}
 .toast .icon {color:var(--mint)}
@@ -587,3 +608,34 @@ select:not([size]) {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .select-frame {display:grid;grid-template-columns:minmax(0,1fr);max-width:100%;min-width:0;overflow:hidden;border-radius:8px}
 .select-frame:focus-within {box-shadow:0 0 0 3px #eac76c21}
 .org-select {overflow:hidden}
+.team-table .stack {min-width:180px;max-width:300px;white-space:normal}
+.evidence-badges,.test-options {display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin-top:8px}
+.evidence-badges code {font-size:11.5px;color:var(--soft)}
+.health-detail {margin-top:7px}
+.test-hints>small {display:block;margin:10px 0}
+.test-options>.button {white-space:normal;font-family:var(--mono);font-weight:440;max-width:100%;text-align:left}
+.history-page,.comparison-result {display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap)}
+.history-page>.button {justify-self:start}
+.history-choices {padding:0 var(--pad) var(--pad)}
+.comparison-result {gap:0}
+.comparison-result .note {margin:0 var(--pad) var(--pad)}
+.history-table td .stack {max-width:290px;white-space:normal;align-items:flex-start}
+.history-table td:first-child {min-width:160px}
+.history-table td:nth-child(2),.history-table td:nth-child(3) {min-width:135px}
+@media(max-width:760px) {
+  :is(.history-table,.comparison-table,.team-table),
+  :is(.history-table,.comparison-table,.team-table) tbody {display:block}
+  :is(.history-table,.comparison-table,.team-table) thead {position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+  :is(.history-table,.comparison-table,.team-table) tbody tr {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:var(--pad);border-top:1px solid var(--border)
+  }
+  :is(.history-table,.comparison-table,.team-table) tbody tr td {min-width:0;border:0;padding:0;white-space:normal}
+  :is(.history-table,.comparison-table,.team-table) tbody td:first-child {font-weight:560;color:var(--text)}
+  :is(.comparison-table,.team-table) tbody td:first-child {grid-column:1/-1}
+  :is(.comparison-table,.team-table) tbody td:not(:first-child)::before,
+  .history-table tbody td:not(:first-child,:last-child)::before {
+    display:block;content:attr(data-label);font-size:12px;color:var(--muted);margin-bottom:2px
+  }
+  .team-table tbody td .stack {min-width:0;max-width:none}
+  .history-table tbody td:last-child {grid-column:2;grid-row:1;justify-self:end;align-self:center}
+}

@@ -102,6 +102,30 @@ test('embedded Argus serves fonts, exchanges a session and saves offline setup',
   assert.deepEqual(problems,[]);
 });
 
+test('importing a synthetic preview persists one unverified report separately from the latest run', {timeout:90000}, async t => {
+  const {page, problems} = await openService(t);
+  const buffer = execFileSync('go', ['run','./tests/ui/testdata/summary.go'], {cwd:resolve(__dirname,'../..')});
+  assert.equal(JSON.parse(buffer).completed,0);
+  await page.getByRole('link',{name:'Evaluations',exact:true}).click();
+  await page.getByRole('link',{name:'History',exact:true}).click();
+  await page.getByText('No saved reports').waitFor();
+  for (let i=0; i<2; i++) {
+    await page.getByRole('button',{name:'Import report'}).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel(/Report file/).setInputFiles({name:'summary.json',mimeType:'application/json',buffer});
+    await dialog.getByRole('button',{name:'Import report'}).click();
+    await page.getByRole('heading',{name:'Saved evaluation'}).waitFor();
+    await page.getByText(/origin and execution are unverified/).waitFor();
+    await page.reload();
+    await page.getByText('Operator import',{exact:true}).waitFor();
+    assert.equal(await page.locator('.history-table tbody tr').count(),1);
+    await page.getByText('Incomplete',{exact:true}).waitFor();
+  }
+  await page.getByRole('link',{name:'Current evaluation'}).click();
+  await page.getByText('No benchmark results yet').waitFor();
+  assert.deepEqual(problems,[]);
+});
+
 test('real offline API persists rules and scoped memory, then removes only the selected project', {timeout:90000}, async t => {
   const projects = ['Orbit','Gallery'].map((name,i) => ({
     id:'44-' + (100 + i), installation:44, repositoryId:100+i, repo:'Lyra/' + name, private:true,

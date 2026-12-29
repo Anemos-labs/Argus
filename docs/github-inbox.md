@@ -21,7 +21,7 @@ loaded.
 
 Argus requests a [GitHub installation token](https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app)
 for the selected repository with only `metadata:read` and `pull_requests:read`.
-This exchange uses a signed POST. The inbox client then
+Argus authenticates the token request with a signed App JWT. The inbox client then
 [reads repository metadata](https://docs.github.com/en/rest/repos/repos?apiVersion=2022-11-28#get-a-repository)
 and [lists open pull requests](https://docs.github.com/en/rest/pulls/pulls?apiVersion=2022-11-28#list-pull-requests)
 by most recent update. The review worker uses separate credentials.
@@ -82,4 +82,11 @@ or a model provider.
 
 ```sh
 go test -race -run 'TestInbox|TestConsoleGitHubInbox' ./internal/github ./internal/console
+```
+
+Measure decoding time and allocations for 25 synthetic rows with 256-byte
+and 64 KiB descriptions. The benchmark excludes GitHub latency and model work.
+
+```sh
+go test -run '^$' -bench '^BenchmarkInboxDecodePage$' -benchmem ./internal/github
 ```

@@ -1,6 +1,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -217,7 +218,7 @@ func TestInboxChangingPageBoundary(t *testing.T) {
 
 func TestInboxFailedPageReturnsNoRows(t *testing.T) {
 	for _, mode := range []string{"wrong-id", "wrong-name", "archived", "disabled", "gone", "malformed",
-		"overflow", "partial-content", "empty-next", "unknown-link"} {
+		"overflow", "partial-content", "empty-next", "unknown-link", "wrong-shape", "invalid-utf8"} {
 		t.Run(mode, func(t *testing.T) {
 			c := inboxFixture(t, func(w http.ResponseWriter, page int) {
 				if page == 1 {
@@ -245,6 +246,13 @@ func TestInboxFailedPageReturnsNoRows(t *testing.T) {
 					return
 				case "unknown-link":
 					w.Header().Set("Link", `</redaction-sentinel>; rel="unknown"`)
+				case "wrong-shape":
+					fmt.Fprint(w, `{"pulls":[]}`)
+					return
+				case "invalid-utf8":
+					raw, _ := json.Marshal([]any{row})
+					_, _ = w.Write(bytes.Replace(raw, []byte("Change 2"), []byte{0xff}, 1))
+					return
 				case "malformed":
 					row["updated_at"] = "redaction-sentinel"
 				case "overflow":
@@ -260,6 +268,35 @@ func TestInboxFailedPageReturnsNoRows(t *testing.T) {
 			result, err := c.OpenPullRequests(t.Context(), inboxRepo, 11)
 			if err == nil || len(result.Pulls) != 0 || strings.Contains(err.Error(), "redaction-sentinel") {
 				t.Error("failed page leaked rows or diagnostics")
+			}
+		})
+	}
+}
+
+// The GitHub list endpoint includes descriptions that the picker discards.
+// Keep a realistic and a large-body case so changes to the decoder can be
+// compared locally without access to any installation.
+func BenchmarkInboxDecodePage(b *testing.B) {
+	for _, size := range []int{256, 64 << 10} {
+		b.Run(fmt.Sprintf("body-%d", size), func(b *testing.B) {
+			var rows []map[string]any
+			for n := 1; n <= inboxPageSize; n++ {
+				row := inboxRow(n)
+				row["body"] = strings.Repeat("x", size)
+				rows = append(rows, row)
+			}
+			raw, err := json.Marshal(rows)
+			if err != nil {
+				b.Fatal(err)
+			}
+			repo := &Repository{ID: 11, FullName: inboxRepo}
+			b.SetBytes(int64(len(raw)))
+			b.ReportAllocs()
+			for b.Loop() {
+				p := inboxPage{repo: repo}
+				if err := json.Unmarshal(raw, &p); err != nil || len(p.pulls) != inboxPageSize {
+					b.Fatal("failed to decode the fixture")
+				}
 			}
 		})
 	}

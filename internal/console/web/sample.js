@@ -11,7 +11,7 @@ export function sample() {
       ({from:paths[from], to:paths[to], kind:i === 7 ? 'module' : 'uses'}))
   };
   const snapshot = {...map, head:'c1f24ba3', head_parsed:1, changed:1, impacted:4,
-    changed_paths:[paths[0]], impacted_paths:[paths[1],paths[3],paths[5],paths[6]]};
+    changed_paths:[paths[0]], test_paths:[paths[5]], impacted_paths:[paths[1],paths[3],paths[5],paths[6]]};
   const memory = (id,text,path,status,org = false) => ({
     id,text,paths:org ? [] : [path],org,ttlDays:30,status,
     reason:status === 'stale' ? 'Evidence changed on the default branch.' : '',
@@ -43,13 +43,15 @@ export function sample() {
     const finding = entries[i%4];
     const number = i % 13 === 3 ? 0 : 832 - i;
     const findings = number && status === 'completed' && i%3 !== 0 ?
-      [{severity:finding[0], category:finding[1], title:finding[2],path:paths[i%6],line:20 + i}] : [];
+      [{severity:finding[0], category:finding[1], title:finding[2],path:paths[i%6],line:20 + i,confirms:2,supportingModels:['Example model']}] : [];
     const completed = status === 'completed';
     return {
       id:'run-' + i, projectId:p.id, repo:p.repo, number, reason:number ? 'synchronize' : 'push', status,
       createdAt:since(minutes), startedAt:status === 'queued' ? null : since(minutes-1),
       finishedAt:i < 2 ? null : since(minutes-8-i%12), head:'c1f24ba3', base:map.base,
       depth:p.depth, team:p.team, findings, map:number ? snapshot : map, posted:findings.length,
+      teams:completed && number ? [{model:'Example model',focus:'Code behavior',requested:p.team,responded:p.team,
+        usable:p.team,nominated:findings.length,corroborated:findings.length,inputTokens:23211,outputTokens:4238}] : [],
       gateConclusion:completed && number ? (i === 2 || findings[0]?.severity === 'high' ? 'failure' : 'success') : '',
       policyFailures:i === 2 ? [{name:'Require service tests', path:paths[0], reason:'No matching test change in the pull request.'}] : [],
       memory:{active:2, included:2, stale:0, pending:0, expired:0}, workers:p.team, inputTokens:23211, outputTokens:4238,

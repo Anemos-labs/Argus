@@ -70,7 +70,7 @@ func (f familySet) counts() (complete, affected int) {
 	return complete, affected
 }
 
-// Families, not model calls, set the sample size. A selected positive may have
+// Each underlying family contributes one observation. A selected positive may have
 // several labels. Its control, repeats and any retries still belong to the
 // same underlying change. A failed or pending cell keeps the relevant family
 // out of the denominator until every selected round for that outcome is done.
@@ -107,7 +107,11 @@ func (a archive) familyReport() string {
 		row("Miss on a regression", misses)
 		row("False alarm on a control", alarms)
 	}
-	fmt.Fprintf(&b, "\nEach fixture family counts once per row across %d planned round(s). A family qualifies when every selected review for that outcome completes. A single error in any round marks it affected. The rows overlap. Compare runs with the same selections and number of rounds.\n\n", a.Plan.Repeat)
-	b.WriteString("The one-sided 95% binomial limit illustrates sampling uncertainty if families were independent draws with a common error probability. Even zero errors in eight such families gives an upper limit of 31.2%. These hand-built cases cannot establish a production error rate.\n\n")
+	rounds := "one review round"
+	if a.Plan.Repeat > 1 {
+		rounds = fmt.Sprintf("%d review rounds", a.Plan.Repeat)
+	}
+	fmt.Fprintf(&b, "\nThe plan includes %s per case. Each fixture family counts once per row across all rounds. A family qualifies when every selected review for that outcome completes. A single error in any round marks it affected. The rows overlap. Compare runs with the same selections and number of rounds.\n\n", rounds)
+	b.WriteString("The one-sided 95% binomial limit illustrates sampling uncertainty if families were independent draws with a common error probability. Observing zero errors in eight such families still gives an upper limit of 31.2%. These hand-built cases cannot establish a production error rate.\n\n")
 	return b.String()
 }

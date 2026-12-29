@@ -123,11 +123,78 @@ export function runControl(ctx, project, map = false, cls = 'primary') {
     () => runDialog(ctx, project, map), disabled, cls);
 }
 
+function pullSummary(pull) {
+  return h('span', 'pull-summary',
+    h('span', 'pull-title', h('code', '', '#' + pull.number), h('bdi', '', pull.title || 'Untitled pull request')),
+    h('span', 'pull-details', pull.draft && badge('Draft', 'neutral', false),
+      pull.baseRef && h('span', 'inline', icon('branch',14), h('bdi', '', pull.baseRef)),
+      pull.head && hash(pull.head), pull.updatedAt && relative(pull.updatedAt)));
+}
+
+// Opening this picker is the only action that asks GitHub for open PRs.
+// Keep its search outside the review form so Enter cannot start a review.
+async function pickPull(ctx, project, selectPull) {
+  if (blocked(ctx, 'review', project)) return;
+  const list = h('div', 'pull-list');
+  const status = h('small', {role:'status'}, 'Loading open pull requests…');
+  const search = h('input', {type:'search', 'aria-label':'Search open pull requests',
+    placeholder:'Filter by number, title, branch or commit', autocomplete:'off', disabled:true});
+  const content = h('div', 'dialog-content', h('strong', 'inline', icon('projects'), project.repo), search, status, list);
+  const picker = modal('Open pull requests', content, 'pull-picker');
+  try {
+    const {pulls,partial} = await ctx.get(projectPath(project) + '/pulls');
+    if (!picker.open) return;
+    const rows = (pulls || []).map(pull => ({
+      terms: ['#' + pull.number, pull.title, pull.baseRef, pull.head, pull.draft && 'draft'].filter(Boolean).join(' ').toLowerCase(),
+      element: h('button', {type:'button', class:'pull-item', onclick: () => {
+        picker.close();
+        selectPull(pull);
+      }}, pullSummary(pull), icon('right'))
+    }));
+    if (partial) status.before(note('GitHub returned a partial list. Enter the PR number manually if it is missing.', 'amber'));
+    if (!rows.length) {
+      status.textContent = partial ? 'No pull requests in this response.' : 'No open pull requests in this project.';
+      return;
+    }
+    function filter() {
+      const query = search.value.trim().toLowerCase();
+      const matches = rows.filter(row => row.terms.includes(query));
+      status.textContent = matches.length ? 'Showing ' + matches.length + ' of ' + rows.length + ' · Most recent first' : 'No matching pull requests.';
+      list.replaceChildren(...matches.map(row => row.element));
+      list.scrollTop = 0;
+    }
+    search.disabled = false;
+    search.addEventListener('input', filter);
+    filter();
+    search.focus();
+  } catch (err) {
+    if (!picker.open) return;
+    status.replaceChildren(note(err.message, 'red'));
+    content.append(button('Enter a number manually', () => picker.close(), 'left'));
+  }
+}
+
 export function runDialog(ctx, project, map = false, number = null) {
   const options = ctx.projects.filter(p => p.enabled && (map || reviewerAvailable(ctx.system,p)));
   if (!options.length) return;
   const summary = h('div', 'run-info');
-  const choose = select('Project', options.map(p => [p.id, p.repo]), project?.id || options[0].id, summarize, {name:'project'});
+  const preview = h('div', {class:'pull-preview', 'aria-live':'polite'});
+  const pr = h('input', {type:'number', name:'number', min:1, max:2147483647, placeholder:'e.g. 42', required:true,
+    value:number, autofocus:true, inputmode:'numeric', oninput:() => preview.replaceChildren()});
+  const choose = select('Project', options.map(p => [p.id, p.repo]), project?.id || options[0].id, () => {
+    pr.value = '';
+    preview.replaceChildren();
+    summarize();
+  }, {name:'project'});
+  function browse() {
+    const current = options.find(p => p.id === choose.value);
+    if (current) pickPull(ctx, current, pull => {
+      if (current.id !== choose.value) return;
+      pr.value = pull.number;
+      preview.replaceChildren(pullSummary(pull));
+      pr.focus();
+    });
+  }
   function summarize() {
     const selected = options.find(p => p.id === choose.value);
     if (!selected) return;
@@ -142,8 +209,8 @@ export function runDialog(ctx, project, map = false, number = null) {
   summarize();
   formDialog(map ? 'Build code map' : 'Run review', [
     field('Project', choose),
-    !map && field('Pull request number', h('input', {type:'number', name:'number', min:1, max:2147483647,
-      placeholder:'e.g. 42', required:true, value:number, autofocus:true, inputmode:'numeric'})),
+    !map && h('div', 'pull-field', h('div','pull-input', field('Pull request number', pr),
+      button('Browse open PRs', browse, 'reviews')), preview),
     summary,
     !map && note('This starts a Sleipnir review of the current PR head and can publish comments on GitHub.', 'amber')
   ], map ? 'Start indexing' : 'Start review', async data => {

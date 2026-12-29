@@ -74,6 +74,7 @@ func (c *Client) OpenPullRequests(ctx context.Context, repo string, repositoryID
 		if err := c.request(ctx, repo, inbox, http.MethodGet, suffix, nil, &p); err != nil {
 			return Inbox{}, err
 		}
+		result.Pulls = slices.Grow(result.Pulls, len(p.pulls))
 		boundary := oldest
 		for _, pr := range p.pulls {
 			// A later page cannot normally contain a newer PR than an
@@ -156,6 +157,9 @@ func (p *inboxPage) UnmarshalJSON(data []byte) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	if first, err := d.Token(); p.repo == nil || err != nil || first != json.Delim('[') || !utf8.Valid(data) {
 		return errResponse
+	}
+	if d.More() {
+		p.pulls = make([]PullSummary, 0, inboxPageSize)
 	}
 	for d.More() {
 		if len(p.pulls) >= inboxPageSize {

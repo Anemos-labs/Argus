@@ -34,11 +34,13 @@ const organizations = projects => [...new Set(projects.map(project => owner(proj
 
 async function request(path, data, tag = '') {
   const write = data !== undefined;
+  // A PR list can use eight seconds to obtain a grant and twenty to read GitHub.
+  const timeout = write ? 65000 : path.endsWith('/pulls') ? 32000 : 15000;
   const res = await fetch('/api/' + path, {
     method: write ? 'POST' : 'GET',
     headers: write ? {'Content-Type': 'application/json', 'X-Argus': '1'} : tag ? {'If-None-Match':tag} : {},
-    body: write ? JSON.stringify(data) : undefined,
-    signal: AbortSignal.timeout(write ? 65000 : 15000),
+    body: write ? (data instanceof ArrayBuffer ? data : JSON.stringify(data)) : undefined,
+    signal: AbortSignal.timeout(timeout),
     cache: 'no-store', credentials: 'same-origin', redirect: 'error', mode: 'same-origin'
   });
   if (res.status === 304 && path === 'state' && tag) return {unchanged:true, tag};
@@ -181,7 +183,7 @@ async function access(path, data) {
     return await request(path, data);
   } catch (err) {
     if (err.status === 401) signIn('Session expired. Sign in again to continue.');
-    if (!err.status && data === undefined) throw new Error('Could not reach the index. Try again.');
+    if (!err.status && data === undefined) throw new Error('Could not retrieve data. Check the connection and try again.');
     if (!err.status) throw new Error('Could not confirm the request. Refresh to check its status before retrying.');
     throw err;
   }
@@ -233,7 +235,8 @@ function context() {
 
 function navigation(ctx, current) {
   const active = ctx.runs.filter(item => item.status === 'running' || item.status === 'queued').length;
-  const attention = ctx.projects.some(project => project.memories?.some(m => m.status === 'stale' || m.status === 'expired'));
+  const attention = ctx.projects.some(project => project.memoryHealth?.verificationDue || project.memoryHealth?.expiringSoon ||
+    project.memories?.some(m => m.status === 'stale' || m.status === 'expired'));
   const link = id => h('a', {href: '#/' + id, 'aria-current': current === id ? 'page' : null,
     onclick: () => drawer?.close()}, icon(id, 18), pages[id][0],
     id === 'reviews' && active > 0 && h('span', 'count', active),

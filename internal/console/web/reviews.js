@@ -67,14 +67,39 @@ function reviewTable(runs) {
 
 function attention(ctx) {
   const projects = ctx.projects.filter(p => p.memories?.some(m => ['stale','expired'].includes(m.status)));
+  const due = ctx.projects.filter(p => p.memoryHealth?.verificationDue || p.memoryHealth?.expiringSoon);
   const failed = latestFailures(ctx.runs).size;
-  if (!projects.length && !failed) return null;
+  if (!projects.length && !failed && !due.length) return null;
   return note(h('div', 'attention',
     failed > 0 && anchor('reviews?focus=attention', failed + (failed === 1 ? ' PR needs' : ' PRs need') +
       ' a merge check or safeguard review', 'text-link'),
     projects.length > 0 && anchor('memory/' + encodeURIComponent(projects[0].id),
-      projects.length + (projects.length === 1 ? ' project has' : ' projects have') + ' stale or expired memory', 'text-link')
+      projects.length + (projects.length === 1 ? ' project has' : ' projects have') + ' stale or expired memory', 'text-link'),
+    !projects.length && due.length > 0 && anchor('memory/' + encodeURIComponent(due[0].id),
+      due.length + (due.length === 1 ? ' project needs' : ' projects need') + ' a memory check', 'text-link')
   ), failed ? 'red' : 'amber');
+}
+
+function teams(run) {
+  const rows = run.teams || [];
+  if (!rows.length) return null;
+  return panel('Review teams', run.unresolved > 0 ? badge(fmt(run.unresolved) + ' unresolved','amber') : null,
+    table(['Model and focus','Requested','Responded','Usable','Nominated','Corroborated','Input tokens','Response tokens','Cost'],
+      rows.map(team => [
+        h('div', 'stack', h('code','',team.model), h('small','',team.focus)),
+        fmt(team.requested),fmt(team.responded),fmt(team.usable),fmt(team.nominated),fmt(team.corroborated),
+        fmt(team.inputTokens),fmt(team.outputTokens),
+        team.model?.startsWith('heimdallm/') ? (team.costUsd > 0 ? '$' + team.costUsd.toFixed(4) : '—') : 'Plan'
+      ]), 'team-table'),
+    h('p', 'panel-copy', 'Nominations are distinct suggestions before teams combine their results. Corroborated counts findings supported by a team member. Several teams can support the same finding. Plan usage has no dollar estimate.'));
+}
+
+function findingEvidence(finding) {
+  const models = finding.supportingModels || [];
+  if (!finding.confirms && !models.length) return null;
+  return h('div', 'evidence-badges',
+    finding.confirms > 0 && badge(fmt(finding.confirms) + (finding.confirms === 1 ? ' confirmation' : ' confirmations'), 'green', false),
+    models.map(name => h('code', '', name)));
 }
 
 function onboarding(ctx) {
@@ -312,10 +337,12 @@ export function reviewDetail(ctx, id) {
       panel('Review memory', project && anchor('memory/' + encodeURIComponent(project.id), 'View memory', 'text-link'),
         h('dl', 'settings-list', item('Included', fmt(run.memory?.included)), item('Active', fmt(run.memory?.active)),
           item('Pending', fmt(run.memory?.pending)), item('Stale or expired', run.memory ? fmt(run.memory.stale + run.memory.expired) : '—')))),
+    run.number > 0 && teams(run),
     run.number > 0 && panel('Findings', muted(fmt(findings.length)),
       findings.length ? h('ol', 'findings', findings.map(f =>
         h('li', '', state(findingLevel(f)), h('div', 'stack', h('strong', '', f.title || f.category || 'Finding'),
-          h('small', '', f.category && f.category + ' · ', f.path && h('code', '', f.path + (f.line ? ':' + f.line : ''))))))) :
+          h('small', '', f.category && f.category + ' · ', f.path && h('code', '', f.path + (f.line ? ':' + f.line : ''))),
+          findingEvidence(f))))) :
         empty('shield', 'No findings recorded', run.status === 'completed' ? 'This run returned no findings.' :
           'An unfinished review cannot establish that a pull request is clear.'))
   ];

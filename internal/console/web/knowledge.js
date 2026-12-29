@@ -84,6 +84,20 @@ function memoryRow(ctx, project, entry) {
       button('Revoke', () => modifyMemory(ctx, project, entry, true), null, 'small quiet danger-text')));
 }
 
+function health(ctx, project) {
+  const info = project.memoryHealth;
+  const overdue = info?.verificationDue > 0;
+  const renewal = info?.expiringSoon > 0;
+  return h('div', 'memory-info', h('div', 'stack', h('strong', '', 'Evidence checks'),
+    muted('Only active memories are eligible. Rebuild the code map to check evidence on the default branch.'),
+    info && h('small', 'health-detail', fmt(info.evidencePaths) + (info.evidencePaths === 1 ? ' evidence path · ' : ' evidence paths · ') + fmt(info.shared) + (info.shared === 1 ? ' shared policy' : ' shared policies'),
+      info.nextExpiry && [' · Next expiry ', relative(info.nextExpiry)]),
+    overdue && h('small', 'amber', fmt(info.verificationDue) +
+      (info.verificationDue === 1 ? ' project note' : ' project notes') + ' last checked at least seven days ago.'),
+    renewal && h('small', 'amber', fmt(info.expiringSoon) + (info.expiringSoon === 1 ? ' memory' : ' memories') + ' nearing expiry. Verify before reconfirming.')),
+    runControl(ctx, project, true, overdue || info?.pending ? 'primary' : ''));
+}
+
 export function memory(ctx, id) {
   const project = getProject(ctx, id);
   if (id && !project) return noProject('memory');
@@ -118,9 +132,7 @@ export function memory(ctx, id) {
         control.setAttribute('aria-pressed', String(key === status.value));
         return control;
       })),
-    h('div', 'memory-info', h('div', 'stack', h('strong', '', 'Evidence checks'),
-      muted('Only active memories are eligible for reviews. Rebuild the code map to check project files against the default branch.')),
-      runControl(ctx, project, true, '')),
+    health(ctx, project),
     entries.length ? panel(null, null, h('div', 'filters', search, status), list) :
       panel(null, null, empty('memory', 'No memories yet',
         'Add a project note with supporting files, or share a time-limited policy with this installation.'))
@@ -207,7 +219,8 @@ function explorer(ctx, project, report, canSearch) {
   const changed = new Set(report.changed_paths || []);
   const impacted = new Set(report.impacted_paths || []);
   const links = report.links || [];
-  const paths = [...new Set([...changed, ...impacted, ...(report.paths || []), ...links.flatMap(link => [link.from,link.to])])];
+  const tests = report.test_paths || [];
+  const paths = [...new Set([...changed, ...impacted, ...(report.paths || []), ...tests, ...links.flatMap(link => [link.from,link.to])])];
   if (!paths.length && !canSearch) return empty('map','No files in the sample','This report did not return any file paths or links.');
   const kind = path => changed.has(path) ? 'changed' : impacted.has(path) ? 'impacted' : 'indexed';
   const search = h('input', {type:'search', 'aria-label':'Find file', placeholder:'Find file…', value:ctx.view.query || ''});
@@ -310,8 +323,19 @@ function explorer(ctx, project, report, canSearch) {
   submit.disabled = !search.value.trim();
   if (canSearch && ctx.view.lookup?.base === report.base) cached = ctx.view.lookup;
   inspect(cached ? cached.focus : paths.includes(ctx.view.node) ? ctx.view.node : [...changed][0] || links[0]?.from || paths[0]);
-  return h('div', 'map-layout', h('div', 'map-browser', search,
-    canSearch && h('div', 'map-search', submit, reset), status, files), detail);
+  return [tests.length > 0 && h('details', 'guide test-hints',
+    h('summary', '', 'Suggested tests · ' + fmt(tests.length)),
+    h('small', '', 'Ranked by static connections to the change. Listing a test does not mean it ran.'),
+    h('div', 'test-options', tests.map(path => button(path, () => {
+      search.value = '';
+      ctx.view.query = '';
+      cached = ctx.view.lookup = null;
+      inspect(path);
+      detail.scrollIntoView({block:'nearest'});
+      detail.querySelector('h3')?.focus({preventScroll:true});
+    }, 'file', 'small')))),
+    h('div', 'map-layout', h('div', 'map-browser', search,
+      canSearch && h('div', 'map-search', submit, reset), status, files), detail)];
 }
 
 export function codeMap(ctx, id) {

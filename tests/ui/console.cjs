@@ -94,6 +94,18 @@ async function submit(page, label) {
   await dialog.waitFor({state:'hidden'});
 }
 
+async function auditLayout(page) {
+  await page.evaluate(() => document.fonts.ready);
+  return page.evaluate(async () => {
+    const violations = (await window.axe.run(document)).violations
+      .filter(v=>['serious','critical'].includes(v.impact)).map(v=>v.id + ' ' + v.nodes[0].target);
+    for (const node of [document.documentElement,...document.querySelectorAll('dialog[open]')]) {
+      if (node.scrollWidth > node.clientWidth+1) violations.push(node.tagName + ' overflow');
+    }
+    return violations;
+  });
+}
+
 test('same-origin login, failed attempt, session expiry and sign out leave no browser storage', async t => {
   const {page, expire} = await session(t, {signedIn:false});
   const password = page.getByLabel('Console access token');
@@ -222,6 +234,75 @@ test('reviews and baseline maps are distinct jobs and failures remain visible', 
   await role(page,'Build code map').click();
   await submit(page,'Start indexing');
   assert.deepEqual(last(calls),{target:'/api/projects/p1/run',method:'POST',data:{number:0}});
+});
+
+test('opening, searching and selecting an open PR still requires a separate review action', async t => {
+  const pulls = [
+    {number:42,title:'Reconcile <i data-plain>totals</i>',draft:true,baseRef:'stable',head:'a7d3e1101bcc',updatedAt:new Date().toISOString()},
+    {number:53,title:'New search',draft:false,baseRef:'main',head:'bf0353b1'}
+  ];
+  const {page,calls} = await session(t,{respond:call => {
+    if (call.target.endsWith('/pulls')) return {json:{partial:true,pulls}};
+  }});
+  await role(page,'Run review').click();
+  const review = page.getByRole('dialog',{name:'Run review'});
+  assert.equal(calls.length,0);
+  await role(review,'Browse open PRs').click();
+  const picker = page.getByRole('dialog',{name:'Open pull requests'});
+  await picker.getByText(/partial list/).waitFor();
+  assert.equal(await picker.locator('[data-plain]').count(),0);
+  assert.equal(await picker.locator('.pull-item').count(),2);
+  assert.match(await picker.innerText(),/a7d3e110/);
+  const filter = picker.getByLabel('Search open pull requests');
+  for (const query of ['#42','RECONCILE','stable','a7d3','draft']) {
+    await filter.fill(query);
+    assert.equal(await picker.locator('.pull-item').count(),1);
+  }
+  await filter.press('Enter');
+  await picker.getByText('Draft').click();
+  await picker.waitFor({state:'hidden'});
+  assert.equal(await review.getByLabel('Pull request number').inputValue(),'42');
+  assert.match(await review.innerText(),/publish comments on GitHub/);
+  assert.equal(await review.locator('.pull-preview bdi').first().innerText(),pulls[0].title);
+  assert.deepEqual(calls,[{target:'/api/projects/p1/pulls',method:'GET',data:null}]);
+  await submit(page,'Start review');
+  assert.deepEqual(last(calls),{target:'/api/projects/p1/run',method:'POST',data:{number:42}});
+});
+
+test('PR picker resets on project change, handles empty and failed lists, and keeps manual entry available', async t => {
+  const {page,calls} = await session(t,{width:320,respond:call => {
+    if (!call.target.endsWith('/pulls')) return;
+    if (calls.length === 1) return {json:{pulls:[{number:71,title:'a'.repeat(250),baseRef:'b'.repeat(210)}]}};
+    if (calls.length === 2) return {json:{pulls:null}};
+    return {status:502,json:{error:'GitHub unavailable'}};
+  }});
+  await role(page,'Run review').click();
+  const review = page.getByRole('dialog',{name:'Run review'});
+  const picker = page.getByRole('dialog',{name:'Open pull requests'});
+  const open = role(review,'Browse open PRs');
+  const input = review.getByLabel('Pull request number');
+  await open.click();
+  await picker.locator('.pull-item').waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await picker.locator('.pull-item').click();
+  assert.deepEqual(await auditLayout(page),[]);
+  await review.getByLabel('Project').selectOption('p2');
+  assert.equal(await input.inputValue(),'');
+  assert.equal(await review.locator('.pull-summary').count(),0);
+  assert.equal(calls.length,1);
+  await open.click();
+  await picker.getByText('No open pull requests in this project.').waitFor();
+  assert.equal(last(calls).target,'/api/projects/p2/pulls');
+  await role(picker,'Close dialog').click();
+  await input.fill('12');
+  await open.click();
+  await picker.getByText('GitHub unavailable').waitFor();
+  await role(picker,'Enter a number manually').click();
+  assert.equal(await input.inputValue(),'12');
+  assert.equal(calls.filter(call => call.method !== 'GET').length,0);
+  await submit(page,'Start review');
+  assert.deepEqual(last(calls),{target:'/api/projects/p2/run',method:'POST',data:{number:12}});
 });
 
 test('project memories require distinct files, organization policies send no project evidence', async t => {
@@ -451,8 +532,9 @@ test('current-check alerts ignore superseded results and filters retain older sa
 test('configuration comparison preserves null rates and distinguishes unknown token usage', async t => {
   const state = fixture();
   state.evaluations = {model:'Example model',planned:4,completed:1,failed:1,configs:[
-    {id:'A',team:8,depth:'survey',planned:2,completed:1,attempts:1,missing_usage:0,input_tokens:987,f1:0.5},
-    {id:'B',team:8,depth:'standard',planned:2,completed:0,attempts:1,missing_usage:1,input_tokens:0,f1:null}]};
+    {id:'A',team:8,depth:'survey',planned:2,completed:1,attempts:2,missing_usage:0,input_tokens:987,output_tokens:13,true_positives:2,f1:0.5},
+    {id:'B',team:8,depth:'standard',planned:2,completed:0,attempts:1,missing_usage:1,input_tokens:0,f1:null}],
+    comparisons:[{left:'A',right:'B',pairs:0,excluded:2,clusters:0,delta_f1:null,delta_seconds:null}]};
   const {page} = await session(t,{state});
   await navigate(page,'evaluations');
   const rows = page.locator('.compare-row');
@@ -461,6 +543,13 @@ test('configuration comparison preserves null rates and distinguishes unknown to
   await page.getByLabel('Compare metric').selectOption('input_tokens');
   assert.equal(await rows.first().locator('strong').last().innerText(),'987');
   assert.equal(await rows.last().locator('strong').last().innerText(),'—');
+  await page.getByLabel('Compare metric').selectOption('per_completion');
+  assert.equal(await rows.first().locator('strong').last().innerText(),'1,000');
+  await page.getByLabel('Compare metric').selectOption('per_match');
+  assert.equal(await rows.first().locator('strong').last().innerText(),'500');
+  assert.equal(await rows.last().locator('strong').last().innerText(),'—');
+  assert.equal(await page.locator('.cost-table tbody tr').last().locator('td').nth(4).innerText(),'—');
+  assert.equal(await page.locator('.paired-table tbody tr td').last().innerText(),'—');
 });
 
 test('conditional polling sends a previous ETag and clears it across sessions', async t => {
@@ -506,15 +595,7 @@ test('narrow project settings and modal forms keep long identifiers usable', asy
   await page.evaluate(axe.source);
   const problems = new Set();
   async function audit(label) {
-    await page.evaluate(() => document.fonts.ready);
-    const result = await page.evaluate(async () => {
-      const violations = (await window.axe.run(document)).violations
-        .filter(v=>['serious','critical'].includes(v.impact)).map(v=>v.id + ' ' + v.nodes[0].target);
-      for (const node of [document.documentElement,...document.querySelectorAll('dialog[open]')]) {
-        if (node.scrollWidth > node.clientWidth+1) violations.push(node.tagName + ' overflow');
-      }
-      return violations;
-    });
+    const result = await auditLayout(page);
     result.forEach(issue => problems.add(label + ' ' + issue));
   }
   await audit('Project');
@@ -534,4 +615,118 @@ test('narrow project settings and modal forms keep long identifiers usable', asy
   await role(page,'Open navigation').click();
   await audit('Drawer');
   assert.deepEqual([...problems],[]);
+});
+
+function report(id, score, overrides = {}) {
+  const item = {id:id.repeat(64),source:'archive',retained:true,splits:['dev'],protocol:'argus-bench/v1',
+    assessment:'argus-readonly/v2',model:'Example model',effort:'medium',sleipnir_version:'example',
+    generated_at:'2025-01-12T13:05:00Z',corpus:'abc-123',plan_id:'plan-01',
+    planned:2,completed:2,failed:0,retries:0,configs:[{id:'A',depth:'survey',team:8,planned:2,planned_labels:1,
+      completed:2,failed:0,f1:score,precision:score,recall:score,clean_false_alarm_rate:0,median_seconds:100}],
+    ...overrides};
+  return item;
+}
+
+test('evaluation history distinguishes imported provenance and hides incompatible or incomplete differences', async t => {
+  const rows = [
+    report('a',0.875,{source:'import'}),
+    report('b',0.75),
+    report('c',0.625,{corpus:'other-corpus'}),
+    report('d',null,{completed:0,failed:2}),
+    report('e',0.625,{plan_id:'plan-02'}),
+    report('f',1,{splits:['holdout']})
+  ];
+  const {page} = await session(t,{respond: call => {
+    if (call.target === '/api/evaluations/history') return {json:{items:rows,limit:24,skipped:2}};
+    return {json:rows.find(r => call.target.endsWith(r.id))};
+  }});
+  await navigate(page,'evaluations');
+  await link(page,'History').click();
+  await page.getByText(/2 reports could not/).waitFor();
+  await page.getByText(/origin and execution are unverified/).waitFor();
+  await page.locator('.comparison-result').first().getByText('+12.5 pp').first().waitFor();
+  await page.evaluate(axe.source);
+  await page.setViewportSize({width:320,height:880});
+  assert.deepEqual(await auditLayout(page),[]);
+  const reference = page.getByLabel('Reference evaluation');
+  await reference.selectOption(rows[2].id);
+  await page.getByText(/hidden because.*corpus/).waitFor();
+  await reference.selectOption(rows[3].id);
+  await page.getByText(/requires two complete/).waitFor();
+  await reference.selectOption(rows[4].id);
+  await page.getByText(/plan or Sleipnir version changed/).waitFor();
+  await reference.selectOption(rows[5].id);
+  await page.getByText(/hidden because.*split/).waitFor();
+  await role(page,'Inspect').first().click();
+  await heading(page,'Saved evaluation').waitFor();
+  await page.getByText(/origin and execution are unverified/).waitFor();
+  assert.deepEqual(await auditLayout(page),[]);
+  await page.getByLabel('Compare metric').selectOption('median_seconds');
+  await page.locator('.compare-row').getByText('1m 40s').waitFor();
+  await role(page,'Compare this run').click();
+  assert.equal(await page.getByLabel('Candidate evaluation').inputValue(),rows[0].id);
+});
+
+test('bounded summary import rejects malformed files locally then opens the saved report', async t => {
+  const item = report('c',1,{source:'import'});
+  let imported = false;
+  const {page,calls} = await session(t,{respond: call => {
+    if (call.method === 'POST') {imported = true; return {json:{id:item.id}};}
+    if (call.target.endsWith(item.id)) return {json:item};
+    return {json:{items:imported?[item]:[],limit:24,skipped:0,maxBytes:1024}};
+  }});
+  await navigate(page,'evaluations/history');
+  await heading(page,'Saved reports').waitFor();
+  await role(page,'Import report').click();
+  const dialog = page.getByRole('dialog');
+  const upload = buffer => dialog.getByLabel(/Report file/).setInputFiles({name:'summary.json',mimeType:'application/json',buffer});
+  await upload(Buffer.alloc(1025,'x'));
+  await role(dialog,'Import report').click();
+  await dialog.getByRole('alert').waitFor();
+  await upload(Buffer.from('{}'));
+  await role(dialog,'Import report').click();
+  await dialog.getByText(/Choose an Argus evaluation/).waitFor();
+  assert.equal(calls.filter(c=>c.method === 'POST').length,0);
+  const summary = {protocol:item.protocol,model:item.model,corpus:item.corpus,generated_at:item.generated_at,configs:item.configs};
+  const buffer = Buffer.from(JSON.stringify(summary,null,2) + '\n');
+  const request = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/evaluations/history'));
+  await upload(buffer);
+  await submit(page,'Import report');
+  await heading(page,'Saved evaluation').waitFor();
+  assert.deepEqual((await request).postDataBuffer(),buffer);
+  assert.deepEqual(calls.find(c=>c.method === 'POST'),{target:'/api/evaluations/history',method:'POST',data:summary});
+  assert.equal(last(calls).target,'/api/evaluations/history/' + item.id);
+});
+
+test('team participation and corroboration are distinct from coordinated suggestions',async t => {
+  const state = fixture();
+  state.runs = [{id:'team',status:'completed',projectId:'p1',repo:state.projects[0].repo,number:42,
+    createdAt:new Date().toISOString(),team:8,unresolved:3,models:['heimdallm/example/first','heimdallm/example/second'],
+    teams:[{model:'heimdallm/example/first',focus:'Service contracts',requested:4,responded:4,usable:3,inputTokens:400,
+      outputTokens:72,costUsd:0.098,nominated:3,corroborated:1}],
+    findings:[{severity:'medium',title:'Total calculation',confirms:2,supportingModels:['heimdallm/example/second']}]}];
+  const {page} = await session(t,{state});
+  await navigate(page,'reviews/team');
+  await heading(page,'Review teams').waitFor();
+  await page.getByText('3 unresolved').waitFor();
+  await page.getByText('2 confirmations').waitFor();
+  assert.match(await page.locator('.team-table').innerText(),/0.0980/);
+  assert.match(await page.locator('.evidence-badges').innerText(),/example\/second/);
+});
+
+test('memory health and ranked test paths link to inspectable context without running commands', async t => {
+  const state = fixture();
+  state.projects[0].memoryHealth = {verificationDue:1,expiringSoon:2,pending:0,shared:1,evidencePaths:3};
+  state.runs = [{id:'impact',status:'completed',projectId:'p1',repo:state.projects[0].repo,number:42,
+    createdAt:new Date().toISOString(),map:{base:'base',head:'head',paths:['src/handler.go'],changed_paths:['src/handler.go'],
+      impacted_paths:['src/handler_test.go'],test_paths:['src/handler_test.go'],links:[{from:'src/handler_test.go',to:'src/handler.go',kind:'uses'}]}}];
+  const {page,calls} = await session(t,{state});
+  await link(page,'1 project needs a memory check').click();
+  await page.getByText(/1 project note last checked/).waitFor();
+  await page.getByText(/2 memories nearing/).waitFor();
+  await navigate(page,'map/run%3Aimpact');
+  await page.getByText(/Suggested tests/).click();
+  await role(page.locator('.test-options'),'src/handler_test.go').click();
+  await heading(page,'src/handler_test.go').waitFor();
+  assert.equal(calls.length,0);
 });
