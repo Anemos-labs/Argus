@@ -301,7 +301,11 @@ function cancel(ctx, run) {
 
 function reviewProgressSummary(run) {
   const c=run.coverage;
-  if (!c?.parallel || running(run)) return null;
+  if (!c || running(run)) return null;
+  const trimmed = validCount(c.contextTrimmed) && c.contextTrimmed > 0 && ['completed','partial'].includes(run.status) &&
+    'Argus omitted optional surrounding lines for ' + fmt(c.contextTrimmed) +
+      (c.contextTrimmed === 1 ? ' path.' : ' paths.') + ' All changed lines remained required.';
+  if (!c.parallel) return trimmed && h('p','panel panel-copy',trimmed);
   const teams=run.teams||[];
   const sum=key=>teams.reduce((n,t)=>n+(t[key]||0),0);
   const b=c.ballots;
@@ -319,6 +323,7 @@ function reviewProgressSummary(run) {
       teams.length>0 && metric('Worker replies',ratio(sum('responded'),sum('requested'))),
       teams.length>0 && metric(b?'Validated answers':'Parsed answers',fmt(b?.valid??sum('usable')))),
     h('progress',{'aria-label':'Verified paths',value:c.verified,max:c.paths||1}),
+    trimmed && h('p','result-reasons',trimmed),
     c.fixtures>0 && h('p','result-reasons',fmt(c.paths+c.fixtures)+' changed paths · '+fmt(c.fixtures)+' fixture paths outside model scope'),
     b && h('p','result-reasons',
       [c.repacked && fmt(c.repacked)+(c.repacked===1?' pass split':' passes split')+' for a second review',

@@ -26,21 +26,22 @@ const maxReviewOmissions = 100
 // ReviewCoverage counts each path once. Only a complete, independently
 // reviewed pass contributes verified files. No model-supplied text is stored.
 type ReviewCoverage struct {
-	Completed int              `json:"completed,omitempty"`
-	Repacked  int              `json:"repacked,omitempty"`
-	Rejected  int              `json:"rejected,omitempty"`
-	Ballots   *ballotCounts    `json:"ballots,omitempty"`
-	Parallel  bool             `json:"parallel,omitempty"`
-	Batch     int              `json:"batch,omitempty"`
-	Fixtures  int              `json:"fixtures,omitempty"`
-	Paths     int              `json:"paths"`
-	Verified  int              `json:"verified"`
-	Binary    int              `json:"binary"`
-	Excluded  int              `json:"excluded"`
-	Planned   int              `json:"planned"`
-	Started   int              `json:"started"`
-	Stop      string           `json:"stop,omitempty"`
-	Omissions []ReviewOmission `json:"omissions,omitempty"`
+	Completed      int              `json:"completed,omitempty"`
+	Repacked       int              `json:"repacked,omitempty"`
+	Rejected       int              `json:"rejected,omitempty"`
+	Ballots        *ballotCounts    `json:"ballots,omitempty"`
+	Parallel       bool             `json:"parallel,omitempty"`
+	Batch          int              `json:"batch,omitempty"`
+	Fixtures       int              `json:"fixtures,omitempty"`
+	Paths          int              `json:"paths"`
+	Verified       int              `json:"verified"`
+	Binary         int              `json:"binary"`
+	Excluded       int              `json:"excluded"`
+	ContextTrimmed int              `json:"contextTrimmed,omitempty"`
+	Planned        int              `json:"planned"`
+	Started        int              `json:"started"`
+	Stop           string           `json:"stop,omitempty"`
+	Omissions      []ReviewOmission `json:"omissions,omitempty"`
 }
 
 func (c *ReviewCoverage) omit(path, reason string) {
@@ -161,6 +162,54 @@ func passPriority(path string) int {
 	return 0
 }
 
+// A restricted pass must preserve every changed line and anchor. When the
+// surrounding text triggers screening, retry with just that required input.
+// Screen every section before admitting any, including context-only sections.
+func screenPieces(piece changes.Diff, restricted bool) ([]changes.Diff, string) {
+	if len(piece.Files) != 1 || piece.Partial {
+		return nil, "incomplete"
+	}
+	parts := []changes.Diff{piece}
+	if !restricted {
+		if piece.Context == "" {
+			return nil, "incomplete"
+		}
+		return parts, ""
+	}
+	if piece.Truncated {
+		if len(piece.Segments) == 0 {
+			return nil, "incomplete"
+		}
+		parts = piece.Segments
+	}
+	trim := false
+	for _, part := range parts {
+		if part.Partial || part.Truncated || part.Context == "" {
+			return nil, "incomplete"
+		}
+		if sensitive.MatchString(part.Context) {
+			trim = true
+		}
+	}
+	admitted := make([]changes.Diff, 0, len(parts))
+	for _, part := range parts {
+		if trim {
+			part, _ = part.WithoutSurrounding()
+			if sensitive.MatchString(part.Context) {
+				return nil, "withheld"
+			}
+			part.OmitExcerpts = true
+		}
+		if !part.ContextOnly {
+			admitted = append(admitted, part)
+		}
+	}
+	if len(admitted) == 0 {
+		return nil, "incomplete"
+	}
+	return admitted, ""
+}
+
 // Long path lists alone can exhaust the 2,048 token completion budget.
 // Reserve space for findings by splitting the pass on encoded bytes. The
 // limit applies to a single reply, never to the number of changed files.
@@ -171,44 +220,17 @@ func planPasses(diff changes.Diff, restricted bool, pathBudget int) ([]changes.D
 	c.recordBinaries(diff)
 	var passes []changes.Diff
 	groups := [3][]changes.Diff{}
-pieces:
 	for _, piece := range diff.Pieces {
-		if restricted && piece.Truncated && len(piece.Segments) > 0 && len(piece.Files) == 1 {
-			// Screen the whole file before allowing any part to leave.
-			for _, part := range piece.Segments {
-				if part.Partial || part.Truncated {
-					c.excludePiece(piece, "incomplete")
-					continue pieces
-				}
-				if sensitive.MatchString(part.Context) {
-					c.excludePiece(piece, "withheld")
-					continue pieces
-				}
-			}
-			priority := passPriority(piece.Files[0].Path)
-			// Only after screening all sections can context-only fragments
-			// be left out of the model work and the per-file coverage count.
-			before := len(groups[priority])
-			for _, part := range piece.Segments {
-				if !part.ContextOnly {
-					groups[priority] = append(groups[priority], part)
-				}
-			}
-			if len(groups[priority]) == before {
-				c.excludePiece(piece, "incomplete")
-			}
+		parts, reason := screenPieces(piece, restricted)
+		if reason != "" {
+			c.excludePiece(piece, reason)
 			continue
 		}
-		if len(piece.Files) != 1 || piece.Partial || piece.Context == "" || restricted && piece.Truncated {
-			c.excludePiece(piece, "incomplete")
-			continue
-		}
-		if restricted && sensitive.MatchString(piece.Context) {
-			c.excludePiece(piece, "withheld")
-			continue
+		if parts[0].OmitExcerpts {
+			c.ContextTrimmed++
 		}
 		priority := passPriority(piece.Files[0].Path)
-		groups[priority] = append(groups[priority], piece)
+		groups[priority] = append(groups[priority], parts...)
 	}
 	var pending []changes.Diff
 	size, paths := 0, 0

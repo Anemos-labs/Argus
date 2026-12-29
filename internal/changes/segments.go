@@ -57,3 +57,33 @@ func splitEvidence(header, body string, f File, quotes map[int]string) []Diff {
 	flush()
 	return result
 }
+
+// WithoutSurrounding removes only optional numbered rows from a ReadReview
+// piece. The renderer uses a space for unchanged lines, including surviving
+// deletion anchors. Never drop anchors, additions, removals or metadata.
+// Preserve the original line numbers and ranges for the reviewer.
+func (d Diff) WithoutSurrounding() (Diff, bool) {
+	if !d.InventoryComplete || d.Partial || d.Truncated || len(d.Files) != 1 || d.quotes == nil || len(d.Pieces) != 0 || len(d.Segments) != 0 {
+		return d, false
+	}
+	path := d.Files[0].Path
+	var out strings.Builder
+	for row := range strings.Lines(d.Context) {
+		if row[0] == ' ' {
+			raw, _, ok := strings.Cut(row[1:], "|")
+			n, err := strconv.Atoi(raw)
+			if !ok || err != nil || n <= 0 || strconv.Itoa(n) != raw {
+				return d, false
+			}
+			if _, required := d.Quote(path, n); !required {
+				continue
+			}
+		}
+		out.WriteString(row)
+	}
+	if out.Len() == len(d.Context) {
+		return d, false
+	}
+	d.Context = out.String()
+	return d, true
+}
