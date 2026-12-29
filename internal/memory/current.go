@@ -71,7 +71,7 @@ func (r Result) publicationProof(sc Scope, trustedSHA string, entries []Entry) (
 		delete(active, id)
 		e := *item
 		e.VerifiedAt = time.Time{}
-		if encoder.Encode(e) != nil {
+		if encoder.Encode(e) != nil || encoder.Encode(e.renewals) != nil {
 			return proof, false
 		}
 		count++

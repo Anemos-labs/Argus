@@ -80,6 +80,10 @@ type document struct {
 	Installation int64   `json:"installation"`
 	Target       string  `json:"target"`
 	Entries      []Entry `json:"entries"`
+
+	// Keep internal counters out of the dashboard entries. Original v1 files
+	// have no counters and need no rewrite until an operator renews a note.
+	Renewals map[string]uint64 `json:"renewals,omitempty"`
 }
 
 // No user-controlled path component reaches the filesystem. Verify the
@@ -132,7 +136,14 @@ func (sh *shard) read(org bool) ([]Entry, error) {
 			return nil, ErrStorage
 		}
 		keys[e.ID] = true
+		if n := doc.Renewals[e.ID]; n != 0 {
+			e.renewals = n
+			delete(doc.Renewals, e.ID)
+		}
 		e.expire(sh.now)
+	}
+	if len(doc.Renewals) != 0 {
+		return nil, ErrStorage // zero counter or reference to a missing entry
 	}
 	return doc.Entries, nil
 }
@@ -189,6 +200,14 @@ func (e Entry) valid(org bool) bool {
 func (sh *shard) write(org bool, entries []Entry) error {
 	name, doc := sh.location(org)
 	doc.Entries = entries
+	for i := range entries {
+		if n := entries[i].renewals; n != 0 {
+			if doc.Renewals == nil {
+				doc.Renewals = make(map[string]uint64)
+			}
+			doc.Renewals[entries[i].ID] = n
+		}
+	}
 	tmp := ".pending-" + rand.Text()
 	f, err := sh.root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {

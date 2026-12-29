@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -8,6 +9,95 @@ import (
 	"testing"
 	"time"
 )
+
+func TestLegacyRenewalAcrossClockRollback(t *testing.T) {
+	s := newStore(t)
+	origin := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	now := origin
+	s.now = func() time.Time { return now }
+	// Captured schema, independent of the current encoder. The first and
+	// third decisions have exactly the same public representation.
+	const legacy = `{
+	  "version":1,"installation":17,"target":"grove","entries":[{
+	    "id":"o_00000000000000000000000000000001",
+	    "text":"Check the totals","paths":[],"org":true,"ttlDays":1,
+	    "status":"active","reason":"",
+	    "createdAt":"2026-03-01T00:00:00Z","confirmedAt":"2026-03-01T00:00:00Z",
+	    "verifiedAt":"2026-03-01T00:00:00Z","expiresAt":"2026-03-02T00:00:00Z"
+	  }]
+	}`
+	path := dataPath(t, s, project, true)
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sha := strings.Repeat("a", 40)
+	first := validate(t, s, project, "", sha)
+	e := list(t, s, project)[0]
+	before, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != legacy {
+		t.Fatal("ordinary reads rewrote a v1 policy")
+	}
+	for _, instant := range []time.Time{origin.Add(time.Minute), origin} {
+		now = instant
+		if _, err := s.Reconfirm(project, e.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopened, err := Open(s.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened.now = s.now
+	after, err := json.Marshal(list(t, reopened, project)[0])
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("internal counter altered the public record or confirmation times")
+	}
+	last := validate(t, reopened, project, "", sha)
+	if first.Context != last.Context || last.Included != 1 {
+		t.Fatal("renewal altered prompt contents")
+	}
+	expectCurrent(t, reopened, project, sha, first, false)
+	expectCurrent(t, reopened, project, sha, last, true)
+	if err := reopened.Revoke(project, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || bytes.Contains(raw, []byte(e.ID)) {
+		t.Fatal("revoked policy left a renewal counter")
+	}
+}
+
+func TestInvalidRenewalCounters(t *testing.T) {
+	s := newStore(t)
+	e := add(t, s, project, Input{Text: "Check the totals", Org: true})
+	path := dataPath(t, s, project, true)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc document
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, counters := range []map[string]uint64{{"missing": 1}, {e.ID: 0}, {e.ID: ^uint64(0)}} {
+		doc.Renewals = counters
+		data, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Reconfirm(project, e.ID); !errors.Is(err, ErrStorage) {
+			t.Fatalf("accepted invalid or exhausted renewal counters: %v", err)
+		}
+		if raw, err := os.ReadFile(path); err != nil || !bytes.Equal(raw, data) {
+			t.Fatal("failed renewal changed a record")
+		}
+	}
+}
 
 func expectCurrent(t *testing.T, s *Store, sc Scope, sha string, r Result, want bool) {
 	t.Helper()
@@ -131,6 +221,10 @@ func TestCurrentIgnoresOmittedNotesOnly(t *testing.T) {
 	if r.Included >= len(ids) || r.Included == 0 {
 		t.Fatal("fixture must exceed the context budget")
 	}
+	if _, err := s.Reconfirm(project, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	expectCurrent(t, s, project, sha, r, true)
 	if err := s.Revoke(project, ids[0]); err != nil {
 		t.Fatal(err)
 	}

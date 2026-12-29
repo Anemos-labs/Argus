@@ -60,6 +60,10 @@ type Entry struct {
 	CheckedSHA   string     `json:"checkedSHA,omitempty"`
 	Evidence     []Evidence `json:"evidence,omitempty"`
 	ChangedPaths []string   `json:"changedPaths,omitempty"`
+
+	// A human renewal can have the same wall-clock reading as a previous
+	// confirmation. Distinguish those decisions without adjusting the TTL.
+	renewals uint64
 }
 
 // Result is specific to the supplied scope and trusted commit. Context is
@@ -256,6 +260,10 @@ func (s *Store) update(sc Scope, id string, revoke bool) (Entry, error) {
 			if revoke {
 				entries = slices.Delete(entries, i, i+1)
 			} else {
+				entries[i].renewals++
+				if entries[i].renewals == 0 {
+					return ErrStorage
+				}
 				entries[i].confirm(sh.now)
 				e = entries[i]
 			}
