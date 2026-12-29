@@ -36,20 +36,18 @@ root=${HOME%/*}
 test "$PWD" = "$root/src"
 read -r role behavior team
 case "$role" in main|panel-[0-9][0-9]) ;; *) exit 3 ;; esac
-test "$(cat)" = "private goal for $role"
+# The final line is deliberately unterminated. Reject additional lines.
+if IFS= read -r goal; then exit 3; fi
+test "$goal" = "private goal for $role"
 
-# A ninth simultaneous process or a retry fails explicitly.
-slot=
-for i in 1 2 3 4 5 6 7 8; do
-    if mkdir "$root/slot-$i" 2>/dev/null; then
-        slot="$root/slot-$i"
-        break
-    fi
-done
-test -n "$slot"
-trap 'rmdir "$slot"' EXIT
-mkdir "$root/start-$role"
-printf '%s\n%s\n' "$HOME" "$budget" > "$root/start-$role/info"
+# Each shell appends one short record per transition. The Go test replays the
+# events in write order, so it sees the actual first wave and all later peaks.
+# A scan across separate slot directories cannot take an atomic snapshot.
+printf 'start %s\n' "$role" >> "$root/events"
+trap 'printf "stop %s\n" "$role" >> "$root/events"' EXIT
+# Noclobber keeps retries fatal, including simultaneous duplicate starts.
+set -C
+printf '%s\n%s\n' "$HOME" "$budget" > "$root/start-$role"
 if [ "$role" = main ]; then
     set -- "$root"/done-panel-*
     test "$#" -eq "$team"

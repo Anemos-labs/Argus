@@ -36,6 +36,9 @@ func newPanel(t *testing.T, team int) panelFixture {
 		t.Setenv(key, "omitted")
 	}
 	t.Cleanup(func() {
+		if _, _, err := f.schedule(); err != nil {
+			t.Error(err)
+		}
 		if files, err := filepath.Glob(filepath.Join(f.parent, "argus-home-*")); err != nil || len(files) != 0 {
 			t.Errorf("private session homes remain after completion")
 		}
@@ -44,6 +47,73 @@ func newPanel(t *testing.T, team int) panelFixture {
 		}
 	})
 	return f
+}
+
+// schedule replays the actual session lifetime events. A canceled process
+// may lack its final event. Successful runs must additionally assert the full
+// first wave and a balanced timeline through the end of the coordinator.
+func (f panelFixture) schedule() (firstWave, stopped int, err error) {
+	data, err := os.ReadFile(filepath.Join(f.parent, "events"))
+	if os.IsNotExist(err) { // rejected before starting any sessions
+		return 0, 0, nil
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	active := make(map[string]bool)
+	for line := range strings.Lines(string(data)) {
+		action, id, ok := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+		if !ok || id == "" {
+			return 0, 0, errors.New("malformed session event")
+		}
+		running, seen := active[id]
+		switch action {
+		case "start":
+			if seen {
+				return 0, 0, errors.New("retried a session")
+			}
+			if id == "main" && stopped != f.cfg.Team {
+				return 0, 0, errors.New("coordinator overlapped its reviewers")
+			}
+			active[id] = true
+			if n := len(active) - stopped; n > 8 {
+				return 0, 0, errors.New("more than eight simultaneous sessions")
+			} else if stopped == 0 {
+				firstWave = n
+			}
+		case "stop":
+			if !running {
+				return 0, 0, errors.New("unmatched session exit")
+			}
+			active[id] = false
+			stopped++
+		default:
+			return 0, 0, errors.New("unknown session event")
+		}
+	}
+	return firstWave, stopped, nil
+}
+
+func TestPanelScheduleRejectsOvercommitAndRetries(t *testing.T) {
+	f := panelFixture{parent: t.TempDir(), cfg: Config{Team: 13}}
+	var wave strings.Builder
+	for i := 1; i <= 8; i++ {
+		fmt.Fprintf(&wave, "start panel-%02d\n", i)
+	}
+	for _, invalid := range []string{
+		"start panel-09\n",
+		"stop panel-01\nstart panel-09\nstart panel-10\n",
+		"stop panel-01\nstart panel-01\n",
+		"stop panel-01\nstart main\n",
+		"stop panel-09\n",
+	} {
+		if err := os.WriteFile(filepath.Join(f.parent, "events"), []byte(wave.String()+invalid), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := f.schedule(); err == nil {
+			t.Fatal("accepted an invalid session timeline")
+		}
+	}
 }
 
 func (f panelFixture) goal(role, behavior string) string {
@@ -99,6 +169,9 @@ func TestPanelIndependentSlotsAndCoordinator(t *testing.T) {
 				t.Fatal(err)
 			}
 			n := team + 1
+			if wave, stopped, err := f.schedule(); err != nil || wave != 8 || stopped != n {
+				t.Fatalf("expected eight concurrent reviewers and %d exits, got %d and %d: %v", n, wave, stopped, err)
+			}
 			if calls != team || coordinatorCalls != 1 || len(answers) != n || answers["fake"] != "" {
 				t.Fatal("unexpected worker count or coordinator modified the answer map")
 			}
@@ -118,7 +191,7 @@ func TestPanelIndependentSlotsAndCoordinator(t *testing.T) {
 				if answers[id] != fmt.Sprintf(`{"role":"%s"}`, id) {
 					t.Errorf("wrong response for %s", id)
 				}
-				contents, err := os.ReadFile(filepath.Join(f.parent, "start-"+id, "info"))
+				contents, err := os.ReadFile(filepath.Join(f.parent, "start-"+id))
 				if err != nil {
 					t.Fatal(err)
 				}
