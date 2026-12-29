@@ -18,7 +18,7 @@ type destination struct{ host, key string }
 var allowed = []destination{
 	{"github.com", "ARGUS_GITHUB_IPV4"},
 	{"api.github.com", "ARGUS_API_IPV4"},
-	{"chatgpt.com", "ARGUS_CHATGPT_IPV4"},
+	{"api.openai.com", "ARGUS_OPENAI_IPV4"},
 	{"auth.openai.com", "ARGUS_AUTH_IPV4"},
 }
 

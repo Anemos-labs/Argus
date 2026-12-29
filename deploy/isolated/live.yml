@@ -54,7 +54,7 @@ services:
       <<: *private-env
       ARGUS_GITHUB_IPV4: ${ARGUS_GITHUB_IPV4:?pin github.com}
       ARGUS_API_IPV4: ${ARGUS_API_IPV4:?pin api.github.com}
-      ARGUS_CHATGPT_IPV4: ${ARGUS_CHATGPT_IPV4:?pin chatgpt.com}
+      ARGUS_OPENAI_IPV4: ${ARGUS_OPENAI_IPV4:?pin api.openai.com}
       ARGUS_AUTH_IPV4: ${ARGUS_AUTH_IPV4:?pin auth.openai.com}
     volumes:
       - type: bind

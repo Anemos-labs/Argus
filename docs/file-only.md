@@ -30,16 +30,17 @@ The check makes no provider request and does not confirm proxy reachability, log
 | Session | Use a fresh sibling `argus-home-*` as `HOME`, with `SLEIPNIR_HOME=$HOME/state`. Both must be mode 0700. All three temporary-directory variables point to a fresh private directory below this home. The caller removes the entire home when the process exits. |
 | Dedicated login | Mount only the service login at `/run/argus-auth` and link `$HOME/.sleipnir` directly to that path. The directory must be canonical, mode 0700 and owned by the worker. Keep `chatgpt.json` a regular, single-link file owned by that UID at mode 0600. The launcher creates or validates the private `locks` directory. The provider can atomically refresh its login. |
 | Optional keyed provider | Pass only the explicitly selected `HEIMDALLM_API_KEY` through the harness environment. This path receives no Landlock grant for the dedicated login. Use a separate home per process. |
-| Network | Without a proxy all socket creation is denied. With `HTTPS_PROXY=http://127.0.0.1:18080`, the launcher requires a namespace containing only active loopback. The filter admits only IPv4 TCP client sockets and Landlock limits connections to port 18080. Landlock gates ports, not destination IPs. Keep the namespace isolated for the full job and restrict the upstream CONNECT broker to approved destinations. |
+| Network | Without a proxy all socket creation is denied. With `HTTPS_PROXY=http://127.0.0.1:18080`, the launcher requires a namespace containing only active loopback. The filter admits only IPv4 TCP client sockets and Landlock limits connections to port 18080. The surrounding namespace limits destination IPs. Keep the namespace isolated for the full job and restrict the upstream CONNECT broker to approved destinations. |
 | Streams | Use pipes or `/dev/null` for stdin, stdout and stderr. Go’s `exec.Cmd` with a reader, buffered writers or nil streams works. Regular files, terminal devices and sockets fail the stream check. All other inherited descriptors close on exec. |
 
 The policy grants read and execute access to the exact verified Sleipnir inode, read access to `/etc/ssl/certs/ca-certificates.crt`, and write access only to the private home and selected login. The syscall filter denies permission changes, arbitrary process creation, link creation, `readlink`, device ioctls, executable memory mappings and network listeners. Go runtime threads share the process restrictions. Any unrecognized syscall fails closed. The filter cannot substitute for outer resource limits, safe file mounts or a restricted broker.
 
 ## Build and provenance
 
-Use a separate build stage for this profile. The ordinary sandboxed CLI and module cache stay unchanged. With `CGO_ENABLED=0` and the pinned Go toolchain, the build steps from the repository root are
+Use a separate build stage for this profile. The ordinary sandboxed CLI and module cache stay unchanged. From the repository root, build with the pinned Go toolchain and disable cgo.
 
 ```sh
+export CGO_ENABLED=0
 go mod download github.com/anemos-labs/sleipnir@v1.22.2
 go run ./deploy/fileonly/compat \
   "$(go env GOMODCACHE)/github.com/anemos-labs/sleipnir@v1.22.2" \

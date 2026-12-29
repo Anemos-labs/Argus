@@ -37,7 +37,7 @@ install_policy() {
         --memory 128m --memory-swap 128m --cpus 0.5 --pids-limit 48 --ulimit core=0:0 \
         -e ARGUS_GUARD_PARENT -e ARGUS_GUARD_TARGET -e ARGUS_GUARD_ID -e ARGUS_GUARD_PROVIDER \
         -e ARGUS_UID -e ARGUS_GID -e ARGUS_GITHUB_IPV4 -e ARGUS_API_IPV4 \
-        -e ARGUS_CHATGPT_IPV4 -e ARGUS_AUTH_IPV4 -e ARGUS_HEIMDALLM_IPV4 \
+        -e ARGUS_OPENAI_IPV4 -e ARGUS_AUTH_IPV4 -e ARGUS_HEIMDALLM_IPV4 \
         -e HTTP_PROXY= -e http_proxy= -e HTTPS_PROXY= -e https_proxy= -e NO_PROXY= -e no_proxy= \
         -e FTP_PROXY= -e ftp_proxy= -e ALL_PROXY= -e all_proxy= \
         "$policy_image" install-policy
@@ -48,9 +48,9 @@ install_policy() {
 read_pins() {
     local line key
     local -A seen=()
-    unset ARGUS_GITHUB_IPV4 ARGUS_API_IPV4 ARGUS_CHATGPT_IPV4 ARGUS_AUTH_IPV4 ARGUS_HEIMDALLM_IPV4
+    unset ARGUS_GITHUB_IPV4 ARGUS_API_IPV4 ARGUS_OPENAI_IPV4 ARGUS_AUTH_IPV4 ARGUS_HEIMDALLM_IPV4
     while IFS= read -r line || [[ -n "$line" ]]; do
-        [[ "$line" =~ ^ARGUS_(GITHUB|API|CHATGPT|AUTH|HEIMDALLM)_IPV4=[0-9.,]+$ ]] ||
+        [[ "$line" =~ ^ARGUS_(GITHUB|API|OPENAI|AUTH|HEIMDALLM)_IPV4=[0-9.,]+$ ]] ||
             fail 'invalid destination pin file'
         key=${line%%=*}
         [[ -z "${seen[$key]:-}" ]] || fail 'duplicate pin variable'
@@ -82,13 +82,13 @@ check_kernel() {
     trap 'if [[ -n "$relay" ]]; then docker container rm --force "$relay" >/dev/null; fi
           if [[ -n "$id" ]]; then docker container rm --force "$id" >/dev/null; fi
           rm -r -- "$dir"' EXIT
-    export ARGUS_GITHUB_IPV4=1.1.1.1 ARGUS_API_IPV4=8.8.8.8 ARGUS_CHATGPT_IPV4=1.1.1.1 ARGUS_AUTH_IPV4=8.8.8.8
+    export ARGUS_GITHUB_IPV4=1.1.1.1 ARGUS_API_IPV4=8.8.8.8 ARGUS_OPENAI_IPV4=1.1.1.1 ARGUS_AUTH_IPV4=8.8.8.8
     unset ARGUS_HEIMDALLM_IPV4
     opts=(--pull never --network none --user "$argus_uid:$argus_gid" --cap-drop ALL
           --security-opt no-new-privileges=true --read-only --ipc none --memory 128m --pids-limit 48)
     id=$(docker run -d "${opts[@]}" --label "io.anemos.argus.guard=$ARGUS_GUARD_ID" \
         --mount "type=bind,src=$dir,dst=/run/argus-egress" -e ARGUS_GUARD_PARENT -e ARGUS_GUARD_ID -e ARGUS_GUARD_PROVIDER \
-        -e ARGUS_GITHUB_IPV4 -e ARGUS_API_IPV4 -e ARGUS_CHATGPT_IPV4 -e ARGUS_AUTH_IPV4 \
+        -e ARGUS_GITHUB_IPV4 -e ARGUS_API_IPV4 -e ARGUS_OPENAI_IPV4 -e ARGUS_AUTH_IPV4 \
         "$egress_image" guarded-broker)
     identify_broker "$id" none
     [[ ! -S "$dir/proxy.sock" ]] || fail 'unguarded proxy started'
@@ -134,7 +134,7 @@ case "${1:-}" in
     down)
         # Every profile uses the same project and services. No overlay, pin
         # file, worker digest or provider key is needed to stop the stack.
-        export ARGUS_GITHUB_IPV4=disabled ARGUS_API_IPV4=disabled ARGUS_CHATGPT_IPV4=disabled
+        export ARGUS_GITHUB_IPV4=disabled ARGUS_API_IPV4=disabled ARGUS_OPENAI_IPV4=disabled
         export ARGUS_AUTH_IPV4=disabled ARGUS_SANDBOX_IMAGE=disabled
         ;;
     *) fail 'usage: kernel.sh build | build-fileonly | check | up PINS [--heimdallm] | up-fileonly PINS [--heimdallm] | down' ;;

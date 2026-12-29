@@ -31,6 +31,10 @@ func main() {
 	if os.Args[1] == "exit" {
 		os.Exit(17)
 	}
+	if os.Args[1] == "run" {
+		goal, err := io.ReadAll(os.Stdin)
+		require(err == nil && string(goal) == "synthetic goal", "goal pipe")
+	}
 	src, err := os.Getwd()
 	require(err == nil, "cwd")
 	home := os.Getenv("HOME")

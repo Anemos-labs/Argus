@@ -31,7 +31,7 @@ func TestPinsFailClosed(t *testing.T) {
 		strings.Repeat("8.8.8.8,", 16) + "8.8.8.8",
 	} {
 		pins, err := loadPins(func(key string) string {
-			if key == "ARGUS_CHATGPT_IPV4" {
+			if key == "ARGUS_OPENAI_IPV4" {
 				return invalid
 			}
 			return "8.8.8.8"
@@ -44,7 +44,7 @@ func TestPinsFailClosed(t *testing.T) {
 	if err != nil || len(pins) != 4 {
 		t.Fatal("failed to load bounded pins", err)
 	}
-	for _, name := range []string{"github.com", "api.github.com", "chatgpt.com", "auth.openai.com"} {
+	for _, name := range []string{"github.com", "api.github.com", "api.openai.com", "auth.openai.com"} {
 		if len(pins[name]) != 2 {
 			t.Errorf("pins not deduplicated for %q", name)
 		}

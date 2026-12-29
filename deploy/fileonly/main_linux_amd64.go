@@ -165,12 +165,16 @@ func safeStreams() bool {
 
 func onlyLoopback() bool {
 	list, err := net.Interfaces()
-	const required = net.FlagLoopback | net.FlagUp
-	if err != nil || len(list) != 1 || list[0].Flags&required != required {
+	if err != nil || len(list) != 1 {
 		return false
 	}
 	addrs, err := list[0].Addrs()
-	if err != nil {
+	return err == nil && isolatedLoopback(list, addrs)
+}
+
+func isolatedLoopback(list []net.Interface, addrs []net.Addr) bool {
+	const required = net.FlagLoopback | net.FlagUp
+	if len(list) != 1 || list[0].Flags&required != required {
 		return false
 	}
 	hasIPv4 := false

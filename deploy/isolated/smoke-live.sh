@@ -19,7 +19,7 @@ export ARGUS_SANDBOX_IMAGE=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export ARGUS_EGRESS_NETWORK=$project
 # These satisfy address parsing. The broker has no route, even if the test fails.
 export ARGUS_GITHUB_IPV4=1.1.1.1 ARGUS_API_IPV4=1.1.1.1
-export ARGUS_CHATGPT_IPV4=1.1.1.1 ARGUS_AUTH_IPV4=1.1.1.1 ARGUS_HEIMDALLM_IPV4=1.1.1.1
+export ARGUS_OPENAI_IPV4=1.1.1.1 ARGUS_AUTH_IPV4=1.1.1.1 ARGUS_HEIMDALLM_IPV4=1.1.1.1
 base=(docker compose --env-file /dev/null -p "$project" -f "$here/live.yml")
 stack=("${base[@]}" -f "$here/heimdallm.yml" -f "$tmp/offline.yml")
 cat > "$tmp/offline.yml" <<YAML

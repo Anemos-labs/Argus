@@ -21,8 +21,8 @@ const (
 	sum    = "h1:gLeTZDlJ6QH1Dmt61y9rYwJz7iLG8n6EJr+mT6VQOuk="
 	notice = "Modified Sleipnir " + module + "\nOriginal Go module " + sum + "\n" +
 		"Argus file-only build for Linux/amd64. Business Source License 1.1 applies.\n" +
-		"Modifications: verify private login and session temporary files, require a shared\n" +
-		"renewal lock and supply the pinned executable path for the Git guard.\n" +
+		"This build verifies private login and session temporary files, requires a shared\n" +
+		"renewal lock and supplies the pinned executable path for the Git guard.\n" +
 		"See SLEIPNIR-LICENSE for the complete license and production-use conditions.\n"
 )
 

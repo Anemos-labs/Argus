@@ -205,6 +205,7 @@ func TestRestrictedBootstrap(t *testing.T) {
 			cmd.ExtraFiles = []*os.File{other}
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			cmd.Stdin = strings.NewReader("synthetic goal")
 			if tc.mode == "unsafe-stdio" {
 				cmd.Stdin = other
 			}
@@ -304,6 +305,27 @@ func TestEnsureLocks(t *testing.T) {
 	}
 	if err := ensureLocks(p.login); !errors.Is(err, badLogin) {
 		t.Fatal("symlinked locks admitted")
+	}
+}
+
+func TestIsolatedLoopback(t *testing.T) {
+	lo := net.Interface{Flags: net.FlagLoopback | net.FlagUp}
+	other := net.Interface{Flags: net.FlagUp}
+	ipv4 := &net.IPNet{IP: net.IPv4(127, 0, 0, 1), Mask: net.CIDRMask(8, 32)}
+	ipv6 := &net.IPNet{IP: net.IPv6loopback, Mask: net.CIDRMask(128, 128)}
+	nonlocal := &net.IPNet{IP: net.IPv4(192, 0, 2, 1), Mask: net.CIDRMask(24, 32)}
+	if !isolatedLoopback([]net.Interface{lo}, []net.Addr{ipv4, ipv6}) {
+		t.Fatal("rejected active isolated loopback")
+	}
+	for _, ifaces := range [][]net.Interface{nil, {lo, other}, {other}, {{Flags: net.FlagLoopback}}} {
+		if isolatedLoopback(ifaces, []net.Addr{ipv4}) {
+			t.Error("accepted interface set without isolated active loopback")
+		}
+	}
+	for _, addrs := range [][]net.Addr{nil, {ipv6}, {ipv4, nonlocal}, {ipv4, &net.IPAddr{}}} {
+		if isolatedLoopback([]net.Interface{lo}, addrs) {
+			t.Error("accepted unexpected namespace addresses")
+		}
 	}
 }
 
