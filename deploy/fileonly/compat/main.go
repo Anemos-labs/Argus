@@ -25,6 +25,8 @@ const (
 		"renewal lock and supplies the pinned executable path for the Git guard.\n" +
 		"Restricted reviews have no model tools except internal, read-only review\n" +
 		"delegation by the coordinator. The launcher selects this per session.\n" +
+		"The separate argus-login adapter uses native Sleipnir login with a managed\n" +
+		"loopback return address and a private callback and confirmation pipe.\n" +
 		"See /usr/local/share/licenses/sleipnir/LICENSE for production-use conditions.\n"
 )
 
@@ -142,7 +144,10 @@ func patch(dst string) error {
 			return err
 		}
 	}
-	return installRestrictedTools(base)
+	if err := installRestrictedTools(base); err != nil {
+		return err
+	}
+	return installLogin(dst)
 }
 
 func updateSource(base, file string, edits []change) error {

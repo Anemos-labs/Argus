@@ -35,6 +35,12 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	api.HandleFunc("POST /api/model/pause", s.pauseModel)
 	api.HandleFunc("POST /api/model/resume", s.resumeModel)
 	api.HandleFunc("POST /api/engine/refresh", s.refreshEngine)
+	api.HandleFunc("POST /api/providers/chatgpt/start", s.startChatGPT)
+	api.HandleFunc("GET /api/providers/chatgpt/open", s.openChatGPT)
+	api.HandleFunc("POST /api/providers/chatgpt/confirm", s.confirmChatGPT)
+	api.HandleFunc("POST /api/providers/chatgpt/cancel", s.cancelChatGPT)
+	api.HandleFunc("POST /api/providers/heimdallm/save", s.saveHeimdallm)
+	api.HandleFunc("POST /api/providers/{provider}/disconnect", s.disconnectProvider)
 	api.HandleFunc("GET /api/licenses/sleipnir", s.sleipnirLicense)
 	api.HandleFunc("GET /api/models/heimdallm", s.heimdallmModels)
 	api.HandleFunc("POST /api/setup", s.setup)
@@ -59,6 +65,8 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	root, _ := fs.Sub(assets, "web")
 	static := http.NewServeMux()
 	static.HandleFunc("GET /healthz", s.health)
+	static.HandleFunc("GET /auth/callback", s.loginCallback)
+	static.HandleFunc("GET /auth/received", s.loginReceipt)
 	files := http.FileServerFS(root)
 	static.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		// A stale JS module must revalidate on deployment. All UI routes use a
@@ -142,6 +150,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		"appName": s.appName, "bot": s.cfg.Review.Bot, "webhook": s.cfg.Live && s.hook != nil, "offline": !s.cfg.Live, "setupLocked": s.cfg.Credentials != nil, "heimdallm": s.heimdallm}
 	evaluation := s.eval.snapshot()
 	system["modelPause"] = s.pauseStatus()
+	system["providerSetup"] = s.providerView(adminauth.Current(r), evaluation.running)
 	s.mu.Unlock()
 	available, running, status, summary := s.eval.status(evaluation)
 	if db.ModelPause != "" && !running {

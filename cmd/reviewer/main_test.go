@@ -54,6 +54,31 @@ func TestFileOnlyConfiguration(t *testing.T) {
 	}
 }
 
+func TestManagedProvidersRequireGuardedConfiguration(t *testing.T) {
+	env := map[string]string{
+		"ARGUS_MANAGED_PROVIDERS": "1", "ARGUS_WORKER_MODE": "file-only", "REVIEWER_LIVE": "true",
+		"REVIEWER_CHATGPT_FILE":  "/run/argus-auth/chatgpt.json",
+		"HEIMDALLM_API_KEY_FILE": "/run/argus-providers/heimdallm.key",
+		"HTTPS_PROXY":            "http://127.0.0.1:18080",
+	}
+	read := func(k string) string { return env[k] }
+	c, err := load(read)
+	if err != nil || !c.service.ManagedProviders {
+		t.Fatalf("guarded profile: %v", err)
+	}
+	for k, prior := range env {
+		env[k] = "incompatible"
+		if _, err := load(read); err == nil {
+			t.Errorf("accepted incompatible %s", k)
+		}
+		env[k] = prior
+	}
+	env["ARGUS_MANAGED_PROVIDERS"] = "0"
+	if c, err = load(read); err != nil || c.service.ManagedProviders {
+		t.Fatal("managed providers must be opt-in")
+	}
+}
+
 func TestListenUnix(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {

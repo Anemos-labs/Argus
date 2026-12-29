@@ -49,6 +49,68 @@ test('offline setup only sends explicitly submitted credentials and never tries 
   assert.equal(await link(page,'Sleipnir v1.22.2 license').count(),0);
 });
 
+test('managed provider links lead to Settings without saving project edits or starting work', async t => {
+  const state = fixture();
+  Object.assign(state.system,{engine:false,runtime:'file-only',providerSetup:{
+    managed:true,phase:'idle',busy:false,chatgpt:false,heimdallm:false,revision:'synthetic-setup'}});
+  const {page,calls} = await session(t,{state,width:320});
+  const main = page.locator('main');
+  for (const path of ['overview','reviews','projects','projects/p1']) {
+    await navigate(page,path);
+    assert.equal(await link(main,'Sign in with ChatGPT in Settings').getAttribute('href'),'#/settings');
+    if (path !== 'projects') assert.equal(await role(main,'Run review').isDisabled(),true);
+  }
+  await role(main,'Edit settings').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Review provider').selectOption('heimdallm');
+  await dialog.getByLabel('Heimdallm model ID').fill('heimdallm/sample/one');
+  await role(dialog,'Save settings').click();
+  await dialog.getByRole('alert').filter({hasText:/Review providers in Settings/}).waitFor();
+  await dialog.getByText(/Heimdallm is unavailable.*Leaving discards unsaved edits/).waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await link(dialog,'Add a Heimdallm key in Settings').click();
+  await dialog.waitFor({state:'hidden'});
+  await heading(page,'Settings').waitFor();
+  state.system.providerSetup.busy = true;
+  await role(page,'Refresh state').click();
+  await page.waitForFunction(() => !document.querySelector('#refresh').hasAttribute('aria-busy'));
+  await navigate(page,'projects/p1');
+  await link(main,'Review providers in Settings').waitFor();
+  assert.equal(await link(main,'Sign in with ChatGPT in Settings').count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('externally managed and offline setup keeps unavailable actions disabled and status guidance local', async t => {
+  const state = fixture();
+  Object.assign(state.system,{engine:false,github:false,setupLocked:true,runtime:'file-only',
+    providerSetup:{managed:false}});
+  const {page,calls} = await session(t,{state});
+  await navigate(page,'projects/p1');
+  assert.equal(await role(page,'Run review').isDisabled(),true);
+  await page.locator('.note').getByText(/GitHub access is managed externally/).waitFor();
+  await role(page,'Edit settings').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText(/Astra is unavailable.*Accounts are managed externally/).waitFor();
+  assert.equal(await link(dialog,'Sign in with ChatGPT in Settings').count(),0);
+  await submit(page,'Cancel');
+  state.projects = [];
+  await navigate(page,'overview');
+  await role(page,'Refresh state').click();
+  await heading(page,'GitHub connection unavailable').waitFor();
+  await page.locator('.intro').getByText(/GitHub credentials are managed externally/).waitFor();
+  assert.equal(await role(page,'Connect GitHub').count(),0);
+  assert.equal(await role(page,'Register App').count(),0);
+  assert.equal(await link(page,'View settings').getAttribute('href'),'#/settings');
+  Object.assign(state.system,{offline:true,runtime:'offline',github:true,setupLocked:false,providerSetup:{managed:true}});
+  await role(page,'Refresh state').click();
+  await heading(page,'GitHub credentials saved').waitFor();
+  assert.equal(await role(page,'Add project').count(),0);
+  assert.equal(await role(page,'Register App').count(),0);
+  await page.locator('.steps').getByText(/Live reviews are unavailable offline/).waitFor();
+  assert.deepEqual(calls,[]);
+});
+
 test('file-only runtime is visible before starting work and the license opens only on the same origin', async t => {
   const state = fixture();
   Object.assign(state.system,{runtime:'file-only',engineStatus:'Test status',benchmark:true});

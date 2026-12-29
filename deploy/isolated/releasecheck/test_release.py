@@ -1,6 +1,7 @@
 """Offline release fixtures. The builder gets a private PATH with a fake Docker
 command. The installer uses an in-memory engine and never spawns a process.
 """
+import contextlib
 import hashlib
 import io
 import json
@@ -23,6 +24,10 @@ NEW = {r: "sha256:" + c * 64 for r, c in zip(ROLES, "def")}
 REFS = {"argus-" + r + ":release-" + VERSION: NEW[r] for r in ROLES}
 PINS = "".join(f"ARGUS_{key}_IPV4=1.1.1.1\n" for key in ("GITHUB", "API", "OPENAI", "AUTH"))
 EXTRA = "ARGUS_HEIMDALLM_IPV4=8.8.8.8\n"
+PROFILES = {"": ((), ()),
+            "--heimdallm": (("--heimdallm",), ("--heimdallm",)),
+            "--managed": (("--managed",), ("--managed",)),
+            "--enable-managed": ((), ("--managed",))}
 
 
 def archive(path, refs, extra=None):
@@ -66,9 +71,11 @@ def installer_module():
 
 
 class Engine:
-    def __init__(self, module, home, extra, failure):
+    def __init__(self, module, home, previous, target, failure):
         self.module, self.home, self.failure = module, home, failure
-        self.flags = ("--heimdallm",) if extra else ()
+        self.previous, self.target = previous, target
+        self.flags = previous
+        self.models, self.checks, self.launches = [], [], []
         self.tags = {module.LOCAL[r]: OLD[r] for r in ROLES}
         self.events, self.generation = [], 0
         self.activate()
@@ -108,8 +115,15 @@ class Engine:
             running = "false" if self.live == NEW and self.failure == "exited" else "true"
             return self.live[self.module.SERVICES[role]] + " " + running
         elif a[:2] == ("docker", "compose"):
-            assert a[-2:] == ("config", "--quiet") and bool(self.flags) == ("heimdallm.yml" in a)
-            assert "ARGUS_OPENAI_IPV4" in settings
+            assert a[-4:] == ("-f", "kernel.yml", "config", "--quiet")
+            overlays = [f for f in a if f.endswith(".yml")]
+            requested = self.previous if not self.models and self.target != self.previous else self.target
+            optional = [requested[0][2:] + ".yml"] if requested else []
+            assert overlays == ["live.yml", "fileonly.yml"] + optional + ["kernel.yml"]
+            assert settings["ARGUS_GUARD_PROVIDER"] == ("heimdallm" if requested else "default")
+            pins = {k: v for k, v in settings.items() if k.endswith("_IPV4")}
+            assert pins == dict(row.split("=") for row in (PINS + (EXTRA if requested else "")).splitlines())
+            self.models.append(requested)
             if self.failure == "compose":
                 self.error()
         elif a[:2] == ("docker", "run"):
@@ -120,8 +134,8 @@ class Engine:
                 self.error()
             return "file-only isolation verified"
         elif a[:2] == ("bash", "./verify-fileonly.sh"):
-            assert a[2:] == self.flags
-            if self.failure == "profile":
+            self.checks.append(a[2:])
+            if a[2:] != self.flags or self.failure == "profile":
                 self.error()
             if self.live == NEW and self.failure == "replaced":
                 self.ids["reviewer"] = "f" * 64
@@ -129,7 +143,8 @@ class Engine:
             if self.live == NEW and self.failure == "health":
                 self.error()
             self.events.append("verified")
-        elif a == ("bash", "./kernel.sh", "check"):
+        elif a[:3] == ("bash", "./kernel.sh", "check"):
+            assert a[3:] == self.target
             assert self.live == OLD and self.tags[self.module.LOCAL["kernel"]] == NEW["kernel"]
             self.events.append("policy")
             if self.failure == "policy":
@@ -142,11 +157,17 @@ class Engine:
             self.ids = {}
             self.live = {}
         elif a[:3] == ("bash", "./kernel.sh", "up-fileonly"):
-            assert a[4:] == self.flags and not self.ids
-            assert Path(a[3]).read_text() == PINS + (EXTRA if self.flags else "")
+            candidate = self.tags[self.module.LOCAL["fileonly"]] == NEW["fileonly"]
+            requested = self.target if candidate else self.previous
+            assert a[4:] == requested and not self.ids
+            path = Path(a[3])
+            assert path.parent.stat().st_mode & 0o777 == 0o700
+            assert path.read_text() == PINS + (EXTRA if requested else "")
+            self.launches.append((requested, path))
             self.events.append("up")
-            if self.failure == "startup" and self.tags[self.module.LOCAL["fileonly"]] == NEW["fileonly"]:
+            if self.failure == "startup" and candidate:
                 self.error()
+            self.flags = requested
             self.activate()
         else:
             raise AssertionError("unexpected installer operation")
@@ -184,25 +205,75 @@ class TestRelease(unittest.TestCase):
         self.pinfile = self.folder.parent / "pins"
         self.marker = self.home / ".guarded-upgrade"
 
-    def install(self, failure=None, extra=False):
+    def install(self, failure=None, option="", running=None, pins=None):
         version, refs, images = self.module.bundle(self.folder, self.digest)
-        self.pinfile.write_text(PINS + (EXTRA if extra else ""))
+        previous, target = PROFILES[option]
+        self.pinfile.write_text((PINS + (EXTRA if target else "")) if pins is None else pins)
         self.pinfile.chmod(0o600)
-        pins = self.module.destinations(self.pinfile, extra)
-        process = self.module.Upgrade(self.folder, self.home, extra)
+        process = self.module.Upgrade(self.folder, self.home, (option,) if option else ())
         process.env = {"DOCKER_HOST": "unix:///synthetic"}
-        self.engine = Engine(self.module, self.home, extra, failure)
+        self.engine = Engine(self.module, self.home, previous if running is None else running, target, failure)
         process.run = self.engine.command
-        process.install(version, refs, images, pins, self.pinfile)
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                process.install(version, refs, images, self.pinfile)
+        finally:
+            for unexpected in (str(self.home), str(self.pinfile), "ARGUS_", "1.1.1.1", "8.8.8.8"):
+                self.assertNotIn(unexpected, output.getvalue())
 
-    def test_explicit_bundle_and_both_profiles(self):
+    def test_explicit_bundle_and_profiles(self):
         self.assertEqual({p.name for p in self.folder.iterdir()}, set(self.module.FILES) | {"SHA256SUMS"})
+        self.assertIn("managed.yml", self.module.FILES)
         self.assertEqual(hashlib.sha256((self.folder / "SHA256SUMS").read_bytes()).hexdigest(), self.digest)
-        for extra in (False, True):
-            self.install(extra=extra)
-            self.assertEqual(self.engine.live, NEW)
-            self.assertEqual(self.engine.events[-3:], ["down", "up", "verified"])
-            self.assertFalse(self.marker.exists())
+        for option, (previous, target) in PROFILES.items():
+            with self.subTest(option=option):
+                self.install(option=option)
+                self.assertEqual(self.engine.live, NEW)
+                self.assertEqual(self.engine.models, [target] if previous == target else [previous, target])
+                self.assertEqual(self.engine.checks, [previous, previous, target])
+                self.assertEqual(self.engine.flags, target)
+                self.assertFalse(self.engine.launches[0][1].exists())
+                self.assertEqual(self.engine.events[-3:], ["down", "up", "verified"])
+                self.assertFalse(self.marker.exists())
+
+    def test_no_credentials_required_for_transition(self):
+        self.install(option="--enable-managed")
+        providers = self.home / "providers"
+        self.assertEqual(providers.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(list(providers.iterdir()), [])
+        self.assertEqual(list(self.home.iterdir()), [providers])
+
+    def test_unsafe_provider_directory_refused_before_staging(self):
+        providers = self.home / "providers"
+        providers.mkdir(mode=0o700)
+        providers.chmod(0o755)
+        with self.assertRaisesRegex(self.module.Refuse, "providers directory"):
+            self.install(option="--enable-managed")
+        self.assertEqual(self.engine.events, ["verified"])
+        providers.rmdir()
+        providers.symlink_to(self.home)
+        with self.assertRaisesRegex(self.module.Refuse, "providers directory"):
+            self.install(option="--enable-managed")
+        self.assertEqual(self.engine.events, ["verified"])
+
+    def test_profile_mismatch_never_infers_a_transition(self):
+        for option, (previous, _) in PROFILES.items():
+            for actual in ((), ("--managed",), ("--heimdallm",)):
+                if previous == actual:
+                    continue
+                with self.subTest(option=option, actual=actual):
+                    with self.assertRaises(self.module.Refuse):
+                        self.install(option=option, running=actual)
+                    self.assertEqual(self.engine.checks, [previous])
+                    self.assertEqual(self.engine.events, [])
+                    self.assertFalse(self.marker.exists())
+                    self.assertFalse((self.home / "providers").exists())
+
+    def test_cli_rejects_multiple_profiles(self):
+        for options in (["--managed", "--heimdallm"], ["--managed", "--enable-managed"], [""], ["--unknown"]):
+            with self.assertRaisesRegex(self.module.Refuse, "usage:"):
+                self.module.main([str(self.folder), self.digest, str(self.pinfile)] + options)
 
     def test_damage_is_rejected(self):
         with self.assertRaises(self.module.Refuse):
@@ -231,30 +302,47 @@ class TestRelease(unittest.TestCase):
             self.pinfile.chmod(0o600)
             with self.assertRaises((self.module.Refuse, ValueError)):
                 self.module.destinations(self.pinfile, False)
+        for option in ("--enable-managed", "--managed", "--heimdallm"):
+            for pins in (PINS, PINS + EXTRA + EXTRA, PINS + EXTRA.replace("8.8.8.8", "127.0.0.1")):
+                with self.assertRaises((self.module.Refuse, ValueError)):
+                    self.install(option=option, pins=pins)
+                self.assertEqual(self.engine.events, [])
 
     def test_ambiguous_or_failed_preflight_preserves_running_service(self):
-        for failure in ("wrong_owner", "profile", "mismatched_id", "worker", "compose", "policy"):
-            with self.subTest(failure=failure), self.assertRaises(self.module.Refuse):
-                self.install(failure)
-            self.assertEqual(self.engine.live, OLD)
-            self.assertNotIn("down", self.engine.events)
-            self.assertFalse(self.marker.exists())
-            for role in ROLES:
-                self.assertEqual(self.engine.tags[self.module.LOCAL[role]], OLD[role])
+        for option in ("", "--enable-managed"):
+            for failure in ("wrong_owner", "profile", "mismatched_id", "worker", "compose", "policy"):
+                with self.subTest(option=option, failure=failure), self.assertRaises(self.module.Refuse):
+                    self.install(failure, option)
+                self.assertEqual(self.engine.live, OLD)
+                self.assertNotIn("down", self.engine.events)
+                self.assertFalse(self.marker.exists())
+                for role in ROLES:
+                    self.assertEqual(self.engine.tags[self.module.LOCAL[role]], OLD[role])
 
     def test_rollback(self):
-        for failure in ("partial_stop", "startup", "health", "exited"):
-            with self.subTest(failure=failure), self.assertRaisesRegex(self.module.Refuse, "Previous release verified"):
-                self.install(failure, extra=True)
-            self.assertEqual(self.engine.live, OLD)
-            self.assertEqual(self.engine.events[-2:], ["up", "verified"])
-            self.assertFalse(self.marker.exists())
+        for option, (previous, target) in PROFILES.items():
+            for failure in ("partial_stop", "startup", "health", "exited"):
+                with self.subTest(option=option, failure=failure):
+                    with self.assertRaisesRegex(self.module.Refuse, "Previous release verified"):
+                        self.install(failure, option)
+                    self.assertEqual(self.engine.live, OLD)
+                    self.assertEqual(self.engine.events[-2:], ["up", "verified"])
+                    self.assertEqual(self.engine.flags, previous)
+                    self.assertEqual(self.engine.checks[-1], previous)
+                    self.assertEqual(self.engine.launches[-1][0], previous)
+                    if failure != "partial_stop":
+                        self.assertEqual(self.engine.launches[0][0], target)
+                        self.assertNotEqual(self.engine.launches[0][1], self.engine.launches[-1][1])
+                    self.assertTrue(all(not path.exists() for _, path in self.engine.launches))
+                    self.assertFalse(self.marker.exists())
 
     def test_concurrent_replacement_requires_manual_recovery(self):
         with self.assertRaisesRegex(self.module.Refuse, "manual recovery"):
-            self.install("replaced")
+            self.install("replaced", "--enable-managed")
         self.assertEqual(self.engine.events.count("down"), 1)
-        self.assertEqual(json.loads(self.marker.read_text())["before"], OLD)
+        self.assertEqual(json.loads(self.marker.read_text()), {
+            "before": OLD, "candidate": NEW, "heimdallm": False,
+            "before_profile": "default", "candidate_profile": "managed"})
         with self.assertRaisesRegex(self.module.Refuse, "unfinished upgrade"):
             self.install()
         self.assertEqual(self.engine.events, [])

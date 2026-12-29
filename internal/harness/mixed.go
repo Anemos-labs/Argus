@@ -73,6 +73,18 @@ func openKey(path string) (*os.File, error) {
 	return nil, errKey
 }
 
+// ValidHeimdallmKey applies the same bounded file format to managed writes
+// and worker reads. The size limit includes any trailing line endings.
+func ValidHeimdallmKey(raw []byte) bool {
+	if len(raw) > maxKey {
+		return false
+	}
+	key := bytes.TrimRight(raw, "\r\n")
+	return len(key) > 0 && bytes.IndexFunc(key, func(r rune) bool {
+		return r < 0x21 || r > 0x7e
+	}) < 0
+}
+
 // readKey opens the same descriptor it checks. No key file is copied into the
 // work area. Sleipnir receives the key only through its process environment.
 func readKey(path string) ([]byte, error) {
@@ -82,14 +94,11 @@ func readKey(path string) ([]byte, error) {
 	}
 	defer f.Close()
 	raw, err := io.ReadAll(io.LimitReader(f, maxKey+1))
-	key := bytes.TrimRight(raw, "\r\n")
-	if err != nil || len(key) == 0 || len(raw) > maxKey || bytes.IndexFunc(key, func(r rune) bool {
-		return r < 0x21 || r > 0x7e
-	}) >= 0 {
+	if err != nil || !ValidHeimdallmKey(raw) {
 		clear(raw)
 		return nil, errKey
 	}
-	return key, nil
+	return bytes.TrimRight(raw, "\r\n"), nil
 }
 
 // CheckMixed applies the aggregate review gate to a paid roster. Each group

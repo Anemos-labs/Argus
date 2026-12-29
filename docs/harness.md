@@ -16,6 +16,8 @@ For a release upgrade, check the [command reference](https://github.com/Anemos-l
 
 ## Dedicated Astra login
 
+On a guarded installation with managed providers, use [Settings → Review providers](provider-setup.md). The steps below apply to a separately provisioned login.
+
 Create a service-specific [Sleipnir ChatGPT login](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/docs/PROVIDERS.md#authentication) in a private directory outside any repository or sandbox mount. Run the login as the account that owns that directory. A local setup can use the following commands.
 
 ```sh

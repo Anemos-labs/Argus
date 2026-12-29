@@ -32,6 +32,7 @@ type Evaluator struct {
 	evaluationReadiness
 	closed   bool
 	paused   bool
+	changing bool
 	previews evaluationPreviews
 	active   *evaluation
 	message  string
@@ -131,7 +132,7 @@ func (e *Evaluator) snapshot() evaluationSnapshot {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	ready := e.evaluationReadiness
-	ready.available = ready.available && !e.paused
+	ready.available = ready.available && !e.paused && !e.changing
 	ready.plannable = ready.plannable && !e.closed
 	return evaluationSnapshot{
 		evaluationReadiness: ready, running: e.active != nil,
@@ -232,7 +233,7 @@ func (e *Evaluator) selectionLocked(configs, split string, limit int, corpus str
 }
 
 func (e *Evaluator) launchLocked(o bench.Options, corpus string, approval *evaluationApproval) error {
-	if !e.available || e.paused || e.closed {
+	if !e.available || e.paused || e.changing || e.closed {
 		return ErrEvaluationDisabled
 	}
 	if e.active != nil {

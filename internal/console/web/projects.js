@@ -2,6 +2,10 @@ import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, fi
   muted, hash, capitalize, date, relative, fmt, formDialog, modal, fileOnlyInfo} from './ui.js';
 import {feedbackSummary} from './feedback.js';
 import {previewReview} from './revision.js';
+import {setup, registrationButton} from './registration.js';
+import {managedProviders, providerAction} from './providers.js';
+
+export {setup};
 
 const projectPath = project => 'projects/' + encodeURIComponent(project.id);
 const setting = (label, value) => h('div', 'setting', h('dt', '', label), h('dd', '', value));
@@ -14,6 +18,39 @@ const numberField = (title, name, value, min, max, step = 1) =>
 
 export function reviewerAvailable(system, p) {
   return !system.modelPause?.paused && (p.models?.length ? Boolean(system.heimdallm) : Boolean(system.engine));
+}
+
+export function providerHelp(ctx, provider = '', editing = false) {
+  const s = ctx.system;
+  const managed = managedProviders(ctx);
+  const available = providerAction(ctx,provider);
+  const who = provider === 'heimdallm' ? 'Heimdallm' : provider === 'astra' ? 'Astra' : 'The review provider';
+  const message = s.offline ? 'Live reviews are unavailable offline.' :
+    managed ? who + ' is unavailable.' : who + ' is unavailable. Accounts are managed externally.';
+  const action = !managed ? 'View provider status in Settings' :
+    available === 'key' ? 'Add a Heimdallm key in Settings' :
+    available === 'start' ? 'Sign in with ChatGPT in Settings' : 'Review providers in Settings';
+  const link = anchor('settings',action,'text-link');
+  if (editing) link.addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const dialog = link.closest('dialog');
+    if (dialog?.hasAttribute('aria-busy')) event.preventDefault();
+    else dialog?.close();
+  });
+  return h('span','',message,' ',link,editing && '. Leaving discards unsaved edits.');
+}
+
+export function reviewNotice(ctx, project) {
+  if (ctx.demo || !ctx.projects.length) return null;
+  const s = ctx.system;
+  if (s.offline) return note(['Repository discovery, code maps and reviews are unavailable offline. ',
+    anchor('settings','View service status','text-link')],'amber');
+  if (!s.github) return note([s.setupLocked ? 'GitHub access is managed externally. ' : 'A GitHub App is required. ',
+    anchor('settings','View GitHub settings','text-link')],'amber');
+  const active = (project ? [project] : ctx.projects).filter(p => p.enabled);
+  if (s.modelPause?.paused || !active.length || active.some(p => reviewerAvailable(s,p))) return null;
+  const providers = new Set(active.map(p => p.models?.length ? 'heimdallm' : 'astra'));
+  return note(providerHelp(ctx,providers.size === 1 ? [...providers][0] : ''),'amber');
 }
 
 function workersAt(team, count, index) {
@@ -138,9 +175,11 @@ function providers(ctx, project, team) {
         first?.focus();
       });
     }, 'search','small');
-  const subscription = h('small', '', 'All workers use Astra 6.3 at medium effort. The timeout limits subscription use. Dollar caps do not apply.');
+  const subscription = h('div', 'model-settings',
+    (!ctx.system.engine || ctx.system.offline) && note(providerHelp(ctx,'astra',true),'amber'),
+    h('small', '', 'All workers use Astra 6.3 at medium effort. The timeout limits subscription use. Dollar caps do not apply.'));
   const external = h('div', 'model-settings',
-    !ctx.system.heimdallm && note('Heimdallm is unavailable. Configure its key and access on the host before saving these models.', 'red'),
+    (!ctx.system.heimdallm || ctx.system.offline) && note(providerHelp(ctx,'heimdallm',true),'amber'),
     note('Heimdallm receives review context, including code and eligible memories. Model usage can incur external charges.', 'amber'),
     h('small', '', 'Add 1–8 unique model IDs. Each model has a coordinator and uses its default effort. Workers are split evenly, with extras assigned from the top.'),
     rows, actions(add,browse));
@@ -181,7 +220,7 @@ function providers(ctx, project, team) {
 
 function readModels(ctx, data) {
   if (data.get('provider') === 'astra') return [];
-  if (!ctx.system.heimdallm) throw new Error('Heimdallm must be configured on the host before saving this provider.');
+  if (!ctx.system.heimdallm) throw new Error('Heimdallm is unavailable. Check Review providers in Settings before saving these models.');
   const models = data.getAll('model').map(value => value.trim());
   if (!models.length || models.length > 8 || new Set(models).size !== models.length ||
       !models.every(validModelID)) {
@@ -194,8 +233,9 @@ function readModels(ctx, data) {
 function blocked(ctx, action, project) {
   if (ctx.demo) return 'Leave sample data to make changes.';
   if (action === 'review' && ctx.system.modelPause?.paused) return 'Model work is paused for all organizations. See Settings.';
-  if (ctx.system.offline) return 'This server is offline. GitHub access must be enabled on the host.';
-  if (!ctx.system.github) return 'Connect a GitHub App in Settings first.';
+  if (ctx.system.offline) return 'This deployment is offline. GitHub actions are unavailable.';
+  if (!ctx.system.github) return ctx.system.setupLocked ? 'GitHub access is managed externally. See Settings.' :
+    'Connect a GitHub App in Settings first.';
   if (action === 'review' && !(project ? reviewerAvailable(ctx.system, project) :
       ctx.projects.some(p => p.enabled && reviewerAvailable(ctx.system, p)))) {
     return 'The configured provider is unavailable. Check the service status in Settings.';
@@ -333,34 +373,6 @@ export function runDialog(ctx, project, map = false, number = null, previous = n
     const selected = options.find(p => p.id === data.get('project'));
     if (!map) return previewReview(ctx,selected,Number(data.get('number')),dialog,previous);
     await ctx.change(projectPath(selected) + '/run', {number:0},'Code map queued','reviews');
-  });
-}
-
-export function setup(ctx) {
-  const replacing = ctx.system.github;
-  const key = h('input', {type:'file', accept:'.pem,.key', required:true, name:'key'});
-  const secret = h('input', {type:'password', name:'secret', required:true, autocomplete:'new-password',
-    minlength:32, maxlength:512, placeholder:'At least 32 characters'});
-  formDialog(replacing ? 'Replace GitHub App credentials' : 'Connect GitHub App', [
-    h('p', '', 'Use a GitHub App you administer. Installation access controls which repositories Argus can discover.'),
-    ctx.system.offline && note('This offline server can save credentials. GitHub connectivity must be enabled before discovery.', 'amber'),
-    field('Numeric App ID', h('input', {name:'appId', type:'number', min:1, max:Number.MAX_SAFE_INTEGER,
-      placeholder:'GitHub App ID', required:true, inputmode:'numeric'}), 'Use the App ID from the app settings page.'),
-    field('Private key', key, 'Choose the GitHub PEM file with one RSA key of at least 2048 bits.'),
-    field('Webhook secret', secret, 'Use 32–512 bytes without leading or trailing spaces. Argus requires this even for manual reviews. Use the same secret when enabling GitHub deliveries.'),
-    replacing && checkbox('confirm', 'Replace the stored credentials', 'This can affect every connected project.', false, true),
-    h('small', 'privacy', icon('lock', 15), 'Argus stores these App credentials in a private, unencrypted file. Ask the host admin to protect the state volume. Keep provider logins out of this form.')
-  ], replacing ? 'Replace credentials' : 'Save credentials', async data => {
-    const file = data.get('key');
-    if (!file.size || file.size > 65536) throw new Error('Select a valid PEM file up to 64 KB.');
-    const privateKey = await file.text();
-    if (!/^-----BEGIN (RSA )?PRIVATE KEY-----/m.test(privateKey)) throw new Error('This file is missing a PEM private key header.');
-    const webhookSecret = String(data.get('secret'));
-    if (webhookSecret.trim() !== webhookSecret || new TextEncoder().encode(webhookSecret).length > 512) throw new Error('Use 32–512 bytes without leading or trailing spaces.');
-    secret.value = '';
-    key.value = '';
-    await ctx.change('setup', {appId: Number(data.get('appId')), privateKey, webhookSecret},
-      'GitHub App credentials saved', 'settings');
   });
 }
 
@@ -543,6 +555,7 @@ function projectDetail(ctx, p) {
     heading(p.repo, h('span', 'inline', icon('branch', 14), p.branch || 'Default branch',
       p.private && badge('Private', 'neutral', false)),
       !ctx.demo && button('Edit settings', () => editProject(ctx, p), 'settings'), runControl(ctx, p)),
+    reviewNotice(ctx,p),
     h('div', 'split',
       panel('Review policy', ready(p.enabled, 'Enabled', 'Paused'),
         h('dl', 'settings-list', setting('Automatic reviews', p.automatic ? 'On' : 'Off'),
@@ -594,8 +607,12 @@ export function projects(ctx, id) {
   render();
   return [
     heading('Projects', 'Manage repositories and choose how each one is reviewed.', !ctx.demo && ctx.projects.length > 0 && connectButton(ctx)),
+    reviewNotice(ctx),
     ctx.projects.length ? panel('Repositories · ' + ctx.projects.length, search, list) :
       panel(null, null, empty('projects', 'Add your first project',
-        'Connect a GitHub App to choose repositories, set review policies and build code maps.', connectButton(ctx)))
+        ctx.system.offline ? 'Repository discovery is unavailable offline.' :
+          !ctx.system.github && ctx.system.setupLocked ? 'GitHub credentials are managed externally. Check their status in Settings.' :
+          ctx.system.github ? 'Choose a repository from your GitHub App installation.' :
+          'Connect a GitHub App to choose repositories, set review policies and build code maps.', connectButton(ctx),registrationButton(ctx)))
   ];
 }

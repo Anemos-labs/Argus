@@ -17,11 +17,15 @@ import tarfile
 import tempfile
 
 FILES = ("images.tar", "images.txt", "release-install.sh", "common.sh", "kernel.sh",
-         "verify-fileonly.sh", "live.yml", "fileonly.yml", "heimdallm.yml", "kernel.yml")
+         "verify-fileonly.sh", "live.yml", "fileonly.yml", "heimdallm.yml", "managed.yml", "kernel.yml")
 ROLES = ("egress", "kernel", "fileonly")
 SERVICES = {"broker": "egress", "bridge": "egress", "reviewer": "fileonly"}
 LOCAL = {r: "argus-" + r + ":local" for r in ROLES}
 PROXIES = ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "FTP_PROXY", "ALL_PROXY")
+PROFILES = {(): ("default", "default"),
+            ("--heimdallm",): ("heimdallm", "heimdallm"),
+            ("--managed",): ("managed", "managed"),
+            ("--enable-managed",): ("default", "managed")}
 
 
 class Refuse(Exception):
@@ -31,6 +35,10 @@ class Refuse(Exception):
 def require(ok, reason):
     if not ok:
         raise Refuse(reason)
+
+
+def flags(profile):
+    return () if profile == "default" else ("--" + profile,)
 
 
 def regular(path, maximum=None):
@@ -121,9 +129,10 @@ def destinations(path, extra):
 
 
 class Upgrade:
-    def __init__(self, folder, home, extra):
+    def __init__(self, folder, home, options):
         self.folder, self.home = folder, home
-        self.flags = ["--heimdallm"] if extra else []
+        require(options in PROFILES, "unsupported profile change")
+        self.previous, self.target = PROFILES[options]
         self.marker = home / ".guarded-upgrade"
         self.env = {k: os.environ[k] for k in ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT") if k in os.environ}
         self.env["ARGUS_HOME"] = str(home)
@@ -194,23 +203,37 @@ class Upgrade:
                     "running image or state does not match its tag")
         return ids
 
-    def verify(self, ids, images):
-        self.run("bash", "./verify-fileonly.sh", *self.flags)
+    def verify(self, ids, images, profile):
+        self.run("bash", "./verify-fileonly.sh", *flags(profile))
         require(self.deployment(images) == ids and self.tags() == images, "deployment changed during verification")
 
-    def preflight(self, version, refs, images, pins):
+    def compose_config(self, profile, pins):
+        args = ["docker", "compose", "--env-file", "/dev/null", "-p", "argus-guarded", "-f", "live.yml", "-f", "fileonly.yml"]
+        if profile != "default":
+            args += ["-f", profile + ".yml"]
+        settings = dict(pins, ARGUS_UID=self.uid, ARGUS_GID=self.gid, ARGUS_GUARD_PROVIDER="heimdallm" if profile != "default" else "default",
+                        ARGUS_GUARD_PARENT="1:1", ARGUS_GUARD_ID="0" * 32, ARGUS_SANDBOX_IMAGE="unused-file-only",
+                        ARGUS_EGRESS_NETWORK="unused-guarded-network")
+        self.run(*args, "-f", "kernel.yml", "config", "--quiet", settings=settings)
+
+    def preflight(self, version, refs, images, pins, previous_pins):
+        if self.target == "managed":
+            providers = self.home / "providers"
+            try:
+                providers.mkdir(mode=0o700)
+            except FileExistsError:
+                pass
+            info = providers.lstat()
+            require(info.st_uid == os.getuid() and info.st_mode == stat.S_IFDIR | 0o700,
+                    "expected a private service-owned providers directory")
+        if self.previous != self.target:
+            self.compose_config(self.previous, previous_pins)
+        self.compose_config(self.target, pins)
         for role in ROLES:
             self.reserve(role, refs[role], images[role])
         self.run("docker", "image", "load", "--input", "images.tar")
         for role in ROLES:
             require(self.image(role, refs[role], version) == images[role], "loaded image ID mismatch")
-        args = ["docker", "compose", "--env-file", "/dev/null", "-p", "argus-guarded", "-f", "live.yml", "-f", "fileonly.yml"]
-        if self.flags:
-            args += ["-f", "heimdallm.yml"]
-        settings = dict(pins, ARGUS_UID=self.uid, ARGUS_GID=self.gid, ARGUS_GUARD_PROVIDER="heimdallm" if self.flags else "default",
-                        ARGUS_GUARD_PARENT="1:1", ARGUS_GUARD_ID="0" * 32, ARGUS_SANDBOX_IMAGE="unused-file-only",
-                        ARGUS_EGRESS_NETWORK="unused-guarded-network")
-        self.run(*args, "-f", "kernel.yml", "config", "--quiet", settings=settings)
         empty = [item for key in PROXIES for item in ("-e", key + "=", "-e", key.lower() + "=")]
         status = self.run("docker", "run", "--rm", "--pull", "never", "--network", "none", "--ipc", "none",
                           "--user", self.uid + ":" + self.gid, "--cap-drop", "ALL", "--read-only",
@@ -236,18 +259,32 @@ class Upgrade:
             require(not self.stack(), "could not stop the failed release")
         self.select(before)
         if restart:
-            self.run("bash", "./kernel.sh", "up-fileonly", str(pinfile), *self.flags)
+            self.run("bash", "./kernel.sh", "up-fileonly", str(pinfile), *flags(self.previous))
             old = self.deployment(before)
-        self.verify(old, before)
+        self.verify(old, before, self.previous)
 
-    def install(self, version, refs, images, pins, pinfile):
+    def install(self, version, refs, images, pinpath):
+        # Snapshot the reviewed addresses once. The four-host rollback must
+        # never inherit the additional destination of a managed transition.
+        pins = destinations(pinpath, self.target != "default")
+        previous_pins = pins.copy()
+        if self.previous == "default":
+            previous_pins.pop("ARGUS_HEIMDALLM_IPV4", None)
+        with tempfile.TemporaryDirectory(prefix="argus-release-", dir="/tmp") as tmp:
+            pinfile, rollback = Path(tmp) / "pins", Path(tmp) / "rollback"
+            for path, addresses in ((pinfile, pins), (rollback, previous_pins)):
+                with path.open("x", encoding="ascii") as output:
+                    output.writelines(k + "=" + v + "\n" for k, v in addresses.items())
+            self.apply(version, refs, images, pins, previous_pins, pinfile, rollback)
+
+    def apply(self, version, refs, images, pins, previous_pins, pinfile, rollback):
         require(not os.path.lexists(self.marker), "unfinished upgrade requires operator recovery")
         self.local()
         before = self.tags()
         old = self.deployment(before)
-        self.verify(old, before)
-        self.preflight(version, refs, images, pins)
-        self.verify(old, before)
+        self.verify(old, before, self.previous)
+        self.preflight(version, refs, images, pins, previous_pins)
+        self.verify(old, before, self.previous)
         for role, image in before.items():
             ref = "argus-" + role + ":rollback-" + image.split(":")[1]
             self.reserve(role, ref, image)
@@ -256,7 +293,8 @@ class Upgrade:
         # O_EXCL also prevents a second installer from switching tags. The marker
         # is outside all container mounts. Keep it on interruption or ambiguity.
         with self.marker.open("x", encoding="ascii") as f:
-            json.dump({"before": before, "candidate": images, "heimdallm": bool(self.flags)}, f, sort_keys=True)
+            json.dump({"before": before, "candidate": images, "heimdallm": self.previous != "default",
+                       "before_profile": self.previous, "candidate_profile": self.target}, f, sort_keys=True)
             f.flush()
             os.fsync(f.fileno())
             marker_stat = os.fstat(f.fileno())
@@ -267,21 +305,21 @@ class Upgrade:
             self.select(images)
             # kernel.sh check uses the candidate tags in disposable namespaces.
             # The original services remain running on their old image IDs.
-            self.run("bash", "./kernel.sh", "check")
+            self.run("bash", "./kernel.sh", "check", *flags(self.target))
             require(self.tags() == images and self.deployment(before) == old, "deployment changed during preflight")
             print("Verified release, live service, worker and namespace policy. Restarting Argus.", flush=True)
             stopping = True
             self.run("bash", "./kernel.sh", "down")
             require(not self.stack(), "guarded project is still in use")
-            self.run("bash", "./kernel.sh", "up-fileonly", str(pinfile), *self.flags)
+            self.run("bash", "./kernel.sh", "up-fileonly", str(pinfile), *flags(self.target))
             # Capture image ownership before asking for health. A reviewer
             # that exits immediately after startup still belongs to this run.
             known = self.deployment(images, require_running=False)
-            self.verify(known, images)
+            self.verify(known, images, self.target)
         except (OSError, Refuse) as error:
             failed = error
             try:
-                self.restore(before, images, old, known, pinfile, stopping)
+                self.restore(before, images, old, known, rollback, stopping)
             except (OSError, Refuse):
                 raise Refuse("automatic recovery could not be verified. Keep .guarded-upgrade for manual recovery")
         require(os.path.samestat(marker_stat, self.marker.lstat()), "upgrade marker replaced")
@@ -293,8 +331,9 @@ class Upgrade:
 
 
 def main(args):
-    require(len(args) in (3, 4) and (len(args) == 3 or args[3] == "--heimdallm"),
-            "usage: release-install.sh MANIFEST_SHA256 PINS [--heimdallm]")
+    options = tuple(args[3:])
+    require(len(args) >= 3 and options in PROFILES,
+            "usage: release-install.sh MANIFEST_SHA256 PINS [--heimdallm | --managed | --enable-managed]")
     folder, pinpath = Path(args[0]), Path(args[2])
     home = Path(os.environ.get("ARGUS_HOME", str(Path.home() / ".local/share/argus")))
     require(os.getuid() and os.getgid() and re.fullmatch(r"/[a-zA-Z0-9_./-]{1,89}", str(home)),
@@ -307,12 +346,7 @@ def main(args):
             and folder not in pinpath.parents and folder not in home.parents,
             "keep the release, service data and absolute pin path separate")
     version, refs, images = bundle(folder, args[1])
-    extra = len(args) == 4
-    pins = destinations(pinpath, extra)
-    with tempfile.TemporaryDirectory(prefix="argus-release-", dir="/tmp") as tmp:
-        snapshot = Path(tmp) / "pins"
-        snapshot.write_text("".join(k + "=" + v + "\n" for k, v in pins.items()), encoding="ascii")
-        Upgrade(folder, home, extra).install(version, refs, images, pins, snapshot)
+    Upgrade(folder, home, options).install(version, refs, images, pinpath)
 
 
 try:

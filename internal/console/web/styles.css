@@ -228,8 +228,7 @@ body:has(dialog[open]) {overflow:hidden}
 .token-field {position:relative;margin-top:10px}
 .token-entry {min-width:0}
 .token-source {display:flex;align-items:baseline;flex-wrap:wrap;gap:7px 12px;padding-top:10px}
-.token-field .icon-button {position:absolute;right:6px;bottom:5px}
-.token-field input:not([type=checkbox]) {padding:11px 45px 11px 12px;min-height:44px;font-size:14px}
+.token-field input:not([type=checkbox]) {padding:11px 12px;min-height:44px;font-size:14px}
 .signin-form .primary {min-height:43px;font-size:14px}
 .token-help {min-width:0;font-size:13px;color:var(--muted)}
 .token-help>summary {width:fit-content;margin-inline:auto}

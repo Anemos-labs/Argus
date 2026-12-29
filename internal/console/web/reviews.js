@@ -1,6 +1,7 @@
 import {h, svg, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table, eyebrow,
   muted, hash, capitalize, date, relative, fmt, duration, formDialog} from './ui.js';
-import {connectButton, runControl, runDialog, reviewerAvailable, modelList} from './projects.js';
+import {connectButton, runControl, runDialog, reviewerAvailable, modelList, providerHelp, reviewNotice} from './projects.js';
+import {registrationButton} from './registration.js';
 import {findingActions} from './feedback.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
@@ -118,21 +119,23 @@ function onboarding(ctx) {
     heading('Security overview', 'Pull request reviews and project context across your workspace.'),
     h('section', 'intro',
       h('div', 'intro-content', eyebrow('Getting started'),
-        h('h2', '', !s.github ? 'Connect your GitHub App' : available ? 'Choose a repository' : 'GitHub credentials saved'),
-        h('p', '', !s.github ? s.setupLocked ? 'Ask the host admin to configure the App. Check Settings for host requirements and installation steps.' :
-          s.offline ? 'You can save App credentials offline. The host admin must enable a live profile before adding repositories or running reviews.' :
-          'Install the App on selected repositories, then save its credentials. You can start manual reviews without a public webhook.' :
+        h('h2', '', !s.github ? (s.setupLocked ? 'GitHub connection unavailable' : 'Connect your GitHub App') :
+          available ? 'Choose a repository' : 'GitHub credentials saved'),
+        h('p', '', !s.github ? s.setupLocked ? 'GitHub credentials are managed externally. Check Settings for the current connection status.' :
+          s.offline ? 'You can save App credentials offline. Repository discovery and live reviews are unavailable.' :
+          'Connect an existing App or register a private App for selected repositories. Manual reviews work without a public webhook.' :
           available ? 'Add a project to map its default branch. Review policies and project memory stay scoped to each repository.' :
-          'This deployment is offline. Enable GitHub access on the host before adding repositories.'),
-        actions(connectButton(ctx), button('Explore sample data', ctx.toggleDemo, 'eye'))),
+          'This deployment is offline. GitHub verification and repository discovery are unavailable.'),
+        actions(connectButton(ctx), registrationButton(ctx), button('Explore sample data', ctx.toggleDemo, 'eye'))),
       h('img', {src:'./illustration.svg', alt:''})),
     h('div', 'overview-grid',
       panel('Setup checklist', muted((Number(Boolean(s.github)) + Number(Boolean(provider))) + ' of 4'),
         h('ol', 'steps',
-          step(s.github, 'key', 'Configure GitHub', s.setupLocked ? 'App credentials are managed by the host admin.' : 'Save the App ID, private key and webhook secret.'),
+          step(s.github, 'key', 'Connect GitHub', s.setupLocked ? 'App credentials are managed externally.' :
+            s.github ? 'App credentials saved.' : 'Save the numeric App ID, PEM file and webhook secret.'),
           step(false, 'projects', 'Add a project', 'Select a repository from the installation and build its code map.'),
           step(provider, 'engine', 'Check the review runtime', provider ? 'Local checks passed. A test run can verify provider access.' :
-            'Ask the host admin to provision a dedicated provider login, then recheck in Settings.'),
+            providerHelp(ctx)),
           step(false, 'reviews', 'Test a manual review', 'Confirm a known pull request revision. Eligible reviews can publish to GitHub.'))),
       serviceStatus(ctx))];
 }
@@ -220,7 +223,7 @@ export function overview(ctx) {
     heading('Security overview', (ctx.scope || 'All organizations') + ' · Retained review history',
       select('Date range', [[7,'Last 7 days'],[14,'Last 14 days'],[30,'Last 30 days']], range,
         event => ctx.update({days:Number(event.target.value)})), runControl(ctx)),
-    (!(ctx.system.engine || ctx.system.heimdallm) || ctx.system.offline) && note(['Review engine unavailable. ', anchor('settings','View service status','text-link')], 'amber'),
+    reviewNotice(ctx),
     memoryAttention(ctx),
     h('section', {class:'metrics', 'aria-label':'Review metrics'},
       metric('PR reviews', fmt(reviews.length), fmt(done.length) + ' completed', 'reviews'),
@@ -297,6 +300,7 @@ export function reviews(ctx) {
   filter(view.index);
   return [
     heading('Reviews', 'Follow the queue and inspect each pull request review or code map build.', runControl(ctx)),
+    reviewNotice(ctx),
     panel(null, null, h('div', 'filters', search, stateFilter, type, outcome), list)
   ];
 }

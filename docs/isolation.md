@@ -81,8 +81,8 @@ GitHub ── TLS ingress ── github.sock ───────┤
 
 1. Set `ARGUS_HOME` to an absolute data root. Run `deploy/isolated/prepare-live.sh` as the dedicated service account on the destination. For file-only workers use `deploy/isolated/prepare-live.sh --file-only` and skip step 2.
 2. For the gateway profile, follow the [sandbox gateway instructions](sandbox.md). The live image installs the restricted RPC program as `/usr/local/bin/docker`. It expects only the gateway socket at `$ARGUS_HOME/engine/review.sock`. Configure the same absolute `$ARGUS_HOME/work` path, service identity and immutable sandbox image digest on both sides. Run the gateway with a dedicated rootless engine in a disposable networkless worker environment with cgroup limits. The engine and work directories must both be owned by the service identity with mode 0700. Never substitute a Docker daemon socket.
-3. Provision the dedicated Sleipnir login as `$ARGUS_HOME/auth/chatgpt.json` with mode 0600. The folder must be 0700 and dedicated to this login. Leave `config.json` absent or use an empty JSON object. The reviewer needs directory write access for native refresh locks and atomic token rotation. The sandbox never receives this directory. Use the account authorized for Argus and keep personal Sleipnir state separate.
-4. On a trusted operator machine with Go, resolve the four default service names. Inspect the IPv4 destinations before deploying and refresh the pins if their DNS records change.
+3. For [UI-managed credentials](managed-upgrade.md), defer login setup until after startup. Otherwise provision the dedicated Sleipnir login as `$ARGUS_HOME/auth/chatgpt.json` with mode 0600. The folder must be 0700 and dedicated to this login. Leave `config.json` absent or use an empty JSON object. The reviewer needs directory write access for native refresh locks and atomic token rotation. The sandbox never receives this directory. Use the account authorized for Argus and keep personal Sleipnir state separate.
+4. On a trusted operator machine with Go, resolve the four default service names. Use `resolve-heimdallm` for the managed and external Heimdallm profiles. Inspect the IPv4 destinations before deploying and refresh the pins if their DNS records change.
 
 ```sh
 PINS=$(mktemp)
@@ -104,7 +104,7 @@ Run the build on a trusted Linux/amd64 machine. Transfer `argus-egress:local`, `
 deploy/isolated/kernel.sh build-fileonly
 ```
 
-On the target, complete the [shared provisioning](#provision-the-boundary) for file-only workers, including the dedicated login and reviewed `PINS` file. Then run the following commands.
+On the target, complete the [shared provisioning](#provision-the-boundary) for file-only workers. Use the following commands for the default profile. For authenticated provider setup in the UI follow the [managed deployment guide](managed-upgrade.md).
 
 ```sh
 export ARGUS_HOME
@@ -118,7 +118,7 @@ The [worker launcher](../deploy/fileonly/main_linux_amd64.go) grants read-only a
 
 #### Verify a running file-only deployment
 
-Run [verify-fileonly.sh](../deploy/isolated/verify-fileonly.sh) on the Linux Docker host as the service account, with the same `ARGUS_HOME` used for startup. The verifier uses Python 3 with the standard library. Add `--heimdallm` only if that provider was enabled at startup.
+Run [verify-fileonly.sh](../deploy/isolated/verify-fileonly.sh) on the Linux Docker host as the service account, with the same `ARGUS_HOME` used for startup. The verifier uses Python 3 with the standard library. Match the startup profile by adding `--managed` for UI-managed credentials or `--heimdallm` for the external read-only key. Omit both for the default profile.
 
 ```sh
 deploy/isolated/verify-fileonly.sh
@@ -175,7 +175,7 @@ The readiness command confirms the bridge passes a deliberately disallowed reque
 
 ### Optional Heimdallm team
 
-The default deployment has no Heimdallm key mount or route. To opt in, provision an authorized service key at `$ARGUS_HOME/heimdallm.key` as a regular file owned by the service UID, mode 0400 or 0600. Keep it outside the ChatGPT login directory. The [explicit overlay](../deploy/isolated/heimdallm.yml) mounts only this file read-only at `/run/secrets/heimdallm`. The container receives the file path in `HEIMDALLM_API_KEY_FILE`. Never pass the key as a Compose variable or build argument.
+The default deployment has no Heimdallm key mount or route. For [UI-managed credentials](managed-upgrade.md), use the guarded file-only profile with `--managed` and skip manual key provisioning. For the external-key profile, provision an authorized service key at `$ARGUS_HOME/heimdallm.key` as a regular file owned by the service UID, mode 0400 or 0600. Keep it outside the ChatGPT login directory. The [explicit overlay](../deploy/isolated/heimdallm.yml) mounts only this file read-only at `/run/secrets/heimdallm`. The container receives the file path in `HEIMDALLM_API_KEY_FILE`. Never pass the key as a Compose variable or build argument.
 
 The additional host is `api-staging.heimdallm.com`, the endpoint in [Sleipnir v1.22.2](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/internal/session/providers.go#L43-L48) and the [Heimdallm API documentation](https://staging.heimdallm.com/docs). Verify the destination and the project's data-sharing policy before enabling this team. Generate the expanded pins on the trusted machine and inspect the added addresses.
 
@@ -184,7 +184,7 @@ PINS=$(mktemp)
 go run ./deploy/isolated/egress resolve-heimdallm > "$PINS"
 ```
 
-For the Linux namespace profile, start a fresh deployment with `deploy/isolated/kernel.sh up "$PINS" --heimdallm` or `deploy/isolated/kernel.sh up-fileonly "$PINS" --heimdallm`. The launcher rejects additional provider pins without this flag. For the external network profile, update the external firewall and use the same overlay for each Compose command.
+For an external read-only key with Linux namespace filtering, start a fresh deployment with `deploy/isolated/kernel.sh up "$PINS" --heimdallm` or `deploy/isolated/kernel.sh up-fileonly "$PINS" --heimdallm`. The launcher rejects additional provider pins unless an eligible provider profile is selected. For the external network profile, update the external firewall and use the same overlay for each Compose command.
 
 ```sh
 docker compose -f deploy/isolated/live.yml -f deploy/isolated/heimdallm.yml --env-file "$PINS" config --quiet

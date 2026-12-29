@@ -57,6 +57,8 @@ read_pins() {
         seen[$key]=1
         export "${line?}"
     done < "$1"
+    [[ -n "${ARGUS_GITHUB_IPV4:-}" && -n "${ARGUS_API_IPV4:-}" &&
+        -n "${ARGUS_OPENAI_IPV4:-}" && -n "${ARGUS_AUTH_IPV4:-}" ]] || fail 'missing required destination pin'
     if [[ "$ARGUS_GUARD_PROVIDER" == heimdallm ]]; then
         [[ -n "${ARGUS_HEIMDALLM_IPV4:-}" ]] || fail 'missing Heimdallm pin'
     elif [[ -n "${ARGUS_HEIMDALLM_IPV4:-}" ]]; then
@@ -84,11 +86,12 @@ check_kernel() {
           rm -r -- "$dir"' EXIT
     export ARGUS_GITHUB_IPV4=1.1.1.1 ARGUS_API_IPV4=8.8.8.8 ARGUS_OPENAI_IPV4=1.1.1.1 ARGUS_AUTH_IPV4=8.8.8.8
     unset ARGUS_HEIMDALLM_IPV4
+    if [[ "$ARGUS_GUARD_PROVIDER" == heimdallm ]]; then export ARGUS_HEIMDALLM_IPV4=9.9.9.9; fi
     opts=(--pull never --network none --user "$argus_uid:$argus_gid" --cap-drop ALL
           --security-opt no-new-privileges=true --read-only --ipc none --memory 128m --pids-limit 48)
     id=$(docker run -d "${opts[@]}" --label "io.anemos.argus.guard=$ARGUS_GUARD_ID" \
         --mount "type=bind,src=$dir,dst=/run/argus-egress" -e ARGUS_GUARD_PARENT -e ARGUS_GUARD_ID -e ARGUS_GUARD_PROVIDER \
-        -e ARGUS_GITHUB_IPV4 -e ARGUS_API_IPV4 -e ARGUS_OPENAI_IPV4 -e ARGUS_AUTH_IPV4 \
+        -e ARGUS_GITHUB_IPV4 -e ARGUS_API_IPV4 -e ARGUS_OPENAI_IPV4 -e ARGUS_AUTH_IPV4 -e ARGUS_HEIMDALLM_IPV4 \
         "$egress_image" guarded-broker)
     identify_broker "$id" none
     [[ ! -S "$dir/proxy.sock" ]] || fail 'unguarded proxy started'
@@ -114,15 +117,30 @@ check_kernel() {
     exit 0
 }
 
+profile=default
+select_profile() {
+    case "$1" in
+        --heimdallm) profile=heimdallm ;;
+        --managed) profile=managed ;;
+        *) fail 'select exactly one of --heimdallm or --managed' ;;
+    esac
+    # Both provider profiles need the same broker policy. Only the reviewer
+    # mount and its credential management mode differ.
+    export ARGUS_GUARD_PROVIDER=heimdallm
+}
+
 case "${1:-}" in
     build) build_images live; exit ;;
     build-fileonly) build_images fileonly; exit ;;
-    check) check_kernel ;;
+    check)
+        [[ $# -le 2 ]] || fail 'usage: kernel.sh check [--heimdallm | --managed]'
+        if [[ $# == 2 ]]; then select_profile "$2"; fi
+        check_kernel
+        ;;
     up|up-fileonly)
-        [[ $# == 2 || ( $# == 3 && "$3" == --heimdallm ) ]] || fail "usage: kernel.sh $1 PINS [--heimdallm]"
-        if [[ "${3:-}" == --heimdallm ]]; then
-            export ARGUS_GUARD_PROVIDER=heimdallm
-        fi
+        [[ $# == 2 || $# == 3 ]] || fail 'expected a pin file and at most one provider profile'
+        if [[ $# == 3 ]]; then select_profile "$3"; fi
+        [[ "$profile" != managed || "$1" == up-fileonly ]] || fail '--managed requires up-fileonly'
         read_pins "$2"
         if [[ "$1" == up-fileonly ]]; then
             # Compose interpolates live.yml before the overlay removes this key.
@@ -137,7 +155,7 @@ case "${1:-}" in
         export ARGUS_GITHUB_IPV4=disabled ARGUS_API_IPV4=disabled ARGUS_OPENAI_IPV4=disabled
         export ARGUS_AUTH_IPV4=disabled ARGUS_SANDBOX_IMAGE=disabled
         ;;
-    *) fail 'usage: kernel.sh build | build-fileonly | check | up PINS [--heimdallm] | up-fileonly PINS [--heimdallm] | down' ;;
+    *) fail 'usage: kernel.sh build | build-fileonly | check [--heimdallm | --managed] | up PINS [--heimdallm] | up-fileonly PINS [--heimdallm | --managed] | down' ;;
 esac
 
 # Compose interpolates the base file before applying !reset. The external
@@ -145,7 +163,7 @@ esac
 export ARGUS_EGRESS_NETWORK=unused-guarded-network
 compose=(docker compose --env-file /dev/null -p argus-guarded -f "$here/live.yml")
 if [[ "$1" == up-fileonly ]]; then compose+=(-f "$here/fileonly.yml"); fi
-if [[ "$ARGUS_GUARD_PROVIDER" == heimdallm ]]; then compose+=(-f "$here/heimdallm.yml"); fi
+if [[ "$profile" != default ]]; then compose+=(-f "$here/$profile.yml"); fi
 compose+=(-f "$here/kernel.yml")
 "${compose[@]}" config --quiet
 [[ -d "$ARGUS_HOME" ]] || fail 'prepare the private service directory first'
@@ -174,6 +192,7 @@ admin_socket_path=$ARGUS_HOME/run/admin.sock
 for path in run state work auth egress webhook; do private_dir "$ARGUS_HOME/$path"; done
 if [[ "$1" == up-fileonly ]]; then
     private_dir "$ARGUS_HOME/auth/locks"
+    if [[ "$profile" == managed ]]; then private_dir "$ARGUS_HOME/providers"; fi
 else
     private_dir "$ARGUS_HOME/engine"
 fi

@@ -91,9 +91,9 @@ func (s *Service) refreshEngine(w http.ResponseWriter, r *http.Request) {
 		reject(w, 409, "Provider checks require a live deployment.")
 		return
 	}
-	if s.refresh != nil {
+	if s.refresh != nil || s.providers.pending != nil {
 		s.mu.Unlock()
-		reject(w, 409, "A provider check is already running.")
+		reject(w, 409, "A provider operation is already running.")
 		return
 	}
 	if r.Context().Err() != nil {
@@ -136,7 +136,7 @@ func (s *Service) refreshEngine(w http.ResponseWriter, r *http.Request) {
 
 // Provider choice is project-scoped. An empty model list selects Astra.
 func (s *Service) providerReady(models []string) bool {
-	if s.db.ModelPause != "" {
+	if s.db.ModelPause != "" || s.providers.pending != nil {
 		return false
 	}
 	if len(models) == 0 {

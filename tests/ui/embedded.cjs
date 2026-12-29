@@ -94,7 +94,7 @@ async function openService(t, catalog, corpus = '', viaFile = false) {
       await page.waitForFunction(() => document.querySelector('input[type=file]').files.length===0);
       assert.equal(await password.inputValue(),'');
     }
-    await page.getByRole('button',{name:'Show access token'}).click();
+    assert.equal(await page.getByRole('button',{name:/Show access token/}).count(),0);
     await select(Buffer.from(token+'\r\n'));
     await page.getByText(/Token loaded locally/).waitFor();
     assert.deepEqual(sent,[]);

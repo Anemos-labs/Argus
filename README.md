@@ -36,7 +36,7 @@ REVIEWER_STATE="$state" REVIEWER_ADMIN_TOKEN_FILE="$state/admin.token" go run ./
 
 **An offline console cannot review pull requests.** The [deployment guide](docs/isolation.md) covers an offline installation and a separate live profile. Live reviews need restricted outbound HTTPS, an authorized [model login](docs/harness.md) and either the [file-only worker](docs/file-only.md) or a [dedicated sandbox worker](docs/sandbox.md). Manual PR selection works without a public endpoint. Signed webhook deliveries require separate HTTPS ingress. Never expose the admin listener or mount a host Docker socket into Argus.
 
-Use [verified upgrades](docs/guarded-upgrades.md) for an existing guarded file-only installation. **Settings → Recheck runtime** validates local isolation and provider file requirements. Confirm provider access with a small synthetic evaluation.
+On a managed installation, [connect ChatGPT through Sleipnir or add a Heimdallm key](docs/provider-setup.md) in **Settings → Review providers**. Saved credentials never appear in the dashboard. **Recheck runtime** checks local isolation and provider files without starting a model. See [verified upgrades](docs/guarded-upgrades.md) for existing guarded installations.
 
 ## Connect GitHub
 

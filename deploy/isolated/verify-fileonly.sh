@@ -3,7 +3,8 @@
 set -euo pipefail
 # shellcheck source=deploy/isolated/common.sh
 source "$(dirname -- "$0")/common.sh"
-[[ $# == 0 || ( $# == 1 && "$1" == --heimdallm ) ]] || fail 'usage: verify-fileonly.sh [--heimdallm]'
+[[ $# == 0 || ( $# == 1 && ( "$1" == --heimdallm || "$1" == --managed ) ) ]] ||
+    fail 'usage: verify-fileonly.sh [--heimdallm | --managed]'
 [[ "$(uname -s)" == Linux ]] || fail 'use the Linux Docker host'
 command -v python3 >/dev/null || fail 'Python 3 is required'
 local_docker
@@ -23,7 +24,8 @@ import subprocess
 import sys
 
 home = sys.argv[1]
-extra = sys.argv[2] == "--heimdallm"
+managed = sys.argv[2] == "--managed"
+extra = managed or sys.argv[2] == "--heimdallm"
 identity = f"{os.getuid()}:{os.getgid()}"
 project = "argus-guarded"
 roles = {"broker", "bridge", "reviewer"}
@@ -111,7 +113,9 @@ def environment(role, cid):
                         REVIEWER_CHATGPT_FILE="/run/argus-auth/chatgpt.json",
                         REVIEWER_BENCH_CORPUS="/usr/share/argus/fixtures",
                         HTTPS_PROXY="http://127.0.0.1:18080", NO_PROXY="localhost,127.0.0.1")
-        if extra:
+        if managed:
+            expected.update(ARGUS_MANAGED_PROVIDERS="1", HEIMDALLM_API_KEY_FILE="/run/argus-providers/heimdallm.key")
+        elif extra:
             expected["HEIMDALLM_API_KEY_FILE"] = "/run/secrets/heimdallm"
     if role == "broker":
         guard = inspect(cid, '{{index .Config.Labels "io.anemos.argus.guard"}}')
@@ -149,7 +153,9 @@ def mounts(role, data):
         expected = {"/var/lib/argus/" + d: (d, True) for d in ("run", "webhook", "state")}
         expected.update({home + "/work": ("work", True), "/run/argus-auth": ("auth", True),
                          "/run/secrets/argus-admin": ("admin.token", False)})
-        if extra:
+        if managed:
+            expected["/run/argus-providers"] = ("providers", True)
+        elif extra:
             expected["/run/secrets/heimdallm"] = ("heimdallm.key", False)
         tmp = data["Tmpfs"] or {}
         require(set(tmp) == {"/tmp"} and sorted(tmp["/tmp"].split(",")) ==
@@ -206,10 +212,17 @@ def verify(role, cid, bridge):
     return data
 
 
-def sockets():
-    for sub in ("", "run", "webhook", "state", "work", "auth", "auth/locks", "egress"):
+def service_dirs():
+    dirs = ["", "run", "webhook", "state", "work", "auth", "auth/locks", "egress"]
+    if managed:
+        dirs.append("providers")
+    for sub in dirs:
         info = os.lstat(os.path.join(home, sub))
         require(info.st_uid == os.getuid() and info.st_mode == stat.S_IFDIR | 0o700, "unsafe service directory")
+
+
+def sockets():
+    service_dirs()
     admin = home + "/run/admin.sock"
     for path in (admin, home + "/webhook/github.sock", home + "/egress/proxy.sock"):
         info = os.lstat(path)

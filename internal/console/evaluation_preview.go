@@ -160,7 +160,7 @@ func (e *Evaluator) reviewBatch(ctx context.Context, req evaluationRequest, laun
 		approval, found = e.previews.open[req.PreviewID]
 		delete(e.previews.open, req.PreviewID)
 		replace := approval.state.plan.Mode == "replace" || approval.state.plan.Mode == "repeat"
-		if !found || !e.available || e.paused || !time.Now().Before(approval.expires) ||
+		if !found || !e.available || e.paused || e.changing || !time.Now().Before(approval.expires) ||
 			approval.options != o || replace != req.ConfirmTransition {
 			e.mu.Unlock()
 			return empty, errPreviewChanged
@@ -186,7 +186,7 @@ func (e *Evaluator) reviewBatch(ctx context.Context, req evaluationRequest, laun
 		return empty, e.launchLocked(o, req.Corpus, &approval)
 	}
 	plan := state.plan
-	if e.available && !e.paused {
+	if e.available && !e.paused && !e.changing {
 		plan.PreviewID = e.previews.remember(evaluationApproval{options: o, state: state})
 		plan.Launchable = true
 	}

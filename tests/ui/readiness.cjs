@@ -5,7 +5,7 @@ const {role,link,heading,last,fixture,session,navigate,auditLayout} = require('.
 
 function freshSetup() {
   const state = fixture();
-  Object.assign(state.system,{runtime:'file-only',engine:false,engineStatus:'Install the service login.',
+  Object.assign(state.system,{runtime:'file-only',engine:false,engineStatus:'No local Astra login.',
     appName:'',github:false,webhook:false,benchmark:false,corpora:[],planCorpora:['fixtures']});
   state.projects = [];
   return state;
@@ -18,14 +18,15 @@ test('first install distinguishes the App, provider login, worker mode and webho
   await page.getByText('Webhook handler').waitFor();
   await link(page,'View setup').click();
   await heading(page,'Settings').waitFor();
-  await page.getByText('Install the service login.').waitFor();
+  await page.getByText('No local Astra login.').waitFor();
   await page.getByText(/Login validity, quota and model access remain unverified/).waitFor();
   await page.getByText(/Delivery is unverified here/).waitFor();
   await role(page,'Setup guide').click();
   await page.getByText(/A GitHub admin creates an App/).waitFor();
   for (const id of ['provider','key','isolation','webhook']) await page.locator('#' + id + '-guide summary').click();
-  await page.getByText('sleipnir login chatgpt',{exact:true}).waitFor();
-  await page.getByText(/Never paste provider credentials/).waitFor();
+  await page.getByText(/Keep passwords, session files and login codes out of Argus/).waitFor();
+  await page.getByText(/Provider credentials are read-only in this console/).waitFor();
+  assert.doesNotMatch(await page.locator('main').innerText(),/host admin|sleipnir login|SLEIPNIR_HOME|ARGUS_HOME|HEIMDALLM_API_KEY_FILE|chmod/i);
   await page.getByText(/signed ping/).waitFor();
   assert.equal(await page.locator('.setup-panels input,.setup-panels textarea').count(),0);
   assert.equal(calls.length,0);
@@ -35,7 +36,7 @@ test('first install distinguishes the App, provider login, worker mode and webho
     assert.deepEqual(await auditLayout(page),[], 'expanded setup at ' + width);
   }
   await role(page,'Connect GitHub').click();
-  await page.getByText(/private, unencrypted file/).waitFor();
+  await page.getByRole('dialog').getByText(/private, unencrypted file/).waitFor();
   await role(page,'Cancel').click();
   assert.equal(calls.length,0);
 });
@@ -64,7 +65,7 @@ test('runtime recheck is explicit and single-flight, retains guides and reloads 
   await page.getByText('Astra login files meet local requirements.').waitFor();
   await page.getByText(/Local check completed/).waitFor();
   await page.getByText('Local checks passed',{exact:true}).waitFor();
-  await page.getByText('sleipnir login chatgpt',{exact:true}).waitFor();
+  await page.getByText(/Keep passwords, session files and login codes out of Argus/).waitFor();
   assert.equal(await role(page,'Recheck runtime').isEnabled(),true);
   await link(page,'Open evaluations').click();
   await role(page,'Start evaluation').waitFor();
@@ -77,7 +78,7 @@ test('a completed local check can leave both providers unavailable or enable onl
   Object.assign(state.system,{github:true,appName:'Sample App',webhook:true,setupLocked:true});
   const {page,calls} = await session(t,{state});
   await navigate(page,'settings');
-  await page.getByText(/Credentials are managed on the host/).waitFor();
+  await page.getByText(/App credentials are read-only in this console/).waitFor();
   assert.equal(await role(page,'Replace credentials').count(),0);
   await role(page,'Add project').waitFor();
   await role(page,'Recheck runtime').click();
@@ -96,17 +97,18 @@ test('runtime conflicts recover, and a failed worker recheck disables stale revi
   let attempts = 0;
   let stateRequests = 0;
   const {page,calls} = await session(t,{state,respondState:() => {stateRequests++;},respond:() => {
-    if (++attempts === 1) return {status:409,json:{error:'A provider check is already running.'}};
+    if (++attempts === 1) return {status:409,json:{error:'untrusted-provider-message'}};
     Object.assign(state.system,{engine:false,heimdallm:false,benchmark:false,corpora:[],
       engineStatus:'File-only isolation checks failed.'});
-    return {status:503,json:{error:'Runtime requirements failed.'}};
+    return {status:503,json:{error:'untrusted-provider-message'}};
   }});
   await navigate(page,'settings');
   await role(page,'Recheck runtime').click();
   await page.getByRole('alert').getByText(/already running/).waitFor();
   assert.ok(stateRequests >= 2);
   await role(page,'Recheck runtime').click();
-  await page.getByRole('alert').getByText('Runtime requirements failed.').waitFor();
+  await page.getByRole('alert').getByText(/Runtime requirements failed/).waitFor();
+  assert.ok(!(await page.content()).includes('untrusted-provider-message'));
   await page.getByText('File-only isolation checks failed.').waitFor();
   assert.equal(await link(page,'Open evaluations').count(),0);
   await navigate(page,'reviews');

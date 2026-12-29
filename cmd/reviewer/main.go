@@ -213,6 +213,17 @@ func load(get func(string) string) (config, error) {
 	default:
 		return c, errors.New("ARGUS_WORKER_MODE must be docker or file-only")
 	}
+	switch def("ARGUS_MANAGED_PROVIDERS", "0") {
+	case "0":
+	case "1":
+		if !r.FileOnly || r.ChatGPTFile != "/run/argus-auth/chatgpt.json" ||
+			r.HeimdallmKey != "/run/argus-providers/heimdallm.key" || def("HTTPS_PROXY", "") != "http://127.0.0.1:18080" {
+			return c, errors.New("managed providers require the guarded file-only profile")
+		}
+		s.ManagedProviders = true
+	default:
+		return c, errors.New("ARGUS_MANAGED_PROVIDERS must be 0 or 1")
+	}
 	if !regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$").MatchString(r.Bot) {
 		return c, errors.New("invalid bot name")
 	}

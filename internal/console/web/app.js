@@ -83,21 +83,15 @@ function signIn(message = '') {
   const error = h('div', {role: 'alert', class: 'form-error', hidden: !message}, message);
   const input = h('input', {type: 'password', autocomplete: 'off', required: true,
     autocapitalize: 'off', spellcheck: 'false', placeholder: 'Enter your access token'});
-  const reveal = iconButton('eye', 'Show access token', () => {
-    const hidden = input.type === 'password';
-    input.type = hidden ? 'text' : 'password';
-    reveal.setAttribute('aria-label', reveal.title = hidden ? 'Hide access token' : 'Show access token');
-  });
   const submit = h('button', {class: 'button primary', type: 'submit'}, 'Sign in', icon('arrow'));
   const fileState = h('small', {role:'status',hidden:true});
   const file = h('input', {type:'file',accept:'.token',hidden:true,'aria-label':'Admin token file'});
   const selectFile = h('button',{type:'button',class:'text-link',onclick:() => file.click()},'Choose token file');
-  const controls = [input, submit, reveal, selectFile, file];
+  const controls = [input, submit, selectFile, file];
   const busy = loading => controls.forEach(el => el.disabled = loading);
   const clear = () => {
     input.value = '';
     input.type = 'password';
-    reveal.setAttribute('aria-label', reveal.title = 'Show access token');
     fileState.hidden = true;
     fileState.textContent = '';
   };
@@ -138,7 +132,7 @@ function signIn(message = '') {
     h('h1', '', 'Sign in to Argus'),
     h('p', '', 'Manage pull request reviews across your GitHub organizations.'),
     h('div', 'token-entry',
-      h('div', 'token-field',field('Console access token',input),reveal),
+      h('div', 'token-field',field('Console access token',input)),
       h('div','token-source',selectFile,file,fileState)),
     error, submit, help, h('div', 'privacy', icon('lock', 15), 'Argus uses an HTTP-only session cookie.'));
   form.addEventListener('submit', async event => {
@@ -269,7 +263,8 @@ async function recheckRuntime() {
     const result = await access('engine/refresh', {});
     if (result?.ok !== true) throw new Error('Argus could not confirm the runtime check.');
   } catch (err) {
-    check.error = err.message;
+    check.error = true;
+    check.status = err.status || 0;
   }
   // A failed worker check can disable both providers and evaluations.
   // Authentication changes discard the old request and its result.
@@ -318,6 +313,8 @@ function context() {
   return {scope, orgs, projects, runs, data, system: data.system, demo: Boolean(demo), view, go, get: path => access(path), post: access, change,
     chooseScope, toggleDemo, runtimeCheck, recheckRuntime, failure, sessionEpoch,
     refreshState: () => epoch === sessionEpoch && refresh(true),
+    currentSystem: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.system : null,
+    currentProviderSetup: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.system?.providerSetup : null,
     currentModelPause: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.system?.modelPause : null,
     update: patch => { Object.assign(view, patch); render(); }};
 }
@@ -462,4 +459,9 @@ function poll() {
 }
 document.addEventListener('visibilitychange', poll);
 setInterval(poll, 15000);
+// Refresh the local console only, while the operator is in the short
+// browser sign-in flow. Polling never contacts a provider.
+setInterval(() => {
+  if (['starting','authorize','exchanging','confirm','saving','busy'].includes(snapshot?.system.providerSetup?.phase)) poll();
+}, 1800);
 refresh();

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const axe = require('axe-core');
-const {role, fixture, session, navigate, auditLayout} = require('./browser.cjs');
+const {role, fixture, session, navigate, auditLayout, submit} = require('./browser.cjs');
 
 function unconfigured(overrides = {}) {
   const state = fixture();
@@ -107,8 +107,12 @@ test('registration is unavailable before sign-in and after leaving setup', async
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('GitHub organization', {exact:true}).fill('Example-Name');
   await navigate(page, 'overview');
-  await role(dialog, 'Open GitHub').click();
-  assert.equal(await role(dialog, 'Open GitHub').isDisabled(), true);
+  await dialog.waitFor({state:'hidden'});
+  await page.locator('dialog').waitFor({state:'detached'});
+  assert.equal((await page.content()).includes('Example-Name'), false);
+  await role(page, 'Register App').click();
+  assert.equal(await dialog.getByLabel('GitHub organization',{exact:true}).inputValue(),'');
+  assert.equal(await role(dialog,'Open GitHub').isDisabled(),true);
   assert.deepEqual(await opened(), []);
 });
 
@@ -123,4 +127,183 @@ test('expired sessions discard unsubmitted organization names', async t => {
   await page.locator('dialog').waitFor({state:'detached'});
   assert.equal((await page.content()).includes('Example-Name'), false);
   assert.deepEqual(await opened(), []);
+});
+
+// Inert file envelopes exercise only the browser handoff. No actual keys or
+// provider logins are generated, imported from disk or sent over a network.
+const keyText = '-----BEGIN RSA PRIVATE KEY-----\nU3ludGhldGlj\n-----END RSA PRIVATE KEY-----\n';
+const synthetic = 'example-only-for-browser-tests-00000';
+const input = (dialog, name) => dialog.locator('input[name=' + name + ']');
+
+async function fillApp(dialog, {key=keyText,secret=synthetic}={}) {
+  await input(dialog,'appId').fill('42');
+  await input(dialog,'key').setInputFiles({name:'example.pem',mimeType:'text/plain',buffer:Buffer.from(key)});
+  // Firefox drops DEL during simulated typing. Supply this input exactly
+  // to exercise the same local byte validation on all three engines.
+  if (secret.includes('\u007f')) await input(dialog,'secret').evaluate((el,value)=>{el.value=value;},secret);
+  else await input(dialog,'secret').fill(secret);
+}
+
+async function blank(dialog) {
+  assert.equal(await input(dialog,'appId').inputValue(),'');
+  assert.equal(await input(dialog,'key').evaluate(el=>el.files.length),0);
+  assert.equal(await input(dialog,'secret').inputValue(),'');
+  assert.equal(await dialog.evaluate(el=>el.innerHTML.includes('-----BEGIN')),false);
+}
+
+async function checkState(page) {
+  const loaded = page.waitForResponse(res=>res.url().endsWith('/api/state'));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await (await loaded).finished();
+  await page.waitForFunction(() => !document.querySelector('#refresh')?.hasAttribute('aria-busy'));
+}
+
+test('new App registration leads to a blank, file-only credential form with manual review guidance', async t => {
+  const {page,calls,opened} = await setup(t,{width:320});
+  await navigate(page,'overview');
+  await role(page,'Register App').click();
+  const registration = page.getByRole('dialog',{name:'Register a GitHub App'});
+  const owner = registration.getByLabel('GitHub organization',{exact:true});
+  const next = role(registration,'Continue to credentials');
+  assert.equal(await next.count(),0);
+  await owner.fill('Test-Organization');
+  await role(registration,'Open GitHub').click();
+  await next.waitFor();
+  await owner.fill('Another-Organization');
+  assert.equal(await next.count(),0);
+  await role(registration,'Open GitHub').click();
+  await next.click();
+  const dialog = page.getByRole('dialog',{name:'Connect GitHub App'});
+  await blank(dialog);
+  assert.equal(await dialog.locator('textarea').count(),0);
+  assert.equal(await input(dialog,'key').getAttribute('type'),'file');
+  assert.equal(await input(dialog,'secret').getAttribute('type'),'password');
+  assert.equal(await input(dialog,'secret').getAttribute('autocomplete'),'new-password');
+  assert.equal(await dialog.getByRole('button',{name:/reveal|show secret/i}).count(),0);
+  await dialog.getByText(/even for manual reviews/).waitFor();
+  await dialog.getByText(/private, unencrypted file/).waitFor();
+  await fillApp(dialog);
+  await page.evaluate(axe.source);
+  for (const width of [320,390,780,1300]) {
+    await page.setViewportSize({width,height:710});
+    assert.deepEqual(await auditLayout(page),[]);
+  }
+  assert.equal(await page.evaluate(value=>document.body.innerHTML.includes(value),synthetic),false);
+  assert.equal((await opened()).length,2);
+  assert.equal(calls.length,0);
+  await submit(page,'Save credentials');
+  assert.deepEqual(calls,[{target:'/api/setup',method:'POST',data:{appId:42,privateKey:keyText,webhookSecret:synthetic}}]);
+  assert.deepEqual(await page.evaluate(value=>[location.href.includes(value),document.body.innerHTML.includes(value),
+    localStorage.length,sessionStorage.length],synthetic),[false,false,0,0]);
+  assert.equal((await opened()).length,2);
+});
+
+test('invalid webhook and PEM inputs are discarded locally without any setup request', async t => {
+  const {page,calls} = await setup(t);
+  await role(page,'Connect GitHub').click();
+  const dialog = page.getByRole('dialog');
+  for (const [data,reason] of [
+    [{secret:'x'.repeat(31)},/32–512 bytes/],
+    [{secret:'é'.repeat(257)},/32–512 bytes/],
+    [{secret:synthetic + ' '},/32–512 bytes/],
+    [{secret:synthetic + '\u007f'},/32–512 bytes/],
+    [{key:'x'.repeat(16385)},/16 KiB/],
+    [{key:'No PEM document'},/one unencrypted RSA/],
+    [{key:keyText+keyText},/one unencrypted RSA/],
+    [{key:keyText.replaceAll('RSA PRIVATE KEY','ENCRYPTED PRIVATE KEY')},/one unencrypted RSA/]
+  ]) {
+    await fillApp(dialog,data);
+    await role(dialog,'Save credentials').click();
+    await dialog.getByRole('alert').filter({hasText:reason}).waitFor();
+    await blank(dialog);
+    assert.equal(calls.length,0);
+  }
+});
+
+test('replacement needs fresh confirmation after failure and never echoes submitted data or server detail', async t => {
+  const {page,calls} = await setup(t,{state:unconfigured({github:true}),respond:call=>({
+    status:422,json:{error:'Unexpected detail ' + call.data.webhookSecret + ' ' + call.data.privateKey}
+  })});
+  await role(page,'Replace credentials').click();
+  const dialog = page.getByRole('dialog');
+  const confirm = dialog.getByLabel(/Replace the stored credentials/);
+  await fillApp(dialog);
+  await role(dialog,'Replace credentials').click();
+  assert.equal(calls.length,0);
+  await confirm.check();
+  await role(dialog,'Replace credentials').click();
+  await dialog.getByRole('alert').filter({hasText:/GitHub could not verify/}).waitFor();
+  await blank(dialog);
+  assert.equal(await confirm.isChecked(),false);
+  assert.equal(await page.evaluate(value=>document.body.innerHTML.includes(value),synthetic),false);
+  assert.equal((await page.content()).includes('Unexpected detail'),false);
+  await fillApp(dialog);
+  await role(dialog,'Replace credentials').click();
+  assert.equal(calls.length,1);
+  await submit(page,'Cancel');
+  await role(page,'Replace credentials').click();
+  await blank(dialog);
+  assert.equal(await confirm.isChecked(),false);
+});
+
+test('setup changes during an open dialog block registration and cannot turn a connection into a replacement', async t => {
+  const state = unconfigured();
+  const {page,calls,opened} = await setup(t,{state});
+  await role(page,'Register App').click();
+  const dialog = page.getByRole('dialog');
+  const owner = dialog.getByLabel('GitHub organization',{exact:true});
+  await owner.fill('Sample-Org');
+  state.system.setupLocked = true;
+  await checkState(page);
+  await role(dialog,'Open GitHub').click();
+  await dialog.getByText(/Setup changed/).waitFor();
+  assert.equal(await owner.inputValue(),'');
+  assert.equal(await role(dialog,'Open GitHub').isDisabled(),true);
+  assert.deepEqual(await opened(),[]);
+  await submit(page,'Close');
+  state.system.setupLocked = false;
+  await role(page,'Refresh state').click();
+  await role(page,'Connect GitHub').click();
+  await fillApp(dialog);
+  state.system.github = true;
+  await checkState(page);
+  await role(dialog,'Save credentials').click();
+  await dialog.getByRole('alert').filter({hasText:/Setup changed/}).waitFor();
+  await blank(dialog);
+  assert.deepEqual(calls,[]);
+  await submit(page,'Cancel');
+  await role(page,'Replace credentials').waitFor();
+});
+
+test('navigation and session expiry during a file read do not submit a stale request', async t => {
+  const {page,calls,expire} = await setup(t);
+  await page.evaluate(() => {
+    const read = File.prototype.text;
+    File.prototype.text = async function () {
+      await new Promise(resolve=>{window.finishReading = resolve;});
+      return read.call(this);
+    };
+  });
+  for (const lost of [false,true]) {
+    await role(page,'Connect GitHub').click();
+    const dialog = page.getByRole('dialog');
+    await fillApp(dialog);
+    await role(dialog,'Save credentials').click();
+    await role(dialog,'Working…').waitFor();
+    await blank(dialog);
+    if (lost) {
+      expire();
+      await checkState(page);
+      await page.getByLabel('Console access token').waitFor();
+    } else await navigate(page,'overview');
+    await page.evaluate(() => { window.finishReading(); delete window.finishReading; });
+    await page.locator('dialog').waitFor({state:'detached'});
+    if (lost) {
+      await page.getByLabel('Console access token').fill('synthetic-token');
+      await role(page,'Sign in').click();
+      await page.locator('.intro').waitFor();
+    }
+    assert.deepEqual(calls,[]);
+    assert.equal(await page.evaluate(value=>document.body.innerHTML.includes(value),synthetic),false);
+  }
 });

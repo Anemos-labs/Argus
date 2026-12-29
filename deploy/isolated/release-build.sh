@@ -23,7 +23,7 @@ done
 
 mkdir -- "$out"
 install -m 0700 "$here"/{common,kernel,verify-fileonly,release-install}.sh "$out/"
-install -m 0600 "$here"/{live,fileonly,heimdallm,kernel}.yml "$out/"
+install -m 0600 "$here"/{live,fileonly,heimdallm,managed,kernel}.yml "$out/"
 for i in "${!roles[@]}"; do
     role=${roles[i]}
     ref=${refs[i]}
@@ -38,7 +38,7 @@ docker image save --output "$out/images.tar" "${refs[@]}"
 (
     cd -- "$out"
     sha256sum images.tar images.txt release-install.sh common.sh kernel.sh verify-fileonly.sh \
-        live.yml fileonly.yml heimdallm.yml kernel.yml > SHA256SUMS
+        live.yml fileonly.yml heimdallm.yml managed.yml kernel.yml > SHA256SUMS
     printf 'Keep the following manifest digest in the trusted release record.\n'
     sha256sum SHA256SUMS
 )

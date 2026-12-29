@@ -19,6 +19,7 @@ import (
 	"github.com/anemos-labs/argus/internal/harness"
 	"github.com/anemos-labs/argus/internal/memory"
 	"github.com/anemos-labs/argus/internal/modelcatalog"
+	"github.com/anemos-labs/argus/internal/providerstore"
 	"github.com/anemos-labs/argus/internal/queue"
 	"github.com/anemos-labs/argus/internal/review"
 	"github.com/anemos-labs/argus/internal/webhook"
@@ -29,6 +30,7 @@ type Config struct {
 	Workers                     int
 	Review                      review.Config
 	Live                        bool
+	ManagedProviders            bool
 	Credentials                 *appconfig.Input
 	Log                         *slog.Logger
 }
@@ -48,6 +50,7 @@ type Service struct {
 	engineStatus string
 	checks       engineChecks
 	refresh      *engineRefresh
+	providers    providerControls
 	closing      bool
 	pauseUnsaved bool
 	mu           sync.Mutex
@@ -86,6 +89,16 @@ func openWithChecks(ctx context.Context, c Config, checks engineChecks) (*Servic
 	s := &Service{cfg: c, mem: mem, db: db, checks: checks,
 		approvals: make(map[string]permit), approvedJobs: make(map[*webhook.Approval]permit), execute: func(ctx context.Context, r *review.Runner, j webhook.Job) review.Outcome { return r.Run(ctx, j) }}
 	s.engineStatus = "Offline deployment. Review execution and GitHub access are disabled."
+	if c.ManagedProviders {
+		if !c.Live || !c.Review.FileOnly {
+			return nil, errors.New("managed provider setup requires file-only execution")
+		}
+		store, err := providerstore.Open(c.Review.ChatGPTFile, c.Review.HeimdallmKey)
+		if err != nil {
+			return nil, errors.New("managed provider storage unavailable")
+		}
+		s.providers = newProviderControls(store)
+	}
 	if c.Live {
 		s.models = modelcatalog.New().List
 		s.replay, err = webhook.OpenReplayStore(filepath.Join(c.State, "webhooks", "receipts.json"), webhook.DefaultReplayWindow)
@@ -145,7 +158,12 @@ func (s *Service) Close() {
 	s.engine, s.heimdallm, s.engineStatus = false, false, "Service is shutting down."
 	s.eval.applyReadiness(evaluationReadiness{})
 	refresh := s.refresh
+	change := s.providers.pending
 	s.mu.Unlock()
+	if change != nil {
+		change.cancel()
+		<-change.done
+	}
 	if refresh != nil {
 		refresh.cancel()
 		<-refresh.done

@@ -5,6 +5,7 @@ package adminauth
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -36,6 +37,7 @@ type session struct {
 	origin  string
 	created time.Time
 	last    time.Time
+	done    chan struct{}
 }
 
 func (s session) expired(now time.Time) bool {
@@ -43,6 +45,49 @@ func (s session) expired(now time.Time) bool {
 }
 
 type digest = [sha256.Size]byte
+
+type sessionContextKey struct{}
+
+// Binding lets an API handler keep a multi-step action inside one authenticated
+// session, without keeping or returning the cookie. Active never extends a login.
+type Binding struct {
+	handler *handler
+	id      digest
+	origin  string
+}
+
+func (b Binding) String() string   { return "console session" }
+func (b Binding) GoString() string { return b.String() }
+func (b Binding) Active() bool {
+	h := b.handler
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, ok := h.sessions[b.id]
+	return ok && b.origin == s.origin && !s.expired(h.now())
+}
+
+// Done closes on logout, replacement or eviction. Call Active before any
+// commit because an idle session can also expire without a new request.
+func (b Binding) Done() <-chan struct{} {
+	if h := b.handler; h != nil {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if s, ok := h.sessions[b.id]; ok && b.origin == s.origin && !s.expired(h.now()) {
+			return s.done
+		}
+	}
+	done := make(chan struct{})
+	close(done)
+	return done
+}
+
+func Current(r *http.Request) Binding {
+	b, _ := r.Context().Value(sessionContextKey{}).(Binding)
+	return b
+}
 
 type handler struct {
 	api, static http.Handler
@@ -128,7 +173,8 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	logout := path == "/api/logout"
-	if !h.authenticate(cookieID(r), origin, logout) {
+	id := cookieID(r)
+	if !h.authenticate(id, origin, logout) {
 		reject(w, http.StatusUnauthorized, "sign in required")
 		return
 	}
@@ -136,7 +182,8 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		setSession(w, r, "")
 		return
 	}
-	h.api.ServeHTTP(w, r)
+	binding := Binding{handler: h, id: id, origin: origin}
+	h.api.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionContextKey{}, binding)))
 }
 
 // Check the actual socket as well as Host. A forwarded TCP connection should
@@ -267,16 +314,18 @@ func (h *handler) issue(candidate, previous digest, origin string) (string, time
 	var oldest time.Time
 	for id, s := range h.sessions {
 		if s.expired(now) || (id == previous && s.origin == origin) {
+			close(s.done)
 			delete(h.sessions, id)
 		} else if oldest.IsZero() || s.created.Before(oldest) {
 			oldest, oldestID = s.created, id
 		}
 	}
 	if len(h.sessions) >= maxSessions {
+		close(h.sessions[oldestID].done)
 		delete(h.sessions, oldestID)
 	}
 	value := rand.Text()
-	h.sessions[sha256.Sum256([]byte(value))] = session{origin: origin, created: now, last: now}
+	h.sessions[sha256.Sum256([]byte(value))] = session{origin: origin, created: now, last: now, done: make(chan struct{})}
 	return value, 0
 }
 
@@ -297,10 +346,12 @@ func (h *handler) authenticate(id digest, origin string, logout bool) bool {
 	}
 	now := h.now()
 	if s.expired(now) {
+		close(s.done)
 		delete(h.sessions, id)
 		return false
 	}
 	if logout {
+		close(s.done)
 		delete(h.sessions, id)
 	} else {
 		s.last = now
