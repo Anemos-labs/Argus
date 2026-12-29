@@ -297,6 +297,66 @@ test('an existing watch preserves provider and worker settings when the project 
   await watch.getByText('Project paused').waitFor();
 });
 
+test('large Heimdallm teams share a total and switching to Astra never silently resizes it', async t => {
+  const models=['heimdallm/synthetic/a','heimdallm/synthetic/b','heimdallm/synthetic/c'];
+  const {page,dialog,edit,calls}=await setup(t,{},{heimdallm:true});
+  const team=dialog.getByRole('spinbutton',{name:'Workers per review',exact:true});
+  const provider=dialog.getByLabel('Review provider');
+  const panel=dialog.getByRole('checkbox',{name:/Independent reviewer sessions/});
+  const save=role(dialog,'Save settings');
+  await edit();
+  assert.equal(await team.getAttribute('max'),'32');
+  await panel.check();
+  await team.fill('33');
+  await save.click();
+  assert.deepEqual(calls,[]);
+  assert.equal(await team.getAttribute('aria-invalid'),'true');
+  await provider.selectOption('heimdallm');
+  assert.equal(await panel.isDisabled(),true);
+  assert.equal(await team.inputValue(),'33');
+  assert.equal(await team.getAttribute('max'),'256');
+  assert.equal(await team.getAttribute('min'),'8');
+  const ids=dialog.getByLabel('Heimdallm model ID');
+  await ids.first().fill(models[0]);
+  await team.fill('256');
+  await dialog.getByText('256 workers',{exact:true}).waitFor();
+  for (const model of models.slice(1)) {
+    await role(dialog,'Add model').click();
+    await ids.last().fill(model);
+  }
+  await dialog.getByText('256 workers across 3 models',{exact:true}).waitFor();
+  await dialog.getByText(/All models share one timeout and one budget/).waitFor();
+  assert.equal(await dialog.getByText('86 workers',{exact:true}).count(),1);
+  assert.equal(await dialog.getByText('85 workers',{exact:true}).count(),2);
+  for (const invalid of ['7','257','8.5']) {
+    await team.fill(invalid);
+    await save.click();
+    assert.equal(await team.getAttribute('aria-invalid'),'true');
+    assert.deepEqual(calls,[]);
+  }
+  await team.fill('256');
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved({models,team:256})]);
+  await edit();
+  assert.equal(await team.inputValue(),'256');
+  assert.equal(await team.getAttribute('max'),'256');
+  await provider.selectOption('astra');
+  await dialog.getByText(/Astra supports 8–32 workers/).waitFor();
+  assert.equal(await team.getAttribute('max'),'32');
+  assert.equal(await team.inputValue(),'256');
+  await save.click();
+  assert.equal(calls.length,1);
+  await provider.selectOption('heimdallm');
+  assert.equal(await team.inputValue(),'256');
+  assert.equal(await team.evaluate(input=>input.validity.valid),true);
+  assert.deepEqual(await ids.evaluateAll(fields=>fields.map(field=>field.value)),models);
+  await provider.selectOption('astra');
+  await team.fill('32');
+  await panel.check();
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved({models,team:256}),saved({team:32,panel:true})]);
+});
+
 test('a disconnected provider permits pausing with saved models but cannot accept a new model', async t => {
   const models = ['heimdallm/synthetic/one'];
   const {page,dialog,edit,calls} = await setup(t,{models,allowCommands:true,dailyLimit:6},{heimdallm:false});

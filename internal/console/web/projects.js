@@ -58,6 +58,21 @@ function workersAt(team, count, index) {
   return Math.floor(team/count) + (index < team % count ? 1 : 0);
 }
 
+const workerLimit = external => external ? 256 : 32;
+function workerError(total, external) {
+  const limit = workerLimit(external);
+  if (Number.isInteger(total) && total >= 8 && total <= limit) return '';
+  return (external ? 'Heimdallm' : 'Astra') + ' supports 8–' + limit +
+    ' workers. Enter a whole number in this range before saving.';
+}
+
+function readWorkers(data) {
+  const total = Number(data.get('team'));
+  const error = workerError(total,data.get('provider') === 'heimdallm');
+  if (error) throw new Error(error);
+  return total;
+}
+
 export function modelList(p) {
   if (!p.models?.length) return h('span', '', 'Astra 6.3 · Medium');
   return h('ul', 'model-list', p.models.map((id, i) => {
@@ -155,7 +170,7 @@ async function pickModels(ctx, existing, choose) {
   search.focus();
 }
 
-function providers(ctx, project, team) {
+function providers(ctx, project, team, range) {
   const provider = select('Review provider',
     [['astra','Astra 6.3 · Medium (ChatGPT)'],['heimdallm','Heimdallm · custom models']],
     project.models?.length ? 'heimdallm' : 'astra', update, {name:'provider'});
@@ -176,15 +191,18 @@ function providers(ctx, project, team) {
         first?.focus();
       });
     }, 'search','small');
+  const allocation = h('small', {id:'worker-allocation',role:'status','aria-atomic':'true'});
   const subscription = h('div', 'model-settings',
     (!ctx.system.engine || ctx.system.offline) && note(providerHelp(ctx,'astra',true),'amber'),
     h('small', '', 'All workers use Astra 6.3 at medium effort. The timeout limits subscription use. Dollar caps do not apply.'));
   const external = h('div', 'model-settings',
     (!ctx.system.heimdallm || ctx.system.offline) && note(providerHelp(ctx,'heimdallm',true),'amber'),
     note('Heimdallm receives review context, including code and eligible memories. Model usage can incur external charges.', 'amber'),
-    h('small', '', 'Add 1–8 unique model IDs. Each model has a coordinator and uses its default effort. Workers are split evenly, with extras assigned from the top.'),
+    h('small', '', 'Add 1–8 unique model IDs. Each model has a coordinator and uses its default effort. Workers split evenly, with extras assigned from the top.'),
+    h('small', '', 'All models share one timeout and one budget per review. Larger teams can spend the budget faster.'),
     rows, actions(add,browse));
   const input = team.querySelector('input');
+  input.setAttribute('aria-describedby',range.id+' '+allocation.id);
   function update() {
     const selected = provider.value === 'heimdallm';
     subscription.hidden = selected;
@@ -192,6 +210,18 @@ function providers(ctx, project, team) {
     if (selected && !rows.childElementCount) append('');
     const size = rows.childElementCount;
     const total = input.valueAsNumber;
+    // Changing provider changes validity only. Keep the operator's requested
+    // total intact until they explicitly edit it or restore the roster.
+    input.max = String(workerLimit(selected));
+    const error = workerError(total,selected);
+    input.setAttribute('aria-invalid',String(Boolean(error)));
+    range.textContent = (selected ? 'Heimdallm' : 'Astra') + ' · 8–' + input.max + ' total';
+    range.className = allocation.className = error ? 'red' : '';
+    const description = error || (selected ? fmt(total)+' workers '+
+      (size === 1 ? 'on one model' : 'across '+size+' models') : '');
+    allocation.hidden = !error && !selected;
+    // Editing an ID also updates availability. Announce only a changed split.
+    if (allocation.textContent !== description) allocation.textContent = description;
     for (const [index, row] of [...rows.children].entries()) {
       row.querySelector('input').disabled = !selected;
       row.querySelector('button').disabled = size === 1;
@@ -216,7 +246,7 @@ function providers(ctx, project, team) {
   input.addEventListener('input', update);
   rows.addEventListener('input', update);
   update();
-  return h('div', 'model-settings', field('Review provider',provider), subscription, external);
+  return h('div', 'model-settings', field('Review provider',provider), allocation, subscription, external);
 }
 
 function readModels(ctx, project, data) {
@@ -401,7 +431,7 @@ export function runDialog(ctx, project, map = false, number = null, previous = n
       h('p', '', map ? 'Index the default branch and check memory evidence at its current commit. No PR comments are posted.' :
         selected.team + ' workers · ' + selected.timeoutMinutes + ' min timeout'));
     if (!map) summary.append(modelList(selected), h('small', '', selected.models?.length ?
-      'External processing through Heimdallm · $' + fmt(selected.budget) + ' budget' :
+      'External processing through Heimdallm · All models share the timeout and $' + fmt(selected.budget) + ' budget.' :
       'ChatGPT subscription · dollar caps do not apply'));
     if (!map && ctx.system.runtime === 'file-only') summary.append(h('small','', 'File-only · ',fileOnlyInfo));
   }
@@ -660,11 +690,12 @@ function modeCell(ctx, project) {
 }
 
 function editProject(ctx, project) {
-  const team = numberField('Workers per review', 'team', project.team, 8, 32);
+  const team = numberField('Workers per review', 'team', project.team, 8, workerLimit(project.models?.length));
+  const range = h('small',{id:'worker-range'});
   const depth = select('Review depth', [['survey','Survey'],['standard','Standard'],['deep','Deep']],
     project.depth, null, {name:'depth'});
   const initial = h('div', {class:'inline', tabindex:-1}, icon('projects'), h('strong', '', project.repo));
-  const models = providers(ctx, project, team);
+  const models = providers(ctx, project, team, range);
   const independent = checkbox('panel', 'Independent reviewer sessions', '', Boolean(project.panel));
   const panelToggle = independent.querySelector('input');
   const sessionHelp = independent.querySelector('small');
@@ -693,17 +724,17 @@ function editProject(ctx, project) {
     reviewMode(ctx,project), automation.element,
     h('div', 'fields',
       field('Review depth', depth),
-      team,
+      h('div','stack',team,range),
       numberField('Heimdallm budget (USD)', 'budget', project.budget, 0.1, 100, 0.01),
       numberField('Timeout (minutes)', 'timeoutMinutes', project.timeoutMinutes, 1, 240),
       numberField('Memory life (days)', 'memoryDays', project.memoryDays, 1, 90)),
-    h('small', '', 'Choose 8–32 workers, a 1–240 minute timeout and a 1–90 day memory lifetime. The $0.10–100 budget applies to Heimdallm reviews only.'),
+    h('small', '', 'Choose a 1–240 minute timeout and a 1–90 day memory lifetime. The $0.10–100 budget applies to Heimdallm reviews only.'),
     models, independent, check,
     h('p', 'policy-help', 'Enabled checks fail on incomplete reviews, safeguard failures and confirmed findings at the selected severity. Give the App Checks write permission and require ', h('strong', '', 'Argus / review'), ' in GitHub branch rules to enforce the result.'),
     ruleEditor(project)
   ], 'Save settings', data => ctx.change(projectPath(project) + '/settings', {
     enabled: data.has('enabled'), ...readMode(ctx,project,data), ...readAutomation(ctx,project,data), depth: data.get('depth'),
-    team: Number(data.get('team')), budget: Number(data.get('budget')),
+    team: readWorkers(data), budget: Number(data.get('budget')),
     timeoutMinutes: Number(data.get('timeoutMinutes')), memoryDays: Number(data.get('memoryDays')),
     gate: data.get('gate'), rules: readRules(data), models:readModels(ctx,project,data),
     ...(data.has('panel') || project.panel ? {panel:data.has('panel')} : {}),

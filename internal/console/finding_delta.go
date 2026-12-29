@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/anemos-labs/argus/internal/github"
-	"github.com/anemos-labs/argus/internal/harness"
 	"github.com/anemos-labs/argus/internal/review"
 )
 
@@ -117,8 +116,7 @@ func comparisonBlock(r *Run) string {
 	if r.FinishedAt.IsZero() || r.FinishedAt.Before(r.CreatedAt) ||
 		!feedbackHead.MatchString(r.Head) || !feedbackHead.MatchString(r.Base) || len(r.Head) != len(r.Base) ||
 		strings.Trim(r.Head, "0") == "" || strings.Trim(r.Base, "0") == "" || strings.TrimSpace(r.BaseRef) == "" ||
-		r.Team < 8 || r.Team > 32 || r.Depth != "survey" && r.Depth != "standard" && r.Depth != "deep" ||
-		r.Panel && !panelAllowed(r.Depth, r.Models) || harness.ValidateModels(r.Models) != nil {
+		!validReviewProfile(r.Team, r.Depth, r.Models, r.Panel) {
 		return "unavailable"
 	}
 	for i := range r.Findings {

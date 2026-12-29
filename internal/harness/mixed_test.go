@@ -259,3 +259,35 @@ func TestGroupFailureDiscardsPrivateDetails(t *testing.T) {
 		t.Fatal("unexpected public diagnosis", got)
 	}
 }
+
+func TestHeimdallmLargeRoster(t *testing.T) {
+	bin, key, src, parent := mixedFixture(t)
+	cfg := Config{Team: 256, Depth: "standard", Image: "offline:fixture", Budget: 25}
+	if _, err := cfg.RunArgs("-"); err == nil {
+		t.Fatal("subscription route must keep its own limit")
+	}
+	for _, n := range []int{1, 5, 8} {
+		models := make([]string, n)
+		for i := range models {
+			models[i] = fmt.Sprintf("heimdallm/example/fixture%d", i)
+		}
+		var activity activityLog
+		cfg.Progress = activity.record
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		answers, stats, err := Mixed(ctx, cfg, bin, key, src, parent, models, mixedPrompt)
+		cancel()
+		if err != nil || len(answers) != 256+n || stats.Workers != 256 || stats.CheckMixed(256) != nil || stats.Check(256) == nil {
+			t.Fatalf("%d groups returned %d answers for %d workers: %v", n, len(answers), stats.Workers, err)
+		}
+		for i, group := range activity.completed(t, n, stats) {
+			want := GroupSize(256, n, i)
+			if group.Workers != want || len(group.Agents) != want+1 {
+				t.Fatalf("group %d: got %d workers and %d signals", i, group.Workers, len(group.Agents))
+			}
+		}
+	}
+	cfg.Team++
+	if cfg.ValidateMixed() == nil {
+		t.Fatal("accepted over-limit team")
+	}
+}

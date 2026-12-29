@@ -24,7 +24,7 @@ type Activity struct {
 	Group                                                 int
 	Events, Responses, Workers, InputTokens, OutputTokens int
 	Done                                                  bool
-	// First 32 participants in observation order, including main if seen.
+	// Bounded per process in observation order, including main if seen.
 	Agents []AgentActivity `json:"agents,omitempty"`
 }
 
@@ -37,7 +37,7 @@ func (s *Stream) agentEvent(id string) *AgentActivity {
 	i, seen := s.agentIndex[id]
 	if !seen {
 		i = len(s.activity.Agents)
-		if i >= 32 {
+		if i >= max(32, s.mixedWorkers+1) {
 			return nil
 		}
 		s.agentIndex[id] = i

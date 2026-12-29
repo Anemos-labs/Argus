@@ -50,7 +50,13 @@ func assessInput(ctx context.Context, cfg Config, src, parent, base, head, hints
 	if cfg.Panel && (cfg.Depth != "standard" || len(cfg.Models) != 0) {
 		return nil, stats, errors.New("The experimental panel uses standard depth and Astra only.")
 	}
-	args, err := cfg.Harness().RunArgs("-")
+	var args []string
+	var err error
+	if len(cfg.Models) > 0 {
+		err = cfg.Harness().ValidateMixed()
+	} else {
+		args, err = cfg.Harness().RunArgs("-")
+	}
 	if err != nil {
 		return nil, stats, err
 	}
@@ -405,7 +411,7 @@ func corroborates(a, b observation) bool {
 // catches a problem the others missed. Only independent child answers count
 // towards the final evidence threshold, never the coordinators' summaries.
 func combineGroups(cfg Config, answers map[string]string) (map[string]string, error) {
-	if cfg.Team < 8 || cfg.Team > 32 || len(cfg.Models) == 0 || harness.ValidateModels(cfg.Models) != nil {
+	if cfg.Team < 8 || cfg.Team > harness.MaxTeam(true) || len(cfg.Models) == 0 || harness.ValidateModels(cfg.Models) != nil {
 		return nil, errors.New("Invalid model roster.")
 	}
 	combined := ballot{Findings: []observation{}}

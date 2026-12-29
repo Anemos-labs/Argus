@@ -63,7 +63,9 @@ Time and cost are separate measures. Token counts include each model's coordinat
 
 ## Interpreting evidence
 
-The review requests 8 to 32 workers in total. Argus counts distinct non-coordinator IDs with a completed response containing output tokens. This establishes participation. It cannot prove simultaneous activity, independent reasoning or adequate coverage. A valid stream needs a coordinator response, a successful terminal result, the requested number of responding workers and the expected billing route. The review layer separately checks the workers' answers.
+Astra accepts 8 to 32 workers. A Heimdallm roster accepts 8 to 256 total workers per pass. With five models and 256 workers, the first gets 52 workers and each other model gets 51. All five groups must finish. The shared review timeout and budget still apply across all passes. Increasing the team size increases the number of responses needed for each pass. It does not run separate passes concurrently.
+
+Argus counts distinct non-coordinator IDs with a completed response containing output tokens. This establishes participation. It cannot prove simultaneous activity, independent reasoning or adequate coverage. A valid stream needs a coordinator response, a successful terminal result, the requested number of responding workers and the expected billing route. The review layer separately checks the workers' answers.
 
 Answer text stays in memory for structured extraction. For each of at most 64 participants the parser keeps the latest completed turn with text. An interrupted retry, empty reply or tool call leaves the prior answer intact. A completed turn over 64 KiB invalidates that answer. The coordinator's terminal answer takes precedence. Never publish raw events, tool output or answers. Unfinished runs, model changes and reported effort adjustments invalidate a trial. [Sleipnir can adjust rejected effort settings](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/docs/PROVIDERS.md#reasoning-effort). Its event stream cannot independently attest every provider request.
 

@@ -107,7 +107,7 @@ func (s Stats) CheckMixed(team int) error {
 	if s.Plan || s.CostUSD < 0 || math.IsNaN(s.CostUSD) || math.IsInf(s.CostUSD, 0) {
 		return errors.New("unexpected billing route for Heimdallm review")
 	}
-	return s.checkWorkers(team, 8)
+	return s.checkWorkers(team, 8, true)
 }
 
 var perspectives = [...]string{
@@ -200,7 +200,7 @@ func (g *group) failure(err error) error {
 func Mixed(ctx context.Context, cfg Config, binary, keyFile, src, parent string, models []string,
 	prompt func(workerCount int, perspective string) string) (map[string]string, Stats, error) {
 	failed := Stats{Error: true}
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.ValidateMixed(); err != nil {
 		return nil, failed, err
 	}
 	if err := ValidateModels(models); err != nil {
@@ -315,7 +315,7 @@ func (g *group) run(ctx context.Context, binary string, key []byte, src, parent 
 	defer os.RemoveAll(home)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stream := &Stream{mixedModel: g.model, Abort: cancel, Progress: g.config.Progress, activity: Activity{Group: g.index}}
+	stream := &Stream{mixedModel: g.model, mixedWorkers: g.config.Team, Abort: cancel, Progress: g.config.Progress, activity: Activity{Group: g.index}}
 	cmd := g.config.Command(ctx, binary, g.config.runArgs("-", g.model, ""))
 	cmd.Dir = src
 	cmd.Env = append(Env(home), "HEIMDALLM_API_KEY="+string(key))
@@ -331,7 +331,7 @@ func (g *group) run(ctx context.Context, binary string, key []byte, src, parent 
 	if runErr != nil {
 		return errors.New("Sleipnir did not complete")
 	}
-	if err := g.stats.checkWorkers(g.config.Team, 1); err != nil {
+	if err := g.stats.checkWorkers(g.config.Team, 1, true); err != nil {
 		return err
 	}
 	if g.stats.Plan || g.stats.CostUSD > g.config.Budget {

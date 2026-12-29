@@ -307,10 +307,7 @@ func (s *Service) canStart(p Project, number int) bool {
 	if number == 0 {
 		return true
 	}
-	if p.Panel && !panelAllowed(p.Depth, p.Models) {
-		return false
-	}
-	return s.providerReady(p.Models)
+	return validReviewProfile(p.Team, p.Depth, p.Models, p.Panel) && s.providerReady(p.Models)
 }
 
 type enqueueResult uint8

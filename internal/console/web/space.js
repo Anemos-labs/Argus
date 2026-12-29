@@ -289,21 +289,25 @@ export function spaceRenderer(canvas) {
     // Each probe corresponds to one participant observed by the harness.
     // Its orbital plane is its model group, never a claim about file access.
     const probes=[[],[]];
+    const dense=groups.reduce((sum,g)=>sum+g.observed.length,0)>48;
     groups.forEach((g,i)=>{
-      const tilt=.18+i*2.4;
-      const orbit=.355+.055*(i%4);
+
       const speed=.28+.12*(i%3);
       (g.observed || []).forEach((agent,j)=>{
+        // Keep a large team legible by subdividing its orbital plane.
+        const lane=Math.floor(j/16);
+        const tilt=.18+i*2.4+lane*.32;
+        const orbit=.355+.055*(i%4)+.022*lane;
         const a=j*2.39996+i*.7+time*speed;
         const pulse=paused?0:Math.max(0,1-(time-agent.pulse)*.85);
         const active=s.agent?.[0]===i && s.agent[1]===j;
         const color=agent.replied?[.2,1,.76]:agent.main?[1,.74,.32]:[.52,.85,1];
-        for(let tail=0;tail<9;tail++) {
+        for(let tail=0;tail<(dense && !active?2:9);tail++) {
           const angle=a-tail*.023;
           const dx=orbit*Math.cos(angle), dz=orbit*Math.sin(angle);
           const p=transform(dx,dz*Math.sin(tilt)*.66,dz*Math.sqrt(1-.4356*Math.sin(tilt)**2));
           const size=2.35/Math.max(.7,2.35-p[2]);
-          const radius=tail?Math.max(.5,3.3-tail*.35):(active?65:agent.main?37:27)+pulse*22;
+          const radius=tail?Math.max(.5,3.3-tail*.35):(active?65:agent.main?37:dense?15:27)+pulse*(dense?9:22);
           probes[Number(p[2]>=core[2])].push(...p,...(tail?color.map(c=>c*(1-tail/10)*.48):color),radius*ratio*size,tail?-1:2+pulse);
         }
       });

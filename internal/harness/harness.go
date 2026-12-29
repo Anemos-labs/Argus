@@ -41,9 +41,23 @@ type Config struct {
 // or content digest, even for images that have been preloaded.
 var imageRef = regexp.MustCompile(`^([a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?/)?([a-z0-9][a-z0-9._-]*/)*[a-z0-9][a-z0-9._-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}(@sha256:[a-f0-9]{64})?|@sha256:[a-f0-9]{64})$`)
 
-func (c Config) Validate() error {
-	if c.Team < 8 || c.Team > 32 {
-		return errors.New("harness requires 8 to 32 review workers")
+// MaxTeam bounds the total delegated workers across all roster entries.
+// The subscription and independent panel profiles keep their own limit.
+func MaxTeam(mixed bool) int {
+	if mixed {
+		return 256
+	}
+	return 32
+}
+
+func (c Config) Validate() error { return c.validate(false) }
+
+// ValidateMixed checks the paid profile before it can start any sessions.
+func (c Config) ValidateMixed() error { return c.validate(true) }
+
+func (c Config) validate(mixed bool) error {
+	if limit := MaxTeam(mixed); c.Team < 8 || c.Team > limit {
+		return errors.New("harness requires 8 to " + strconv.Itoa(limit) + " review workers")
 	}
 	switch c.Depth {
 	case "survey", "standard", "deep":

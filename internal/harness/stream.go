@@ -30,7 +30,7 @@ type Stats struct {
 // Check is the last gate before considering a report for scoring or posting.
 // A delegation cap says nothing about how many workers actually answered.
 func (s Stats) Check(team int) error {
-	if err := s.checkWorkers(team, 8); err != nil {
+	if err := s.checkWorkers(team, 8, false); err != nil {
 		return err
 	}
 	if !s.Plan || s.CostUSD != 0 {
@@ -39,9 +39,9 @@ func (s Stats) Check(team int) error {
 	return nil
 }
 
-func (s Stats) checkWorkers(team, minimum int) error {
+func (s Stats) checkWorkers(team, minimum int, mixed bool) error {
 	switch {
-	case team < minimum || team > 32:
+	case team < minimum || team > MaxTeam(mixed):
 		return errors.New("invalid review team size")
 	case s.Error || s.Steps < 1 || s.InputTokens < 1 || s.OutputTokens < 1:
 		return errors.New("incomplete Sleipnir result")
@@ -66,7 +66,8 @@ type Stream struct {
 	nextText   time.Time
 
 	// mixedModel is set only by Mixed after validating the model roster.
-	mixedModel string
+	mixedModel   string
+	mixedWorkers int
 	// Panel additionally requires one independent, identifiable main session.
 	panel     *panelEvidence
 	line      []byte
