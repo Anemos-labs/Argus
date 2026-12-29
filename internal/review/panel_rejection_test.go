@@ -36,8 +36,9 @@ func TestPanelRejectionBallotPriority(t *testing.T) {
 	}{
 		{[]string{unanchored}, "invalid_anchor"},
 		{[]string{unrelated, unanchored}, "missing_changed_path"},
-		{[]string{unanchored, malformed, unrelated}, "malformed_ballot"},
-		{[]string{malformed, malformed, malformed, malformed, malformed, malformed, malformed, malformed}, "malformed_ballot"},
+		{[]string{unanchored, malformed, unrelated}, "malformed_schema"},
+		{[]string{malformed, malformed, malformed, malformed, malformed, malformed, malformed, malformed}, "malformed_schema"},
+		{[]string{malformed, unrelated, unanchored, "synthetic-marker"}, "malformed_json"},
 	} {
 		// Rotate the errors among reviewer IDs and insert in different orders.
 		for offset := range cfg.Team {
@@ -64,7 +65,7 @@ func TestPanelRejectionBallotPriority(t *testing.T) {
 	expectPanelRejection(t, goal, err, "worker_count", -1)
 	votes["main"] = clean
 	goal, err = panelCoordinator(cfg, d, "", votes)
-	expectPanelRejection(t, goal, err, "malformed_ballot", 7)
+	expectPanelRejection(t, goal, err, "malformed_worker_id", 7)
 }
 
 func TestPanelRejectionClaimLimits(t *testing.T) {

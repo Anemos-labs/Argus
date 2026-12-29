@@ -210,9 +210,14 @@ type observation struct {
 }
 
 func decodeAnswer(raw string) (ballot, bool) {
+	a, issue := decodeAnswerDetailed(raw)
+	return a, issue == ballotOK
+}
+
+func decodeAnswerDetailed(raw string) (ballot, ballotIssue) {
 	var a ballot
 	if len(raw) > 64<<10 {
-		return a, false
+		return a, ballotSize
 	}
 	// Tolerate a markdown code fence, not unrelated JSON from tool calls.
 	raw = strings.TrimSpace(raw)
@@ -220,18 +225,48 @@ func decodeAnswer(raw string) (ballot, bool) {
 		_, raw, _ = strings.Cut(raw, "\n")
 		raw = strings.TrimSpace(strings.TrimSuffix(raw, "```"))
 	}
-	if json.Unmarshal([]byte(raw), &a) != nil || len(a.Checked) == 0 || len(a.Checked) > 512 || a.Findings == nil || len(a.Findings) > 100 {
-		return ballot{}, false
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		if _, syntax := err.(*json.SyntaxError); syntax {
+			return ballot{}, ballotJSON
+		}
+		return ballot{}, ballotSchema
+	}
+	switch {
+	case len(a.Checked) == 0:
+		return ballot{}, ballotCheckedEmpty
+	case len(a.Checked) > 512:
+		return ballot{}, ballotCheckedLimit
+	case a.Findings == nil:
+		return ballot{}, ballotFindingsMissing
+	case len(a.Findings) > 100:
+		return ballot{}, ballotFindingsLimit
 	}
 	for _, v := range a.Findings {
-		if v.Line <= 0 || !slices.Contains(a.Checked, v.Path) || strings.TrimSpace(v.Claim) == "" || strings.TrimSpace(v.Title) == "" || strings.TrimSpace(v.Fix) == "" || len(v.Title) > 512 || len(v.Claim) > 4096 || len(v.Fix) > 4096 || len(v.Category) > 96 {
-			return ballot{}, false
+		switch {
+		case v.Line <= 0:
+			return ballot{}, ballotLine
+		case !slices.Contains(a.Checked, v.Path):
+			return ballot{}, ballotUncheckedPath
+		case strings.TrimSpace(v.Claim) == "":
+			return ballot{}, ballotClaimEmpty
+		case strings.TrimSpace(v.Title) == "":
+			return ballot{}, ballotTitleEmpty
+		case strings.TrimSpace(v.Fix) == "":
+			return ballot{}, ballotFixEmpty
+		case len(v.Title) > 512:
+			return ballot{}, ballotTitleLimit
+		case len(v.Claim) > 4096:
+			return ballot{}, ballotClaimLimit
+		case len(v.Fix) > 4096:
+			return ballot{}, ballotFixLimit
+		case len(v.Category) > 96:
+			return ballot{}, ballotCategoryLimit
 		}
 		if _, ok := sevOrder[strings.ToLower(v.Severity)]; !ok {
-			return ballot{}, false
+			return ballot{}, ballotSeverity
 		}
 	}
-	return a, true
+	return a, ballotOK
 }
 
 func quorum(depth string) int {

@@ -10,7 +10,13 @@ import (
 
 func TestPanelRejectionAllowlist(t *testing.T) {
 	negative, zero, seven, eight, last, all := -1, 0, 7, 8, 31, 32
-	for _, reason := range []PanelRejectionReason{"malformed_ballot", "missing_changed_path", "invalid_anchor"} {
+	for _, reason := range []PanelRejectionReason{
+		"malformed_ballot", "missing_changed_path", "invalid_anchor",
+		"malformed_worker_id", "malformed_size", "malformed_json", "malformed_schema",
+		"malformed_checked_empty", "malformed_checked_limit", "malformed_findings_missing", "malformed_findings_limit",
+		"malformed_line", "malformed_unchecked_path", "malformed_claim_empty", "malformed_title_empty", "malformed_fix_empty",
+		"malformed_title_limit", "malformed_claim_limit", "malformed_fix_limit", "malformed_category_limit", "malformed_severity",
+	} {
 		for _, n := range []*int{&zero, &seven, &last} {
 			detail := &PanelRejection{Reason: reason, Usable: n}
 			if !detail.Valid() || !errors.Is(detail, ErrPanelWorkers) || errors.Is(detail, ErrPanelSession) {
@@ -29,7 +35,8 @@ func TestPanelRejectionAllowlist(t *testing.T) {
 		}
 	}
 	var absent *PanelRejection
-	if absent.Valid() || (&PanelRejection{Reason: "synthetic-marker"}).Valid() {
+	if absent.Valid() || (&PanelRejection{Reason: "synthetic-marker"}).Valid() ||
+		(&PanelRejection{Reason: "malformed_synthetic-marker", Usable: &seven}).Valid() {
 		t.Fatal("unknown rejection accepted")
 	}
 	for _, callback := range []error{
@@ -40,6 +47,18 @@ func TestPanelRejectionAllowlist(t *testing.T) {
 		if got := panelRejection(callback, "", 8); got != ErrPanelWorkers {
 			t.Fatal("untrusted callback error or impossible team count escaped")
 		}
+	}
+}
+
+func TestPanelRejectionHistoricalBallot(t *testing.T) {
+	const archived = `{"reason":"malformed_ballot","usable":0}`
+	var detail PanelRejection
+	if json.Unmarshal([]byte(archived), &detail) != nil || !detail.Valid() {
+		t.Fatal("legacy rejection no longer readable")
+	}
+	encoded, err := json.Marshal(panelRejection(&detail, "", 8))
+	if err != nil || string(encoded) != archived {
+		t.Fatal("legacy rejection changed during validation")
 	}
 }
 

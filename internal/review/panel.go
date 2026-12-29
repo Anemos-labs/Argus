@@ -80,12 +80,18 @@ func panelCoordinator(cfg Config, diff changes.Diff, source string, workers map[
 	}
 	const maxClaims = 160
 	usable := 0
-	var malformed, missingPath bool
+	var malformed ballotIssue
+	var missingPath bool
 	distinct := map[claim]bool{}
 	for id, raw := range workers {
-		vote, ok := decodeAnswer(raw)
-		if !ok || id == "" || id == "main" {
-			malformed = true
+		vote, issue := decodeAnswerDetailed(raw)
+		if id == "" || id == "main" {
+			issue = ballotWorkerID
+		}
+		if issue != ballotOK {
+			if malformed == ballotOK || issue < malformed {
+				malformed = issue
+			}
 			continue
 		}
 		if !slices.ContainsFunc(diff.Files, func(f changes.File) bool { return slices.Contains(vote.Checked, f.Path) }) {
@@ -110,8 +116,8 @@ func panelCoordinator(cfg Config, diff changes.Diff, source string, workers map[
 	// Finish checking all ballots before choosing the first failing rule.
 	// Neither the diagnostic nor the usable count depends on map iteration.
 	switch {
-	case malformed:
-		return "", &harness.PanelRejection{Reason: "malformed_ballot", Usable: &usable}
+	case malformed != ballotOK:
+		return "", &harness.PanelRejection{Reason: ballotReasons[malformed], Usable: &usable}
 	case missingPath:
 		return "", &harness.PanelRejection{Reason: "missing_changed_path", Usable: &usable}
 	case usable != cfg.Team:
