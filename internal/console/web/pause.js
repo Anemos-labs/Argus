@@ -77,8 +77,8 @@ export function emergencyPause(ctx) {
     h('div','stack',
       h('div','inline',h('h2',{id:'model-pause-title'},'Emergency pause'),h('span',{role:'status'},status)),
       h('p',{id:'model-pause-effect'},paused ?
-        'New reviews and evaluations are paused for all organizations and providers. Canceled work will not restart automatically. Preview manual reviews again for a fresh approval.' :
-        'Pause reviews and evaluations for every project across all organizations and providers. This blocks new runs, requests cancellation of work in progress and clears pending manual review approvals.'),
+        'New reviews are paused for all organizations and providers. Canceled work will not restart automatically. Preview manual reviews again for a fresh approval.' :
+        'Pause reviews for every project across all organizations and providers. This blocks new runs, requests cancellation of work in progress and clears pending manual review approvals.'),
       h('small','','Code maps are unaffected. Requests already sent to a provider may still finish.'),
       warning && !busy && h('p',{class:'model-pause-warning',role:'alert'},warning),
       confirm && h('label','check-field',confirm,

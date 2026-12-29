@@ -1,6 +1,6 @@
 # Compare review settings across synthetic corpora
 
-Use `argus-compare` to ask whether the same review settings behave consistently across independent synthetic corpora. Each input directory must contain one frozen [benchmark](benchmarks.md) run with all selected settings. The command reads `results.json` from each directory and writes a report to standard output. It runs offline, starts no reviewers and changes no files. A dashboard summary lacks the joint family outcomes and elapsed time for retries needed for this comparison.
+Use `argus-compare` to ask whether the same review settings behave consistently across independent synthetic corpora. Each input directory must contain one frozen [benchmark](benchmarks.md) run with all selected settings. The command reads `results.json` from each directory and writes a report to standard output. It runs offline, starts no reviewers and changes no files. A `summary.json` file lacks the joint family outcomes and elapsed time for retries needed for this comparison.
 
 ```sh
 go run ./cmd/argus-compare argus-benchmark/core-holdout argus-benchmark/policy-holdout

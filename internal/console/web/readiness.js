@@ -26,7 +26,7 @@ export function serviceStatus(ctx) {
       setting('Webhook handler',handler(s))),
     h('p', 'panel-copy', live(s) ?
       'Local configuration checks cannot confirm model access or webhook delivery.' :
-      'Live reviews are unavailable offline. You can explore sample data and import reports.'));
+      'Live reviews are unavailable offline. You can explore sample data.'));
 }
 
 // Keep expanded instructions open through the state refresh after a recheck.
@@ -63,7 +63,7 @@ function application(ctx) {
 function isolation(ctx) {
   const s = ctx.system;
   return panel(h('span','inline',icon('shield',19),'Worker isolation'), badge(workerMode(s),live(s) ? 'blue' : 'neutral',false),
-    h('p','setup-copy', !live(s) ? 'Offline mode disables GitHub access, live reviews and live evaluations.' :
+    h('p','setup-copy', !live(s) ? 'Offline mode disables GitHub access and live reviews.' :
       s.runtime === 'file-only' ? fileOnlyInfo : 'This profile uses Docker review workers.'),
     s.engineStatus && h('p','engine-status',s.engineStatus),
     !ctx.demo && live(s) && h('div','panel-actions',
@@ -121,8 +121,7 @@ export function settings(ctx) {
   return [
     heading('Settings', 'Connections and review controls for all organizations.',checkControl(ctx)),
     !live(s) && h('div','setup-next',h('div','stack',h('h2','','This deployment is offline'),
-      h('p','','You can save GitHub App settings and import reports. Live reviews are disabled.')),
-      anchor('evaluations','Open reports','button','evaluations')),
+      h('p','','You can save GitHub App settings. Live reviews are disabled.'))),
     paused && emergencyPause(ctx),checkNotice(ctx),
     application(ctx),
     reviewProviders(ctx,guide),

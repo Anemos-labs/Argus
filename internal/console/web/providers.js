@@ -1,4 +1,4 @@
-import {h, icon, anchor, button, badge, field, modal, note, date, capitalize} from './ui.js';
+import {h, icon, button, badge, field, modal, note, date, capitalize} from './ui.js';
 
 const openUrl = '/auth/chatgpt';
 const keysUrl = 'https://staging.heimdallm.com/account?tab=keys';
@@ -149,11 +149,11 @@ function prompt(ctx,action) {
     field('Account email',input,'The email stays masked. Never enter a password, login code or session token.'),
     state.chatgpt && note('Confirming a match replaces the login for every project using ChatGPT.','amber')
   ] : replacing ? [
-    h('p','','The new login will be shared across all organizations using ChatGPT, including Astra evaluations. Sign in with a dedicated account.'),
+    h('p','','The new login will be shared across all organizations using ChatGPT. Sign in with a dedicated account.'),
     h('label','check-field',agree,h('span','','I approve replacing the current login after I confirm the new account.'))
   ] : [
     h('p','','Remove the saved ' + (action === 'chatgpt' ? 'login' : 'key') + ' from Argus for all organizations. ' +
-      (action === 'chatgpt' ? 'Astra reviews and evaluations' : 'Heimdallm reviews') + ' will be unavailable until you reconnect.'),
+      (action === 'chatgpt' ? 'Astra reviews' : 'Heimdallm reviews') + ' will be unavailable until you reconnect.'),
     note(action === 'chatgpt' ? 'This only disconnects Argus. Manage account access separately in ChatGPT.' :
       'This only disconnects Argus. Revoke the key in Heimdallm to stop its use elsewhere.','amber')
   ];
@@ -298,7 +298,7 @@ function providerCard(ctx,guide,chat) {
     saved && control(ctx,chat?'chatgpt':'heimdallm','Disconnect ' + name,'logout','quiet'));
   return h('article',{class:'provider-card','aria-labelledby':title},
     h('header','',h('h3',{id:title},h('span','mini-icon',icon(chat?'engine':'branch',18)),name),presence),
-    h('p','setup-copy',chat ? model + ' · ' + capitalize(s.effort) + ' effort. Reviews and evaluations use your plan.' :
+    h('p','setup-copy',chat ? model + ' · ' + capitalize(s.effort) + ' effort. Reviews use your plan.' :
       'Optional paid models for selected projects. Review context is shared with the external provider.'),
     (!managed || saved || enabled) && h('dl','settings-list',h('div','setting',h('dt','',chat ? 'Astra login' : 'Heimdallm key'),h('dd','',check))),
     managed && chat && !localOrigin() && h('p','setup-copy','To sign in, open Argus at ',
@@ -307,16 +307,14 @@ function providerCard(ctx,guide,chat) {
     managed && chat && state.phase === 'complete' && state.chatgpt &&
       h('p',{class:'setup-copy',role:'status'},'Account confirmed. Project settings determine which reviews use this login.'),
     buttons,
-    chat && !flow && !ctx.demo && online && s.engine && s.benchmark && !s.modelPause?.paused &&
-      h('p','provider-secondary',anchor('evaluations','Open evaluations','text-link','evaluations'),'Uses Astra capacity when started.'),
     chat ? guide(ctx,'provider-guide','How ChatGPT sign-in works',
       'Use a dedicated account approved for every organization that uses Astra. When connections are editable, choose Sign in with ChatGPT to start a browser sign-in through Sleipnir.',
       'Open ChatGPT, sign in there and return to Argus. Enter the email you intended to use so Argus can confirm the account. Keep passwords, session files and login codes out of Argus.',
-      'After connecting, use an approved manual review or a small evaluation to verify model access. Subscription limits still apply.') :
+      'After connecting, use an approved manual review to verify model access. Subscription limits still apply.') :
       guide(ctx,'key-guide','How to use Heimdallm',
         'Use a dedicated inference key from the Keys page in your Heimdallm account. Only enter the key in the masked Heimdallm form.',
         'Argus checks the key with Heimdallm when you save. This does not verify access to any particular model.',
-        'In Projects, edit the review provider and choose models for each approved repository. Evaluations always use Astra.'));
+        'In Projects, edit the review provider and choose models for each approved repository.'));
 }
 
 export function reviewProviders(ctx,guide) {
@@ -330,7 +328,7 @@ export function reviewProviders(ctx,guide) {
   const explanation = ctx.demo ? 'These examples use sample data. Account changes are unavailable.' :
     !online ? 'Provider connections and live reviews are unavailable offline.' :
     !managed ? 'Provider credentials are read-only in this console. Projects can use providers that pass local checks.' :
-    'Shared across organizations. Changing credentials clears pending review approvals and evaluation previews.';
+    'Shared across organizations. Changing credentials clears pending review approvals.';
   const status = !managed ? null :
     pending ? h('p',{class:'setup-copy',role:'status'},pending.progress) :
     ctx.failure ? note('Reconnect to Argus before changing a provider.','amber') :

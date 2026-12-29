@@ -12,7 +12,7 @@ This guide covers one Linux file-only deployment with the [guarded launcher](iso
 ## Take a consistent backup
 
 1. Record the source revision, three image IDs, trusted release manifest digest and provider profile in the private operations record. Retain the matching verified release package separately.
-2. Pause incoming deliveries at the existing ingress. Stop new manual work and settings changes. Let reviews, map jobs and any evaluation finish or cancel them in the console. Wait for the active and waiting counts to reach zero and for evaluation workers to finish. A canceled history entry can appear before cleanup finishes.
+2. Pause incoming deliveries at the existing ingress. Stop new manual work and settings changes. Let reviews and map jobs finish or cancel them in the console. Let any evaluation finish or request cancellation through the [batch API](batch-limits.md#administrator-api). Wait for the active and waiting counts to reach zero and for evaluation workers to finish. A canceled history entry can appear before cleanup finishes.
 3. In the trusted release directory, run `bash kernel.sh down` for the confirmed service. Keep other writers stopped and record the recovery point in UTC. The catalog, memory and receipts commit separately. A live file-by-file copy can combine different revisions.
 4. Use the following allowlist relative to `$ARGUS_HOME/state`. Accept only regular, single-link files in real directories. Preserve exact names, service ownership, directory mode `0700` and file mode `0600`. Verify the encrypted copy against the backup system's authenticated file inventory and digests before resuming work.
 
@@ -45,7 +45,7 @@ bash kernel.sh up-fileonly "$PINS"
 bash verify-fileonly.sh
 ```
 
-6. In the authenticated console, confirm the release, expected projects and paused states, policies, history, memory health and any retained evaluation reports. A healthy socket alone does not validate memory. The [state view](../internal/console/api.go) loads each registered project's documents on demand. If a check fails, keep ingress paused. Preserve any `.guarded-upgrade` marker until recovery is verified.
+6. In the authenticated console, confirm the release, expected projects and paused states, policies, history and memory health. Check retained evaluation reports through the [history API](evaluation-history.md#admin-api). A healthy socket alone does not validate memory. The [state view](../internal/console/api.go) loads each registered project's documents on demand. If a check fails, keep ingress paused. Preserve any `.guarded-upgrade` marker until recovery is verified.
 7. Reconcile project identity and evidence before resuming reviews. A matching name alone cannot establish the installation and repository IDs. Never transplant a memory shard to another scope. Use **Build code map** on the verified default branch to refresh evidence. Reconfirm claims only after human review.
 
 ## When GitHub is unavailable

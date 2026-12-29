@@ -2,7 +2,7 @@
 
 Argus is a self-hosted GitHub App for pull request review. It uses [Sleipnir](https://github.com/Anemos-labs/Sleipnir) to coordinate independent, read-only checks of changed behavior and project safeguards. The name comes from Argus, the many-eyed guardian of Greek mythology.
 
-The local console manages GitHub installations, review settings, path rules, model teams, jobs, repository maps, review memory and evaluations. A single console administrator can manage every connected organization. Repository data is scoped by installation and project. Do not share an administrator login with people who should see only one organization.
+The local console manages GitHub installations, review settings, path rules, model teams, jobs, repository maps and review memory. A single console administrator can manage every connected organization. Repository data is scoped by installation and project. Do not share an administrator login with people who should see only one organization.
 
 Use **Overview** for setup progress, project status and recent activity. Once a project uses [outbound checks](docs/outbound-reviews.md) or signed events, reviews continue with the dashboard closed. Open [Performance](docs/operations.md) to compare wait times, outcomes and reported usage across projects. **Settings → Emergency pause** [stops new model work](docs/model-control.md) across every organization without disabling code maps.
 
@@ -92,7 +92,7 @@ The [evaluation guide](docs/benchmarks.md) explains eight configurations at fixe
 - [Constraints](benchmarks/constraints/README.md) adds eight cases with explicit input domains. [Continuity](benchmarks/continuity/README.md) checks 16 transfers of identical changes across different project rules.
 - [Ledger](benchmarks/ledger/README.md) adds eight pairs of project administration changes, including three with two independent effects.
 
-Use the [evaluation archive](docs/evaluation-history.md) to compare aggregate reports and import summaries in an offline console. The [multi-corpus comparison](docs/multicorpus.md) pairs matching runs across suites. [Local validation](docs/validation.md), [map retrieval tests](docs/map-proof.md), [memory replay](tests/memoryproof/README.md) and [publication checks](tests/publishproof/README.md) measure skipped-commit recovery and scope isolation.
+Developers can import and compare aggregate reports through the authenticated [evaluation archive API](docs/evaluation-history.md). The [multi-corpus comparison](docs/multicorpus.md) pairs matching runs across suites. [Local validation](docs/validation.md), [map retrieval tests](docs/map-proof.md), [memory replay](tests/memoryproof/README.md) and [publication checks](tests/publishproof/README.md) measure skipped-commit recovery and scope isolation.
 
 The [first measured results](docs/experiments.md) include failed reviews, clean-control alarms and observed latency. A synthetic score cannot establish a ranking against other services. The [product comparison](docs/competitive-research.md) cites public descriptions and lists testable differences.
 
@@ -103,7 +103,7 @@ go run ./cmd/argus-bench -split all -configs A,B,C,D,E,F,G,H
 python3 benchmarks/fixtures/verify.py
 ```
 
-This plans the evaluation without calling a model. A console with packaged fixtures can also [preview its next batch](docs/batch-limits.md) while model access is unavailable or paused. A live launch defaults to **one new trial** per submission. An explicit CLI `-live` run needs `-max-new-trials` to apply a batch limit. Each trial can use eight workers plus a coordinator. Neither a batch limit nor a dollar setting caps plan tokens. Never include model event streams or private fixtures when sharing benchmark results.
+This plans the evaluation without calling a model. With packaged fixtures, the authenticated [batch API](docs/batch-limits.md) can preview a plan even while model work is paused. API launches default to **one new trial** per submission. An explicit CLI `-live` run needs `-max-new-trials` to apply a batch limit. Each trial can use eight workers plus a coordinator. Neither a batch limit nor a dollar setting caps plan tokens. Never include model event streams or private fixtures when sharing benchmark results.
 
 For browser tests on a trusted machine with Node.js 20+, install the lockfile dependencies and a Playwright browser.
 

@@ -8,7 +8,7 @@ const canRefresh = (system, project) => project.private === true && system?.offl
 const isCount = value => Number.isSafeInteger(value) && value >= 0;
 const command = system => '@' + (system.bot || 'argus') + ' review';
 const acceptsComments = system => system.webhook === true && system.offline === false;
-const capHelp = 'Each started automatic or command review counts, even if it fails. Manual console reviews, maps and evaluations are excluded.';
+const capHelp = 'Each started automatic or command review counts, even if it fails. Manual console reviews and maps are excluded.';
 const mapHelp = 'Check the default branch and project memory evidence daily without model calls. Checks never extend memory expiration dates.';
 
 // An existing setting may be unavailable after a deployment change. Preserve

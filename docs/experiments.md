@@ -95,4 +95,4 @@ go run ./cmd/argus-bench -split dev -configs E -parallel 1 -timeout 10m
 go run ./cmd/argus-bench -split holdout -configs A,B,C,D,E -parallel 3 -timeout 10m
 ```
 
-Evaluate new ideas on the development set. Once the results of a holdout informed a change, label future runs there as repeat checks. Use new blind pairs to assess generalization. Keep first attempts and subsequent retries separate. The operator can compare aggregate reports in **Evaluations → History** without sharing prompts, responses, login material or repository snapshots.
+Evaluate new ideas on the development set. Once the results of a holdout informed a change, label future runs there as repeat checks. Use new blind pairs to assess generalization. Keep first attempts and subsequent retries separate. Developers can compare aggregate reports through the authenticated [history API](evaluation-history.md#admin-api) without sharing prompts, responses, login material or repository snapshots.

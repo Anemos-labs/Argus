@@ -275,12 +275,68 @@ test('map limits distinguish a partial index from a saved sample and link to PR 
   assert.doesNotMatch(await warning.innerText(),/skipped|reached|sample|Coverage is incomplete/i);
   assert.equal(await link(warning,'View PR review progress').getAttribute('href'),'#/reviews/impact');
   await navigate(page,'map/p1');
-  await page.locator('.note.blue').filter({hasText:'This saved map shows a sample'}).waitFor();
+  const sample = page.locator('.note.blue').filter({hasText:'This saved map shows a sample'});
+  assert.match(await sample.innerText(),/9 of 42 paths and 9 of 57 links shown/);
+  assert.match(await sample.innerText(),/Search full index/);
   assert.equal(await warning.count(),0);
   Object.assign(map,{partial:true,skipped:1});
   await role(page,'Refresh state').click();
   await warning.getByText(/Indexing skipped 1 file[.]/).waitFor();
   assert.equal(await link(page,'View PR review progress').count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('tentative and unmatched Go imports do not indicate a partial index',async t => {
+  const state = workspace(), map = state.projects[0].map;
+  const source = 'internal/checkout.go', target = 'shared/tax.go';
+  Object.assign(map,{candidate_links:2,unresolved_imports:1,paths:[source,target],links:[edge(source,target,'candidate')]});
+  const {page,calls} = await session(t,{state});
+  await navigate(page,'map/p1');
+  const info = page.locator('.note.blue').filter({hasText:'2 tentative Go links'});
+  assert.match(await info.innerText(),/External imports matched multiple targets/);
+  assert.match(await info.innerText(),/1 Go import had no matching package in the same module/);
+  assert.match(await info.innerText(),/no links to sibling copies/);
+  assert.doesNotMatch(await info.innerText(),/partial|sample/i);
+  assert.equal(await page.locator('.note.amber').filter({hasText:'dependency index'}).count(),0);
+  await region(page,'Dependencies').getByText('tentative Go import',{exact:true}).waitFor();
+  await role(page,'Inspect ' + target).click();
+  await region(page,'Direct callers').getByText('tentative Go import',{exact:true}).waitFor();
+  assert.deepEqual(calls,[]);
+});
+
+test('parse and resolution losses are identified without a generic display limit warning',async t => {
+  const state = workspace(), map = state.projects[0].map;
+  map.parse_gaps = 3;
+  const {page,calls} = await session(t,{state});
+  await navigate(page,'map/p1');
+  const warning = page.locator('.note.amber').filter({hasText:'The dependency index is partial'});
+  assert.match(await warning.innerText(),/3 files were only partly parsed/);
+  assert.doesNotMatch(await warning.innerText(),/skipped|sample|ambiguous/i);
+  Object.assign(map,{parse_gaps:0,resolution_gap:true});
+  await role(page,'Refresh state').click();
+  await warning.getByText(/Ambiguous references or graph limits/).waitFor();
+  assert.doesNotMatch(await warning.innerText(),/partly parsed|skipped|sample/i);
+  Object.assign(map,{skipped:2,parse_gaps:1,truncated:true});
+  await role(page,'Refresh state').click();
+  await warning.getByText(/1 file was only partly parsed/).waitFor();
+  assert.match(await warning.innerText(),/Indexing skipped 2 files/);
+  assert.match(await warning.innerText(),/9 of 42 paths and 9 of 57 links shown/);
+  assert.deepEqual(calls,[]);
+});
+
+test('PR impact samples use distinct file paths without comparing them to base or head totals',async t => {
+  const state = workspace();
+  state.runs = [run({id:'impact',number:42,status:'completed',finishedAt:time(13),
+    map:{...state.projects[0].map,head:'c'.repeat(40),truncated:true,changed_paths:[focus,indexed],
+      impacted_paths:[focus],candidate_links:1,unresolved_imports:2,pr_index:{files:52,edges:73,overlay:false}}})];
+  const {page,calls} = await session(t,{state});
+  await navigate(page,'map/run%3Aimpact');
+  const snapshot = region(page,'Map snapshot');
+  assert.match(await snapshot.innerText(),/Saved impact sample · 9 links · 10 paths/);
+  const info = page.locator('.note.blue').filter({hasText:'PR head · 1 tentative Go link'});
+  assert.match(await info.innerText(),/PR head · 2 Go imports/);
+  assert.doesNotMatch(await info.innerText(),/ of (42|57|52|73)|Search full index|partial/i);
+  assert.equal(await link(info,'View PR review progress').getAttribute('href'),'#/reviews/impact');
   assert.deepEqual(calls,[]);
 });
 
