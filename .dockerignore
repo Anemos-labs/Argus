@@ -22,6 +22,7 @@
 !benchmarks/selfreview/**
 !benchmarks/constraints/**
 !benchmarks/continuity/**
+!benchmarks/ledger/**
 **/.env*
 **/.git
 **/.sleipnir

@@ -1,0 +1,26 @@
+{
+  "id": "r-7555997387cc",
+  "pair": "p-323ee077ec9c",
+  "suite": "policy",
+  "language": "javascript",
+  "title": "Project the response journal into the assignment checklist",
+  "split": "holdout",
+  "expected": [
+    {
+      "path": "journal.js",
+      "start": 4,
+      "end": 4,
+      "category": "response-origin",
+      "description": "Roster membership admits automatic journal rows as personal votes and can replace a member's real response.",
+      "pattern": "(?i)((automatic|origin|bookkeeping|system|robot|bot\\b|non[ -]?human|machine).*(sign[ -]?off|accept|response|vote|approve|count|member|personal|withdraw|human|roster)|(sign[ -]?off|accept|response|vote|approve|count|member|personal|withdraw|human|roster).*(automatic|origin|bookkeeping|system|robot|bot\\b|non[ -]?human|machine))"
+    },
+    {
+      "path": "checklist.js",
+      "start": 6,
+      "end": 6,
+      "category": "response-retraction",
+      "description": "Skipping a later withdrawal lets an older acceptance remain on the checklist.",
+      "pattern": "(?i)((withdraw|revok|retract|clear|cancel|rescind).*(accept|approv|sign[ -]?off|previous|earlier|older|latest|vote|stale|still|ignore)|(accept|approv|sign[ -]?off|previous|earlier|older|latest|vote|stale|still|ignore).*(withdraw|revok|retract|clear|cancel|rescind))"
+    }
+  ]
+}

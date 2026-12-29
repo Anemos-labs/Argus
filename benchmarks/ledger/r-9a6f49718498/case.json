@@ -1,0 +1,26 @@
+{
+  "id": "r-9a6f49718498",
+  "pair": "p-f7bf2d7126bd",
+  "suite": "policy",
+  "language": "go",
+  "title": "Build the rollback preview from a selected snapshot",
+  "split": "holdout",
+  "expected": [
+    {
+      "path": "restore.go",
+      "start": 5,
+      "end": 5,
+      "category": "restore-override",
+      "description": "Using the historical delay materializes an inherited override, preventing the restored repository from following the current organization delay.",
+      "pattern": "(?i)((nil|null|inherit|unset|absent|explicit|override).*(histor|default|capture|organi|materializ|effective|freez|persist|pin|concrete)|(histor|default|capture|organi|materializ|effective|freez|persist|pin|concrete).*(nil|null|inherit|unset|absent|explicit|override))"
+    },
+    {
+      "path": "history.go",
+      "start": 4,
+      "end": 4,
+      "category": "history-continuity",
+      "description": "Slicing history at the chosen point drops later snapshots from the list of available versions.",
+      "pattern": "(?i)((later|newer|after|subsequent|tail|recent|following|future|post[ -]?target).*(history|snapshot|point|revision|lose|drop|remove|discard|truncat|exclud|omit)|(history|snapshot|point|revision|lose|drop|remove|discard|truncat|exclud|omit).*(later|newer|after|subsequent|tail|recent|following|future|post[ -]?target))"
+    }
+  ]
+}

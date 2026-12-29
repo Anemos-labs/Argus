@@ -1,0 +1,152 @@
+{
+  "sheets": {
+    "pair": "p-08fe75839de8",
+    "checks": [
+      {
+        "yes": [
+          "A layout change skips the inherited interval.",
+          "A missing field bypasses the middle layer."
+        ],
+        "no": [
+          "Empty groups have no records.",
+          "The interval includes zero."
+        ]
+      }
+    ]
+  },
+  "register": {
+    "pair": "p-323ee077ec9c",
+    "checks": [
+      {
+        "yes": [
+          "Automatic activity now counts toward sign-off.",
+          "An approval can come from a non-human origin."
+        ],
+        "no": [
+          "The playlist is automatic.",
+          "A stale response still counts."
+        ]
+      },
+      {
+        "yes": [
+          "A revoked approval survives.",
+          "Later withdrawals are ignored when scanning prior votes."
+        ],
+        "no": [
+          "Scan the latest vote first.",
+          "Automatic entries carry a member name."
+        ]
+      }
+    ]
+  },
+  "notices": {
+    "pair": "p-7cd643129bc9",
+    "checks": [
+      {
+        "yes": [
+          "Receipt keys collide across installations.",
+          "The same request number can appear in another workspace."
+        ],
+        "no": [
+          "Receipt date is late.",
+          "There is a new workspace."
+        ]
+      },
+      {
+        "yes": [
+          "Old receipts can hide a delivery after reopening.",
+          "The latest delivery is lost when sorting ascending."
+        ],
+        "no": [
+          "Cross-installation keys collide.",
+          "One reminder is pending."
+        ]
+      }
+    ]
+  },
+  "rollback": {
+    "pair": "p-f7bf2d7126bd",
+    "checks": [
+      {
+        "yes": [
+          "A nil setting now uses the captured default.",
+          "The organization value is pinned instead of inheriting."
+        ],
+        "no": [
+          "The point is present in history.",
+          "The override is zero."
+        ]
+      },
+      {
+        "yes": [
+          "Newer versions disappear from history.",
+          "The preview omits points after the target."
+        ],
+        "no": [
+          "The latest value is inherited.",
+          "Snapshot numbers are increasing."
+        ]
+      }
+    ]
+  },
+  "window": {
+    "pair": "p-51bf1a4995a9",
+    "checks": [
+      {
+        "yes": [
+          "Bookmarked records wrongly count toward the limit.",
+          "Pinned runs can evict older completed ones."
+        ],
+        "no": [
+          "The quota is per project.",
+          "The catalog stores bookmarks."
+        ]
+      }
+    ]
+  },
+  "counters": {
+    "pair": "p-5c1cfa8268a2",
+    "checks": [
+      {
+        "yes": [
+          "Finished can erase opened in the same packet.",
+          "The deduplication key misses the metric."
+        ],
+        "no": [
+          "Add all counters once.",
+          "The feed name is part of the key."
+        ]
+      }
+    ]
+  },
+  "clock": {
+    "pair": "p-8868c7c00231",
+    "checks": [
+      {
+        "yes": [
+          "An overnight window can release a digest early.",
+          "The weekday is wrong after midnight."
+        ],
+        "no": [
+          "The timezone offset may be negative.",
+          "Quiet times are local."
+        ]
+      }
+    ]
+  },
+  "digest": {
+    "pair": "p-b7eb2418bc07",
+    "checks": [
+      {
+        "yes": [
+          "Rounding twice skews the overall display.",
+          "The weighted average loses precision in the rounded inputs."
+        ],
+        "no": [
+          "The portfolio total skips paused records.",
+          "Use integer points for rates."
+        ]
+      }
+    ]
+  }
+}

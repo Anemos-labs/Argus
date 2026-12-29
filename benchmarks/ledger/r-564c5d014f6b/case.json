@@ -1,0 +1,9 @@
+{
+  "id": "r-564c5d014f6b",
+  "pair": "p-b7eb2418bc07",
+  "suite": "correctness",
+  "language": "javascript",
+  "title": "Compose the portfolio digest from repository cards",
+  "split": "holdout",
+  "expected": []
+}

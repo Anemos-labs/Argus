@@ -26,7 +26,7 @@ func packagedEvaluator(t *testing.T) (*Evaluator, <-chan bench.Options) {
 	}
 	fixtures := filepath.Join(root, "fixtures")
 	writeEvaluationPair(t, fixtures, "dev", "")
-	for name, pairs := range map[string]int{"challenge": 6, "selfreview": 6, "constraints": 4, "continuity": 8} {
+	for name, pairs := range map[string]int{"challenge": 6, "selfreview": 6, "constraints": 4, "continuity": 8, "ledger": 8} {
 		for pair := range pairs {
 			writeEvaluationPair(t, filepath.Join(root, name), "holdout", fmt.Sprintf("%s%d-", name, pair))
 		}
@@ -56,7 +56,7 @@ func packagedEvaluator(t *testing.T) (*Evaluator, <-chan bench.Options) {
 		t.Fatal("a custom directory exposed its siblings")
 	}
 	e.bundles = evaluationBundles(fixtures, root)
-	if !slices.Equal(e.Corpora(), []string{"fixtures", "challenge", "selfreview", "constraints", "continuity"}) {
+	if !slices.Equal(e.Corpora(), []string{"fixtures", "challenge", "selfreview", "constraints", "continuity", "ledger"}) {
 		t.Fatal("missing packaged holdouts")
 	}
 	return e, called
@@ -81,7 +81,7 @@ func TestEvaluationMatrixSelection(t *testing.T) {
 	if e.Corpora()[0] != "fixtures" {
 		t.Fatal("returned corpus IDs are shared mutable state")
 	}
-	for id, total := range map[string]int{"challenge": 12, "selfreview": 12, "constraints": 8} {
+	for id, total := range map[string]int{"challenge": 12, "selfreview": 12, "constraints": 8, "ledger": 16} {
 		for _, restricted := range []bool{false, true} {
 			runtime := bench.FileOnlyRuntime
 			if restricted {
@@ -133,13 +133,13 @@ func TestEvaluationMatrixInvalidChoices(t *testing.T) {
 			t.Fatal("unrecognized browser input reached the filesystem")
 		}
 	}
-	for _, id := range []string{"challenge", "selfreview", "constraints", "continuity"} {
+	for id, total := range map[string]int{"challenge": 12, "selfreview": 12, "constraints": 8, "continuity": 16, "ledger": 16} {
 		for _, split := range []string{"dev", "all", " holdout", ""} {
 			if err := e.StartMatrix("D", split, 2, id, false); err != ErrEvaluationOptions {
 				t.Fatal("a holdout selection accepted an unsupported split")
 			}
 		}
-		for _, limit := range []int{-2, 1, 3, 11, 14} {
+		for _, limit := range []int{-2, 1, 3, total - 1, total + 2} {
 			if err := e.StartMatrix("D", "holdout", limit, id, false); err != ErrEvaluationOptions {
 				t.Fatal("a holdout selection accepted an unsupported case count")
 			}
@@ -255,7 +255,7 @@ func TestEvaluationBundleReplaced(t *testing.T) {
 	if err := e.StartMatrix("A", "holdout", 2, "challenge", false); err != ErrEvaluationDisabled {
 		t.Fatal("a replacement directory ran under a prior selection")
 	}
-	if got := e.Corpora(); !slices.Equal(got, []string{"fixtures", "selfreview", "constraints", "continuity"}) {
+	if got := e.Corpora(); !slices.Equal(got, []string{"fixtures", "selfreview", "constraints", "continuity", "ledger"}) {
 		t.Fatal("missing or changed packages affected unrelated choices")
 	}
 }
@@ -274,7 +274,7 @@ func TestEvaluationMatrixAdminAPI(t *testing.T) {
 	}
 	raw := f.call("/api/state", nil, 200)
 	if err := json.Unmarshal(raw, &state); err != nil || !state.System.Benchmark ||
-		!slices.Equal(state.System.Corpora, []string{"fixtures", "challenge", "selfreview", "constraints", "continuity"}) ||
+		!slices.Equal(state.System.Corpora, []string{"fixtures", "challenge", "selfreview", "constraints", "continuity", "ledger"}) ||
 		strings.Contains(string(raw), filepath.Dir(e.defaults.Corpus)) {
 		t.Fatal("dashboard omitted available corpus IDs or exposed the installation path")
 	}
@@ -308,6 +308,15 @@ func TestEvaluationMatrixAdminAPI(t *testing.T) {
 	if opts := selectedOptions(t, e, called); !opts.Restricted || opts.Split != "holdout" || opts.Limit != 0 || filepath.Base(opts.Corpus) != "continuity" {
 		t.Fatal("continuity request did not use a complete holdout")
 	}
+	req["corpus"] = "ledger"
+	req["limit"] = 15
+	f.call(path, req, 400)
+	req["limit"] = 14
+	f.call(path, req, 200)
+	if opts := selectedOptions(t, e, called); !opts.Restricted || opts.Split != "holdout" || opts.Limit != 14 || filepath.Base(opts.Corpus) != "ledger" {
+		t.Fatal("ledger request lost the selected pair count or evidence mode")
+	}
+	req["limit"] = 0
 	req["corpus"] = e.defaults.Corpus
 	if raw := f.call(path, req, 400); strings.Contains(string(raw), e.defaults.Corpus) {
 		t.Fatal("invalid selection disclosed a path")
@@ -364,6 +373,32 @@ func TestFrozenContinuityDryPlan(t *testing.T) {
 		plan, err := bench.Preview(o)
 		if err != nil || plan.Runtime != mode || plan.Planned != 80 || plan.Completed != 0 || plan.Failed != 0 {
 			t.Fatal("the full continuity dry plan must schedule 80 trials without starting any workers")
+		}
+	}
+}
+
+func TestFrozenLedgerDryPlan(t *testing.T) {
+	for _, mode := range []string{"", bench.FileOnlyRuntime, bench.EvidenceOnlyRuntime} {
+		o := bench.Defaults()
+		o.Corpus, o.Split, o.Configs = "../../benchmarks/ledger", "holdout", "A,B,C,D,E,F,G,H"
+		o.FileOnly, o.Restricted = mode != "", mode == bench.EvidenceOnlyRuntime
+		for limit := 0; limit <= 16; limit += 2 {
+			o.Limit = limit
+			cases := limit
+			if cases == 0 {
+				cases = 16
+			}
+			plan, err := bench.Preview(o)
+			if err != nil || plan.Runtime != mode || plan.Planned != 8*cases || len(plan.Configs) != 8 ||
+				plan.Completed != 0 || plan.Failed != 0 {
+				t.Fatalf("unexpected ledger dry plan for %q with limit %d: %v", mode, limit, err)
+			}
+			for _, m := range plan.Configs {
+				if m.Planned != cases || m.Attempts != 0 || m.PlannedLabels < cases/2 ||
+					m.PlannedLabels > cases || cases == 16 && m.PlannedLabels != 11 {
+					t.Fatalf("unexpected ledger plan totals for %s with limit %d", m.ID, limit)
+				}
+			}
 		}
 	}
 }

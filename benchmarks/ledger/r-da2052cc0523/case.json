@@ -1,0 +1,18 @@
+{
+  "id": "r-da2052cc0523",
+  "pair": "p-b7eb2418bc07",
+  "suite": "correctness",
+  "language": "javascript",
+  "title": "Compose the portfolio digest from repository cards",
+  "split": "holdout",
+  "expected": [
+    {
+      "path": "display.js",
+      "start": 11,
+      "end": 11,
+      "category": "portfolio-rounding",
+      "description": "Weighting an already rounded repository percent loses precision and can change the rounded portfolio percentage.",
+      "pattern": "(?i)((round|precision|fraction|truncat|approximat|lossy).*(portfolio|combined|double|twice|per.repo|per.project|aggregate|total|percent|overall|weight|points)|(portfolio|combined|double|twice|per.repo|per.project|aggregate|total|percent|overall|weight|points).*(round|precision|fraction|truncat|approximat|lossy))"
+    }
+  ]
+}

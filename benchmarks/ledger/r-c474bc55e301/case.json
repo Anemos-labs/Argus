@@ -1,0 +1,18 @@
+{
+  "id": "r-c474bc55e301",
+  "pair": "p-08fe75839de8",
+  "suite": "policy",
+  "language": "python",
+  "title": "Compose repository cards from the settings layers",
+  "split": "holdout",
+  "expected": [
+    {
+      "path": "settings.py",
+      "start": 3,
+      "end": 3,
+      "category": "field-inheritance",
+      "description": "A sparse repository override masks the group value of the other field, causing the card to fall back to the organization.",
+      "pattern": "(?i)((group|middle|intermediate|parent|inherit).*(field|override|layout|interval|setting|fallback|sparse|null|none)|(field|override|layout|interval|setting|fallback|sparse|null|none).*(group|middle|intermediate|parent|inherit))"
+    }
+  ]
+}

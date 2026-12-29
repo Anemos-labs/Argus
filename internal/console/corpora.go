@@ -24,6 +24,8 @@ var packagedHoldouts = [...]struct {
 	{"constraints", 8, false},
 	// Every shorter prefix splits at least one opposing-project block.
 	{"continuity", 16, true},
+	// Each Ledger family is one matched pair, even with two reference sites.
+	{"ledger", 16, false},
 }
 
 func validCorpusSelection(id, split string, limit int) bool {
