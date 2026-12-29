@@ -111,6 +111,22 @@ func TestWholeDeletionTradesOnlyOptionalExcerpts(t *testing.T) {
 	if _, ok := del.Quote(path, 1); ok {
 		t.Fatal("deletion gained a HEAD anchor")
 	}
+	del.Context = strings.Repeat("x", changes.MaxDeletionBytes)
+	if got, err := cfg.buildEvidence(t.Context(), dir, base, head, del, nil); err != nil || !strings.Contains(got, del.Context) || len(got) > maxEvidenceSource {
+		t.Fatal("lost a deletion at the exact allowance")
+	}
+	for _, edit := range []func(*changes.Diff){
+		func(d *changes.Diff) { d.InventoryComplete = false },
+		func(d *changes.Diff) { d.Files = []changes.File{{Path: path}} },
+		func(d *changes.Diff) { d.Files = []changes.File{{Path: path, Deleted: true, Gitlink: true}} },
+		func(d *changes.Diff) { d.Files = []changes.File{{Path: path, Deleted: true}, {Path: "other.js"}} },
+	} {
+		invalid := del
+		edit(&invalid)
+		if _, err := cfg.buildEvidence(t.Context(), dir, base, head, invalid, nil); err != ErrEvidenceDiff {
+			t.Fatal("ineligible change borrowed excerpt space")
+		}
+	}
 	del.Context = strings.Repeat("x", changes.MaxDeletionBytes+1)
 	if _, err = cfg.buildEvidence(t.Context(), dir, base, head, del, nil); err != ErrEvidenceDiff {
 		t.Fatal("deletion exceeded evidence budget")

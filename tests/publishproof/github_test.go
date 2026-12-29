@@ -30,6 +30,7 @@ type recorder struct {
 	conclusion            string
 	failFinalRead         bool
 	denyFinish            bool
+	answered              bool
 }
 
 func (a *recorder) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -89,9 +90,15 @@ func (a *recorder) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if hasGrant("pull_requests:read") {
 		if r.Method == "GET" && r.URL.Path == fmt.Sprintf("/repos/%s/pulls/%d/comments", repository, a.pr.Number) {
-			roots := []github.Comment{}
+			roots := []any{}
 			for i := range a.reviews {
-				roots = append(roots, github.Comment{ID: int64(31 + i), User: github.User{Type: "Bot"}, Via: &github.AppInfo{ID: 17}})
+				root := int64(31 + i)
+				roots = append(roots, github.Comment{ID: root, User: github.User{Type: "Bot"}, Via: &github.AppInfo{ID: 17}})
+				if a.answered {
+					roots = append(roots, map[string]any{"id": root + 1000, "in_reply_to_id": root,
+						"user": github.User{ID: 77, Type: "User", Login: "maintainer"}, "author_association": "MEMBER",
+						"body": "Intentional: The documented palette limit applies only to new plans."})
+				}
 			}
 			send(roots)
 			return w.Result(), nil
@@ -109,9 +116,13 @@ func (a *recorder) RoundTrip(r *http.Request) (*http.Response, error) {
 				return reject("unexpected discussion query or repository")
 			}
 			nodes := []any{}
+			total := 1
+			if a.answered {
+				total++
+			}
 			for i := range a.reviews {
-				nodes = append(nodes, map[string]any{"id": fmt.Sprintf("T%d", i), "isResolved": false, "isOutdated": false,
-					"comments": map[string]any{"totalCount": 1, "nodes": []any{map[string]any{"fullDatabaseId": 31 + i, "replyTo": nil}}}})
+				nodes = append(nodes, map[string]any{"id": fmt.Sprintf("T%d", i), "isResolved": a.answered, "isOutdated": false,
+					"comments": map[string]any{"totalCount": total, "nodes": []any{map[string]any{"fullDatabaseId": 31 + i, "replyTo": nil}}}})
 			}
 			send(map[string]any{"data": map[string]any{"repository": map[string]any{
 				"id": "R", "nameWithOwner": repository, "pullRequest": map[string]any{
