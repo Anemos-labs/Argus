@@ -63,12 +63,13 @@ func TestGitHubReportBodyPartialCoverage(t *testing.T) {
 	c := out.Coverage
 	c.Parallel, c.Ballots = true, &ballotCounts{}
 	c.Planned, c.Started, c.Completed, c.Repacked, c.Rejected = 28, 27, 19, 4, 3
+	c.DeletionRetries = 1
 	for _, mode := range []string{"findings", "summary"} {
 		body, _, _, err := GitHubReportBody("o/r", 3, out, mode)
 		if err != nil || strings.Contains(body, "private") || strings.Contains(body, "27 of 28") {
 			t.Fatalf("unexpected coverage %v", err)
 		}
-		for _, want := range []string{"3 unverified paths", "19 of 24 passes verified", "3 below the verification threshold", "Binary or non-UTF-8 files requiring manual inspection · **1**", "Changes excluded from full review · **2**"} {
+		for _, want := range []string{"3 unverified paths", "19 of 24 passes verified", "1 deletion retry", "3 below the verification threshold", "Binary or non-UTF-8 files requiring manual inspection · **1**", "Changes excluded from full review · **2**"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("missing %q", want)
 			}

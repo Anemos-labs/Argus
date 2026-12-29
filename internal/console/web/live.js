@@ -8,6 +8,13 @@ const stages = {
 };
 const preparing = stage => ['access','fetch','map','inventory'].includes(stage);
 const count = value => Number.isSafeInteger(value) && value >= 0;
+// A deletion retry replaces a pass without splitting it into smaller groups.
+// Older runs recorded only splits in repacked.
+export function replacementPasses(coverage) {
+  const retries = coverage?.deletionRetries || 0;
+  const splits = (coverage?.repacked || 0) - retries;
+  return {splits, deletionLabel:retries > 0 && fmt(retries)+(retries===1?' deletion retry':' deletion retries')};
+}
 const ratio = (n, total) => fmt(n) + ' of ' + fmt(total);
 const path = run => 'reviews/' + encodeURIComponent(run.id);
 
@@ -109,6 +116,7 @@ function job(ctx, run, detail, first, current) {
   const live = !queued && run.live || {};
   const groups = Array.isArray(live.groups) ? live.groups.filter(Boolean) : [];
   const {started,planned,binary,excluded,batch} = run.coverage || {};
+  const {splits,deletionLabel} = replacementPasses(run.coverage);
   const parallel = !queued && run.coverage?.parallel === true;
   const leads = live.stage === 'synthesis';
   const tally = groupTally(groups,parallel);
@@ -151,9 +159,10 @@ function job(ctx, run, detail, first, current) {
     !parallel && run.number > 0 && !groups.length && preparing(live.stage) &&
       h('p','live-hint','Review activity is pending while Argus prepares the changes.'),
     run.coverage?.fixtures>0 && h('p','live-hint',fmt(run.coverage.fixtures)+' fixture paths outside model scope'),
-    parallel && run.coverage.repacked>0 && h('p','live-hint',
-      fmt(run.coverage.repacked)+(run.coverage.repacked===1?' incomplete pass was':' incomplete passes were')+
+    parallel && splits>0 && h('p','live-hint',
+      fmt(splits)+(splits===1?' incomplete pass was':' incomplete passes were')+
       ' split into smaller groups. Each still requires independent checks.'),
+    parallel && deletionLabel && h('p','live-hint',deletionLabel+'. Each inconclusive single-file deletion gets at most one more review.'),
     parallel && dispatchStats(tally,live,leads),
     !queued && stats(run,statsSoFar,groups,detail,!parallel && tally,leads),
     oneModel && h('div','pool-owner',

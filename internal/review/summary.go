@@ -6,12 +6,36 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/anemos-labs/argus/internal/changes"
 	"github.com/anemos-labs/argus/internal/webhook"
 )
 
 // MaxFindingSummaries bounds the local record independently of the number
 // of comments GitHub accepts. Older records don't say whether they clipped.
 const MaxFindingSummaries = 100
+
+// ConcernLocation is local diagnostic metadata only. Never publish a
+// minority nomination as a finding or store its generated claim or code.
+type ConcernLocation struct {
+	Path     string `json:"path"`
+	Line     int    `json:"line"`
+	Severity string `json:"severity"`
+	Confirms int    `json:"confirms"`
+}
+
+func (out *Outcome) recordConcern(d changes.Diff, f Finding) {
+	if f.Status != "unproven" || len(out.Unconfirmed) >= MaxFindingSummaries {
+		return
+	}
+	at := f.at()
+	if _, ok := sevOrder[f.Severity]; !ok || !validCite(at) || externalURL.MatchString(at.File) || strings.ContainsAny(at.File, "<>") {
+		return
+	}
+	if q, ok := findingQuote(d, at.File, at.Line); !ok || q != at.Quote || sensitive.MatchString(q) {
+		return
+	}
+	out.Unconfirmed = append(out.Unconfirmed, ConcernLocation{Path: at.File, Line: at.Line, Severity: f.Severity, Confirms: f.Confirms})
+}
 
 // recordSummaries receives the actionable findings after the revision checks.
 // SummaryComplete is a prerequisite for comparison, never a review verdict.

@@ -149,3 +149,19 @@ func TestRemovedTestCommandsRequireMatchingGitDeletions(t *testing.T) {
 		})
 	}
 }
+
+func TestRemovedTestCountUsesDistinctRepositoryPaths(t *testing.T) {
+	const updated = `{"scripts":{"test":"node --test kept.js"}}`
+	before := replaySnapshot{
+		"package.json":    `{"scripts":{"test":"node --test kept.js ui/old.js"}}`,
+		"ui/package.json": `{"scripts":{"test":"node --test old.js kept.js"}}`,
+		"kept.js":         "root\n", "ui/kept.js": "nested\n", "ui/old.js": "removed\n",
+	}
+	after := replaySnapshot{"package.json": updated, "ui/package.json": updated, "kept.js": "root\n", "ui/kept.js": "nested\n"}
+	dir, base, head := replayHistory(t, before, after)
+	rn := Runner{}
+	out := Outcome{Status: "running", Base: base, Head: head, BaseRef: "main"}
+	if !rn.requirements(t.Context(), dir, base, webhook.Job{Head: head, Reason: "synchronize"}, &out) || out.RemovedTestCount != 1 || out.supplyPending() {
+		t.Fatalf("one file referenced twice counted as %d deleted tests", out.RemovedTestCount)
+	}
+}

@@ -311,3 +311,41 @@ test('second review explains new assignments and counts the replacement passes o
   assert.equal(await summary.getByText('8 / 8',{exact:true}).count(),1);
   assert.equal(await summary.getByText('36 / 36',{exact:true}).count(),1);
 });
+
+test('deletion retries stay distinct from splits and only replacement passes count toward verification',async t=>{
+  const state=fixture();
+  const run=running(state.projects[0],{coverage:{parallel:true,started:7,planned:7,repacked:1,deletionRetries:1,
+    completed:4,batch:1,verified:4,paths:9,ballots:{valid:16}}});
+  state.runs=[run];
+  const {page}=await session(t,{state});
+  const live=activity(page);
+  await live.getByText(/1 deletion retry\./).waitFor();
+  assert.doesNotMatch(await live.innerText(),/split into smaller groups/);
+  Object.assign(run.coverage,{started:10,planned:10,repacked:3,deletionRetries:2});
+  await role(page,'Refresh state').click();
+  await live.getByText(/2 deletion retries\./).waitFor();
+  await live.getByText(/1 incomplete pass was split into smaller groups/).waitFor();
+  Object.assign(run,{status:'completed',finishedAt:at(-3),live:null});
+  Object.assign(run.coverage,{verified:9,completed:7});
+  await role(page,'Refresh state').click();
+  await live.waitFor({state:'detached'});
+  await navigate(page,'reviews/active');
+  const summary=region(page,'Review coverage');
+  await summary.getByText(/1 pass split for a second review/).waitFor();
+  assert.match(await summary.innerText(),/2 deletion retries/);
+  assert.equal(await summary.getByText('7 / 7',{exact:true}).count(),1);
+  assert.equal(await summary.getByText('9 / 9',{exact:true}).count(),1);
+});
+
+test('unconfirmed locations are distinguishable from findings in the local report',async t=>{
+  const state=fixture();
+  state.runs=[running(state.projects[0],{status:'completed',finishedAt:at(-2),live:null,coverage:null,
+    teams:[{model:'example',focus:'correctness',requested:8,responded:8,usable:8,nominated:1,corroborated:0}],
+    unresolved:1,unconfirmed:[{path:'src/example.js',line:51,severity:'medium',confirms:1}]})];
+  const {page}=await session(t,{state});
+  await navigate(page,'reviews/active');
+  await page.getByText('Unconfirmed locations · 1 shown',{exact:true}).click();
+  const rows=page.getByRole('list',{name:'Unconfirmed locations'});
+  await rows.getByText('src/example.js:51',{exact:true}).waitFor();
+  await rows.getByText('Medium · 1 confirmation',{exact:true}).waitFor();
+});

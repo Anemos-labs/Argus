@@ -697,9 +697,16 @@ func TestReclassifiedTestRemovalsRetireOldChecklist(t *testing.T) {
 			// An unrelated dependency still gets its own checklist.
 			f.s.mu.Lock()
 			mixed := f.s.db.run(fresh.job.ID)
-			mixed.SupplyInventory = true
 			mixed.SupplyChain = policy.SupplyChain([]string{"go.mod"})
 			f.s.mu.Unlock()
+			if status == "partial" {
+				if next := f.preview(libraryAPI, 8); next.SupplyRun != "" || len(next.SupplyChecks) != 0 {
+					t.Fatal("an incomplete mixed inventory revived the obsolete automation checklist")
+				}
+				f.s.mu.Lock()
+				f.s.db.run(fresh.job.ID).SupplyInventory = true
+				f.s.mu.Unlock()
+			}
 			if next := f.preview(libraryAPI, 8); next.SupplyRun != fresh.job.ID || !slices.Contains(next.SupplyChecks, "versions_integrity") {
 				t.Fatal("lost the current dependency checklist")
 			}

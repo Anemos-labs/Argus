@@ -6,7 +6,7 @@ import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
 import {reviewSafety, pendingSupply, finishedWithGaps, coverageOmissions} from './revision.js';
 import {latestReviews} from './triage.js';
-import {runProgress} from './live.js';
+import {replacementPasses, runProgress} from './live.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
   critical:'red', high:'orange', medium:'amber', low:'blue'};
@@ -183,6 +183,12 @@ function teams(run) {
   const rows = run.teams || [];
   if (!rows.length) return null;
   return panel('Review teams', run.unresolved > 0 ? badge(fmt(run.unresolved) + ' unresolved','amber') : null,
+    run.unconfirmed?.length > 0 && h('details','discussion-details',
+      h('summary','','Unconfirmed locations · '+fmt(run.unconfirmed.length)+' shown'),
+      h('p','panel-copy','These concerns lack independent agreement. Check the cited lines in the reviewed revision.'),
+      h('ul',{class:'revision-categories','aria-label':'Unconfirmed locations'},
+        run.unconfirmed.map(item=>h('li','',h('code','',item.path+':'+item.line),
+          h('span','',capitalize(item.severity)+' · '+fmt(item.confirms)+(item.confirms===1?' confirmation':' confirmations')))))),
     table(['Model and focus','Requested','Responded','Usable','Nominated','Corroborated','Input tokens','Response tokens','Cost'],
       rows.map(team => [
         h('div', 'stack', h('code','',team.model), h('small','',team.focus)),
@@ -309,6 +315,7 @@ function reviewProgressSummary(run) {
   const teams=run.teams||[];
   const sum=key=>teams.reduce((n,t)=>n+(t[key]||0),0);
   const b=c.ballots;
+  const {splits,deletionLabel}=replacementPasses(c);
   const metric=(label,value)=>h('div','',h('dt','',label),h('dd','',value));
   const blocked=run.status==='failed' || run.status==='partial';
   const partial=run.status==='partial' && c.completed>0 && c.completed===c.planned-(c.repacked||0);
@@ -325,9 +332,10 @@ function reviewProgressSummary(run) {
     h('progress',{'aria-label':'Verified paths',value:c.verified,max:c.paths||1}),
     trimmed && h('p','result-reasons',trimmed),
     c.fixtures>0 && h('p','result-reasons',fmt(c.paths+c.fixtures)+' changed paths · '+fmt(c.fixtures)+' fixture paths outside model scope'),
+    (splits>0 || deletionLabel) && h('p','result-reasons',
+      [splits>0 && fmt(splits)+(splits===1?' pass split':' passes split')+' for a second review',deletionLabel].filter(Boolean).join(' · ')),
     b && h('p','result-reasons',
-      [c.repacked && fmt(c.repacked)+(c.repacked===1?' pass split':' passes split')+' for a second review',
-        c.rejected && fmt(c.rejected)+(c.rejected===1?' pass':' passes')+' below requirements', b.missing && fmt(b.missing)+' missing answers',
+      [c.rejected && fmt(c.rejected)+(c.rejected===1?' pass':' passes')+' below requirements', b.missing && fmt(b.missing)+' missing answers',
         b.malformed && fmt(b.malformed)+' invalid formats',b.unanchored && fmt(b.unanchored)+' invalid line references',
         b.incomplete && fmt(b.incomplete)+' without assigned paths', c.binary && fmt(c.binary)+' binary paths',
         c.excluded && fmt(c.excluded)+' excluded changes'].filter(Boolean).join(' · ')),

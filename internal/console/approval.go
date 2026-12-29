@@ -155,12 +155,14 @@ func (a permit) supplySource(db *catalog) *Run {
 			r.FinishedAt == nil || (r.Status != "completed" && r.Status != "partial") {
 			continue
 		}
-		if r.RemovedTestCount > 0 && len(r.SupplyChain) == 0 {
-			return nil
-		}
 		if (r.Status == "completed" || r.SupplyInventory) && len(r.SupplyChain) > 0 &&
 			r.ID != "" && len(r.ID) <= 128 && r.SupplyReviewed == "" && len(r.SupplyChecks) == 0 {
 			return r
+		}
+		// Even a mixed reclassification supersedes the earlier categories.
+		// If the new inventory is ineligible, require a fresh review.
+		if r.RemovedTestCount > 0 {
+			return nil
 		}
 	}
 	return nil

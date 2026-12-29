@@ -137,7 +137,7 @@ func dependencyEvidence(ctx context.Context, src, base, head string, diff change
 	inputs, partial, err := changes.Snapshots(ctx, src, base, head, supply.Supported)
 	result := &supply.Summary{Changes: []supply.Delta{}, Partial: partial || err != nil || len(inputs) == 0}
 	scripts := make(map[string]policy.ScriptEdit)
-	removedTests := 0
+	removedTests := make(map[string]struct{})
 	var changed map[string]changes.File
 	if diff.InventoryComplete && !diff.Partial && !partial && err == nil {
 		changed = make(map[string]changes.File, len(diff.Files))
@@ -160,7 +160,10 @@ func dependencyEvidence(ctx context.Context, src, base, head string, diff change
 			case only && len(removed) > 0 && !s.Partial && known && !file.ModeChanged && !file.Gitlink &&
 				allTestsDeleted(input.Path, removed, changed):
 				scripts[input.Path] = policy.RemovedTestInputs
-				removedTests += len(removed)
+				// Root and workspace test scripts can name the same file.
+				for _, name := range removed {
+					removedTests[path.Join(path.Dir(input.Path), name)] = struct{}{}
+				}
 			case only:
 				scripts[input.Path] = policy.ScriptAutomation
 			}
@@ -170,7 +173,7 @@ func dependencyEvidence(ctx context.Context, src, base, head string, diff change
 		room := supply.MaxChanges - len(result.Changes)
 		result.Changes = append(result.Changes, s.Changes[:min(room, len(s.Changes))]...)
 	}
-	return result, scripts, removedTests
+	return result, scripts, len(removedTests)
 }
 
 // A test omitted from a command may still exist. Only a regular file

@@ -112,11 +112,14 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 		// Older parallel runs only recorded dispatches. Never present a
 		// started pass as verified or include superseded passes in the total.
 		if c.Parallel && (c.Ballots != nil || c.Completed != 0 || c.Rejected != 0 || c.Repacked != 0) {
-			if c.Repacked < 0 || c.Planned < c.Repacked || c.Completed < 0 || c.Rejected < 0 ||
+			if c.DeletionRetries < 0 || c.DeletionRetries > c.Repacked || c.Planned < c.Repacked || c.Completed < 0 || c.Rejected < 0 ||
 				c.Completed > c.Planned-c.Repacked || c.Rejected > c.Planned-c.Repacked-c.Completed {
 				return errGitHubReport
 			}
 			write("- %d of %d passes verified", c.Completed, c.Planned-c.Repacked)
+			if c.DeletionRetries > 0 {
+				write(" · %d deletion %s", c.DeletionRetries, plural(c.DeletionRetries, "retry", "retries"))
+			}
 			if c.Rejected > 0 {
 				write(" · %d below the verification threshold", c.Rejected)
 			}

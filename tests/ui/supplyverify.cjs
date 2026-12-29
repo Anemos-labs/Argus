@@ -241,6 +241,65 @@ test('deleted tests never replace or add to checks for other npm script edits',a
   assert.deepEqual(last(calls).data,{number:83,permit:preview.permit,supplyRun:'prior',supplyChecks:['full_diff','build_sources']});
 });
 
+test('a newer test-removal report retires the old checklist and preserves the original evidence',async t=>{
+  const {state,previous,preview}=supply([{...rows[2],path:'package.json'}]);
+  previous.scriptOnlyCount=1;
+  const completed={...previous,id:'first',finishedAt:'2026-01-01T01:15:00Z',
+    supplyChain:[],scriptOnlyCount:0,removedTestCount:1};
+  const latest={...completed,id:'latest',finishedAt:'2026-01-01T01:20:00Z',
+    status:'partial',supplyInventory:false,supplyChain:undefined};
+  state.runs=[latest,previous,completed];
+  const {page,calls}=await session(t,{state,width:320,respond:call=>call.target.endsWith('/preview') ? {json:preview} : undefined});
+  await navigate(page,'reviews/prior');
+  const panel=page.locator('section.panel').filter({has:heading(page,'Review safeguards')});
+  await panel.getByText('Historical · Checklist retired').waitFor();
+  const newer=link(panel,'View newer review');
+  assert.equal(await newer.getAttribute('href'),'#/reviews/latest');
+  await panel.getByText('Original categories and examples').click();
+  await panel.getByText('Build and release automation').waitFor();
+  await panel.getByText('package.json',{exact:true}).waitFor();
+  assert.doesNotMatch(await panel.innerText(),/Manual verification|Run again|Verify 1 supply|Verification recorded|operator recorded/i);
+  assert.equal(await link(panel,'Compare commits').count(),0);
+  await newer.click();
+  await panel.getByText(/1 deleted JavaScript test file/).waitFor();
+  assert.deepEqual(calls,[]);
+  await navigate(page,'reviews');
+  const dialog=await openPreview(page);
+  await dialog.getByText(/earlier checklist has been retired/).waitFor();
+  assert.equal(await group(dialog).count(),0);
+  assert.equal(await approve(dialog).isChecked(),false);
+  assert.equal(await start(dialog).isDisabled(),true);
+  await approve(dialog).check();
+  await start(dialog).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(last(calls).data,{number:83,permit:preview.permit});
+});
+
+test('only a later matching test-removal report without remaining checks can retire a checklist',async t=>{
+  const {state,previous}=supply([{...rows[2],path:'package.json'}]);
+  const proof={...previous,supplyChain:[],removedTestCount:1};
+  const unrelated=[
+    {finishedAt:previous.finishedAt},{finishedAt:'2026-01-01T01:05:00Z'},{finishedAt:null},
+    {head:'c'.repeat(40)},{base:'d'.repeat(40)},{baseRef:'release'},{restricted:true},{restricted:'false'},
+    {repo:'Lyra/other'},{projectId:'p2'},{number:84},{status:'failed'},{status:'running'}
+  ];
+  state.runs.push(...unrelated.map((patch,i)=>({...proof,id:'other-'+i,finishedAt:'2026-01-01T01:'+(20+i)+':00Z',...patch})));
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'reviews/prior');
+  const panel=page.locator('section.panel').filter({has:heading(page,'Review safeguards')});
+  await panel.getByText('Manual verification').waitFor();
+  assert.equal(await link(panel,'View newer review').count(),0);
+  const next={...proof,id:'newer',finishedAt:'2026-01-01T02:00:00Z'};
+  state.runs.push(next);
+  await role(page,'Refresh state').click();
+  await link(panel,'View newer review').waitFor();
+  state.runs.push({...next,id:'latest',finishedAt:'2026-01-01T02:10:00Z',supplyChain:[rows[2]],scriptOnlyCount:1});
+  await role(page,'Refresh state').click();
+  await panel.getByText('Manual verification').waitFor();
+  assert.equal(await link(panel,'View newer review').count(),0);
+  assert.deepEqual(calls,[]);
+});
+
 test('coverage gaps stay separate from supply checks and only screened labels and fixed reasons appear',async t=>{
   const {state,previous}=supply([rows[0]]);
   const omissions=[

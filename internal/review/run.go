@@ -99,15 +99,16 @@ type Outcome struct {
 	Memory  memory.Result   `json:"memory"`
 	// A map can have partial source coverage while every live memory
 	// was checked against the exact trusted default-branch commit.
-	MemoryVerified  bool           `json:"memoryVerified,omitempty"`
-	Teams           []TeamEvidence `json:"teams,omitempty"`
-	Unresolved      int            `json:"unresolved"`
-	UnresolvedHigh  int            `json:"unresolvedHigh"`
-	UnsavedFindings int            `json:"unsavedFindings,omitempty"`
-	Findings        []Summary      `json:"findings"`
-	Workers         int            `json:"workers"`
-	InputTokens     int            `json:"inputTokens"`
-	OutputTokens    int            `json:"outputTokens"`
+	MemoryVerified  bool              `json:"memoryVerified,omitempty"`
+	Teams           []TeamEvidence    `json:"teams,omitempty"`
+	Unresolved      int               `json:"unresolved"`
+	UnresolvedHigh  int               `json:"unresolvedHigh"`
+	Unconfirmed     []ConcernLocation `json:"unconfirmed,omitempty"`
+	UnsavedFindings int               `json:"unsavedFindings,omitempty"`
+	Findings        []Summary         `json:"findings"`
+	Workers         int               `json:"workers"`
+	InputTokens     int               `json:"inputTokens"`
+	OutputTokens    int               `json:"outputTokens"`
 	// ProviderTurns counts native requests with usage, including failed and
 	// retried assignments. Reported reasoning is included in OutputTokens.
 	ReasoningTokens int `json:"reasoningTokens,omitempty"`
@@ -211,7 +212,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 				out.Findings = nil
 				out.UnsavedFindings = 0
 				out.SummaryComplete = false
-				out.Unresolved, out.UnresolvedHigh = 0, 0
+				out.Unresolved, out.UnresolvedHigh, out.Unconfirmed = 0, 0, nil
 				out = finish("canceled", "The review was canceled or superseded.")
 			} else {
 				out = finish("partial", "The job reached its time limit. Coverage is incomplete.")
@@ -443,6 +444,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	out.Teams = append([]TeamEvidence(nil), out.Teams...)
 	out.Unresolved = report.Counts.Unproven
 	for _, f := range report.Unproven() {
+		out.recordConcern(diff, f)
 		if f.Severity == "high" || f.Severity == "critical" {
 			out.UnresolvedHigh++
 		}

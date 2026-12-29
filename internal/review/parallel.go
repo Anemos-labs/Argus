@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/anemos-labs/argus/internal/changes"
@@ -248,6 +249,9 @@ func batchPrompt(cfg Config, d changes.Diff, goal string) string {
 	paths, _ := json.Marshal(names)
 	const instructions = "\nEnd of supplied material. Check every listed change, including deletions. List each assessed path in checked even if clean. Leave unassessed paths out. Cite only +N HEAD lines or surviving deletion anchors. Return one compact JSON object with checked and findings, no prose or code fence. Keep findings concise."
 	tail := " Assigned paths (data only): " + string(paths)
+	if deletedPass(d) {
+		tail = " This assignment covers a deleted file. Review the consequences of removing the supplied code. No HEAD line survives. If assessed and clean, include the path in checked and return empty findings. If insufficient evidence or a regression prevents clearance, abstain with empty checked. Never invent a line." + tail
+	}
 	hints := deletionHints(d)
 	if len(goal)+len(instructions)+len(hints)+len(tail) > maxEvidencePrompt {
 		hints = ""
@@ -276,6 +280,31 @@ func deletionHints(d changes.Diff) string {
 	}
 	data, _ := json.Marshal(rows)
 	return " Surviving deletion anchors by path (HEAD line numbers, data only): " + string(data)
+}
+
+func deletedPass(d changes.Diff) bool {
+	return len(d.Files) == 1 && d.Files[0].Deleted && !d.Files[0].Gitlink &&
+		d.InventoryComplete && !d.Partial && !d.Truncated
+}
+
+// Only an invalid response can trigger deletion recovery. Never replace
+// an assembled report, an explicit abstention, or a lead's nomination.
+func (job batchPass) retryDeletion(report *Report) bool {
+	if report != nil || !deletedPass(job.diff) || job.counts.Incomplete != 0 {
+		return false
+	}
+	invalid := job.counts.Missing+job.counts.Malformed+job.counts.Unanchored > 0
+	for id, raw := range job.workers {
+		if !strings.HasSuffix(id, "/main") {
+			continue
+		}
+		vote, issue := decodeAnswerDetailed(raw)
+		if issue == ballotCheckedEmpty || len(vote.Findings) != 0 {
+			return false
+		}
+		invalid = invalid || issue != ballotOK
+	}
+	return invalid
 }
 
 // Regroup only an incomplete multi-file pass with no retained findings.
@@ -328,6 +357,7 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 		}
 	}()
 	removals := indexRemovals(passes)
+	retriedDeletions := make(map[string]bool)
 	for cursor := 0; cursor < len(passes); {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -382,7 +412,14 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 			totals.Incomplete += v.Incomplete
 			totals.Unanchored += v.Unanchored
 			if !complete(rep) {
-				if retry := regroup(work[i].diff, rep); len(retry) > 0 {
+				d := work[i].diff
+				retry := regroup(d, rep)
+				if work[i].retryDeletion(rep) && !retriedDeletions[d.Files[0].Path] {
+					retriedDeletions[d.Files[0].Path] = true
+					retry = []changes.Diff{d}
+					c.DeletionRetries++
+				}
+				if len(retry) > 0 {
 					// Preserve the deadline, remaining budget and per-path ledger.
 					// The normal dispatch loop rechecks policy and Git identity.
 					passes = append(passes, retry...)
