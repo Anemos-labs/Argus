@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -69,7 +70,7 @@ func TestRestrictedPassCoverageKeepsOmissionsVisible(t *testing.T) {
 	d.Pieces = d.Pieces[:3]
 	d.BinaryFiles = 1
 	d.Partial = true
-	passes, c := planPasses(d, true)
+	passes, c := planPasses(d, true, 0)
 	if len(passes) != 1 || c.Paths != 4 || c.Binary != 1 || c.Excluded != 2 || len(passes[0].Files) != 1 || passes[0].Files[0].Path != d.Files[2].Path {
 		t.Fatal("unsafe or incomplete evidence reached restricted review")
 	}
@@ -90,5 +91,35 @@ func TestIncompletePassWithholdsItsOwnObservations(t *testing.T) {
 	})
 	if err != nil || complete(report) || out.Coverage.Verified != 1 || out.Workers != 16 || len(report.Findings) != 1 || report.Findings[0].Title != "src/00000.go" {
 		t.Fatal("incomplete pass contributed findings or clean coverage")
+	}
+}
+
+func TestBatchPathBudgetPreservesAllEvidence(t *testing.T) {
+	d := passFixture(150, 28)
+	for i := range d.Files {
+		d.Files[i].Path = "src/" + strings.Repeat("a&", 12) + d.Files[i].Path
+		d.Pieces[i].Files[0] = d.Files[i]
+	}
+	passes, c := planPasses(d, true, batchPathBytes)
+	if c.Planned < 2 || c.Excluded != 0 {
+		t.Fatal("expected multiple fully supplied passes")
+	}
+	i := 0
+	for _, d2 := range passes {
+		names := []string{}
+		for _, f := range d2.Files {
+			if f.Path != d.Files[i].Path {
+				t.Fatal("lost or reordered evidence")
+			}
+			i++
+			names = append(names, f.Path)
+		}
+		raw, _ := json.Marshal(names)
+		if len(raw) > batchPathBytes+1 {
+			t.Fatalf("path bytes %d", len(raw))
+		}
+	}
+	if i != len(d.Files) {
+		t.Fatal("assignment limit lost paths")
 	}
 }

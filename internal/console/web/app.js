@@ -23,6 +23,7 @@ const pages = {
 };
 
 let snapshot;
+let initialVersion;
 let stateTag = '';
 let activityTag = '';
 let sampling = false;
@@ -196,6 +197,7 @@ async function refresh(manual = false) {
     if (!result.unchanged) {
       const next = result.data;
       if (!next?.system) throw new Error('Missing system status');
+      if (next.system.version) initialVersion ??= next.system.version;
       next.projects ||= [];
       next.runs ||= [];
       changed ||= result.tag ? result.tag !== stateTag : JSON.stringify(next) !== JSON.stringify(snapshot);
@@ -442,6 +444,10 @@ function render(navigated = false) {
   const skip = button('Skip to content', () => main.focus(), null, 'skip');
   const workspace = h('div', 'workspace', header(ctx, current),
       demo && h('div', 'banner sample', icon('eye'), 'Sample data · Read-only', button('Exit preview', toggleDemo, 'close', 'quiet')),
+      !demo && initialVersion && ctx.system.version && initialVersion !== ctx.system.version &&
+        h('div',{class:'banner',role:'status'},icon('refresh'),
+          'Argus has been updated. Reload to use the latest dashboard. Reviews will continue.',
+          button('Reload dashboard', () => location.reload(), 'refresh','quiet')),
       !demo && ctx.system.modelPause?.paused && h('div', {class:'banner disconnected', role:'status'}, icon('stop'),
         ctx.system.modelPause.persisted ? 'Model work paused for all organizations.' :
           'Model work paused in memory only. Retry saving before a restart.',

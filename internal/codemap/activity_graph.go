@@ -129,20 +129,8 @@ func completedActivity(r Report, g graph, changes []entry) Activity {
 		}
 		return true
 	}
-	// Give each edited path a direct dependency before a high-fanout
-	// neighbor can use the whole budget. Changes outside g include deletes.
-	for _, v := range ranked {
-		if !v.changed || !pick(v, -1) {
-			continue
-		}
-		for _, i := range v.dependencies {
-			if pick(byName[g.links[i].To], i) {
-				break
-			}
-		}
-	}
-	// Seed new components from their busiest source files. Isolated files
-	// remain eligible after all connected components have had a turn.
+	// Select connected edits first. A large alphabetical block of isolated
+	// fixtures or manifests should not crowd source relationships off screen.
 	slices.SortFunc(ranked, func(a, b *activityVertex) int {
 		if d := len(b.dependencies) + len(b.callers) - len(a.dependencies) - len(a.callers); d != 0 {
 			return d
@@ -152,6 +140,25 @@ func completedActivity(r Report, g graph, changes []entry) Activity {
 		}
 		return strings.Compare(a.name, b.name)
 	})
+	// Give each edited path a direct dependency before a high-fanout
+	// neighbor can use the whole budget. Changes outside g include deletes.
+	for _, v := range ranked {
+		if !v.changed || !pick(v, -1) {
+			continue
+		}
+		// An edited leaf can have only incoming edges. Include one caller
+		// when there is no outgoing source dependency.
+		for i := v.nextEdge(); i >= 0; i = v.nextEdge() {
+			l := g.links[i]
+			neighbor := byName[l.To]
+			if neighbor == v {
+				neighbor = byName[l.From]
+			}
+			if neighbor.selected || pick(neighbor, i) {
+				break
+			}
+		}
+	}
 	// Expand one neighbor per turn. Each new vertex brings its connecting
 	// edge, so the link budget can never strand an already selected branch.
 	for len(out.Paths) < maxActivityPaths && (len(queue) > 0 || len(ranked) > 0) {

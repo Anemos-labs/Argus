@@ -28,7 +28,7 @@ func TestCompletedActivityUsesCurrentOverlay(t *testing.T) {
 		}
 	}
 	initial := readReport(t, r.req)
-	if !initial.Truncated || len(initial.Paths) != maxPaths || len(initial.Links) != maxLinks ||
+	if initial.PRIndex != nil || !initial.Truncated || len(initial.Paths) != maxPaths || len(initial.Links) != maxLinks ||
 		final.NodesTotal != len(base) || final.LinksTotal != len(base)-1 ||
 		len(final.Paths) != final.NodesTotal || len(final.Links) != final.LinksTotal {
 		t.Fatal("completion was clipped to the persisted baseline preview")
@@ -40,6 +40,9 @@ func TestCompletedActivityUsesCurrentOverlay(t *testing.T) {
 	}
 	r.req.Head = r.commit(added)
 	report := readReport(t, r.req)
+	if report.PRIndex == nil || *report.PRIndex != (IndexTotals{Files: final.NodesTotal, Edges: final.LinksTotal}) {
+		t.Fatal("PR index totals differ from the resolved head graph")
+	}
 	if final.Files != len(base) || final.Edges != len(base)-1 ||
 		final.NodesTotal != len(base)-1+len(added) || final.LinksTotal != final.NodesTotal-1 ||
 		len(final.Paths) != final.NodesTotal || len(final.Links) != final.LinksTotal ||
@@ -74,6 +77,9 @@ func TestCompletedActivityEmptyOverlay(t *testing.T) {
 	var last Activity
 	r.req.Progress = func(a Activity) { last = a }
 	report := readReport(t, r.req)
+	if report.PRIndex == nil || *report.PRIndex != (IndexTotals{}) {
+		t.Fatal("empty head index must be distinct from missing totals")
+	}
 	if report.Files != 2 || report.Edges != 1 || report.Changed != 2 ||
 		last.Phase != "complete" || last.NodesTotal != 0 || last.LinksTotal != 0 ||
 		last.Paths == nil || last.Links == nil || last.ChangedPaths == nil ||
@@ -148,5 +154,23 @@ func TestCompletedActivityByteBudgetAndSafety(t *testing.T) {
 	safe := completedActivity(Report{}, bad, []entry{{path: "/outside"}, {path: "missing.ts"}})
 	if len(safe.Links) != 0 || len(safe.ChangedPaths) != 0 || !slices.Equal(safe.Paths, []string{"a.ts", "b.ts"}) {
 		t.Fatal("unsafe, unknown or removed paths leaked into live activity")
+	}
+}
+
+func TestActivityPrioritizesConnectedChangesBeyondFirstPage(t *testing.T) {
+	var g graph
+	var edits []entry
+	for i := range maxActivityPaths + 10 {
+		path := fmt.Sprintf("benchmarks/fixture%04d/go.mod", i)
+		g.paths = append(g.paths, path)
+		edits = append(edits, entry{path: path})
+	}
+	const main, core = "src/main.go", "src/core.go"
+	g.paths = append(g.paths, core, main)
+	g.links = []Link{{main, core, "uses"}}
+	edits = append(edits, entry{path: core})
+	got := completedActivity(Report{}, g, edits)
+	if len(got.Paths) != maxActivityPaths || got.Paths[0] != core || got.Paths[1] != main || !slices.Equal(got.Links, g.links) {
+		t.Fatal("the changed file and caller were hidden by unrelated fixtures")
 	}
 }

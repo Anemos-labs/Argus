@@ -226,3 +226,18 @@
   .result-numbers dd {font-size:17px}
   .live-map>summary span {display:none}
 }
+.pool-owner {display:flex;flex-wrap:wrap;gap:6px 15px;align-items:baseline;font-size:12px;color:var(--muted)}
+.pool-owner bdi {color:var(--soft);font:11.5px var(--mono);overflow-wrap:anywhere}
+.pool-owner strong {color:var(--gold)}
+.pool-owner span {margin-left:auto}
+.live-dispatch .live-metric dd {font-size:clamp(17px,1.6vw,23px);font-variant-numeric:tabular-nums}
+.live-stats .live-metric dd {font-variant-numeric:tabular-nums}
+.pool-status progress,.review-result progress {appearance:none;border:0;border-radius:6px;background:var(--hover);overflow:hidden;height:5px}
+.pool-status progress::-webkit-progress-bar,.review-result progress::-webkit-progress-bar {background:var(--hover)}
+.pool-status progress::-webkit-progress-value,.review-result progress::-webkit-progress-value {background:var(--blue)}
+@media(max-width:680px) {
+  .pool-owner span {margin-left:0}
+  .live-map>summary span {display:none}
+  .pool-status {gap:6px;flex-wrap:wrap}
+  .pool-status progress {flex:1 0 100%;order:3}
+}

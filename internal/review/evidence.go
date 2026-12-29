@@ -81,6 +81,33 @@ func prepareWorker(ctx context.Context, cfg Config, src, parent, base, head stri
 	return workerInput{src: filepath.Join(job, "src"), parent: job, evidence: evidence}, nil
 }
 
+func (cfg Config) nativeBatch() bool {
+	return cfg.FileOnly && cfg.Restricted && len(cfg.Models) > 0 && !cfg.Panel
+}
+
+// Each worker already receives its exact changed paths and full diff.
+// Send the relevant part of the optional map instead of repeating a global
+// prefix that mostly describes other passes. Keep the original report intact.
+func assignmentMap(m codemap.Report, d changes.Diff) string {
+	assigned := make(map[string]bool, len(d.Files))
+	for _, file := range d.Files {
+		assigned[file.Path] = true
+	}
+	links := make([]codemap.Link, 0, len(m.Links))
+	for _, link := range m.Links {
+		if assigned[link.From] || assigned[link.To] {
+			links = append(links, link)
+		}
+	}
+	if len(links) == 0 {
+		return ""
+	}
+	m.Links = links
+	m.Paths, m.ChangedPaths, m.TestPaths, m.ImpactedPaths = nil, nil, nil, nil
+	m.Truncated = true
+	return m.Context(maxEvidenceMap)
+}
+
 func (cfg Config) buildEvidence(ctx context.Context, src, base, head string, d changes.Diff, out *Outcome) (string, error) {
 	// Partial concerns the verified objects and ranges. Truncated concerns
 	// their presentation. Neither can be recovered from the worker's cwd.
@@ -98,6 +125,8 @@ func (cfg Config) buildEvidence(ctx context.Context, src, base, head string, d c
 		}
 		if cfg.Balanced {
 			impact = bound(m.BalancedPrompt(maxEvidenceMap), maxEvidenceMap)
+		} else if cfg.nativeBatch() {
+			impact = assignmentMap(*m, d)
 		} else {
 			impact = bound(m.Context(maxEvidenceMap), maxEvidenceMap)
 		}

@@ -261,3 +261,36 @@ test('panel groups include the independent coordinator without counting it as a 
   }
   assert.deepEqual(calls,[]);
 });
+
+test('a server update offers a reload without interrupting live work',async t=>{
+  const state=fixture();
+  state.system.version='first';
+  const {page}=await session(t,{state});
+  const reload=role(page,'Reload dashboard');
+  assert.equal(await reload.count(),0);
+  state.system.version='second';
+  await role(page,'Refresh state').click();
+  await reload.waitFor();
+  assert.equal(await reload.count(),1);
+  await Promise.all([page.waitForEvent('load'),reload.click()]);
+  await role(page,'Refresh state').waitFor();
+  assert.equal(await reload.count(),0);
+});
+
+test('single-model waves keep previous token usage visible without duplicating the roster',async t=>{
+  const state=fixture();
+  const run=running(state.projects[0],{team:128,providerTurns:600,inputTokens:12000,outputTokens:700,
+    coverage:{parallel:true,batch:91,started:219,planned:219,verified:316,paths:1603}});
+  run.live.groups=[{label:'Synthetic',expected:364,started:364,active:4,workers:360,responses:360,events:1120,done:false}];
+  state.runs=[run];
+  const {page}=await session(t,{state,width:350});
+  await page.evaluate(axe.source);
+  const live=activity(page);
+  assert.equal(await live.locator('.live-group').count(),0);
+  assert.match(await live.locator('.pool-owner').innerText(),/All assignments dispatched/);
+  assert.equal(await metric(live,'Input tokens').innerText(),'26,204');
+  assert.equal(await metric(live,'Response tokens').innerText(),'1,082');
+  assert.equal(await metric(live,'Provider turns').innerText(),'619');
+  assert.equal(await metric(live,'Active workers').innerText(),'4');
+  assert.deepEqual(await auditLayout(page),[]);
+});

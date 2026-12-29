@@ -48,6 +48,7 @@ type Report struct {
 	Skipped       int            `json:"skipped"`
 	Languages     map[string]int `json:"languages"`
 	HeadParsed    int            `json:"head_parsed"`
+	PRIndex       *IndexTotals   `json:"pr_index,omitempty"`
 	Changed       int            `json:"changed"`
 	Impacted      int            `json:"impacted"`
 	Paths         []string       `json:"paths"`
@@ -58,6 +59,15 @@ type Report struct {
 	Partial       bool           `json:"partial"`
 	Truncated     bool           `json:"truncated"`
 	supporting    *supportingIndex
+}
+
+// IndexTotals describes the resolved PR graph before sampling. If the
+// trusted branch advanced after the fork, this graph layers the changes
+// onto that newer base and can differ from the actual head revision.
+type IndexTotals struct {
+	Files   int  `json:"files"`
+	Edges   int  `json:"edges"`
+	Overlay bool `json:"overlay"`
 }
 
 // Link is a directed local source dependency. Kind describes the evidence.
@@ -206,6 +216,9 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 			report.Partial = report.Partial || f.Partial
 		}
 		report.HeadParsed = newFiles.parsed
+		report.PRIndex = &IndexTotals{
+			Files: len(current.paths), Edges: len(current.links), Overlay: fork != req.Base,
+		}
 		report.Skipped += newFiles.skipped
 		report.Partial = report.Partial || after.partial || report.Skipped != 0
 		callers := report.impact(delta, before, after)

@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -33,6 +34,12 @@ type ReviewCoverage struct {
 
 func (c ReviewCoverage) description() string {
 	msg := fmt.Sprintf("Verified %d of %d changed paths in %d of %d passes.", c.Verified, c.Paths, c.Started, c.Planned)
+	if c.Parallel && c.Ballots != nil {
+		msg = fmt.Sprintf("Verified %d of %d changed paths. %d of %d passes verified.", c.Verified, c.Paths, c.Completed, c.Planned)
+		if c.Rejected > 0 {
+			msg += fmt.Sprintf(" %d below the verification threshold.", c.Rejected)
+		}
+	}
 	if c.Stop != "" {
 		msg += " " + c.Stop
 	}
@@ -57,7 +64,12 @@ func passPriority(path string) int {
 	return 0
 }
 
-func planPasses(diff changes.Diff, restricted bool) ([]changes.Diff, ReviewCoverage) {
+// Long path lists alone can exhaust the 2,048 token completion budget.
+// Reserve space for findings by splitting the pass on encoded bytes. The
+// limit applies to a single reply, never to the number of changed files.
+const batchPathBytes = 1200
+
+func planPasses(diff changes.Diff, restricted bool, pathBudget int) ([]changes.Diff, ReviewCoverage) {
 	c := ReviewCoverage{Paths: len(diff.Files), Binary: diff.BinaryFiles}
 	var passes []changes.Diff
 	groups := [3][]changes.Diff{}
@@ -82,17 +94,22 @@ func planPasses(diff changes.Diff, restricted bool) ([]changes.Diff, ReviewCover
 		groups[priority] = append(groups[priority], piece)
 	}
 	var pending []changes.Diff
-	size := 0
+	size, paths := 0, 0
 	flush := func() {
 		if len(pending) > 0 {
 			passes = append(passes, changes.JoinPieces(pending))
 			pending = nil
-			size = 0
+			size, paths = 0, 0
 		}
 	}
 	for _, group := range groups {
 		for _, piece := range group {
-			if len(pending) > 0 && (size+1+len(piece.Context) > maxEvidenceDiff || pending[len(pending)-1].Files[0].Path == piece.Files[0].Path) {
+			cost := 0
+			if pathBudget > 0 {
+				name, _ := json.Marshal(piece.Files[0].Path)
+				cost = len(name) + 1
+			}
+			if len(pending) > 0 && (size+1+len(piece.Context) > maxEvidenceDiff || paths+cost > pathBudget || pending[len(pending)-1].Files[0].Path == piece.Files[0].Path) {
 				flush()
 			}
 			if len(pending) > 0 {
@@ -100,6 +117,7 @@ func planPasses(diff changes.Diff, restricted bool) ([]changes.Diff, ReviewCover
 			}
 			pending = append(pending, piece)
 			size += len(piece.Context)
+			paths += cost
 		}
 	}
 	flush()
@@ -137,7 +155,11 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 		cfg.RelatedPaths = out.Map.ImpactedPaths
 		hints = out.Map.Context(12288) + "\n" + hints
 	}
-	passes, c := planPasses(diff, cfg.Restricted)
+	pathBudget := 0
+	if cfg.nativeBatch() {
+		pathBudget = batchPathBytes
+	}
+	passes, c := planPasses(diff, cfg.Restricted, pathBudget)
 	// Publish immutable progress snapshots, never an in-place counter.
 	publish := func() { snapshot := c; out.Coverage = &snapshot }
 	publish()
@@ -158,7 +180,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 			remaining[f.Path]++
 		}
 	}
-	if cfg.FileOnly && cfg.Restricted && len(cfg.Models) > 0 && !cfg.Panel {
+	if cfg.nativeBatch() {
 		return rn.parallelPasses(ctx, src, base, out, passes, c, combined, remaining, diff.Partial, progress, harness.Batch)
 	}
 	for i := range passes {

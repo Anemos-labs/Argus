@@ -20,9 +20,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anemos-labs/sleipnir/internal/agent"
 	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/cost"
+	"github.com/anemos-labs/sleipnir/internal/kv"
 	"github.com/anemos-labs/sleipnir/internal/provider"
 	"github.com/anemos-labs/sleipnir/internal/provider/openaichat"
 	"github.com/anemos-labs/sleipnir/internal/tree"
@@ -72,6 +74,7 @@ func (f *argusBatchProvider) Do(ctx context.Context, r *provider.Request, on fun
 	}
 	valid := r != nil && i > 0 && i <= f.n && r.Label == fmt.Sprintf("review-%d.1", i) &&
 		r.Prompt != nil && r.Prompt.Model == argusFixtureModel && len(r.Prompt.Tools) == 0 &&
+		len(r.Prompt.System) == 1 && r.Prompt.System[0].Text == argusBatchRules && len(argusBatchRules) < 1024 &&
 		r.Prompt.Params.MaxTokens == 2048 && r.Prompt.Params.Thinking == "off"
 	if valid {
 		var msg strings.Builder
@@ -81,7 +84,9 @@ func (f *argusBatchProvider) Do(ctx context.Context, r *provider.Request, on fun
 			}
 		}
 		own := argusAssignment(i - 1)
-		valid = strings.Contains(msg.String(), own) &&
+		// This synthetic fixture has only a short child card and its task.
+		valid = msg.Len() < 1024 && strings.Count(msg.String(), own) == 1 &&
+			!strings.Contains(msg.String(), "<shared-context>") && !strings.Contains(msg.String(), "<role-context>") &&
 			!strings.Contains(strings.ReplaceAll(msg.String(), own, ""), "synthetic-assignment-")
 	}
 	f.mu.Lock()
@@ -422,6 +427,7 @@ func TestArgusBatchBlocksDuplicateTransportCalls(t *testing.T) {
 	once := &argusSingleRequest{Provider: f, label: "review-1.1"}
 	req := &provider.Request{Label: "review-1.1", Prompt: &core.Prompt{
 		Model: argusFixtureModel, Params: core.Params{MaxTokens: 2048, Thinking: "off"},
+		System:   []core.Block{core.Text(argusBatchRules)},
 		Messages: []core.Message{{Blocks: []core.Block{core.Text(argusAssignment(0))}}},
 	}}
 	for range 2 {
@@ -432,6 +438,42 @@ func TestArgusBatchBlocksDuplicateTransportCalls(t *testing.T) {
 	if f.calls != 1 || f.invalid {
 		t.Fatal("unexpected provider interaction")
 	}
+}
+
+func TestArgusBatchPromptScope(t *testing.T) {
+	instructions := kv.Segment{Key: "instructions", Text: "synthetic operator instruction"}
+	cfg := agent.Config{
+		ID: "review-1", Provider: &argusBatchProvider{}, MaxSteps: 1,
+		Params: core.Params{MaxTokens: argusOutputLimit},
+		Const:  kv.NewLayer("const", kv.KindConst, 1, []kv.Segment{{Text: "original system"}}),
+		Shared: kv.NewLayer("shared", kv.KindShared, 1, []kv.Segment{{Key: "runtime", Text: "machine"}, instructions}),
+		RoleL:  roleLayer,
+	}
+	s := &Session{argusMode: argusDelegated, opts: Options{Sink: &argusSink{}}}
+	build := func(id string) kv.Stack {
+		t.Helper()
+		cfg.ID = id
+		a, err := s.argusNewAgent(nil, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Close()
+		return a.Stack()
+	}
+	child := build("review-1")
+	if child.Const.Text() != argusBatchRules || !child.RoleL.Empty() ||
+		child.Shared.Text() != cfg.Shared.With([]kv.Segment{instructions}).Text() {
+		t.Fatal("reviewer lost operator instructions or inherited coordinator context")
+	}
+	checkOriginal := func(st kv.Stack) {
+		t.Helper()
+		if st.Const != cfg.Const || st.Shared != cfg.Shared || st.RoleL != cfg.RoleL || len(st.Shared.Segments) != 2 {
+			t.Fatal("batch rules escaped the restricted review child")
+		}
+	}
+	checkOriginal(build(RootAgent))
+	s.opts.Sink = NewJSONSink(&bytes.Buffer{})
+	checkOriginal(build("review-2"))
 }
 
 func TestArgusBatchQwenWireScope(t *testing.T) {

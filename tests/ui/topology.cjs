@@ -140,3 +140,44 @@ test('focus filters exact incoming and outgoing links without relaying out the m
   assert.deepEqual(visible(nodes,links,'',null),{nodes,links});
   assert.equal(layout({...scene,selected:'hubA'}),world);
 });
+
+test('shared manifest names resolve to distinct fixture labels, with active and source communities first',async()=>{
+  const {topologyCache,clusterPriorities}=await moduleReady;
+  const nodes=[],links=[];
+  for (const name of ['billing','orders','search']) {
+    const root='benchmarks/fixtures/'+name+'/base/';
+    const manifest=root+'go.mod';
+    nodes.push({path:manifest});
+    for (let i=0;i<8;i++) {
+      const path=root+'pkg/file'+i+'.go';
+      nodes.push({path});
+      links.push({from:path,to:manifest,kind:'module'});
+    }
+  }
+  nodes.push({path:'internal/console/view.js'},{path:'internal/console/app.js'});
+  links.push(pair('internal/console/view.js','internal/console/app.js'));
+  const scene={nodes,links,signature:'labels'};
+  topologyCache()(scene);
+  const labels=[...scene.clusters.values()].map(g=>g.name);
+  assert.deepEqual(labels.sort(),['billing/base/','console/','orders/base/','search/base/']);
+  const source=scene.membership.get('internal/console/view.js');
+  const fixture=scene.membership.get('benchmarks/fixtures/billing/base/go.mod');
+  const initial=clusterPriorities(scene);
+  assert.ok(initial.get(source.key)>initial.get(fixture.key));
+  nodes[1].target=true;
+  const live=clusterPriorities(scene);
+  assert.ok(live.get(fixture.key)>live.get(source.key));
+});
+
+test('identical folder names in different modules retain distinguishing parents',async()=>{
+  const {topologyCache}=await moduleReady;
+  const nodes=[],links=[];
+  for (const dir of ['billing','search']) {
+    const a=dir+'/server/index.js', b=dir+'/server/api.js';
+    nodes.push({path:a},{path:b});
+    links.push(pair(a,b));
+  }
+  const scene={nodes,links,signature:'duplicate'};
+  topologyCache()(scene);
+  assert.deepEqual([...scene.clusters.values()].map(g=>g.name).sort(),['billing/server/','search/server/']);
+});

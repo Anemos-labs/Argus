@@ -1,3 +1,4 @@
+import {clusterPriorities} from './topology.js';
 // Perspective projection around the Argus iris. Lines are sampled dependency
 // edges only. Moving glints indicate direction, never file-read telemetry.
 const tau = 2*Math.PI;
@@ -63,8 +64,9 @@ export function labels(c,s,x,y,focus,left) {
   const overview=!s.cluster && !s.selected && s.zoom<=1.4;
   const aggregate=overview && s.clusters.size && s.view.nodes.length>12;
   const limit=s.w<550?3:s.expanded?10:6;
+  const priority=aggregate && clusterPriorities(s);
   const rank=n=>n.path===focus?1000000:
-    aggregate?(s.centers.get(n.path)||0)*100+n.degree:n.rank;
+    aggregate?priority.get(n.path):n.rank;
   const candidates=s.view.nodes.filter(n=>!aggregate || s.clusters.has(n.path) || n.path===focus);
   const panel=s.panel;
   for (const n of candidates.sort((a,b)=>rank(b)-rank(a))) {
@@ -73,15 +75,18 @@ export function labels(c,s,x,y,focus,left) {
     const cluster=!!aggregate && s.clusters.has(n.path);
     const group=cluster && s.clusters.get(n.path);
     const label=cluster?group.name:n.path.split('/').slice(-2).join('/');
-    const max=cluster?15:23;
-    const short=label.length>max?'…'+label.slice(1-max):label;
-    const text=cluster?'⬡ '+short+' · '+group.files.length:short;
+    const text=cluster?'⬡ '+label+' · '+group.files.length:
+      label.length>23?'…'+label.slice(-22):label;
     const width=c.measureText(text).width+16;
-    const right=s.eye && Math.abs(n.y-s.h/2)<85 ? 63 : 9;
+    const right=s.eye && Math.abs(n.y-s.h/2)<112 ? 69 : 9;
     const pick=n.x>x?14:-width-14;
+    if (width+left+right>s.w) continue;
     const px=Math.max(left,Math.min(s.w-width-right,n.x+pick));
-    const py=n.y+(n.y>y?9:-31);
-    if (py<(s.w<=700?118:91) || py>s.h-(s.w<=700?107:76) ||
+    const top=s.w<=700?118:91, bottom=s.h-(s.w<=700?107:76);
+    const below=n.y>y;
+    let py=n.y+(below?9:-31);
+    if (py<top || py>bottom) py=n.y+(below?-31:9);
+    if (py<top || py>bottom ||
       (panel && px<panel.x+panel.w+6 && px+width+6>panel.x && py<panel.y+panel.h+6 && py+30>panel.y) ||
       (!s.cluster && !s.selected && Math.abs(py+11-y)<(s.eye?.r*.83||40) && px<x+(s.eye?.r*.86||40) && px+width>x-(s.eye?.r*.86||40)) ||
       hits.some(box=>box.x<px+width+7 && box.x+box.w+7>px && Math.abs(box.y-py)<27)) continue;

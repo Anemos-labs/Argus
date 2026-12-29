@@ -136,6 +136,77 @@ function place(groups,paths,prior) {
   }
 }
 
+const manifest=/(^|\/)(go[.](mod|sum|work)|package(-lock)?[.]json|tsconfig[^/]*[.]json|pyproject[.]toml|cargo[.]toml|pom[.]xml|requirements[.]txt)$/i;
+const generic=/^(src|lib|pkg|app|internal|cmd|examples?|fixtures?|testdata|tests?|bench|base|head|before|after|expected|actual|golden)$/i;
+function labelParts({key,files}) {
+  // A manifest can be the best-connected file in every fixture. Use the
+  // deepest common directory, including a parent for generic leaves.
+  const common=folder(key).split('/').filter(Boolean);
+  for (const file of files) {
+    const parts=folder(file).split('/');
+    let i=0;
+    while (i<common.length && common[i]===parts[i]) i++;
+    common.length=i;
+    if (!i) break;
+  }
+  if (common.length) {
+    let start=common.length-1;
+    while (start>0 && generic.test(common[start])) start--;
+    return {parts:common,start,end:'/'};
+  }
+  const source=files.find(file=>!manifest.test(file))||key;
+  const parts=source.split('/');
+  const leaf=parts.at(-1);
+  const needsParent=manifest.test(source)||/^(index|main|mod|config)[.]/i.test(leaf);
+  return {parts,start:Math.max(0,parts.length-(needsParent?2:1)),end:''};
+}
+
+function nameGroups(clusters) {
+  const proposed=new Map(), used=new Set();
+  for (const group of clusters.values()) {
+    const {parts,start,end}=labelParts(group);
+    const name=parts.slice(start).join('/')+end;
+    if (!proposed.has(name)) proposed.set(name,[]);
+    proposed.get(name).push({group,parents:parts.slice(0,start)});
+  }
+  for (const [leaf,entries] of proposed) {
+    // Skip identical intermediate folders. For example two fixture
+    // trees ending in /service/src can still be told apart by case.
+    let depth=1;
+    if (entries.length>1) {
+      while (entries[0].parents.length>=depth &&
+        entries.every(e=>e.parents.at(-depth)===entries[0].parents.at(-depth))) depth++;
+    }
+    for (const {group,parents} of entries) {
+      let name=leaf;
+      if (entries.length>1 && parents.at(-depth)) name=parents.at(-depth)+'/'+leaf;
+      else if (entries.length>1 && leaf.endsWith('/')) {
+        name+=(group.files.find(p=>!manifest.test(p))||group.key).split('/').pop();
+      }
+      const chars=[...name];
+      const base=chars.length>22 ? chars.slice(0,10).join('')+'…'+chars.slice(-11).join('') : name;
+      group.name=base;
+      for (let i=2;used.has(group.name);i++) group.name=base+' #'+i;
+      used.add(group.name);
+    }
+  }
+}
+
+// Active assignments get first choice of label space. Rank actual source
+// links ahead of a high fan-out manifest. The camera and layout stay fixed.
+export function clusterPriorities(scene) {
+  const scores=new Map();
+  for (const group of scene.clusters.values()) {
+    scores.set(group.key,(group.sourceLinks?10000:0)+group.sourceLinks+group.files.length);
+  }
+  for (const node of scene.nodes) {
+    if (!node.target) continue;
+    const group=scene.membership.get(node.path);
+    if (group) scores.set(group.key,100000+group.sourceLinks+group.files.length);
+  }
+  return scores;
+}
+
 function layout(nodes,links,prior) {
   const data=graph(nodes,links);
   const {paths,degree,adj}=data;
@@ -149,12 +220,7 @@ function layout(nodes,links,prior) {
     centers.set(key,size);
     if (size>=2) {
       const files=members.map(id=>paths[id]);
-      // The package name is only a label when every member belongs there.
-      // Mixed groups are identified by their best-connected source.
-      const dir=folder(key);
-      const name=dir && files.every(path=>folder(path)===dir) ?
-        dir.split('/').pop()+'/' : key.split('/').pop();
-      const group={key,name,files};
+      const group={key,files,sourceLinks:0};
       clusters.set(key,group);
       for (const path of files) membership.set(path,group);
     }
@@ -164,6 +230,14 @@ function layout(nodes,links,prior) {
       coords[id]=point(angle+f*Math.cos(theta)/r,r+f*.68*Math.sin(j*1.733),y+f*.97*Math.sin(theta));
     }
   }
+  for (const [i,connections] of adj.entries()) {
+    const group=membership.get(paths[i]);
+    if (!group) continue;
+    for (const [j,weight] of connections) {
+      if (i<j && weight>=1 && membership.get(paths[j])===group) group.sourceLinks++;
+    }
+  }
+  nameGroups(clusters);
   // A stable per-path orbit prevents a changing target list from moving
   // every unlinked file. No directory similarity is drawn as a dependency.
   for (let i=0;i<paths.length;i++) if (!degree[i]) {

@@ -344,6 +344,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		return finish("completed", "Default branch indexed and memory revalidated.")
 	}
 	rn.stage("inventory")
+	progress("Preparing changed files and checking project requirements.")
 	diff, err := changes.ReadReview(ctx, src, mergeBase, out.Head)
 	if err != nil {
 		return finish("partial", "Git could not read the selected revisions. No model work started.")

@@ -564,6 +564,7 @@ function snapshot(ctx, project, run, report) {
   const impact = Boolean(run?.number || report.head && report.head !== report.base);
   const finished = instant(run?.finishedAt) !== null;
   const stamp = run ? (finished ? run.finishedAt : run.createdAt) : project.mapAt;
+  const index = report.pr_index;
   const metrics = impact ?
     [['Changed files',report.changed],['Impacted files',report.impacted],['Base files',report.files],['Base links',report.edges]] :
     [['Indexed files',report.files],['Links',report.edges],['Reused files',report.reused],['Parsed files',report.parsed]];
@@ -576,8 +577,12 @@ function snapshot(ctx, project, run, report) {
       h('span','inline',icon('clock',15),instant(stamp) !== null ? [run ? (finished ? 'Finished ' : 'Created ') : 'Updated ',relative(stamp)] : 'Update time unavailable'),
       run && project.map && anchor('map/' + encodeURIComponent(project.id),'Saved branch map','text-link','map')),
     stats.length > 0 && h('dl','map-statistics',stats.map(([label,n]) => h('div','',h('dt','',label),h('dd','',fmt(n))))),
-    impact && h('p','map-scope','Impact includes callers up to three links away. Connections can come from either side of the change.',
-      Number.isFinite(report.head_parsed) && ' ' + fmt(report.head_parsed) + (report.head_parsed === 1 ? ' file' : ' files') + ' parsed at the head.'),
+    impact && h('p','map-scope',
+      index && h('strong','',index.overlay ? 'Base with PR changes' : 'PR head index',
+        ' · ',fmt(index.files),index.files === 1 ? ' file' : ' files',' · ',fmt(index.edges),index.edges === 1 ? ' link. ' : ' links. '),
+      Number.isFinite(report.head_parsed) && fmt(report.head_parsed) + (report.head_parsed === 1 ? ' file' : ' files') + ' newly parsed at the head. ',
+      Array.isArray(report.links) && 'Saved impact sample · ' + fmt(report.links.length) + (report.links.length === 1 ? ' link. ' : ' links. '),
+      'Links can come from either side of the change. Impact includes callers up to three links away.'),
     !run && mapUpdate(ctx,project));
 }
 
@@ -622,7 +627,7 @@ export function codeMap(ctx, id) {
       explorer(ctx, project, report, Boolean(!ctx.demo && !run && !ctx.failure && report.base &&
         (!report.head || report.head === report.base))),
       h('p', 'panel-copy', 'Callers have a direct static link to the selected file. Arrows point to dependencies. The diagram shows up to five files per side.')),
-    types.length > 0 && h('details','panel knowledge-languages',h('summary','','Languages · ' + fmt(types.length)),
+    types.length > 0 && h('details','panel knowledge-languages',h('summary','',run?.number ? 'Base languages · ' : 'Languages · ',fmt(types.length)),
       h('div', 'language-list', types.map(([language, count]) =>
         h('div', 'inline', h('strong', '', language), muted(fmt(count))))))];
 }

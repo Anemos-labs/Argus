@@ -136,6 +136,12 @@ function job(ctx, run, detail, first, current) {
     h('details',{class:'live-map',open:Boolean(document.querySelector('.live-map[open]') && scene.hasAttribute('data-orbit-slot'))},
       h('summary','',icon('map',15),'Dependency map',h('span','','Explore file relationships')),scene));
   const filling=parallel && !leads && count(tally?.started) && count(run.team) && tally.expected>run.team;
+  const oneModel = parallel && groups.length===1 && tally && count(tally.active);
+  const solo=groups[0];
+  const statsSoFar = parallel && (live.stage==='review' || leads) ? {...live,
+    inputTokens:(run.inputTokens || 0)+(live.inputTokens || 0),
+    outputTokens:(run.outputTokens || 0)+(live.outputTokens || 0),
+    responses:(run.providerTurns || 0)+(live.responses || 0)} : live;
   const metrics = [
     filling && h('div','pool-status',
       h('span','',fmt(run.team)+' concurrent slots'),
@@ -145,12 +151,17 @@ function job(ctx, run, detail, first, current) {
     !parallel && run.number > 0 && !groups.length && preparing(live.stage) &&
       h('p','live-hint','Review activity is pending while Argus prepares the changes.'),
     parallel && dispatchStats(tally,live,leads),
-    !queued && stats(run,live,groups,detail,!parallel && tally,leads),
-    groups.length > 0 && h('div','live-breakdown',
+    !queued && stats(run,statsSoFar,groups,detail,!parallel && tally,leads),
+    oneModel && h('div','pool-owner',
+      h('bdi','',solo.label || 'Review group'),
+      solo.retrying>0 && h('strong','',fmt(solo.retrying)+' retried'),
+      h('span','',leads?'Leads check completed worker responses':filling && tally.started===tally.expected ?
+        'All assignments dispatched · Waiting for final replies' : 'Turns and tokens include prior rounds')),
+    groups.length > 0 && !oneModel && h('div','live-breakdown',
       h('ul',{role:'list','aria-label':parallel ? 'Current wave groups' : 'Current pass groups',class:'live-groups'},
         shown.map(group=>groupCard(group,detail,parallel,leads))),
       groups.length > shown.length && anchor(path(run),'View all '+fmt(groups.length)+' groups','text-link')),
-    !filling && tally && h('p','live-hint',parallel ?
+    !oneModel && !filling && tally && h('p','live-hint',parallel ?
       (leads ? 'Leads check completed worker responses. ' : '')+'Active requests are dispatches awaiting a finished response in this wave.' :
       'Replies count distinct participants observed in this pass with a finished response. They may have worked at different times.',
       detail && ' Provider turns include coordinator and tool activity.'),
