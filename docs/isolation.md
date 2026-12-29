@@ -11,7 +11,7 @@
 | Execution | Static Go program | Sleipnir and a restricted sandbox client with a separate isolated worker |
 | Credentials | Private admin token and any saved app configuration | Also a dedicated Sleipnir login |
 
-Both deployments run as a non-root UID with all capabilities dropped, a read-only root filesystem, bounded memory, CPU and processes, no new privileges and no Docker engine socket. The host administrator and Docker daemon remain trusted. Keep the service data on a private encrypted filesystem. GitHub App settings can include a private key and webhook secret protected by filesystem permissions. Keep the state, work directories, login, backups and tokens out of source control and build contexts.
+All long-running containers run as a non-root UID with all capabilities dropped, a read-only root filesystem, bounded memory, CPU and processes, no new privileges and no Docker engine socket. The host administrator and Docker daemon remain trusted. Keep the service data on a private encrypted filesystem. GitHub App settings can include a private key and webhook secret protected by filesystem permissions. Keep the state, work directories, login, backups and tokens out of source control and build contexts.
 
 ## Offline install
 
@@ -61,7 +61,7 @@ The source build can fetch its digest-pinned Go image. The offline packaging pat
 
 ## Live review
 
-Use [live.yml](../deploy/isolated/live.yml) only after the external firewall and sandbox worker are provisioned. The default deployment never enables this path automatically. Stop the offline service before reusing its state or socket directories.
+Choose either [Linux namespace filtering](#linux-namespace-filtering) or an [externally filtered network](#externally-filtered-network) for outbound access. Both require the sandbox worker. The offline deployment never changes modes automatically. Stop the offline service before reusing its state or socket directories.
 
 ```text
 browser ── SSH ── admin.sock ───────────────┐
@@ -87,12 +87,41 @@ PINS=$(mktemp)
 go run ./deploy/isolated/egress resolve > "$PINS"
 ```
 
-5. Provision an **external filtered Docker network** dedicated to the egress broker. Deny access to the gateway host, LAN, internal subnets, metadata services, other containers, IPv6, loopback destinations outside the container and the deployment's own public IPs. Permit only outbound IPv4 TCP 443 to the approved IPs and return traffic. Include host input and forwarded traffic in the policy. Verify the effective firewall separately. A default Docker bridge alone is insufficient. This repository does not change the host firewall.
+5. Keep approved pins outside the repository. Exclude addresses belonging to the host, LAN or internal services, including publicly routed ranges used locally. The kernel enforces destination IPs. The trusted host controls routing and NAT. A public IPv4 address alone cannot prove where the host routes a packet.
 6. Route only the GitHub webhook endpoint through a TLS reverse proxy to `$ARGUS_HOME/webhook/github.sock`. The ingress must preserve the original request body and GitHub signature headers. It must never receive access to the admin socket, login directory or state.
 
-### Start the live stack
-
 Build on a trusted build machine. The optional [live image](../deploy/isolated/Dockerfile.live) fetches the pinned Sleipnir v1.22.2 module and verifies its content digest. It includes Git, the RPC shim, and the synthetic evaluation corpus. The proxy uses a separate scratch image. Neither image contains account credentials. For a disconnected host, transfer these images through the same trusted release channel using Docker image save and load.
+
+### Linux namespace filtering
+
+The [kernel launcher](../deploy/isolated/kernel.sh) adds a firewall only inside a fresh broker network namespace. It uses Docker's existing bridge and requires no custom host firewall rules or pre-provisioned network. Use a local Linux Engine, Docker Compose with [`!reset` support](https://docs.docker.com/reference/compose-file/merge/#reset-value), normal UID mapping, seccomp, and a kernel with nftables and connection tracking. The Docker daemon and specified images must be trusted.
+
+Run `build` on the trusted build machine to produce `argus-egress:local`, `argus-kernel:local` and `argus-live:local`. If needed, transfer those images to the target first. The `check` command exercises the real kernel in a newly created container with Docker networking set to `none`. It uses synthetic addresses, no outside connections, no credentials and no existing service data. It checks that the socket stays closed before verification, rejects mismatched namespace IDs, reads back the active rules, tests the private bridge and confirms restart discards the previous proof.
+
+```sh
+deploy/isolated/kernel.sh build
+deploy/isolated/kernel.sh check
+```
+
+After completing the shared provisioning steps, set `ARGUS_HOME` to the private service directory, `ARGUS_SANDBOX_IMAGE` to the exact digest used by the worker and `PINS` to the reviewed destination file. Use the launcher for all guarded starts. Running the Compose overlay directly omits the one-shot verifier.
+
+```sh
+export ARGUS_HOME ARGUS_SANDBOX_IMAGE
+deploy/isolated/kernel.sh up "$PINS"
+```
+
+The launcher enforces startup order.
+
+1. Start only a fresh non-root broker with all capabilities dropped. Check its deployment label, identity and Docker network mode. Compare the [namespace device and inode](https://man7.org/linux/man-pages/man7/namespaces.7.html) with the launcher's. The broker waits on a per-start abstract Unix socket in its [own namespace](https://man7.org/linux/man-pages/man7/network_namespaces.7.html). Its proxy remains closed.
+2. A disposable [helper](../deploy/isolated/Dockerfile.kernel) joins that exact [container network namespace](https://docs.docker.com/engine/network/#container-networks). It runs as UID 0 with only [`NET_ADMIN`](https://docs.docker.com/engine/containers/run/#runtime-privilege-and-linux-capabilities), a read-only filesystem, no service mounts and no credentials. It checks both namespace IDs again. The peers check each other's [Unix socket credentials](https://man7.org/linux/man-pages/man7/unix.7.html) and the expected policy.
+3. The helper creates one [nftables](https://netfilter.org/projects/nftables/manpage.html) `inet` table in a single transaction. Input, output and forwarding default to drop. Only pinned IPv4 TCP destinations on port 443 and established replies from those addresses and port are accepted. DNS, IPv6 and all other IP traffic are blocked. An existing table, unsupported kernel, extra capabilities, stale proof or unexpected readback prevents activation. The helper never flushes rules or replaces a table.
+4. The broker opens its private socket only after the helper verifies the installed table. The launcher waits for the helper to exit and checks the bridge before starting the reviewer. No privileged process stays running. The broker still enforces hostname and TLS checks independently.
+
+To stop or replace the deployment, run `deploy/isolated/kernel.sh down`. State and keys remain on the host. Restart with `up` after a reboot, service failure or pin change. Automatic container restarts are disabled for this profile. A new broker always needs fresh verification. This configuration provides no evidence of a working provider login, GitHub App installation or running sandbox. Verify these separately before enabling production repositories.
+
+### Externally filtered network
+
+For [live.yml](../deploy/isolated/live.yml) without the kernel launcher, provision an **external filtered Docker network** dedicated to the broker. Deny access to the gateway host, LAN, internal subnets, metadata services, other containers, IPv6 and the deployment's own public IPs. Permit only outbound IPv4 TCP 443 to the approved addresses and return traffic. Include host input and forwarded traffic in the policy. Verify the firewall independently. The default Docker bridge alone is insufficient.
 
 Set `ARGUS_EGRESS_NETWORK` to the pre-provisioned network name and `ARGUS_SANDBOX_IMAGE` to the local digest accepted by the gateway. Keep the approved pin file outside the repository on the target machine. Include the project Compose files there. In this example `PINS` points to the absolute path of that file.
 
@@ -112,11 +141,16 @@ The readiness command confirms the bridge passes a deliberately disallowed reque
 
 The default deployment has no Heimdallm key mount or route. To opt in, provision an authorized service key at `$ARGUS_HOME/heimdallm.key` as a regular file owned by the service UID, mode 0400 or 0600. Keep it outside the ChatGPT login directory. The [explicit overlay](../deploy/isolated/heimdallm.yml) mounts only this file read-only at `/run/secrets/heimdallm`. The container receives the file path in `HEIMDALLM_API_KEY_FILE`. Never pass the key as a Compose variable or build argument.
 
-The additional host is `api-staging.heimdallm.com`, the endpoint in [Sleipnir v1.22.2](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/internal/session/providers.go#L43-L48) and the [Heimdallm API documentation](https://staging.heimdallm.com/docs). Verify the destination and the project's data-sharing policy before enabling this team. Generate the expanded pins on the trusted machine, update the external firewall and use the same overlay for every subsequent Compose command.
+The additional host is `api-staging.heimdallm.com`, the endpoint in [Sleipnir v1.22.2](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/internal/session/providers.go#L43-L48) and the [Heimdallm API documentation](https://staging.heimdallm.com/docs). Verify the destination and the project's data-sharing policy before enabling this team. Generate the expanded pins on the trusted machine and inspect the added addresses.
 
 ```sh
 PINS=$(mktemp)
 go run ./deploy/isolated/egress resolve-heimdallm > "$PINS"
+```
+
+For the Linux namespace profile, start a fresh deployment with `deploy/isolated/kernel.sh up "$PINS" --heimdallm`. The launcher rejects additional provider pins without this flag. For the external network profile, update the external firewall and use the same overlay for each Compose command.
+
+```sh
 docker compose -f deploy/isolated/live.yml -f deploy/isolated/heimdallm.yml --env-file "$PINS" config --quiet
 docker compose -f deploy/isolated/live.yml -f deploy/isolated/heimdallm.yml --env-file "$PINS" up -d --no-build
 ```
@@ -127,7 +161,7 @@ The overlay enables a separate broker mode. Merely setting an environment variab
 
 The bridge listens only on `127.0.0.1:18080` in the reviewer's networkless namespace. It forwards to a private socket shared only with the broker. By default the broker permits HTTPS CONNECT on port 443 for exactly `github.com`, `api.github.com`, `chatgpt.com` and `auth.openai.com`. The last host permits native login renewal. It checks the TLS server name with Go's [ClientHello parser](https://pkg.go.dev/crypto/tls#ClientHelloInfo) and forwards the original bytes. Clients retain certificate validation. No private CA, decryption or request logging is involved.
 
-The broker dials pinned IPv4 literals, never performs DNS at request time, and rejects [special-use address ranges](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml). Invalid pins block startup. An unapproved CONNECT target, a mismatched server name or malformed TLS is denied before any upstream dial. The application cannot use arbitrary ports or hosts. The policy allows traffic to the approved services and cannot inspect encrypted URLs or enforce per-repository access. The separate firewall remains essential to constrain the broker itself. Pin changes require updating both the approved destinations and the broker configuration.
+The broker dials pinned IPv4 literals, never performs DNS at request time, and rejects [special-use address ranges](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml). Invalid pins block startup. An unapproved CONNECT target, a mismatched server name or malformed TLS is denied before any upstream dial. The application cannot use arbitrary ports or hosts. The policy allows traffic to the approved services and cannot inspect encrypted URLs or enforce per-repository access. The namespace firewall or external network policy constrains the broker itself. Keep its approved destinations synchronized with the broker configuration.
 
 Run `go test -race ./deploy/isolated/egress` for the policy, TLS forwarding and socket tests. All test traffic stays in memory or on loopback.
 

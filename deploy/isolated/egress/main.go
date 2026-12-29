@@ -72,10 +72,27 @@ func run(mode string) error {
 	switch mode {
 	case "resolve", "resolve-heimdallm":
 		return resolve(mode == "resolve-heimdallm", net.DefaultResolver.LookupNetIP, os.Stdout)
-	case "broker", "broker-heimdallm":
-		pins, err := loadPins(os.Getenv, mode == "broker-heimdallm")
+	case "netns", "install-policy":
+		return policyCommand(mode)
+	case "broker", "broker-heimdallm", "guarded-broker":
+		guarded := mode == "guarded-broker"
+		// A reordered Compose overlay must never turn a protected broker
+		// into an ordinary proxy on an unrestricted bridge.
+		if !guarded && (os.Getenv("ARGUS_GUARD_ID") != "" || os.Getenv("ARGUS_GUARD_PARENT") != "") {
+			return errors.New("guarded network requires a policy handshake")
+		}
+		provider := os.Getenv("ARGUS_GUARD_PROVIDER")
+		if guarded && provider != "default" && provider != "heimdallm" {
+			return errors.New("missing namespace policy mode")
+		}
+		pins, err := loadPins(os.Getenv, mode == "broker-heimdallm" || (guarded && provider == "heimdallm"))
 		if err != nil {
 			return err
+		}
+		if guarded {
+			if err := waitForPolicy(pins); err != nil {
+				return err
+			}
 		}
 		l, err := listen(socket)
 		if err != nil {
@@ -104,7 +121,7 @@ func run(mode string) error {
 		}
 		return nil
 	default:
-		return errors.New("expected resolve, resolve-heimdallm, broker, broker-heimdallm, bridge or ready")
+		return errors.New("unknown egress command")
 	}
 }
 

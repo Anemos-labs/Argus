@@ -1,0 +1,14 @@
+# One-shot Linux namespace policy installer. It receives no credentials, bind
+# mounts, raw networking capability, host namespace descriptor or Docker socket.
+FROM golang:1.26.10-bookworm@sha256:5de7c99eb78ca5e515a4c340235d0955ec5964a5071c492c15503d7c267da473 AS build
+WORKDIR /src
+COPY go.mod ./
+COPY deploy/isolated/egress ./deploy/isolated/egress
+RUN --network=none CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -buildvcs=false \
+    -ldflags='-s -w -buildid=' -o /out/argus-egress ./deploy/isolated/egress
+
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+RUN apk add --no-cache nftables && ln -s "$(command -v nft)" /usr/local/bin/argus-nft
+COPY --from=build --chmod=0555 /out/argus-egress /argus-egress
+USER 65532:65532
+ENTRYPOINT ["/argus-egress"]

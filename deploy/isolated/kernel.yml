@@ -1,0 +1,24 @@
+# Apply through kernel.sh only. The broker always waits for fresh kernel proof.
+# The launcher releases the bridge and reviewer after the one-shot helper exits.
+services:
+  broker:
+    networks: !reset []
+    network_mode: bridge
+    command: ["guarded-broker"]
+    restart: "no"
+    labels:
+      io.anemos.argus.guard: ${ARGUS_GUARD_ID:?use kernel.sh}
+      io.anemos.argus.home: ${ARGUS_HOME}
+    environment:
+      ARGUS_GUARD_PROVIDER: ${ARGUS_GUARD_PROVIDER:?use kernel.sh}
+      ARGUS_GUARD_PARENT: ${ARGUS_GUARD_PARENT:?use kernel.sh}
+      ARGUS_GUARD_ID: ${ARGUS_GUARD_ID}
+  bridge:
+    restart: "no"
+    labels:
+      io.anemos.argus.home: ${ARGUS_HOME}
+  reviewer:
+    restart: "no"
+    labels:
+      io.anemos.argus.home: ${ARGUS_HOME}
+networks: !reset {}
