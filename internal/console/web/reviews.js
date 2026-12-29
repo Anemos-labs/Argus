@@ -237,6 +237,8 @@ export function reviewDetail(ctx, id) {
       panel('Code context', run.map && anchor('map/' + encodeURIComponent('run:' + run.id), 'Explore map', 'text-link'),
         h('dl', 'settings-list', run.baseRef && item('Base branch', h('bdi','',run.baseRef)),
           item('Base', hash(run.base || run.map?.base)), item('Head', hash(run.head || run.map?.head)),
+          run.coverage && item('Paths verified',fmt(run.coverage.verified) + ' of ' + fmt(run.coverage.paths)),
+          run.coverage && item('Passes started',fmt(run.coverage.started) + ' of ' + fmt(run.coverage.planned)),
           item('Indexed files', fmt(run.map?.files)), item('Changed files', fmt(run.map?.changed)), item('Impacted files', fmt(run.map?.impacted))))),
     run.gateConclusion && panel('Merge check', badge(capitalize(run.gateConclusion.replaceAll('_', ' ')),
       run.gateConclusion === 'success' ? 'green' : run.gateConclusion === 'failure' ? 'red' : 'amber'),

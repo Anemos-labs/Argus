@@ -2,14 +2,12 @@
 
 You can start a review from a private console without exposing a webhook port.
 Argus needs outbound access to GitHub, an installed App, an enabled project
-and an available reviewer. Automatic triggers still need
-[webhook delivery](webhooks.md).
+and an available reviewer. Private projects can also use [outbound checks](outbound-reviews.md) or [signed webhooks](webhooks.md).
 
-1. Select **Run review**, check the project's owner and name, then select
-   **Browse open PRs**.
-2. Filter by number, title, target branch or head commit. Select a row to
-   preview it. You can also enter a PR number directly.
-3. Request the current revision, then check the full head, base and target
+1. Choose **Run review**. Open pull requests load automatically for the
+   selected project. Switching projects loads the new repository’s list.
+2. Filter by number, title, target branch or head commit. Choose a row. You can also enter a PR number directly.
+3. Choose **Preview revision**, then check the full head, base and target
    branch. For each manual review, confirm those exact commits and select
    **Start review**. A new revision requires fresh confirmation.
 4. If Argus shows [supply-chain checks](supply-chain.md) from a prior review of
@@ -23,10 +21,10 @@ deployments without the file-only worker. Only a generic check, if enabled,
 can go to GitHub. Findings stay in Argus. Ordinary reviews can post comments.
 
 Browsing alone never starts a review, calls a model or writes to a repository.
-Reopen the picker to refresh the list. Filtering uses only the rows already
+Choose **Refresh list** to fetch current entries. Filtering uses only the rows already
 loaded.
 
-## What the picker reads
+## What the list reads
 
 Argus requests a [GitHub installation token](https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app)
 for the selected repository with only `metadata:read` and `pull_requests:read`.
@@ -60,7 +58,7 @@ checks the base repository on each PR. The webhook listener has no inbox route.
 GitHub can include descriptions, authors and URLs in the upstream response.
 The inbox decoder skips those fields. Argus keeps the list out of the project
 catalog and review history. Treat titles and branch names as untrusted text.
-The picker limits titles to 1,024 bytes and normalizes whitespace and control
+The list limits titles to 1,024 bytes and normalizes whitespace and control
 characters for display.
 
 The confirmation dialog sends the number (for example `{"number":42}`) to
@@ -72,6 +70,11 @@ memory and consumed on submission, even if the queue refuses the job.
 verification include both `supplyRun` and `supplyChecks`, the ordered list
 of confirmed check IDs from the preview. Omit both for a review without
 verification. Never log these requests.
+For Astra, the preview also accepts an optional integer `passes` from 1 to 1,000.
+Changing the limit requires a fresh preview. Only the server can attach the
+approved limit to the job. Never submit it to the run endpoint. Heimdallm
+uses the remaining dollar budget across passes. See [large changes](evidence.md#large-changes).
+
 A default-branch map still uses `{"number":0}` without a permit.
 
 The worker verifies current permissions before starting. It rechecks the

@@ -54,7 +54,7 @@ In **Review settings**, clear **Enable project** and save to pause an affected p
 
 The console can display retained history, settings and memory without contacting GitHub. **Configured** means the App is configured locally. **Recheck runtime** checks worker and provider prerequisites locally. Neither verifies repository access. Live discovery, repository registration, PR previews, fresh maps and publication need GitHub. Keep signature checks, provider restrictions and merge protections in force.
 
-Once access returns, confirm the installed repositories through discovery. Re-enable only authorized projects while ingress remains paused. Check [Browse open PRs](github-inbox.md), refresh affected maps and explicitly rerun unfinished reviews against newly confirmed commits. Restarted jobs become canceled and manual approvals are lost. Check prior GitHub comments and checks before retrying. Resume deliveries after reconciling missed work.
+Once access returns, confirm the installed repositories through discovery. Re-enable only authorized projects while ingress remains paused. Check [Run review → Open pull requests](github-inbox.md), refresh affected maps and explicitly rerun unfinished reviews against newly confirmed commits. Restarted jobs become canceled and manual approvals are lost. Check prior GitHub comments and checks before retrying. Resume deliveries after reconciling missed work.
 
 A `202` webhook response can occur for an event targeting a paused project. Redelivery may be suppressed. For receipt storage errors, preserve the running instance when possible and follow the [retry rules](webhooks.md#http-results). Exactly-once execution and automatic replay of missed PRs are unsupported.
 

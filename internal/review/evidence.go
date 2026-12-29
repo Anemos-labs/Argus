@@ -84,7 +84,7 @@ func prepareWorker(ctx context.Context, cfg Config, src, parent, base, head stri
 func (cfg Config) buildEvidence(ctx context.Context, src, base, head string, d changes.Diff, out *Outcome) (string, error) {
 	// Partial concerns the verified objects and ranges. Truncated concerns
 	// their presentation. Neither can be recovered from the worker's cwd.
-	if d.Partial || d.Truncated || len(d.Files) == 0 || len(d.Files) > maxChangedFiles ||
+	if d.Partial || d.Truncated || len(d.Files) == 0 ||
 		len(d.Context) > maxEvidenceDiff || strings.TrimSpace(d.Context) == "" || !utf8.ValidString(d.Context) ||
 		strings.ContainsRune(d.Context, 0) || sensitive.MatchString(d.Context) {
 		return "", ErrEvidenceDiff

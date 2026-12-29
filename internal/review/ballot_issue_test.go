@@ -12,7 +12,7 @@ import (
 	"github.com/anemos-labs/argus/internal/harness"
 )
 
-// Frozen pre-diagnostic contract. The comparison below includes the decoded
+// Reference contract with byte-bounded coverage lists. The comparison below includes the decoded
 // value so a change that accepts a ballot but silently edits it also fails.
 func originalBallot(raw string) (ballot, bool) {
 	var b ballot
@@ -24,7 +24,7 @@ func originalBallot(raw string) (ballot, bool) {
 		_, raw, _ = strings.Cut(raw, "\n")
 		raw = strings.TrimSpace(strings.TrimSuffix(raw, "```"))
 	}
-	if json.Unmarshal([]byte(raw), &b) != nil || len(b.Checked) == 0 || len(b.Checked) > 512 || b.Findings == nil || len(b.Findings) > 100 {
+	if json.Unmarshal([]byte(raw), &b) != nil || len(b.Checked) == 0 || b.Findings == nil || len(b.Findings) > 100 {
 		return ballot{}, false
 	}
 	for _, f := range b.Findings {
@@ -94,7 +94,7 @@ func TestBallotIssueBoundaries(t *testing.T) {
 		{`{"checked":[],"findings":[]}`, "malformed_checked_empty"},
 		{`{"findings":[]}`, "malformed_checked_empty"},
 		{count(512, 1), ""},
-		{count(513, 1), "malformed_checked_limit"},
+		{count(1603, 1), ""},
 		{`{"checked":["changed.go"]}`, "malformed_findings_missing"},
 		{`{"checked":["changed.go"],"findings":null}`, "malformed_findings_missing"},
 		{count(1, 100), ""},

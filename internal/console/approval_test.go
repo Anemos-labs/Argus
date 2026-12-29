@@ -56,6 +56,11 @@ func TestApprovalRequestContract(t *testing.T) {
 			`{"number":1.0}`, `{"number":"0"}`, `{"Number":0}`, `{"number":1,"number":0}`,
 			`{"number":1,"Number":0}`, `{"number":5}{}`, `{"number":5,"head":"head"}`,
 			`{"number":5,"baseRef":"main"}`, `{"number":5,"restricted":false}`,
+			`{"number":0,"passes":1}`, `{"number":1,"passes":null}`, `{"number":1,"passes":0}`,
+			`{"number":1,"passes":-1}`, `{"number":1,"passes":1001}`, `{"number":1,"passes":"2"}`,
+			`{"number":1,"passes":1.0}`, `{"number":1,"passes":1e1}`, `{"number":1,"passes":true}`,
+			`{"number":1,"Passes":1}`, `{"number":1,"passes":1,"passes":2}`,
+			`{"number":1,"passes":1,"pass\u0065s":1}`, `{"number":1,"permit":"x","passes":1}`,
 			`{"number":0,"permit":null}`, `{"number":0,"permit":"x"}`, `{"number":0,"supplyRun":""}`,
 			`{"number":1,"permit":"first","permit":"second"}`, `{"number":1,"permit":"x","supplyRun":null}`,
 			`{"number":1,"permit":"x","supplyRun":"a","supplyRun":"b"}`,
@@ -87,6 +92,51 @@ func TestApprovalRequestContract(t *testing.T) {
 	}
 	job.result <- review.Outcome{Status: "completed"}
 	f.idle()
+}
+
+func previewWithPassLimit(t *testing.T, f *githubConsole, number, passes int) revisionPreview {
+	t.Helper()
+	raw := f.call(atlasAPI+"preview", map[string]int{"number": number, "passes": passes}, 200)
+	var v revisionPreview
+	if json.Unmarshal(raw, &v) != nil || !v.Allowed || v.Permit == "" || v.Number != number || v.Passes != passes {
+		t.Fatalf("preview did not confirm the requested %d passes", passes)
+	}
+	return v
+}
+
+func TestApprovalPassLimitBoundToPermit(t *testing.T) {
+	f := newGitHubConsole(t)
+	f.register(71, "Atlas/Beacon", 200)
+	// Two previews of the same commits must not overwrite one another.
+	first := previewWithPassLimit(t, f, 23, 1000)
+	second := previewWithPassLimit(t, f, 23, 1)
+	for _, v := range []revisionPreview{first, second} {
+		req := approvedRun(v)
+		req["passes"] = 2
+		f.call(atlasAPI+"run", req, 400)
+		f.call(atlasAPI+"run", approvedRun(v), 200)
+		work := f.next()
+		if work.job.Approval == nil || work.job.Approval.Passes != v.Passes {
+			t.Fatal("worker lost the pass limit or accepted a submission override")
+		}
+		work.result <- review.Outcome{Status: "completed"}
+		f.idle()
+	}
+}
+
+func TestApprovalPassLimitAstraOnly(t *testing.T) {
+	f := newGitHubConsole(t)
+	f.register(71, "Atlas/Beacon", 200)
+	f.s.mu.Lock()
+	f.s.db.project("71-701").Models = []string{"heimdallm/lyra/slot-1"}
+	f.s.mu.Unlock()
+	for _, passes := range []int{1, 1000} {
+		f.call(atlasAPI+"preview", map[string]int{"number": 23, "passes": passes}, 400)
+	}
+	raw := f.call(atlasAPI+"preview", map[string]int{"number": 23}, 200)
+	if bytes.Contains(raw, []byte(`"passes"`)) {
+		t.Fatal("automatic Heimdallm preview exposed a manual pass limit")
+	}
 }
 
 func TestApprovalExactRevisionSingleUse(t *testing.T) {
@@ -454,13 +504,13 @@ func TestApprovalSupplyEvidence(t *testing.T) {
 		*f.s.db.run(evidence.ID) = evidence
 		f.s.mu.Unlock()
 	}
-	v = f.preview(atlasAPI, 13)
+	v = previewWithPassLimit(t, f, 13, 3)
 	request = approvedRun(v)
 	request["supplyRun"] = evidence.ID
 	request["supplyChecks"] = checks
 	f.call(atlasAPI+"run", request, 200)
 	verified := f.next()
-	if verified.job.Approval == nil || verified.job.Approval.SupplyRun != evidence.ID ||
+	if verified.job.Approval == nil || verified.job.Approval.Passes != 3 || verified.job.Approval.SupplyRun != evidence.ID ||
 		!slices.Equal(verified.job.Approval.SupplyChecks, checks) ||
 		verified.job.Approval.BaseRef != v.BaseRef || v.BaseRef != evidence.BaseRef {
 		t.Fatal("explicit supply verification did not reach the worker")
@@ -514,7 +564,7 @@ func TestApprovalSupplyEvidencePrunedWhileQueued(t *testing.T) {
 }
 
 func TestApprovalChecklistBoundWhileQueued(t *testing.T) {
-	for _, mutate := range []string{"queued answers", "changed categories"} {
+	for _, mutate := range []string{"queued answers", "changed categories", "queued pass limit"} {
 		t.Run(mutate, func(t *testing.T) {
 			f := newGitHubConsole(t)
 			f.register(71, "Atlas/Beacon", 200)
@@ -537,9 +587,12 @@ func TestApprovalChecklistBoundWhileQueued(t *testing.T) {
 					continue
 				}
 				independent = &approval.SupplyChecks[0] != &a.approval.SupplyChecks[0]
-				if mutate == "queued answers" {
+				switch mutate {
+				case "queued answers":
 					approval.SupplyChecks[1] = "registries"
-				} else {
+				case "queued pass limit":
+					approval.Passes = 3
+				case "changed categories":
 					f.s.db.run(prior.job.ID).SupplyChain = policy.SupplyChain([]string{".npmrc"})
 				}
 			}

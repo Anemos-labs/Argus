@@ -11,7 +11,7 @@ npm test
 npm run test:embedded
 ```
 
-The first suite intercepts all browser requests and serves local assets with a restrictive Content Security Policy. It checks authentication, organization selection, project settings, the Heimdallm catalog, model allocation, team activity, review triage and the on-demand GitHub PR picker. It exercises map queries, suggested tests, memory health, evaluation controls, byte-preserving report imports and comparisons between compatible reports. Feedback checks cover all four ratings, clearing, original finding order and drafting project memory with a file path only.
+The first suite intercepts all browser requests and serves local assets with a restrictive Content Security Policy. It checks authentication, organization selection, project settings, the Heimdallm catalog, model allocation, team activity, review triage and the inline GitHub PR list. It exercises map queries, suggested tests, memory health, evaluation controls, byte-preserving report imports and comparisons between compatible reports. Feedback checks cover all four ratings, clearing, original finding order and drafting project memory with a file path only.
 
 The suite checks five viewport widths and flags serious or critical axe findings. These automated checks complement manual keyboard, screen reader and visual testing.
 

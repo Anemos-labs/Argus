@@ -58,7 +58,7 @@ test('partial confirmation blocks start, reset permits an ordinary review and fu
   assert.equal(await start(dialog).isDisabled(),true);
   await dialog.getByText(/Complete all checks or reset/).waitFor();
   await start(dialog).evaluate(el=>{el.disabled=false;el.click();});
-  assert.equal(calls.length,1);
+  assert.deepEqual(calls.map(c=>c.target),['/api/projects/p1/pulls','/api/projects/p1/preview']);
   await role(dialog,'Reset checks').click();
   assert.equal(await group(dialog).locator(':checked').count(),0);
   assert.equal(await approve(dialog).isChecked(),true);
@@ -154,13 +154,14 @@ test('previous reports must be unique, finished and match every requested catego
     {id:'duplicate'},{id:'duplicate'}
   ].map((patch,i)=>({...previous,id:'prior-'+i,...patch}));
   let i=0;
-  const {page,calls}=await session(t,{state,respond:()=>({json:{...preview,supplyRun:state.runs[i++].id}})});
+  const {page,calls}=await session(t,{state,respond:call=>call.target.endsWith('/preview') ?
+    {json:{...preview,supplyRun:state.runs[i++].id}} : undefined});
   for (const row of state.runs) {
     const dialog=await openPreview(page);
     assert.equal(await group(dialog).count(),0,row.id);
     await role(dialog,'Cancel').click();
   }
-  assert.ok(calls.every(call=>call.target.endsWith('/preview')));
+  assert.deepEqual(calls.map(c=>c.target),state.runs.flatMap(()=>['/api/projects/p1/pulls','/api/projects/p1/preview']));
 });
 
 test('failure and stale preview replacement retire every selection before an ordinary retry', async t => {
@@ -182,7 +183,7 @@ test('failure and stale preview replacement retire every selection before an ord
   await group(dialog).waitFor();
   assert.equal(await dialog.locator(':checked').count(),0);
   await old.evaluate(el=>{el.disabled=false;el.click();});
-  assert.equal(calls.length,3);
+  assert.deepEqual(calls.map(c=>c.target.split('/').at(-1)),['pulls','preview','run','preview']);
   await approve(dialog).check();
   await start(dialog).click();
   await dialog.waitFor({state:'hidden'});
@@ -243,7 +244,7 @@ test('parsed Python requirements and image metadata never create extra policy ca
     {path:'requirements.txt',package:'sample-lib',section:'requirements',before:'1.2.0',after:'1.2.1',count:1},
     {path:'Dockerfile',package:'example/base',section:'FROM',before:'sha256',after:'sha256',
       checksumChanged:true,registryChanged:true,count:1}]};
-  const {page}=await session(t,{state,width:320,respond:()=>({json:preview})});
+  const {page}=await session(t,{state,width:320,respond:call=>call.target.endsWith('/preview') ? {json:preview} : undefined});
   const dialog=await openPreview(page);
   await dialog.getByText(/npm, Go and Python requirements/).waitFor();
   await dialog.getByText(/File labels are sanitized/).waitFor();
@@ -264,7 +265,7 @@ test('action reference changes are distinct from verified checksums and keep the
   previous.dependencies={total:1,partial:false,changes:[
     {path:'workflow.yml',package:'example/prepare',section:'uses',before:'commit',after:'commit',
       checksumChanged:true,count:1}]};
-  const {page}=await session(t,{state,width:320,respond:()=>({json:preview})});
+  const {page}=await session(t,{state,width:320,respond:call=>call.target.endsWith('/preview') ? {json:preview} : undefined});
   const dialog=await openPreview(page);
   await dialog.getByText(/does not verify the publisher/).waitFor();
   await dialog.getByText('Commit reference changed').waitFor();

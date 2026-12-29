@@ -286,75 +286,113 @@ function pullSummary(pull) {
       pull.head && hash(pull.head), pull.updatedAt && relative(pull.updatedAt)));
 }
 
-// Opening this picker is the only action that asks GitHub for open PRs.
-// Keep its search outside the review form so Enter cannot start a review.
-async function pickPull(ctx, project, selectPull) {
-  if (blocked(ctx, 'review', project)) return;
-  const list = h('div', 'picker-list');
-  const status = h('small', {role:'status'}, 'Loading open pull requests…');
-  const search = h('input', {type:'search', 'aria-label':'Search open pull requests',
-    placeholder:'Filter by number, title, branch or commit', autocomplete:'off', disabled:true});
-  const content = h('div', 'dialog-content', h('strong', 'inline', icon('projects'), project.repo), search, status, list);
-  const picker = modal('Open pull requests', content, 'pull-picker');
-  try {
-    const {pulls,partial} = await ctx.get(projectPath(project) + '/pulls');
-    if (!picker.open) return;
-    const rows = (pulls || []).map(pull => ({
-      terms: ['#' + pull.number, pull.title, pull.baseRef, pull.head, pull.draft && 'draft'].filter(Boolean).join(' ').toLowerCase(),
-      element: h('button', {type:'button', class:'picker-item pull-item', onclick: () => {
-        picker.close();
-        selectPull(pull);
-      }}, pullSummary(pull), icon('right'))
-    }));
-    if (partial) status.before(note('GitHub returned a partial list. Enter the PR number manually if it is missing.', 'amber'));
-    if (!rows.length) {
-      status.textContent = partial ? 'No pull requests in this response.' : 'No open pull requests in this project.';
-      return;
-    }
-    function filter() {
-      const query = search.value.trim().toLowerCase();
-      const matches = rows.filter(row => row.terms.includes(query));
-      status.textContent = matches.length ? 'Showing ' + matches.length + ' of ' + rows.length + ' · Most recent first' : 'No matching pull requests.';
-      list.replaceChildren(...matches.map(row => row.element));
-      list.scrollTop = 0;
-    }
-    search.disabled = false;
-    search.addEventListener('input', filter);
-    filter();
-    search.focus();
-  } catch (err) {
-    if (!picker.open) return;
-    status.replaceChildren(note(err.message, 'red'));
-    content.append(button('Enter a number manually', () => picker.close(), 'left'));
+// Loading, filtering and selecting a PR never request a preview. Only the
+// separate review form can start the commit-bound approval flow.
+function openPulls(ctx, choose, selectPull) {
+  const list = h('div','picker-list');
+  const status = h('div',{class:'pull-status',role:'status'});
+  const search = h('input',{type:'search','aria-label':'Search open pull requests',
+    placeholder:'Filter by number, title, branch or commit', autocomplete:'off',
+    onkeydown:event => {
+      if (event.key === 'Enter') event.preventDefault();
+    }});
+  const partial = h('div','pull-partial');
+  const refreshLabel = h('span','','Refresh list');
+  const refresh = button(refreshLabel,() => load(false),'refresh','quiet small');
+  const section = h('section',{class:'open-pulls','aria-label':'Open pull requests'},
+    h('div','pull-heading',h('h3','inline',icon('reviews',16),'Open pull requests'),refresh),
+    search,status,partial,list);
+  let request = 0, rows = [], selected;
+  function clear() {
+    selected?.setAttribute('aria-pressed','false');
+    selected = null;
   }
+  function filter() {
+    if (!rows.length) return;
+    const query = search.value.trim().toLowerCase();
+    const matches = rows.filter(row => row.terms.includes(query));
+    status.textContent = matches.length ? 'Showing ' + matches.length + ' of ' + rows.length + ' · Most recent first' :
+      'No matching pull requests.';
+    list.replaceChildren(...matches.map(row => row.element));
+    list.scrollTop = 0;
+  }
+  search.addEventListener('input',filter);
+  async function load(reset = true) {
+    const dialog = section.closest('dialog');
+    if (!dialog?.open || dialog.hasAttribute('aria-busy')) return;
+    const id = choose.value;
+    const current = ++request;
+    // Check the request as well as the project. A → B → A can leave an
+    // earlier request for A in flight long after a newer list has arrived.
+    const live = () => dialog.open && section.isConnected && request === current && choose.value === id;
+    clear();
+    rows = [];
+    if (reset) search.value = '';
+    list.replaceChildren();
+    partial.replaceChildren();
+    refresh.disabled = true;
+    refreshLabel.textContent = 'Refresh list';
+    status.textContent = 'Loading open pull requests…';
+    list.setAttribute('aria-busy','true');
+    try {
+      const result = await ctx.get(projectPath({id}) + '/pulls');
+      if (!live()) return;
+      const pulls = result?.pulls;
+      if (pulls !== null && !Array.isArray(pulls)) throw new Error('Could not read the open pull request list.');
+      rows = (pulls || []).map(pull => {
+        const element = h('button',{type:'button',class:'picker-item pull-item','aria-pressed':'false',
+          onclick:() => {
+            if (!live() || !element.isConnected || dialog.hasAttribute('aria-busy')) return;
+            clear();
+            selected = element;
+            element.setAttribute('aria-pressed','true');
+            selectPull(pull);
+          }},pullSummary(pull),icon('right'));
+        const terms = ['#' + pull.number,pull.title,pull.baseRef,pull.head,pull.draft && 'draft']
+          .filter(Boolean).join(' ').toLowerCase();
+        return {terms,element};
+      });
+      if (result.partial) partial.append(note('GitHub returned a partial list. Enter the PR number manually if it is missing.','amber'));
+      if (rows.length) filter();
+      else status.textContent = result.partial ? 'No pull requests in this response.' : 'No open pull requests in this project.';
+    } catch (err) {
+      if (!live()) return;
+      status.replaceChildren(note(err.message,'red'));
+      refreshLabel.textContent = 'Retry';
+    } finally {
+      if (live()) {
+        list.removeAttribute('aria-busy');
+        refresh.disabled = false;
+      }
+    }
+  }
+  return {section,load,clear};
 }
 
 export function runDialog(ctx, project, map = false, number = null, previous = null) {
   const options = ctx.projects.filter(p => p.enabled && (map || reviewerAvailable(ctx.system,p)));
-  if (!options.length) return;
+  if (!options.length || ctx.demo) return;
   const summary = h('div', 'run-info');
-  const preview = h('div', {class:'pull-preview', 'aria-live':'polite'});
+  const preview = h('div', {class:'pull-preview', 'aria-live':'polite',tabindex:-1});
   function clearChoice() {
     previous = null;
     preview.replaceChildren();
+    pulls?.clear();
   }
   const pr = h('input', {type:'number', name:'number', min:1, max:2147483647, placeholder:'e.g. 42', required:true,
-    value:number, autofocus:true, inputmode:'numeric', oninput:clearChoice});
+    value:number, autofocus:!!number, inputmode:'numeric', autocomplete:'off', oninput:clearChoice});
   const choose = select('Project', options.map(p => [p.id, p.repo]), project?.id || options[0].id, () => {
     pr.value = '';
     clearChoice();
     summarize();
+    pulls?.load();
   }, {name:'project'});
-  function browse() {
-    const current = options.find(p => p.id === choose.value);
-    if (current) pickPull(ctx, current, pull => {
-      if (current.id !== choose.value) return;
-      pr.value = pull.number;
-      previous = {head:pull.head,base:pull.base,baseRef:pull.baseRef};
-      preview.replaceChildren(pullSummary(pull));
-      pr.focus();
-    });
-  }
+  const pulls = map ? null : openPulls(ctx,choose,pull => {
+    pr.value = pull.number;
+    previous = {head:pull.head,base:pull.base,baseRef:pull.baseRef};
+    preview.replaceChildren(pullSummary(pull));
+    preview.focus();
+  });
   function summarize() {
     const selected = options.find(p => p.id === choose.value);
     if (!selected) return;
@@ -370,15 +408,26 @@ export function runDialog(ctx, project, map = false, number = null, previous = n
   summarize();
   const dialog = formDialog(map ? 'Build code map' : 'Run review', [
     field('Project', choose),
-    !map && h('div', 'pull-field', h('div','pull-input', field('Pull request number', pr),
-      button('Browse open PRs', browse, 'reviews')), preview),
+    pulls?.section,
+    !map && h('div','pull-input',field('Pull request number',pr),
+      h('small','','Select a PR above or enter its number directly.'),preview),
     summary,
     !map && note('Preview the exact commits before approving a review. Eligible private reviews can publish comments on GitHub.', 'amber')
   ], map ? 'Start indexing' : 'Preview revision', async data => {
     const selected = options.find(p => p.id === data.get('project'));
     if (!map) return previewReview(ctx,selected,Number(data.get('number')),dialog,previous);
     await ctx.change(projectPath(selected) + '/run', {number:0},'Code map queued','reviews');
-  });
+  }, {cls:map ? '' : 'pull-dialog'});
+  if (pulls) {
+    const leave = () => dialog.close();
+    window.addEventListener('hashchange',leave);
+    window.addEventListener('pagehide',leave);
+    dialog.addEventListener('close',() => {
+      window.removeEventListener('hashchange',leave);
+      window.removeEventListener('pagehide',leave);
+    },{once:true});
+    pulls.load();
+  }
 }
 
 async function discover(ctx) {

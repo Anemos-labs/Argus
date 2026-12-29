@@ -178,7 +178,7 @@ func TestBinaryInvalidAndUnsupported(t *testing.T) {
 	t.Setenv("GIT_WORK_TREE", t.TempDir())
 	t.Setenv("GIT_DIFF_OPTS", "--unified=999")
 	d := r.read(t, base, head)
-	if !d.Partial || len(d.Files) != 5 {
+	if !d.Partial || d.InventoryComplete || d.BinaryFiles != 2 || len(d.Files) != 5 {
 		t.Fatalf("unexpected coverage: %+v", d)
 	}
 	for _, p := range []string{"binary", "invalid", "link"} {
@@ -245,31 +245,47 @@ func TestCoverageLimits(t *testing.T) {
 	r.put(t, "too-many-lines", strings.Repeat("\n", maxLines+1))
 	r.put(t, "valid", "small")
 	d := r.read(t, base, r.commit(t))
-	if !d.Partial {
-		t.Fatal("limits were silent")
+	if !d.Partial || d.InventoryComplete || d.BinaryFiles != 0 {
+		t.Fatal("limits were silent or treated as binary source")
 	}
 	assertFile(t, d, "too-large", false)
 	assertFile(t, d, "too-many-lines", false)
 	assertFile(t, d, "valid", true, [2]int{1, 1})
 }
 
-func TestUnchangedAndFileLimit(t *testing.T) {
+func TestUnchangedAndLargeInventory(t *testing.T) {
 	r := fixture(t)
 	r.put(t, "reference", "base")
 	base := r.commit(t)
 	d := r.read(t, base, base)
-	if d.Partial || d.Context != "" || len(d.Files) != 0 {
+	if d.Partial || !d.InventoryComplete || d.Context != "" || len(d.Files) != 0 {
 		t.Fatalf("nonempty identity diff: %+v", d)
 	}
-	for i := range maxFiles + 1 {
+	const count = 600
+	for i := range count {
 		r.put(t, fmt.Sprintf("copy-%03d", i), "same")
 	}
-	d = r.read(t, base, r.commit(t))
-	if !d.Partial || len(d.Files) != maxFiles {
-		t.Fatalf("file cap: %d, partial=%v", len(d.Files), d.Partial)
+	head := r.commit(t)
+	d = r.read(t, base, head)
+	if d.Partial || !d.InventoryComplete || !d.Truncated || len(d.Files) != count || d.Pieces != nil {
+		t.Fatalf("inventory: %d, partial=%v", len(d.Files), d.Partial)
 	}
-	if _, ok := d.Quote(fmt.Sprintf("copy-%03d", maxFiles), 1); ok {
-		t.Fatal("quoted unprocessed file")
+	if v, ok := d.Quote(fmt.Sprintf("copy-%03d", count-1), 1); !ok || v != "same" {
+		t.Fatal("missing late anchor")
+	}
+	review, err := ReadReview(t.Context(), string(r), base, head)
+	if err != nil || len(review.Pieces) != count || review.Context != d.Context || !review.InventoryComplete {
+		t.Fatal("batched reader changed the aggregate or omitted a file")
+	}
+	for i, part := range review.Pieces {
+		name := fmt.Sprintf("copy-%03d", i)
+		if len(part.Files) != 1 || part.Files[0].Path != name || !part.InventoryComplete || part.Partial ||
+			part.Truncated || len(part.Pieces) != 0 || !strings.Contains(part.Context, "+++ b/"+name+"\n") {
+			t.Fatalf("missing or clipped individual piece %d", i)
+		}
+		if v, ok := part.Quote(name, 1); !ok || v != "same" {
+			t.Fatal("piece lost a verified source line")
+		}
 	}
 }
 
@@ -303,7 +319,7 @@ func TestRepeatedBlobsStayBounded(t *testing.T) {
 		r.put(t, fmt.Sprintf("copy-%d", i), large)
 	}
 	d := r.read(t, base, r.commit(t))
-	if !d.Partial {
+	if !d.Partial || d.InventoryComplete || d.BinaryFiles != 0 {
 		t.Fatal("unique-blob accounting did not bound expanded bytes")
 	}
 	assertFile(t, d, "copy-0", true, [2]int{1, 1})

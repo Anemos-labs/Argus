@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anemos-labs/argus/internal/changes"
 	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/github"
 	"github.com/anemos-labs/argus/internal/harness"
@@ -46,6 +47,7 @@ func (c Config) Harness() harness.Config {
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
 // traces, command output and credentials never go into the job history.
 type Outcome struct {
+	Coverage       *ReviewCoverage  `json:"coverage,omitempty"`
 	Dependencies   *supply.Summary  `json:"dependencies,omitempty"`
 	Restricted     bool             `json:"restricted,omitempty"`
 	SupplyChain    []policy.Failure `json:"supplyChain,omitempty"`
@@ -155,6 +157,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		}
 		if interrupted && (maintenance || out.Status != "completed") {
 			if parent.Err() != nil {
+				out.Findings = nil
+				out.SummaryComplete = false
+				out.Unresolved, out.UnresolvedHigh = 0, 0
 				out = finish("canceled", "The review was canceled or superseded.")
 			} else {
 				out = finish("partial", "The job reached its time limit. Coverage is incomplete.")
@@ -315,19 +320,28 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		}
 		return finish("completed", "Default branch indexed and memory revalidated.")
 	}
-	if !rn.requirements(ctx, src, mergeBase, j, &out) {
-		return finish("partial", "Could not verify the complete set of changes for dependency and project requirements.")
+	diff, err := changes.ReadReview(ctx, src, mergeBase, out.Head)
+	if err != nil {
+		return finish("partial", "Git could not read the selected revisions. No model work started.")
 	}
-	progress("Reviewing the change and its callers with Sleipnir.")
-	report, err = rn.scan(ctx, src, dir, pr, mergeBase, &out)
+	if !rn.checkRequirements(ctx, src, mergeBase, j, &out, diff) {
+		if diff.InventoryComplete && len(diff.Files) == 0 {
+			return finish("skipped", "These revisions have no changed paths.")
+		}
+		return finish("partial", "Git returned incomplete change evidence. Check for unsupported paths, symlinks or oversized source. No model work started.")
+	}
+	report, err = rn.reviewPasses(ctx, src, dir, mergeBase, j, diff, &out, progress, assessInput)
 	if err != nil {
 		return fail(err.Error())
 	}
-	if !complete(report) {
-		return finish("partial", "The review did not finish all required checks. Nothing was published.")
+	if report == nil {
+		return finish("partial", out.Coverage.description())
 	}
 	items, withheld := report.actionable()
 	progress("Rechecking the pull request and project before completing the review.")
+	if ctx.Err() != nil {
+		return finish("canceled", "The review was canceled before final verification.")
+	}
 	latest, err := readPR(ctx, j.Repo, j.Number)
 	if err != nil {
 		return fail("Could not confirm the pull request is still current.")
@@ -359,6 +373,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if rn.PolicyCurrent != nil && !rn.PolicyCurrent() {
 		return finish("skipped", "Review policy changed. Run again under the current settings.")
 	}
+	if ctx.Err() != nil {
+		return finish("canceled", "The review stopped before its findings could be verified.")
+	}
 	// Only attach finding summaries after the final revision and note checks.
 	// Progress callbacks may still retain a previous outcome with the same
 	// slice. Copy before filling the model contribution counters.
@@ -370,6 +387,13 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		}
 	}
 	out.recordSummaries(j, items, withheld)
+	if !complete(report) {
+		out.SummaryComplete = false
+		for i := range out.Findings {
+			out.Findings[i].AnchorKey = ""
+		}
+		return finish("partial", out.Coverage.description())
+	}
 	// Public, external, automated and ambiguous changes never receive
 	// comments, model text or memory. Only our fixed check can leave Argus.
 	if out.Restricted {

@@ -10,7 +10,6 @@ import (
 )
 
 const (
-	maxSnapshotPaths = 32
 	maxSnapshotBlob  = 1 << 20
 	maxSnapshotBytes = 4 << 20
 )
@@ -46,7 +45,7 @@ func Snapshots(ctx context.Context, dir, base, head string, selectPath func(stri
 	if err != nil {
 		return nil, false, err
 	}
-	edits, skipped, err := g.listMatching(base, head, maxSnapshotPaths, selectPath)
+	edits, skipped, err := g.listMatching(base, head, selectPath)
 	if err != nil {
 		return nil, false, err
 	}

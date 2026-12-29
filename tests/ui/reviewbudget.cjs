@@ -1,0 +1,88 @@
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const {role,fixture,session,revision} = require('./browser.cjs');
+
+async function confirmReview(page) {
+  await role(page,'Run review').click();
+  await page.getByLabel('Pull request number').fill('31');
+  await role(page,'Preview revision').click();
+  const dialog = page.getByRole('dialog',{name:'Confirm review'});
+  await dialog.waitFor();
+  return dialog;
+}
+
+const posts = calls => calls.filter(c => c.method === 'POST').map(c => [c.target,c.data]);
+const preview = '/api/projects/p1/preview';
+const run = '/api/projects/p1/run';
+
+test('editing Astra passes retires the approval and checklist until a matching preview', async t => {
+  const state = fixture();
+  const prior = revision(31,{supplyRun:'prior',supplyChecks:['full_diff','publishers','versions_integrity']});
+  state.runs = [{id:'prior',number:31,projectId:'p1',repo:state.projects[0].repo,status:'completed',
+    createdAt:new Date().toISOString(),finishedAt:new Date().toISOString(),depth:'standard',team:8,
+    head:prior.head,base:prior.base,baseRef:prior.baseRef,
+    supplyChain:[{name:'Dependency manifests and locks',path:'package-lock.json',reason:'Verify the publisher.'}]}];
+  const {page,calls} = await session(t,{state,width:360,respond:call => {
+    if (call.target !== preview) return;
+    const {passes} = call.data;
+    return {json:passes ? {...prior,passes,permit:'updated-approval'} : prior};
+  }});
+  const dialog = await confirmReview(page);
+  const limit = dialog.getByRole('spinbutton',{name:'Maximum review passes'});
+  const approval = dialog.getByLabel(/I approve reviewing PR/);
+  const checks = dialog.getByRole('group',{name:'Independent verification'}).getByRole('checkbox');
+  const start = role(dialog,'Start review');
+  const refresh = role(dialog,'Refresh preview');
+  assert.equal(await limit.inputValue(),'1');
+  assert.equal(await checks.count(),3);
+  for (const box of await checks.all()) await box.check();
+  await approval.check();
+  assert.equal(await start.isEnabled(),true);
+  for (const invalid of ['','0','1.5','1001']) {
+    await limit.fill(invalid);
+    assert.equal(await refresh.isDisabled(),true);
+    assert.equal(await start.count(),0);
+  }
+  await limit.fill('1');
+  assert.equal(await refresh.isEnabled(),true);
+  assert.equal(await start.count(),0);
+  await limit.fill('1000');
+  assert.deepEqual(posts(calls),[[preview,{number:31}]]);
+  await refresh.click();
+  await start.waitFor();
+  assert.equal(await limit.inputValue(),'1000');
+  assert.equal(await start.isDisabled(),true);
+  assert.equal(await approval.isChecked(),false);
+  assert.deepEqual(await checks.evaluateAll(boxes => boxes.map(b => b.checked)),[false,false,false]);
+  await approval.check();
+  await start.click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(posts(calls),[[preview,{number:31}],[preview,{number:31,passes:1000}],
+    [run,{number:31,permit:'updated-approval'}]]);
+});
+
+test('a preview omitting a requested Astra pass count cannot start a review', async t => {
+  const {page,calls} = await session(t);
+  const dialog = await confirmReview(page);
+  const limit = dialog.getByRole('spinbutton',{name:'Maximum review passes'});
+  await limit.fill('3');
+  await role(dialog,'Refresh preview').click();
+  await dialog.getByText(/could not confirm this revision/).waitFor();
+  assert.equal(await role(dialog,'Start review').count(),0);
+  assert.equal(await limit.isEnabled(),true);
+  assert.deepEqual(posts(calls),[[preview,{number:31}],[preview,{number:31,passes:3}]]);
+});
+
+test('Heimdallm manages passes automatically within a single project budget', async t => {
+  const state = fixture();
+  state.system.heimdallm = true;
+  state.projects[0].models = ['heimdallm/lyra/slot-1'];
+  const {page,calls} = await session(t,{state});
+  const dialog = await confirmReview(page);
+  await dialog.getByText(/Heimdallm automatically runs as many passes as needed/).waitFor();
+  assert.equal(await dialog.getByRole('spinbutton').count(),0);
+  await dialog.getByLabel(/I approve reviewing PR/).check();
+  await role(dialog,'Start review').click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(posts(calls),[[preview,{number:31}],[run,{number:31,permit:revision(31).permit}]]);
+});

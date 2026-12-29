@@ -186,7 +186,6 @@ func TestRestrictedEvidenceRejectsPartialOrUnsafeInput(t *testing.T) {
 	for name, mutate := range map[string]func(*changes.Diff){
 		"unverified": func(d *changes.Diff) { d.Partial = true },
 		"clipped":    func(d *changes.Diff) { d.Truncated = true },
-		"too many":   func(d *changes.Diff) { d.Files = make([]changes.File, maxChangedFiles+1) },
 		"no files":   func(d *changes.Diff) { d.Files = nil },
 		"no text":    func(d *changes.Diff) { d.Context = " " },
 		"overflow":   func(d *changes.Diff) { d.Context = strings.Repeat("a", maxEvidenceDiff+1) },

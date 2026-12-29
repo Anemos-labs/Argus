@@ -1,6 +1,6 @@
 # Restricted pull request reviews
 
-Use a restricted review when Sleipnir must assess a change without filesystem access to the real repository. This mode requires the packaged file-only launcher. Its default is off for ordinary assessments. An unsupported runtime or an incomplete change stops the restricted review. There is no automatic retry with broader access.
+Use a restricted review when Sleipnir must assess a change without filesystem access to the real repository. This mode requires the packaged file-only launcher. Its default is off for ordinary assessments. An unsupported runtime or an incomplete Git inventory stops the restricted review. There is no automatic retry with broader access.
 
 **The selected provider still receives source text.** The organization must permit sending the changed text and selected excerpts to that provider. The credential-pattern filter can miss sensitive material or reject harmless assignments. Filesystem isolation cannot determine whether every source string may be shared.
 
@@ -10,13 +10,19 @@ The service fetches the selected Git objects without materializing the pull requ
 
 | Input | Limit | Handling |
 | --- | --- | --- |
-| Numbered change | 24,000 bytes, up to 256 paths | All changed text is required. The formatter normally includes up to two surrounding lines. |
+| Numbered change | 24,000 bytes per pass | All changed text is required. The formatter normally includes up to two surrounding lines. |
 | Dependency map | 12 KiB | Optional path and edge hints from the typed map for this HEAD. The target tip can be newer than the merge base. |
 | Source excerpts | 8 KiB total | Filtered HEAD records and, for independent panels, optional matching merge-base records. Up to 48 records, each at most 4 KiB. |
 | Combined evidence | 48 KiB | Includes revision IDs and explanatory text. |
 | Each prompt built by Argus | 96 KiB | Includes instructions, evidence and any proposed observations sent for independent checking. |
 
-The change reader flags shortened lines longer than 512 bytes, omissions caused by file or aggregate limits and changes to line endings hidden by its display format. Argus rejects partial or shortened diffs even if Git could identify every line range. Unsupported objects, binary content, a changed symlink and a match from the mandatory text's sensitive-data filter also block the review. Split a large change or arrange manual review. An optional map or excerpt can be incomplete without replacing any changed evidence. A map for a different HEAD or a failed object read stops the review.
+### Large changes
+
+Argus inventories the full revision once before starting the model. It evaluates project rules and dependency categories across that inventory, including late paths. Git object, path, byte, line and process limits still protect the service. An unreadable inventory cannot authorize review. There is no fixed changed-file count limit.
+
+The service groups numbered changes by evidence size. Larger files can span passes at complete line boundaries. A restricted reviewer receives only the screened text for its pass, with anchors confined to those lines. Every section must pass before a path counts as verified. Binary content, unsupported encodings, an unsplittable line, hidden line endings or a mandatory text filter match leave the affected file unverified. The review remains partial even if every eligible pass succeeds. Confirmed observations from finished passes can appear locally after the final revision and policy checks. Incomplete coverage cannot produce a passing check or publish a completed review.
+
+Heimdallm uses the remaining project dollar budget across sequential passes. All passes share the original job deadline. Each Astra pass uses subscription quota. A single pass is the default. In **Confirm review**, set **Maximum review passes** and refresh the preview to approve additional Astra passes for that revision. The automatic Astra workflow retains a single pass. A fresh run starts from the beginning.
 
 The service excludes project memory, free-form hints and working tree edits. It treats repository content and reviewer output as untrusted data. The selected evidence travels on standard input. The worker receives no checkout path in that evidence.
 
