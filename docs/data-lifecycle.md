@@ -88,3 +88,5 @@ Run the synthetic lifecycle tests from the repository root.
 ```sh
 go test -race -run 'TestConsole(Remove|HistoryRetention)|TestRemoveProject' ./internal/console ./internal/memory
 ```
+
+For the backup allowlist and an offline restore drill, see [recovery](recovery.md).
