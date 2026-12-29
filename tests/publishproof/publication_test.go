@@ -28,7 +28,7 @@ func TestPublicationAndCheckPrecedence(t *testing.T) {
 		{"gate disabled", "off", high, false, false, false, "completed", "", 1},
 		{"no finding", "all", ballots{}, false, false, false, "completed", "success", 0},
 		{"confirmed high", "high", high, false, false, false, "completed", "failure", 1},
-		{"low below threshold", "high", low, false, false, false, "completed", "success", 1},
+		{"open low finding below threshold", "high", low, false, false, false, "completed", "action_required", 1},
 		{"low meets threshold", "all", low, false, false, false, "completed", "failure", 1},
 		{"unresolved high", "high", ballots{severity: "high", split: true}, false, false, false, "completed", "action_required", 0},
 		{"unresolved medium", "all", ballots{severity: "medium", split: true}, false, false, false, "completed", "action_required", 0},
@@ -52,6 +52,12 @@ func TestPublicationAndCheckPrecedence(t *testing.T) {
 			}
 			out := f.runner.Run(t.Context(), f.job)
 			f.api.verify(t, out, tc.status, tc.check, tc.posted)
+			if tc.status == "completed" && tc.gate != "off" {
+				g := out.DiscussionGate
+				if g == nil || g.Unavailable || g.Total != tc.posted || g.Open != tc.posted || g.MissingReasons != tc.posted {
+					t.Fatal("published findings must each require an explanation and resolution")
+				}
+			}
 			if out.Restricted || out.Workers != 8 || (out.Unresolved > 0) != tc.votes.split || len(out.Findings) != tc.posted ||
 				(len(out.PolicyFailures) > 0) != tc.rule || (len(out.SupplyChain) > 0) != tc.supply || (out.SupplyReviewed != "") != tc.verified ||
 				policy.VerifiedSupply(out.SupplyChain, out.SupplyChecks) != tc.verified {

@@ -82,6 +82,42 @@ func (a *recorder) RoundTrip(r *http.Request) (*http.Response, error) {
 			"repository_selection": "selected", "repositories": []github.Repository{a.repo}})
 		return w.Result(), nil
 	}
+	// Check completion uses only the inbox grant and reads back every
+	// published root, even when its severity is below the threshold.
+	if r.Header.Get("Authorization") == "Bearer offline-grant-pull_requests:read" {
+		if r.Method == "GET" && r.URL.Path == fmt.Sprintf("/repos/%s/pulls/%d/comments", repository, a.pr.Number) {
+			roots := []github.Comment{}
+			for i := range a.reviews {
+				roots = append(roots, github.Comment{ID: int64(31 + i), User: github.User{Type: "Bot"}, Via: &github.AppInfo{ID: 17}})
+			}
+			send(roots)
+			return w.Result(), nil
+		}
+		if r.Method == "POST" && r.URL.Path == "/graphql" {
+			var query struct {
+				Query     string
+				Variables struct {
+					Owner, Name string
+					Number      int
+				}
+			}
+			if json.Unmarshal(body, &query) != nil || !strings.HasPrefix(query.Query, "query ArgusReviewThreads(") ||
+				query.Variables.Owner+"/"+query.Variables.Name != repository || query.Variables.Number != a.pr.Number {
+				return reject("unexpected discussion query or repository")
+			}
+			nodes := []any{}
+			for i := range a.reviews {
+				nodes = append(nodes, map[string]any{"id": fmt.Sprintf("T%d", i), "isResolved": false, "isOutdated": false,
+					"comments": map[string]any{"totalCount": 1, "nodes": []any{map[string]any{"fullDatabaseId": 31 + i, "replyTo": nil}}}})
+			}
+			send(map[string]any{"data": map[string]any{"repository": map[string]any{
+				"id": "R", "nameWithOwner": repository, "pullRequest": map[string]any{
+					"id": "P", "number": a.pr.Number, "reviewThreads": map[string]any{"totalCount": len(nodes), "nodes": nodes, "pageInfo": map[string]bool{"hasNextPage": false}},
+				},
+			}}})
+			return w.Result(), nil
+		}
+	}
 	suffix, ok := strings.CutPrefix(r.URL.Path, "/repos/"+repository)
 	if !ok {
 		return reject("request outside generated repository")
