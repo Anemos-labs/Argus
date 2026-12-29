@@ -160,6 +160,23 @@ async function visitRetiredRoute(page, target) {
   await assertReviewNavigation(page);
 }
 
+test('an old bookmark opened at sign-in redirects only after the dashboard is ready', async t => {
+  const {page,calls} = await session(t,{signedIn:false});
+  await page.evaluate(() => new Promise(resolve => {
+    window.addEventListener('hashchange',() => resolve(),{once:true});
+    location.hash = '#/evaluations/history';
+  }));
+  await heading(page,'Sign in to Argus').waitFor();
+  assert.equal(new URL(page.url()).hash,'#/evaluations/history');
+  assert.equal(await page.locator('main[data-page]').count(),0);
+  await page.getByLabel('Console access token').fill('synthetic-token');
+  await role(page,'Sign in').click();
+  await page.locator('main[data-page="overview"]').waitFor();
+  assert.equal(new URL(page.url()).hash,'#/overview');
+  await assertReviewNavigation(page);
+  assert.deepEqual(calls,[]);
+});
+
 test('legacy evaluation state and bookmarks leave desktop, mobile, search and Settings focused on reviews', async t => {
   // A server can still supply benchmark data to API clients.
   const state=fixture();

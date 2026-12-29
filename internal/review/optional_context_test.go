@@ -18,11 +18,24 @@ func optionalContextDiff(t *testing.T, before, after string) (changes.Diff, stri
 	return d, dir, base, head
 }
 
+// Generate the same kind of synthetic JavaScript row for optional context,
+// changed lines and surviving anchors. A change to the real screening rule
+// must fail the fixture instead of silently making these tests vacuous.
+func screenedDeclaration(t *testing.T, name string, value int) string {
+	t.Helper()
+	row := fmt.Sprintf("const %s = %d;\n", name, value)
+	if !sensitive.MatchString(row) {
+		t.Fatal("synthetic declaration did not trigger the evidence filter")
+	}
+	return row
+}
+
 func TestOptionalContextKeepsExactChangedLines(t *testing.T) {
-	const before = "const token = 7;\nconst nearby = 8;\nreturn 1;\n// trailing context\n"
+	screened := screenedDeclaration(t, "token", 7)
+	before := screened + "const nearby = 8;\nreturn 1;\n// trailing context\n"
 	d, dir, base, head := optionalContextDiff(t, before, strings.Replace(before, "return 1;", "return 2;", 1))
 	original := d.Pieces[0].Context
-	if !strings.Contains(original, " 1|const token = 7;") || !sensitive.MatchString(original) {
+	if !strings.Contains(original, " 1|"+screened) || !sensitive.MatchString(original) {
 		t.Fatal("expected a screened unchanged numbered line")
 	}
 	passes, c := planPasses(d, true, batchPathBytes)
@@ -38,7 +51,7 @@ func TestOptionalContextKeepsExactChangedLines(t *testing.T) {
 			t.Fatalf("missing required evidence %q", want)
 		}
 	}
-	for _, omit := range []string{"const token", "nearby", "trailing context"} {
+	for _, omit := range []string{screened, "nearby", "trailing context"} {
 		if strings.Contains(p.Context, omit) {
 			t.Fatal("optional context remained in the pass")
 		}
@@ -48,7 +61,7 @@ func TestOptionalContextKeepsExactChangedLines(t *testing.T) {
 	}
 	cfg := evidenceConfig(t.TempDir())
 	packet, err := cfg.buildEvidence(t.Context(), dir, base, head, p, nil)
-	if err != nil || strings.Contains(packet, "const token") || !strings.Contains(packet, "+3|return 2;") {
+	if err != nil || strings.Contains(packet, screened) || !strings.Contains(packet, "+3|return 2;") {
 		t.Fatalf("unexpected worker evidence, error %v", err)
 	}
 	full, ordinary := planPasses(d, false, 0)
@@ -58,11 +71,12 @@ func TestOptionalContextKeepsExactChangedLines(t *testing.T) {
 }
 
 func TestOptionalContextPreservesSurvivingDeletionAnchor(t *testing.T) {
-	const before = "const token = 7;\nobsolete();\nreturn 2;\n"
+	screened := screenedDeclaration(t, "token", 7)
+	before := screened + "obsolete();\nreturn 2;\n"
 	d, _, _, _ := optionalContextDiff(t, before, strings.Replace(before, "obsolete();\n", "", 1))
 	passes, c := planPasses(d, true, batchPathBytes)
 	if c.ContextTrimmed != 1 || len(passes) != 1 || !strings.Contains(passes[0].Context, "-2|obsolete();\n") ||
-		!strings.Contains(passes[0].Context, " 2|return 2;\n") || strings.Contains(passes[0].Context, "const token") {
+		!strings.Contains(passes[0].Context, " 2|return 2;\n") || strings.Contains(passes[0].Context, screened) {
 		t.Fatal("deletion context stripped required evidence")
 	}
 	if q, ok := passes[0].Quote("widget.js", 2); !ok || q != "return 2;" {
@@ -71,10 +85,10 @@ func TestOptionalContextPreservesSurvivingDeletionAnchor(t *testing.T) {
 }
 
 func TestOptionalContextWithholdsRequiredEvidence(t *testing.T) {
-	const screened = "const token = 7;\n"
+	screened := screenedDeclaration(t, "token", 7)
 	for _, tc := range []struct{ name, before, after string }{
 		{"addition", "ok();\n", "ok();\n" + screened},
-		{"replacement", "const token = 6;\n", screened},
+		{"replacement", screenedDeclaration(t, "token", 6), screened},
 		{"deletion", screened + "ok();\n", "ok();\n"},
 		{"surviving anchor", "obsolete();\n" + screened, screened},
 		{"malformed input", screened + "old();\n", screened + "updated();\n"},
@@ -93,7 +107,8 @@ func TestOptionalContextWithholdsRequiredEvidence(t *testing.T) {
 }
 
 func TestOptionalContextScreensEverySegment(t *testing.T) {
-	const before = "const token = 7;\nold();\n// unchanged tail\n"
+	screened := screenedDeclaration(t, "token", 7)
+	before := screened + "old();\n// unchanged tail\n"
 	const count = 90
 	var additions strings.Builder
 	for i := 1; i <= count; i++ {
@@ -102,15 +117,15 @@ func TestOptionalContextScreensEverySegment(t *testing.T) {
 	for _, blocked := range []bool{false, true} {
 		text := additions.String()
 		if blocked {
-			text += "const secret = 11;\n"
+			text += screenedDeclaration(t, "secret", 11)
 		}
 		d, _, _, _ := optionalContextDiff(t, before, strings.Replace(before, "old();\n", text, 1))
 		parts := d.Pieces[0].Segments
-		if len(parts) < 2 || !strings.Contains(parts[0].Context, "const token") {
+		if len(parts) < 2 || !strings.Contains(parts[0].Context, screened) {
 			t.Fatal("expected a real split change containing optional context")
 		}
 		passes, c := planPasses(d, true, batchPathBytes)
-		if !strings.Contains(parts[0].Context, "const token") {
+		if !strings.Contains(parts[0].Context, screened) {
 			t.Fatal("planning modified the original segment")
 		}
 		if blocked {

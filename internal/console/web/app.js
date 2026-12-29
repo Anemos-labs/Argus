@@ -473,13 +473,13 @@ function palette() {
 }
 
 function render(navigated = false) {
+  const ctx = context();
+  if (!ctx) return;
   const [fragment, query] = location.hash.split('?');
   const [, requested, id] = fragment.split('/');
   const current = Object.hasOwn(pages, requested) ? requested : 'overview';
   if (requested && current !== requested) history.replaceState(null, '', '#/overview');
   syncPullStates();
-  const ctx = context();
-  if (!ctx) return;
   pending = false;
   if (requested === 'reviews' && !id && view.focus === undefined) {
     Object.assign(view,reviewFilters(query));
