@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -49,8 +48,10 @@ type Handler struct {
 	// Push requests an incremental map of the current default branch.
 	Push func(Job) bool
 
-	processing atomic.Int32
-	replays    replayCache
+	// Replay optionally persists accepted deliveries across service restarts.
+	Replay *ReplayStore
+
+	replays replayCache
 }
 
 const (
@@ -74,14 +75,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad signature", http.StatusUnauthorized)
 		return
 	}
+	cache := &h.replays
+	if h.Replay != nil {
+		cache = &h.Replay.cache
+	}
 	// Bound simultaneous body buffers, including for requests without a
 	// Content-Length. The signature must cover the original, unmodified bytes.
-	if h.processing.Add(1) > maxProcessing {
-		h.processing.Add(-1)
+	if cache.processing.Add(1) > maxProcessing {
+		cache.processing.Add(-1)
 		busy(w)
 		return
 	}
-	defer h.processing.Add(-1)
+	defer cache.processing.Add(-1)
 	var buf bytes.Buffer
 	if r.ContentLength > 0 {
 		buf.Grow(int(r.ContentLength) + bytes.MinRead)
@@ -106,7 +111,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "expected one event", http.StatusBadRequest)
 		return
 	}
-	if h.replays.seen(key, time.Now()) {
+	if cache.seen(key, time.Now()) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -119,7 +124,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// GitHub signs the body, not the delivery ID or event headers. Deduplicate
 	// by the verified digest. Never log or persist payloads, tokens or headers.
-	flight, first := h.replays.begin(key, time.Now())
+	flight, first, err := cache.begin(key, time.Now())
+	if err != nil {
+		h.storageFailure(w, err)
+		return
+	}
 	if !first {
 		if flight != nil {
 			select {
@@ -136,8 +145,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	accepted := false
-	defer func() { h.replays.finish(key, flight, accepted, time.Now()) }()
+	accepted, err := h.dispatch(cache, key, flight, job, action)
+	if err != nil {
+		h.storageFailure(w, err)
+		return
+	}
+	if h.Log != nil {
+		h.Log.Info("webhook", "action", job.Reason, "accepted", accepted)
+	}
+	if !accepted {
+		busy(w)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+// Finish before acknowledging. The defer also releases followers and removes
+// the empty temporary file if the application callback panics.
+func (h *Handler) dispatch(cache *replayCache, key digest, flight *admission, job Job, action route) (accepted bool, err error) {
+	defer func() { err = cache.finish(key, flight, accepted, time.Now()) }()
 	switch action {
 	case cancel:
 		h.Cancel(job)
@@ -152,14 +178,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			accepted = true
 		}
 	}
+	return accepted, nil
+}
+
+func (h *Handler) storageFailure(w http.ResponseWriter, err error) {
 	if h.Log != nil {
-		h.Log.Info("webhook", "action", job.Reason, "accepted", accepted)
+		h.Log.Error("webhook receipt", "error", err)
 	}
-	if !accepted {
-		busy(w)
-		return
-	}
-	w.WriteHeader(http.StatusAccepted)
+	busy(w)
 }
 
 func busy(w http.ResponseWriter) {
@@ -185,7 +211,12 @@ func verify(secret, body []byte, header string) (digest, bool) {
 	}
 	m := hmac.New(sha256.New, secret)
 	m.Write(body)
-	return signature, hmac.Equal(signature[:], m.Sum(nil))
+	if !hmac.Equal(signature[:], m.Sum(nil)) {
+		return digest{}, false
+	}
+	// A receipt is a digest of the verified authenticator. The file never
+	// contains a usable signature or a copy of the signed body.
+	return sha256.Sum256(signature[:]), true
 }
 
 type payload struct {

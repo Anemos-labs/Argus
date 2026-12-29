@@ -18,7 +18,7 @@ import (
 
 // No live runner is used in these tests. Use the actual planner on a local
 // toy pair, with no model calls, attempts, worker counts, or invented scores.
-func evaluationFixture(t *testing.T) *Evaluator {
+func evaluationFixture(t testing.TB) *Evaluator {
 	t.Helper()
 	corpus := t.TempDir()
 	for _, name := range []string{"short", "long"} {
@@ -26,7 +26,7 @@ func evaluationFixture(t *testing.T) *Evaluator {
 		if name == "short" {
 			expect = `[{"path":"word.go","start":2,"end":2,"category":"length","description":"Word must have four letters.","pattern":"length"}]`
 		}
-		info := `{"id":"` + name + `","suite":"words","split":"dev","language":"go","title":"Rename word","pair":"rename","expected":` + expect + `}`
+		info := `{"id":"` + name + `","suite":"correctness","split":"dev","language":"go","title":"Rename word","pair":"rename","expected":` + expect + `}`
 		dir := filepath.Join(corpus, name)
 		for folder, word := range map[string]string{"base": "word", "head": map[string]string{"short": "one", "long": "four"}[name]} {
 			if err := os.MkdirAll(filepath.Join(dir, folder), 0o700); err != nil {

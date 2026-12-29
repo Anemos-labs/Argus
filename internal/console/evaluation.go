@@ -31,6 +31,10 @@ type Evaluator struct {
 	available bool
 	active    *evaluation
 	message   string
+	// Dashboard reads and archive rotation share a separate lock so they
+	// cannot delay cancellation of a running model.
+	historyMu    sync.Mutex
+	historyCache [historyLimit]*historyEntry
 }
 
 type evaluation struct {
@@ -200,7 +204,11 @@ func (e *Evaluator) evaluate(ctx context.Context, job *evaluation, o bench.Optio
 		message = "Benchmark storage is in use."
 		return
 	}
-	if err := e.prepare(ctx, &o, preview.PlanID); err != nil || ctx.Err() != nil {
+	if err := e.prepare(ctx, &o, preview.PlanID); err != nil {
+		message = "Evaluation could not start. Check the saved report, checkpoint and history storage."
+		return
+	}
+	if ctx.Err() != nil {
 		return
 	}
 	e.mu.Lock()
@@ -257,13 +265,32 @@ func (e *Evaluator) prepare(ctx context.Context, o *bench.Options, plan string) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if resumeEvaluation(s, plan, checkpoint) {
+	// Preserve both the last pre-history report and the current observation
+	// before overwriting either. A resume can update the current report too.
+	previous := filepath.Join(e.dir, "console-previous.json")
+	resume := resumeEvaluation(s, plan, checkpoint)
+	if !resume {
+		old, err := bench.ReadSummary(previous)
+		if err == nil {
+			_, err = e.retain(ctx, old, "archive")
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if _, err := e.retain(ctx, s, "archive"); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if resume {
 		o.RetryFailed = true
 		return nil
 	}
 	// Keep one previous report and its underlying counters in case a new
 	// matrix fails before its first result. Leave unrelated files alone.
-	if err := os.Rename(path, filepath.Join(e.dir, "console-previous.json")); err != nil {
+	if err := os.Rename(path, previous); err != nil {
 		return err
 	}
 	for _, name := range []string{"results.json", "report.md"} {

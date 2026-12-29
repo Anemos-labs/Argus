@@ -119,8 +119,8 @@ func TestReplayWindowBoundaries(t *testing.T) {
 	for i := 0; i <= replayLimit; i++ {
 		var key digest
 		binary.BigEndian.PutUint64(key[:], uint64(i))
-		a, first := c.begin(key, now)
-		if !first {
+		a, first, err := c.begin(key, now)
+		if err != nil || !first {
 			t.Fatal("new receipt rejected")
 		}
 		c.finish(key, a, true, now)
@@ -130,13 +130,13 @@ func TestReplayWindowBoundaries(t *testing.T) {
 	}
 	last := digest{}
 	binary.BigEndian.PutUint64(last[:], replayLimit)
-	if _, first := c.begin(last, now.Add(replayLifetime-time.Nanosecond)); first {
+	if _, first, _ := c.begin(last, now.Add(DefaultReplayWindow-time.Nanosecond)); first {
 		t.Fatal("newest receipt prematurely expired")
 	}
-	if _, first := c.begin(digest{}, now); !first {
+	if _, first, _ := c.begin(digest{}, now); !first {
 		t.Fatal("oldest receipt was not evicted")
 	}
-	if _, first := c.begin(last, now.Add(replayLifetime)); !first || len(c.accepted) > 0 {
+	if _, first, _ := c.begin(last, now.Add(DefaultReplayWindow)); !first || len(c.accepted) > 0 {
 		t.Fatal("receipts failed to expire")
 	}
 }

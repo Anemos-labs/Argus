@@ -51,6 +51,8 @@ const (
 	publish                // pull requests and their comments
 	reaction               // reactions to command comments
 	checks                 // opt-in PR checks
+	inbox                  // open PR metadata only
+	accessCount
 )
 
 type scope struct {
@@ -198,6 +200,8 @@ func (a *App) issue(ctx context.Context, s scope) (token, error) {
 			permissions["issues"] = "write"
 		case checks:
 			permissions["checks"] = "write"
+		case inbox:
+			permissions["pull_requests"] = "read"
 		}
 	}
 	var out struct {
@@ -230,7 +234,7 @@ func (a *App) issue(ctx context.Context, s scope) (token, error) {
 }
 
 func (a *App) credential(ctx context.Context, s scope) (string, error) {
-	if s.installation <= 0 || s.access > checks || (s.access == discover && s.repo != "") || (s.access != discover && !ValidRepo(s.repo)) {
+	if s.installation <= 0 || s.access >= accessCount || (s.access == discover && s.repo != "") || (s.access != discover && !ValidRepo(s.repo)) {
 		return "", errors.New("invalid GitHub installation or repository scope")
 	}
 	for {

@@ -2,16 +2,17 @@ package webhook
 
 import (
 	"crypto/sha256"
+	"os"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-// Keep only the verified digests for this process, bounded by time and count.
-// Concurrent admissions share an outcome. A failed admission never consumes a
-// replay slot, so a provider redelivery after backpressure can succeed.
 const (
-	replayLifetime = 24 * time.Hour
-	replayLimit    = 8192
+	// DefaultReplayWindow applies to the built-in in-memory cache.
+	DefaultReplayWindow = 24 * time.Hour
+	replayLimit         = 8192
 )
 
 type digest [sha256.Size]byte
@@ -19,6 +20,7 @@ type digest [sha256.Size]byte
 type admission struct {
 	done     chan struct{}
 	accepted bool // published by closing done
+	temp     *os.File
 }
 
 type receipt struct {
@@ -27,19 +29,22 @@ type receipt struct {
 }
 
 type replayCache struct {
-	mu       sync.Mutex
-	pending  map[digest]*admission
-	accepted map[digest]struct{}
-	order    []receipt
+	processing atomic.Int32 // also shared by replacement handlers using one store
+	mu         sync.Mutex
+	pending    map[digest]*admission
+	accepted   map[digest]struct{}
+	order      []receipt // earliest expiration first
+	file       *replayFile
+	dirty      bool // an admitted job could not yet be recorded durably
 }
 
-// seen avoids reparsing large signed redeliveries. The lookup must always
-// follow signature verification. begin checks again after parsing to close
-// the race with another request completing in the meantime.
+// seen avoids reparsing large authenticated redeliveries. begin checks again
+// after parsing to close the race with a concurrent admission. Dirty receipts
+// go through begin, which retries persistence without repeating the callback.
 func (c *replayCache) seen(k digest, now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.knownLocked(k, now)
+	return !c.dirty && c.knownLocked(k, now)
 }
 
 func (c *replayCache) knownLocked(k digest, now time.Time) bool {
@@ -50,39 +55,77 @@ func (c *replayCache) knownLocked(k digest, now time.Time) bool {
 	return ok
 }
 
-// begin returns (nil, false) for an accepted redelivery. Only the first
-// caller should submit work; followers wait on admission.done.
-func (c *replayCache) begin(k digest, now time.Time) (*admission, bool) {
+// begin returns (nil, false, nil) for an accepted redelivery. Only the first
+// caller submits work. Followers wait for the same admission and commit.
+func (c *replayCache) begin(k digest, now time.Time) (*admission, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.pending == nil {
 		c.pending = make(map[digest]*admission)
 		c.accepted = make(map[digest]struct{})
 	}
-	if c.knownLocked(k, now) {
-		return nil, false
+	known := c.knownLocked(k, now)
+	if c.dirty {
+		if err := c.file.save(c.order, nil); err != nil {
+			return nil, false, err
+		}
+		c.dirty = false
+	}
+	if known {
+		return nil, false, nil
 	}
 	if a, ok := c.pending[k]; ok {
-		return a, false
+		return a, false, nil
 	}
 	a := &admission{done: make(chan struct{})}
+	if c.file != nil {
+		// Check for an unavailable directory before starting a paid review.
+		tmp, err := c.file.prepare()
+		if err != nil {
+			return nil, false, err
+		}
+		a.temp = tmp
+	}
 	c.pending[k] = a
-	return a, true
+	return a, true, nil
 }
 
-func (c *replayCache) finish(k digest, a *admission, accepted bool, now time.Time) {
+func (c *replayCache) finish(k digest, a *admission, accepted bool, now time.Time) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.pending, k)
+	var err error
 	if accepted {
-		if len(c.order) >= replayLimit {
-			c.expireFirst()
+		window := DefaultReplayWindow
+		if c.file != nil {
+			window = c.file.window
 		}
-		c.accepted[k] = struct{}{}
-		c.order = append(c.order, receipt{k, now.Add(replayLifetime)})
+		c.knownLocked(k, now)
+		c.remember(k, now.Add(window))
+		if c.file != nil {
+			err = c.file.save(c.order, a.temp)
+			c.dirty = err != nil
+		}
+	} else if a.temp != nil {
+		discard(a.temp)
 	}
-	a.accepted = accepted
+	a.accepted = accepted && err == nil
 	close(a.done)
+	return err
+}
+
+func (c *replayCache) remember(k digest, expires time.Time) {
+	if len(c.order) >= replayLimit {
+		c.expireFirst()
+	}
+	// Concurrent callbacks may obtain timestamps in a different order from
+	// their mutex acquisition. Keep pruning correct even after a clock step.
+	i := len(c.order)
+	for i > 0 && c.order[i-1].expires.After(expires) {
+		i--
+	}
+	c.order = slices.Insert(c.order, i, receipt{k, expires})
+	c.accepted[k] = struct{}{}
 }
 
 func (c *replayCache) expireFirst() {

@@ -1,0 +1,85 @@
+# Review an open GitHub pull request
+
+You can start a review from a private console without exposing a webhook port.
+Argus needs outbound access to GitHub, an installed App, an enabled project
+and an available reviewer. Automatic triggers still need
+[webhook delivery](webhooks.md).
+
+1. Select **Run review**, check the project's owner and name, then select
+   **Browse open PRs**.
+2. Filter by number, title, target branch or head commit. Select a row to
+   preview it. You can also enter a PR number directly.
+3. Check the project, review settings and PR number. **Start review** queues a
+   review of the current head, including for a draft. This can post comments
+   and, if enabled for the project, update a GitHub check.
+
+Browsing alone never starts a review, calls a model or writes to a repository.
+Reopen the picker to refresh the list. Filtering uses only the rows already
+loaded.
+
+## What the picker reads
+
+Argus requests a [GitHub installation token](https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app)
+for the selected repository with only `metadata:read` and `pull_requests:read`.
+This exchange uses a signed POST. The inbox client then
+[reads repository metadata](https://docs.github.com/en/rest/repos/repos?apiVersion=2022-11-28#get-a-repository)
+and [lists open pull requests](https://docs.github.com/en/rest/pulls/pulls?apiVersion=2022-11-28#list-pull-requests)
+by most recent update. The review worker uses separate credentials.
+
+The authenticated admin endpoint `GET /api/projects/{id}/pulls` returns a
+transient response with `Cache-Control: no-store`. It verifies the saved
+repository ID and full name before listing, even for an empty project, and
+checks the base repository on each PR. The webhook listener has no inbox route.
+
+```json
+{
+  "pulls": [
+    {
+      "number": 42,
+      "title": "Update the import guide",
+      "draft": false,
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "baseRef": "main",
+      "updatedAt": "2026-01-02T12:34:56Z"
+    }
+  ],
+  "partial": false
+}
+```
+
+GitHub can include descriptions, authors and URLs in the upstream response.
+The inbox decoder skips those fields. Argus keeps the list out of the project
+catalog and review history. Treat titles and branch names as untrusted text.
+The picker limits titles to 1,024 bytes and normalizes whitespace and control
+characters for display.
+
+Starting a review sends only the number, such as `{"number":42}`, to
+`POST /api/projects/{id}/run`. The worker resolves the current PR and checks its
+revision again before publishing findings. A displayed commit can become
+outdated between selection and execution.
+
+## Limits and recovery
+
+Argus requests up to four pages of 25 rows, with an 8 MiB limit per response.
+It reads [pagination relations](https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api)
+and builds each request locally. The token request has an eight-second
+deadline. Repository lookup and listing share a 20-second deadline.
+
+| Result | Meaning |
+| --- | --- |
+| `200`, empty list | GitHub returned no open PRs for the verified project. |
+| `200`, `partial: true` | More results may exist at the limit, or the list changed across pages. Duplicate PR numbers appear once. Enter a missing number directly. |
+| `404` | Refresh the project list. The project ID is unknown. |
+| `409` | Check the connection and project status. Access may have changed during loading. |
+| `502` | Check GitHub App access and refresh project metadata before retrying. Invalid or unavailable pages discard all rows. |
+
+Pagination is a live view. A change that leaves no duplicate or ordering
+discrepancy can go undetected.
+
+Run the local synthetic client and console tests without GitHub credentials
+or a model provider.
+
+```sh
+go test -race -run 'TestInbox|TestConsoleGitHubInbox' ./internal/github ./internal/console
+```

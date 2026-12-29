@@ -45,6 +45,7 @@ type Service struct {
 	db           catalog
 	app          *github.App
 	hook         *webhook.Handler
+	replay       *webhook.ReplayStore
 	appName      string
 	// Tests replace execute before admitting work.
 	execute func(context.Context, *review.Runner, webhook.Job) review.Outcome
@@ -72,6 +73,10 @@ func Open(ctx context.Context, c Config) (*Service, error) {
 	s := &Service{cfg: c, mem: mem, db: db, execute: func(ctx context.Context, r *review.Runner, j webhook.Job) review.Outcome { return r.Run(ctx, j) }}
 	s.engineStatus = "Offline deployment. Review execution and GitHub access are disabled."
 	if c.Live {
+		s.replay, err = webhook.OpenReplayStore(filepath.Join(c.State, "webhooks", "receipts.json"), webhook.DefaultReplayWindow)
+		if err != nil {
+			return nil, err
+		}
 		s.engineStatus = "Configure the isolated Sleipnir login and sandbox."
 		if cap, e := harness.Preflight(ctx, c.Review.Sleipnir); e == nil {
 			s.cfg.Review.Sleipnir = cap.Binary
@@ -115,7 +120,7 @@ func (s *Service) configure(app *github.App, secret, name string) {
 	if name == "" {
 		s.appName = fmt.Sprintf("GitHub App %d", app.ID)
 	}
-	s.hook = &webhook.Handler{Secret: []byte(secret), Bot: s.cfg.Review.Bot, Log: s.cfg.Log, Admit: s.admit, Push: s.admit, Cancel: s.cancelPR}
+	s.hook = &webhook.Handler{Replay: s.replay, Secret: []byte(secret), Bot: s.cfg.Review.Bot, Log: s.cfg.Log, Admit: s.admit, Push: s.admit, Cancel: s.cancelPR}
 }
 
 func (s *Service) Close() {
@@ -256,6 +261,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if r := s.db.run(j.ID); r != nil && r.FinishedAt == nil {
+			o.Memory = o.Memory.Summary()
 			r.Outcome = o
 		}
 	}}
@@ -268,6 +274,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 		if ctx.Err() != nil {
 			outcome.Status, outcome.Message = "canceled", "The job was canceled or superseded."
 		}
+		outcome.Memory = outcome.Memory.Summary()
 		r.Outcome, r.FinishedAt = outcome, &end
 		// A PR overlay belongs only to its run. Never replace a default-branch
 		// map in project state with an unmerged change.

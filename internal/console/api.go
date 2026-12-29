@@ -38,9 +38,13 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	api.HandleFunc("POST /api/projects/{id}/run", s.start)
 	api.HandleFunc("POST /api/runs/{id}/cancel", s.cancel)
 	api.HandleFunc("GET /api/projects/{id}/map", s.neighborhood)
+	api.HandleFunc("GET /api/projects/{id}/pulls", s.pullRequests)
 	api.HandleFunc("POST /api/projects/{id}/memory", s.notes)
 	api.HandleFunc("POST /api/projects/{id}/memory/{note}/{action}", s.notes)
 	api.HandleFunc("POST /api/evaluations/{action}", s.evaluate)
+	api.HandleFunc("GET /api/evaluations/history", s.evaluationHistory)
+	api.HandleFunc("GET /api/evaluations/history/{id}", s.evaluationReport)
+	api.HandleFunc("POST /api/evaluations/history", s.importEvaluation)
 	root, _ := fs.Sub(assets, "web")
 	static := http.NewServeMux()
 	static.HandleFunc("GET /healthz", s.health)
@@ -99,9 +103,11 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	system["benchmark"], system["benchmarkRunning"], system["benchmarkStatus"] = available, running, status
 	type view struct {
 		Project
-		Memories []memory.Entry `json:"memories"`
+		Memories []memory.Entry       `json:"memories"`
+		Health   memory.HealthSummary `json:"memoryHealth"`
 	}
 	projects := make([]view, 0, len(db.Projects))
+	now := time.Now().UTC()
 	for _, p := range db.Projects {
 		entries, err := s.mem.List(p.scope())
 		if err != nil {
@@ -111,7 +117,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		if entries == nil {
 			entries = []memory.Entry{}
 		}
-		projects = append(projects, view{p, entries})
+		projects = append(projects, view{p, entries, memory.Health(entries, now)})
 	}
 	snapshot(w, r, map[string]any{"system": system, "projects": projects, "runs": db.Runs, "evaluations": summary})
 }
@@ -353,6 +359,44 @@ func (s *Service) getProject(w http.ResponseWriter, r *http.Request) (Project, b
 	}
 	reject(w, 404, "Project not found.")
 	return Project{}, false
+}
+
+// pullRequests runs on explicit demand only. The response is a transient
+// picker. Never use an inbox row as evidence about the revision to review.
+func (s *Service) pullRequests(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	p := s.db.project(r.PathValue("id"))
+	if p == nil {
+		s.mu.Unlock()
+		reject(w, 404, "Project not found.")
+		return
+	}
+	project, app := *p, s.app
+	s.mu.Unlock()
+	if !s.cfg.Live || app == nil || !project.Enabled {
+		reject(w, 409, "Enable this project on a connected deployment first.")
+		return
+	}
+	client, err := app.InboxClientFor(r.Context(), project.Installation, project.Repo)
+	if err != nil {
+		reject(w, 502, "Could not get read access to pull requests for this project.")
+		return
+	}
+	list, err := client.OpenPullRequests(r.Context(), project.Repo, project.RepositoryID)
+	if err != nil {
+		reject(w, 502, "GitHub could not verify this pull request list. Refresh the project and retry.")
+		return
+	}
+	s.mu.Lock()
+	p = s.db.project(project.ID)
+	current := app == s.app && p != nil && p.Enabled && p.scope() == project.scope()
+	s.mu.Unlock()
+	if !current {
+		reject(w, 409, "Project access changed. Refresh the project list.")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	response(w, 200, list)
 }
 
 func (s *Service) neighborhood(w http.ResponseWriter, r *http.Request) {

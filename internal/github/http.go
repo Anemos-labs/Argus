@@ -212,6 +212,9 @@ func (a *App) request(ctx context.Context, auth authorization, method, path stri
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) || json.Unmarshal(data, out) != nil {
 		return errResponse
 	}
+	if page, ok := out.(interface{ pagination(int, []string) error }); ok {
+		return page.pagination(res.StatusCode, res.Header.Values("Link"))
+	}
 	return nil
 }
 

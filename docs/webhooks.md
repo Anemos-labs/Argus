@@ -1,0 +1,43 @@
+# Webhook delivery and recovery
+
+The webhook receiver verifies GitHub's HMAC over the original request bytes before handling events or consulting receipts. It accepts pull requests, explicitly authorized review comments, and optional default-branch updates. A close or conversion to draft cancels work. A draft synchronization also stops an outdated command review. Delivery IDs and event names come from headers, so the receiver never uses them as proof of identity.
+
+## Receipts
+
+The receiver keeps at most **8,192 successful deliveries for 24 hours** by default. It discards the earliest expiration first when the window fills. A receipt contains a one-way digest of the verified authenticator and an expiration in UTC. No raw signatures, delivery IDs, request bodies, repository names, webhook secrets, or credentials are stored. Rotating the webhook secret starts a new identity for deliveries signed under the replacement secret.
+
+For one persistent instance, open one store during startup and reuse it across handler replacements.
+
+```go
+store, err := webhook.OpenReplayStore(
+    filepath.Join(stateDir, "webhooks", "receipts.json"),
+    webhook.DefaultReplayWindow,
+)
+if err != nil {
+    return err
+}
+handler.Replay = store
+```
+
+Use a dedicated, durable, service-owned directory. The store creates a missing parent with mode `0700` and writes private files with mode `0600`. It refuses group- or world-writable parent directories, public files, symbolic-link targets, malformed JSON and oversized snapshots. Choose a positive duration to override the window. A shorter duration caps the remaining lifetime of imported receipts. Expired entries leave memory on access and the file on startup or the next successful write. The active JSON file is bounded to 1 MiB.
+
+Store writes are serialized inside one Go process. The receiver writes and syncs a temporary file in the same directory, renames it over the prior snapshot and syncs the directory before acknowledging acceptance. Use a filesystem supporting these operations. Multiple processes must not write the same receipt file. Leaving `Handler.Replay` nil preserves the per-handler in-memory cache, which resets on restart.
+
+## HTTP results
+
+| Status | Meaning and response |
+|---|---|
+| `202` | The callback accepted the work or processed a cancellation. With a durable store, the receipt was committed. This response does not indicate review completion. |
+| `204` | The event was ignored or the authenticated delivery was already accepted. |
+| `400`, `401`, `405`, `413` | Check the request, signature, method and 5 MiB body limit before redelivery. |
+| `503` with `Retry-After: 30` | Admission was refused, processing was saturated, or receipt storage failed. Check capacity and storage, then redeliver the failed event. |
+
+Refused work never acquires a receipt. Concurrent duplicates wait for the initial admission outcome. If a write fails **after** the callback accepts work, the instance retains the digest in memory and returns `503`. On the next eligible delivery it retries the write before admitting new work. Retrying the same body while that digest is still active repairs the receipt without running the callback again. Preserve the running instance during recovery when possible.
+
+## Limits and recovery
+
+Receipt persistence and queue admission are separate operations. A crash between admission and the atomic commit can cause a later redelivery to run again. A committed receipt records admission only. If a restart discards queued work, use an explicit rerun for the affected PR. The bounded receipt window also permits a later delivery once its entry expires or is evicted. The file provides duplicate suppression for a single instance, with no distributed lock or exactly-once execution guarantee.
+
+Startup fails if the receipt file is corrupt, inaccessible or has unsafe permissions. Restore the private filesystem or a known-good receipt snapshot before restarting. Replacing a damaged file with an empty window loses replay history. An abrupt process exit can leave private `.webhook-receipts-*.tmp` files. They contain no more than a receipt snapshot and are never loaded as committed state.
+
+Run the synthetic HTTP, queue, restart and concurrency tests with `go test -race ./internal/webhook ./internal/queue`. To measure receipt persistence on the deployment filesystem, point the test process's temporary directory at a dedicated scratch location on the same filesystem and run `go test ./internal/webhook -run '^$' -bench BenchmarkReplayCommit -benchmem`.

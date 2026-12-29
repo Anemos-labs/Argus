@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,11 +40,17 @@ import (
 // The two organizations both own a "Beacon" repository. Installation tokens
 // are requested by short name, which must never select another owner's data.
 type localGitHub struct {
-	mu      sync.Mutex
-	public  *rsa.PublicKey
-	repos   []github.Repository
-	grants  map[string]github.Repository
-	partial bool
+	mu         sync.Mutex
+	public     *rsa.PublicKey
+	repos      []github.Repository
+	grants     map[string]localGrant
+	partial    bool
+	beforeList func()
+}
+
+type localGrant struct {
+	github.Repository
+	inbox bool
 }
 
 func (g *localGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -86,24 +93,29 @@ func (g *localGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(403)
 			return
 		}
-		grant := github.Repository{Installation: inst}
+		grant := localGrant{Repository: github.Repository{Installation: inst}}
 		if len(request.Repositories) == 1 {
 			for _, repo := range g.repos {
 				_, short, _ := strings.Cut(repo.FullName, "/")
 				if repo.Installation == inst && strings.EqualFold(request.Repositories[0], short) {
-					grant = repo
+					grant.Repository = repo
 				}
 			}
-			if grant.ID == 0 || request.Permissions["contents"] != "read" {
+			grant.inbox = maps.Equal(request.Permissions, map[string]string{"metadata": "read", "pull_requests": "read"})
+			fetch := maps.Equal(request.Permissions, map[string]string{"metadata": "read", "contents": "read"})
+			if grant.ID == 0 || !grant.inbox && !fetch {
 				w.WriteHeader(403)
 				return
 			}
+		} else if len(request.Permissions) != 1 {
+			w.WriteHeader(403)
+			return
 		}
 		value := rand.Text()
 		g.grants[value] = grant
 		result := map[string]any{"token": value, "expires_at": time.Now().Add(time.Hour), "permissions": request.Permissions}
 		if grant.ID != 0 {
-			result["repositories"] = []github.Repository{grant}
+			result["repositories"] = []github.Repository{grant.Repository}
 		}
 		reply(result)
 		return
@@ -120,6 +132,19 @@ func (g *localGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if grant.ID == repo.ID && strings.EqualFold(r.URL.Path, "/repos/"+repo.FullName) {
 			reply(repo)
+			return
+		}
+		if grant.inbox && grant.ID == repo.ID && strings.EqualFold(r.URL.Path, "/repos/"+repo.FullName+"/pulls") {
+			if g.beforeList != nil {
+				g.beforeList()
+			}
+			reply([]any{map[string]any{
+				"number": repo.ID, "state": "open", "draft": true, "title": "Fixture inbox " + repo.FullName,
+				"updated_at": "2026-01-02T12:34:56Z", "body": "private-fixture-body",
+				"user": map[string]any{"login": "private-fixture-author"},
+				"head": map[string]any{"sha": strings.Repeat("a", 40)},
+				"base": map[string]any{"sha": strings.Repeat("b", 40), "ref": repo.DefaultBranch, "repo": repo},
+			}})
 			return
 		}
 		allowed = append(allowed, repo)
@@ -159,7 +184,7 @@ func newGitHubConsole(t *testing.T) *githubConsole {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := &localGitHub{public: &key.PublicKey, grants: make(map[string]github.Repository), repos: []github.Repository{
+	g := &localGitHub{public: &key.PublicKey, grants: make(map[string]localGrant), repos: []github.Repository{
 		{Installation: 71, ID: 701, FullName: "Atlas/Beacon", DefaultBranch: "main", Private: true},
 		{Installation: 71, ID: 702, FullName: "Atlas/Library", DefaultBranch: "trunk"},
 		{Installation: 71, ID: 703, FullName: "Atlas/Archive", DefaultBranch: "main", Archived: true},
@@ -368,6 +393,122 @@ func consoleDelivery(action string, pr int, head string) map[string]any {
 }
 
 const atlasAPI = "/api/projects/71-701/"
+
+func TestConsoleGitHubInbox(t *testing.T) {
+	f := newGitHubConsole(t)
+	const pulls = atlasAPI + "pulls"
+	f.call(pulls, nil, 404)
+	f.register(71, "Atlas/Beacon", 200)
+	f.register(72, "Hera/Beacon", 200)
+	session := f.cookie
+	f.cookie = nil
+	f.call(pulls, nil, 401)
+	f.cookie = session
+	w := httptest.NewRecorder()
+	f.s.Webhook().ServeHTTP(w, httptest.NewRequest("GET", pulls, nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatal("inbox exposed on webhook listener")
+	}
+
+	catalogPath := filepath.Join(f.cfg.State, "catalog.json")
+	before, err := os.ReadFile(catalogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path string
+		repo string
+		n    int
+	}{
+		{pulls, "Atlas/Beacon", 701},
+		{"/api/projects/72-801/pulls", "Hera/Beacon", 801},
+		{pulls, "Atlas/Beacon", 701},
+	} {
+		raw := f.call(tc.path, nil, 200)
+		var list github.Inbox
+		if err := json.Unmarshal(raw, &list); err != nil || list.Partial || len(list.Pulls) != 1 ||
+			list.Pulls[0].Number != tc.n || list.Pulls[0].Title != "Fixture inbox "+tc.repo ||
+			!list.Pulls[0].Draft || list.Pulls[0].BaseRef != "main" || bytes.Contains(raw, []byte("private-fixture-")) {
+			t.Fatal("wrong inbox scope or unexpected metadata")
+		}
+	}
+	after, err := os.ReadFile(catalogPath)
+	if err != nil || !bytes.Equal(before, after) || len(f.state().Runs) != 0 {
+		t.Fatal("reading the inbox changed project state or started a review")
+	}
+	f.remote.mu.Lock()
+	grants := 0
+	for _, grant := range f.remote.grants {
+		if grant.inbox {
+			grants++
+		}
+	}
+	f.remote.mu.Unlock()
+	if grants != 2 {
+		t.Error("expected one scoped inbox grant per project")
+	}
+
+	// The admin action carries just a number. The worker must resolve the
+	// current head instead of trusting a stale selection from the browser.
+	f.call(atlasAPI+"run", map[string]any{"number": 701, "head": strings.Repeat("a", 40)}, 400)
+	f.call(atlasAPI+"run", map[string]int{"number": 701}, 200)
+	work := f.next()
+	if work.job.Number != 701 || work.job.RepositoryID != 701 || work.job.Installation != 71 ||
+		work.job.Repo != "Atlas/Beacon" || work.job.Head != "" || work.job.Reason != "manual" {
+		t.Fatal("manual review trusted browser metadata or crossed projects")
+	}
+	work.result <- review.Outcome{Status: "completed"}
+	f.idle()
+
+	// GitHub access can change while the token is still fresh. A missing
+	// repository must produce an error and never a cached inbox response.
+	f.remote.mu.Lock()
+	f.remote.repos = f.remote.repos[1:]
+	f.remote.mu.Unlock()
+	if raw := f.call(pulls, nil, 502); bytes.Contains(raw, []byte("Fixture inbox")) {
+		t.Error("lost access returned a previous inbox")
+	}
+	f.call("/api/projects/72-801/pulls", nil, 200)
+}
+
+func TestConsoleGitHubInboxDisabledDuringRefresh(t *testing.T) {
+	f := newGitHubConsole(t)
+	f.register(71, "Atlas/Beacon", 200)
+	cfg := f.state().project(t, "71-701").Policy
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	f.remote.mu.Lock()
+	f.remote.beforeList = sync.OnceFunc(func() {
+		close(entered)
+		<-release
+	})
+	f.remote.mu.Unlock()
+
+	const path = atlasAPI + "pulls"
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "http://localhost:3700"+path, nil)
+	req.AddCookie(f.cookie)
+	req.Header.Set("X-Argus", "1")
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		f.api.ServeHTTP(w, req)
+		close(done)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("inbox lookup did not start")
+	}
+	cfg.Enabled = false
+	f.call(atlasAPI+"settings", cfg, 200)
+	unblock()
+	<-done
+	if w.Code != 409 || bytes.Contains(w.Body.Bytes(), []byte("Fixture inbox")) || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("a late inbox response escaped after project disablement")
+	}
+	f.call(path, nil, 409)
+}
 
 func TestConsoleGitHubDiscoveryAndAccessChanges(t *testing.T) {
 	f := newGitHubConsole(t)

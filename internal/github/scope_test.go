@@ -263,6 +263,7 @@ func TestForgetRepositoryOnlyDropsMatchingGrants(t *testing.T) {
 		{7, "org/project", fetch},
 		{7, "org/project", reaction},
 		{7, "org/project", checks},
+		{7, "org/project", inbox},
 	}
 	for _, s := range append(unrelated, target...) {
 		a.tokens[s] = token{value: "fixture", expires: time.Now().Add(time.Hour)}
