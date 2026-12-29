@@ -42,6 +42,7 @@ type liveGroup struct {
 	Label         string                  `json:"label"`
 	Expected      int                     `json:"expected"`
 	Started       int                     `json:"started"`
+	Retrying      int                     `json:"retrying,omitempty"`
 	Active        int                     `json:"active"`
 	Workers       int                     `json:"workers"`
 	Responses     int                     `json:"responses"`
@@ -132,7 +133,7 @@ func (a *runActivity) observe(event harness.Activity) {
 	// A terminal snapshot can correct provisional token counts. Replace,
 	// never add, the previous sample for this process.
 	g.Events, g.Responses, g.Workers, g.Done = event.Events, event.Responses, event.Workers, event.Done
-	g.Started, g.Active = event.Started, event.Active
+	g.Started, g.Active, g.Retrying = event.Started, event.Active, event.Retrying
 	if v.Stage == "synthesis" {
 		g.Expected = event.Expected
 	}

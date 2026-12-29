@@ -178,6 +178,16 @@ func GroupFailure(err error) string {
 func (g *group) failure(err error) error {
 	reason := "Sleipnir did not return a complete result."
 	switch {
+	case errors.Is(err, errBatchLedger):
+		reason = "The final assignment list did not match the dispatched workers."
+	case errors.Is(err, errBatchExit):
+		reason = "The worker process ended without a final usage report. Further automatic retries stopped."
+	case errors.Is(err, errBatchStop):
+		reason = "A worker reported a refusal or an unsupported response type."
+	case errors.Is(err, errBatchUsage):
+		reason = "The provider returned invalid token counts."
+	case errors.Is(err, errNoBatchReplies):
+		reason = "No worker produced a complete answer. The provider returned failed, empty or truncated responses."
 	case errors.Is(err, errDrift):
 		reason = "The reported model did not match the roster."
 	case errors.Is(err, errStream):
@@ -192,6 +202,19 @@ func (g *group) failure(err error) error {
 		reason = "The group did not produce a usable set of answers."
 	}
 	return &groupFailure{number: g.index + 1, reason: reason, cause: err}
+}
+
+// BatchFailure exposes only fixed diagnoses. Batch uses one process per model,
+// so the caller supplies the model index from the enclosing roster.
+func BatchFailure(err error) string {
+	var failure *groupFailure
+	if errors.As(err, &failure) {
+		return failure.reason
+	}
+	if errors.Is(err, errBatchInput) {
+		return "The packaged assignments exceeded the input limits or were invalid."
+	}
+	return "The worker batch could not be validated."
 }
 
 // Mixed runs one Sleipnir process per Heimdallm model with a separate
@@ -348,7 +371,14 @@ func (g *group) accept(stream *Stream, key []byte, runErr error) error {
 	if runErr != nil {
 		return errors.New("Sleipnir did not complete")
 	}
-	if err := g.stats.checkWorkers(g.config.Team, 1, true); err != nil {
+	expected := g.config.Team
+	if g.batch != nil {
+		expected -= g.batch.missing
+		if expected < 1 {
+			return errNoBatchReplies
+		}
+	}
+	if err := g.stats.checkWorkers(expected, 1, true); err != nil {
 		return err
 	}
 	if g.stats.Plan || g.stats.CostUSD > g.config.Budget {
@@ -356,7 +386,7 @@ func (g *group) accept(stream *Stream, key []byte, runErr error) error {
 	}
 	answers := stream.Answers()
 	if g.batch != nil {
-		if len(answers) != g.config.Team || g.stats.Workers != g.config.Team {
+		if len(answers) != expected || g.stats.Workers != expected {
 			return errStream
 		}
 	} else if len(answers) < g.config.Team+1 || strings.TrimSpace(answers["main"]) == "" {
@@ -368,7 +398,9 @@ func (g *group) accept(stream *Stream, key []byte, runErr error) error {
 		}
 	}
 	g.answers = answers
-	stream.completeActivity(false)
+	if expected == g.config.Team {
+		stream.completeActivity(false)
+	}
 	return nil
 }
 

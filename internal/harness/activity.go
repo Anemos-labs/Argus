@@ -25,8 +25,8 @@ type Activity struct {
 	Events, Responses, Workers, InputTokens, OutputTokens int
 	// Batch reports the expected task count, distinct observed children and
 	// those still awaiting a final answer. Other profiles leave these zero.
-	Expected, Started, Active int
-	Done                      bool
+	Expected, Started, Active, Retrying int
+	Done                                bool
 	// Bounded per process in observation order, including main if seen.
 	Agents []AgentActivity `json:"agents,omitempty"`
 }

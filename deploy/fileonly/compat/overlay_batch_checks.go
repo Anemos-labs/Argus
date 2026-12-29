@@ -219,7 +219,12 @@ func TestArgusBatchConcurrent256(t *testing.T) {
 			t.Fatal("reply does not match its original task")
 		}
 	}
-	if name := os.Getenv("ARGUS_BATCH_FIXTURE"); name != "" {
+	argusWriteFixture(t, "ARGUS_BATCH_FIXTURE", out.Bytes())
+}
+
+func argusWriteFixture(t *testing.T, variable string, data []byte) {
+	t.Helper()
+	if name := os.Getenv(variable); name != "" {
 		if !filepath.IsAbs(name) {
 			t.Fatal("synthetic fixture requires an absolute path")
 		}
@@ -227,7 +232,7 @@ func TestArgusBatchConcurrent256(t *testing.T) {
 		if err != nil {
 			t.Fatal("cannot create synthetic fixture")
 		}
-		_, err = file.Write(out.Bytes())
+		_, err = file.Write(data)
 		if closeErr := file.Close(); err != nil || closeErr != nil {
 			t.Fatal("cannot write synthetic fixture")
 		}
@@ -240,14 +245,29 @@ func TestArgusBatchFailureHasNoTerminalResult(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	err := RunArgusBatch(ctx, o, prompt)
-	if err != errArgusBatch || strings.Contains(out.String(), "argus_batch") || strings.Contains(out.String(), `"type":"result"`) {
+	if err != nil || strings.Contains(out.String(), "argus_batch") || strings.Contains(out.String(), `"type":"result"`) {
 		t.Fatal("failed child emitted a successful batch or root result")
+	}
+	lines := bytes.Split(bytes.TrimSpace(out.Bytes()), []byte{'\n'})
+	var ledger struct {
+		Type           string
+		Agents, Failed []string
+		Cost           *float64 `json:"cost_usd"`
+	}
+	if bytes.Count(out.Bytes(), []byte(`"type":"argus_partial"`)) != 1 ||
+		json.Unmarshal(lines[len(lines)-1], &ledger) != nil || ledger.Type != "argus_partial" ||
+		!slices.Equal(ledger.Agents, []string{"review-1", "review-2", "review-3"}) ||
+		!slices.Equal(ledger.Failed, []string{"review-1"}) ||
+		ledger.Cost == nil || *ledger.Cost != 2*argusFixturePrice ||
+		bytes.Contains(lines[len(lines)-1], []byte("synthetic-private-provider-error")) {
+		t.Fatal("partial batch lost its roster, failed assignment or native spend")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.invalid || f.calls != 3 || f.peak != 3 {
 		t.Fatal("did not exercise concurrent child failure")
 	}
+	argusWriteFixture(t, "ARGUS_PARTIAL_FIXTURE", out.Bytes())
 }
 
 func TestArgusBatchLimits(t *testing.T) {

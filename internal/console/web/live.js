@@ -69,7 +69,7 @@ function groupCard(group, detail, parallel, leads) {
     h('div','live-group-heading',h('bdi','',group.label || (group.expected === 0 ? 'Coordinator' : leads ? 'Lead group' : 'Worker group')),
       group.done && h('span','live-finished',icon('check',13),'Finished')),
     parallel && group.expected > 0 && hasDispatch(group) && h('div','live-group-numbers',
-      h('strong','',fmt(group.active)+' active'),h('span','',ratio(group.started,group.expected)+' dispatched')),
+      h('strong','',fmt(group.active)+' active'),group.retrying > 0 && h('span','',fmt(group.retrying)+' retried'),h('span','',ratio(group.started,group.expected)+' dispatched')),
     h('div','live-group-numbers',reply,
       group.responses > 0 ? h('strong','',fmt(group.responses) + (group.responses === 1 ? ' turn' : ' turns')) :
         h('span','',group.done ? 'No turns reported' : 'Awaiting turns')),

@@ -69,9 +69,15 @@ func (rn *Runner) dispatchBatch(ctx context.Context, input workerInput, tasks []
 	}
 	wg.Wait()
 	for i, r := range result {
+		responded := 0
+		for _, a := range r.answers {
+			if a != "" {
+				responded++
+			}
+		}
 		if r.err != nil || r.usage.Error || r.usage.Plan || r.usage.CostUSD < 0 || math.IsNaN(r.usage.CostUSD) || r.usage.CostUSD > share ||
-			r.usage.Workers != len(tasks[i]) || len(r.answers) != len(tasks[i]) {
-			return result, fmt.Errorf("Heimdallm group %d did not complete its batch. %d of %d responses received.", i+1, r.usage.Workers, len(tasks[i]))
+			responded == 0 || r.usage.Workers != responded || len(r.answers) != len(tasks[i]) {
+			return result, fmt.Errorf("Group %d received %d of %d responses. %s", i+1, r.usage.Workers, len(tasks[i]), harness.BatchFailure(r.err))
 		}
 	}
 	return result, ctx.Err()
@@ -272,7 +278,7 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 			if c.Verified == 0 {
 				return nil, err
 			}
-			c.Stop = "A reviewer batch failed. No further work was started."
+			c.Stop = err.Error() + " No further work was started."
 			break
 		}
 		if !check() {

@@ -176,16 +176,27 @@ func RunArgusBatch(ctx context.Context, o Options, prompt string) error {
 	if err != nil || ctx.Err() != nil || len(statuses) != n {
 		return errArgusBatch
 	}
+	var failed []string
 	for i, st := range statuses {
-		if st.ID != ids[i] || st.State != tree.StateIdle || st.Error != "" || st.Turns != 1 ||
-			st.Stop != acp.StopEndTurn || st.Work != tree.WorkReview || st.Model != o.Model ||
-			st.Isolation != tree.IsoReadOnly || st.Children != 0 || strings.TrimSpace(st.Report) == "" {
+		// Untrusted routing, cancellation or a missing final state invalidates
+		// the entire roster. An individual provider failure only invalidates
+		// that assignment, even if it streamed text before failing.
+		if st.ID != ids[i] || st.Work != tree.WorkReview || st.Model != o.Model ||
+			st.Isolation != tree.IsoReadOnly || st.Children != 0 ||
+			(st.State != tree.StateIdle && st.State != tree.StateFailed) {
 			return errArgusBatch
+		}
+		if st.State != tree.StateIdle || st.Error != "" || st.Turns != 1 ||
+			st.Stop != acp.StopEndTurn || strings.TrimSpace(st.Report) == "" {
+			failed = append(failed, st.ID)
 		}
 	}
 	spend := s.Cost()
 	if spend < 0 || math.IsNaN(spend) || math.IsInf(spend, 0) || s.Close() != nil || ctx.Err() != nil {
 		return errArgusBatch
+	}
+	if len(failed) != 0 {
+		return sink.argusEmit(map[string]any{"type": "argus_partial", "agents": ids, "failed": failed, "cost_usd": spend})
 	}
 	return sink.argusEmit(map[string]any{"type": "argus_batch", "agents": ids, "cost_usd": spend})
 }

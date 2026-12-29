@@ -581,6 +581,19 @@ function snapshot(ctx, project, run, report) {
     !run && mapUpdate(ctx,project));
 }
 
+function mapScope(report, run) {
+  // A partial index also sets truncated, even if no display limit was reached.
+  const partial = report.partial || report.skipped > 0;
+  if (!partial && !report.truncated) return null;
+  return note([
+    partial ? 'The dependency index is partial. Some connections may be missing. ' :
+      'This saved map shows a sample. Some paths or connections are outside this view. ',
+    report.skipped > 0 && 'Indexing skipped ' + fmt(report.skipped) + (report.skipped === 1 ? ' file. ' : ' files. '),
+    partial && 'Check important connections in the source. ',
+    run?.number > 0 && anchor('reviews/' + encodeURIComponent(run.id), 'View PR review progress', 'text-link', 'right')
+  ], partial ? 'amber' : 'blue');
+}
+
 export function codeMap(ctx, id) {
   const run = id.startsWith('run:') ? ctx.runs.find(item => item.id === id.slice(4)) : null;
   if (id.startsWith('run:') && !run?.map) return [anchor('reviews', 'All runs', 'back','left'),
@@ -601,10 +614,7 @@ export function codeMap(ctx, id) {
     run && anchor('reviews/' + encodeURIComponent(run.id), 'Back to run', 'back', 'left'), title,
     snapshot(ctx,project,run,report),
     activityScene(run || {id:project.id,map:report},true),
-    (report.truncated || report.partial) && note([
-      report.partial && 'Coverage is incomplete. ' + fmt(report.skipped) + ' files skipped. ',
-      report.truncated && 'This sample reached the path, link or traversal limit. ',
-      'Verify relationships in source.'], 'amber'),
+    mapScope(report, run),
     h('section','panel knowledge-explorer',
       h('div','panel-top',h('h2','','File explorer'),
         h('div','inline',report.changed_paths?.length > 0 && badge('Changed','changed'),

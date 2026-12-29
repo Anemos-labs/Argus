@@ -148,7 +148,9 @@ func (s *Stream) summarize() (Stats, error) {
 			s.event(s.line)
 		}
 		clear(s.line)
-		if !s.completedRun() {
+		if s.batch != nil && !s.result {
+			s.reject(errBatchExit)
+		} else if !s.completedRun() {
 			s.reject(errors.New("Sleipnir did not report a complete run"))
 		}
 		for id, a := range s.answers {

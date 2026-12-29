@@ -3,9 +3,17 @@ package harness
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"unicode/utf8"
+)
+
+var (
+	errBatchLedger = errors.New("invalid task ledger")
+	errBatchStop   = errors.New("unexpected response stop reason")
+	errBatchUsage  = errors.New("invalid usage record")
+	errBatchExit   = errors.New("worker exited before ledger")
 )
 
 // Child output can arrive before the parent has written argus_started.
@@ -14,10 +22,13 @@ import (
 type batchEvidence struct {
 	order []string
 	seen  map[string]bool
+	// Discard all text from interrupted turns, including any continuation.
+	discarded map[string]bool
+	missing   int
 }
 
 func newBatchEvidence(n int) *batchEvidence {
-	return &batchEvidence{order: make([]string, n), seen: make(map[string]bool, n)}
+	return &batchEvidence{order: make([]string, n), seen: make(map[string]bool, n), discarded: make(map[string]bool)}
 }
 
 func (b *batchEvidence) ordered(answers map[string]string) []string {
@@ -35,6 +46,7 @@ type batchRecord struct {
 	Agent    string   `json:"agent"`
 	Index    *int     `json:"index"`
 	Agents   []string `json:"agents"`
+	Failed   []string `json:"failed"`
 	CostUSD  *float64 `json:"cost_usd"`
 	Model    string   `json:"model"`
 	Text     string   `json:"text"`
@@ -50,14 +62,16 @@ type batchRecord struct {
 
 func (s *Stream) batchEvent(kind string, line []byte) {
 	b := s.batch
+	partial := kind == "argus_partial"
+	terminal := kind == "argus_batch" || partial
 	var e batchRecord
 	d := json.NewDecoder(bytes.NewReader(line))
 	d.DisallowUnknownFields()
 	// Stream.event already checked that the line is a single JSON value.
 	if s.result || !utf8.Valid(line) || d.Decode(&e) != nil ||
 		(e.Index != nil) != (kind == "argus_started") ||
-		(e.Agents != nil) != (kind == "argus_batch") ||
-		(e.CostUSD != nil) != (kind == "argus_batch") ||
+		(e.Agents != nil) != terminal ||
+		(e.CostUSD != nil) != terminal || (e.Failed != nil) != partial ||
 		(e.Usage != nil) != (kind == "response") ||
 		e.Text != "" && kind != "text" && kind != "thinking" ||
 		e.Stop != "" && kind != "response" || e.HitRatio < 0 || e.HitRatio > 1 {
@@ -69,19 +83,33 @@ func (s *Stream) batchEvent(kind string, line []byte) {
 		s.reject(errDrift)
 		return
 	}
-	if kind == "argus_batch" {
-		// Only this terminal ledger accounts for the session-wide cost.
-		if *e.CostUSD < 0 || e.Agent != "" || !slices.Equal(e.Agents, b.order) ||
-			len(s.workers) != len(b.order) {
-			s.reject(errStream)
+	if terminal {
+		// Only an authenticated launcher session can finish the roster.
+		// A partial ledger must identify every failed assignment explicitly.
+		if *e.CostUSD < 0 || e.Agent != "" || !slices.Equal(e.Agents, b.order) || partial && len(e.Failed) == 0 {
+			s.reject(errBatchLedger)
 			return
 		}
-		for _, id := range b.order {
-			if !b.seen[id] {
-				s.reject(errStream)
+		failures := map[string]bool{}
+		for _, id := range e.Failed {
+			if !b.seen[id] || failures[id] {
+				s.reject(errBatchLedger)
 				return
 			}
+			failures[id] = true
 		}
+		for _, id := range b.order {
+			_, ok := s.workers[id]
+			if !b.seen[id] || !ok && !failures[id] && !b.discarded[id] {
+				s.reject(errBatchLedger)
+				return
+			}
+			if failures[id] || b.discarded[id] {
+				delete(s.workers, id)
+				b.missing++
+			}
+		}
+		s.stats.Workers = len(s.workers)
 		s.stats.CostUSD, s.result = *e.CostUSD, true
 		return
 	}
@@ -114,12 +142,15 @@ func (s *Stream) batchEvent(kind string, line []byte) {
 		}
 		return
 	}
+	if kind == "notice" {
+		return
+	}
 	if _, replied := s.workers[e.Agent]; replied {
 		s.reject(errStream)
 		return
 	}
 	switch kind {
-	case "notice", "thinking":
+	case "thinking":
 		// Never save notices or private reasoning.
 	case "reset":
 		if a := s.answers[e.Agent]; a != nil {
@@ -138,14 +169,23 @@ func (s *Stream) batchEvent(kind string, line []byte) {
 	case "response":
 		u := e.Usage.usage
 		if !u.valid() || e.Usage.Reasoning < 0 {
-			s.reject(errStream)
+			s.reject(errBatchUsage)
 			return
 		}
 		s.addUsage(u)
 		a := s.answers[e.Agent]
-		if s.err != nil || u.inputTokens() < 1 || u.Output < 1 || e.Stop != "" && e.Stop != "end_turn" ||
-			a == nil || !a.hasText || a.overflow {
-			s.reject(errStream)
+		if s.err != nil || e.Stop != "" && e.Stop != "end_turn" && e.Stop != "max_tokens" && e.Stop != "pause_turn" && e.Stop != "other" {
+			s.reject(errBatchStop)
+			return
+		}
+		// Sleipnir may continue after max_tokens. Account every turn but
+		// never treat a suffix as a complete, independent review.
+		if b.discarded[e.Agent] || u.inputTokens() < 1 || u.Output < 1 || (e.Stop != "" && e.Stop != "end_turn") || a == nil || !a.hasText || a.overflow {
+			b.discarded[e.Agent] = true
+			if a != nil {
+				a.reset()
+			}
+			s.responseActivity(e.Agent, false, u)
 			return
 		}
 		a.commit()

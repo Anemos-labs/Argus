@@ -267,3 +267,78 @@ func TestBatchBijectionAndMaximum(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchInterruptedAfterTwentyReplies(t *testing.T) {
+	const n = 128
+	var buf strings.Builder
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("r%d", i)
+		fmt.Fprintf(&buf, `{"type":"argus_started","agent":%q,"index":%d}`+"\n", ids[i], i)
+	}
+	for i, id := range ids {
+		if i == 20 {
+			fmt.Fprintf(&buf, `{"type":"response","agent":%q,"usage":{"input_tokens":10,"output_tokens":8192},"stop":"max_tokens"}`+"\n", id)
+		}
+		fmt.Fprintf(&buf, `{"type":"text","agent":%q,"text":%q}
+{"type":"response","agent":%q,"usage":{"input_tokens":5,"output_tokens":6},"stop":"end_turn"}
+`, id, id, id)
+	}
+	roster, _ := json.Marshal(ids)
+	fmt.Fprintf(&buf, `{"type":"argus_batch","agents":%s,"cost_usd":0.75}`, roster)
+	cfg := batchTestConfig(n)
+	var last Activity
+	cfg.Progress = func(a Activity) { last = a }
+	calls := 0
+	answers, stats, err := runBatchAttempts(t.Context(), cfg, ids, func(c Config, tasks []string) ([]string, Stats, error) {
+		calls++
+		body := buf.String()
+		if calls > 1 {
+			if calls != 2 || !slices.Equal(tasks, []string{"r20"}) || c.Team != 1 || c.Budget != .25 {
+				t.Fatal("wrong retry")
+			}
+			body = batchStart + strings.Replace(batchText, "first answer", "replacement", 1) + batchReply + strings.Replace(batchLedger, "0.75", "0.125", 1)
+		}
+		g, err := replayBatch(t, c.Team, body, nil, c.Progress)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.batch.ordered(g.answers), g.stats, nil
+	})
+	if err != nil || calls != 2 || stats.Workers != n || stats.CostUSD != .875 || stats.OutputTokens != n*6+8192+2 || !last.Done || last.Active != 0 || last.Retrying != 1 || last.Workers != n || last.Started != n {
+		t.Fatalf("recovery failed: %v %+v", err, stats)
+	}
+	ids[20] = "replacement"
+	if !slices.Equal(answers, ids) {
+		t.Fatal("changed an unrelated slot or accepted the continuation")
+	}
+}
+
+func TestBatchPartialLedger(t *testing.T) {
+	prefix := batchStart + batchText + batchReply + `{"type":"argus_started","agent":"r2","index":1}
+{"type":"text","agent":"r2","text":"uncommitted"}
+`
+	ledger := `{"type":"argus_partial","agents":["r1","r2"],"failed":["r2"],"cost_usd":0.5}`
+	g, err := replayBatch(t, 2, prefix+ledger, nil, nil)
+	if err != nil || g.stats.Workers != 1 || !slices.Equal(g.batch.ordered(g.answers), []string{"first answer", ""}) {
+		t.Fatalf("partial roster %v", err)
+	}
+	for _, bad := range []string{"", strings.Replace(ledger, "argus_partial", "argus_batch", 1), strings.Replace(ledger, `["r2"]`, `["r1"]`, 1), strings.Replace(ledger, `["r2"]`, `["unknown"]`, 1), strings.Replace(ledger, `["r2"]`, `["r2","r2"]`, 1)} {
+		if _, e := replayBatch(t, 2, prefix+bad, nil, nil); e == nil {
+			t.Fatal("accepted inconsistent roster")
+		}
+	}
+}
+
+func TestBatchNeverReplaysUnreconciledOrExhaustedSession(t *testing.T) {
+	for _, first := range []error{errStream, errDrift, context.Canceled, nil} {
+		calls := 0
+		_, _, err := runBatchAttempts(t.Context(), batchTestConfig(2), []string{"a", "b"}, func(Config, []string) ([]string, Stats, error) {
+			calls++
+			return []string{"ok", ""}, Stats{CostUSD: 1, Workers: 1}, first
+		})
+		if calls != 1 || !errors.Is(err, first) {
+			t.Fatal("retried without budget or successful ledger")
+		}
+	}
+}
