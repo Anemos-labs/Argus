@@ -15,7 +15,7 @@ import (
 	"github.com/anemos-labs/argus/internal/review"
 )
 
-// ImpactContextBytes is the review prompt budget for the impact map in arms D and E.
+// ImpactContextBytes is the common checkout map budget for arms D through H.
 const ImpactContextBytes = 12288
 
 // Run validates synthetic fixtures by default. Live mode is the sole path
@@ -219,6 +219,7 @@ func (t task) reviewConfig(o Options) review.Config {
 	return review.Config{
 		Sleipnir: o.binary(), Timeout: o.Timeout, ChatGPTFile: o.ChatGPTFile, FileOnly: o.FileOnly, Restricted: o.Restricted,
 		Team: t.arm.Team, Depth: t.arm.Depth, Panel: t.arm.panel(),
+		Calibrated: t.arm.calibrated(), Balanced: t.arm.balanced(),
 		Image: t.sample.Image, Budget: o.BudgetUSD,
 	}
 }
@@ -241,6 +242,9 @@ func execute(parent context.Context, o Options, t task, c fixture) (result attem
 			result.Diagnostics = nil
 			if result.Failure != "panel_session" {
 				result.PanelStop = nil
+			}
+			if result.Failure != "panel_workers" {
+				result.Rejected = nil
 			}
 			if result.Failure != "worker_answers" {
 				result.UsableWorkers = nil
@@ -277,6 +281,9 @@ func execute(parent context.Context, o Options, t task, c fixture) (result attem
 	result.Failure, result.UsableWorkers = classifyFailure(err, stats, cfg.Team)
 	if result.Failure == "panel_session" {
 		result.PanelStop = panelStopFrom(err)
+	}
+	if result.Failure == "panel_workers" {
+		result.Rejected = panelRejectionFrom(err, cfg.Team)
 	}
 	if result.Failure != "" {
 		return
@@ -319,7 +326,11 @@ func assessTrial(ctx context.Context, cfg review.Config, p checkout, parent stri
 	}
 	var hints string
 	if mapping != nil {
-		hints = mapping.Context(ImpactContextBytes)
+		if cfg.Balanced {
+			hints = mapping.BalancedPrompt(ImpactContextBytes)
+		} else {
+			hints = mapping.Context(ImpactContextBytes)
+		}
 		cfg.RelatedPaths = mapping.ImpactedPaths
 	}
 	return review.Assess(ctx, cfg, p.dir, parent, p.base, p.head, hints)

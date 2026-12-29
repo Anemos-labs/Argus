@@ -1,6 +1,6 @@
 # Comparing Argus review settings
 
-Start with **Evaluations → Start evaluation** in the operator console. A two-case development run pairs a seeded regression with a clean refactor. The default A/B/C selection runs six reviews. Add D to measure the impact map against B. Explicitly select E to test independent sessions and a short source briefing against D. Check completion and failed attempts before looking at the quality numbers.
+Start with **Evaluations → Start evaluation** in the operator console. A two-case development run pairs a seeded regression with a clean refactor. The default A/B/C selection runs six reviews. Add D to measure the impact map against B. Select E to test independent sessions and a short source briefing against D. Select E, F, G and H together to separate prompt wording from map presentation. Check completion and failed attempts before looking at the quality numbers.
 
 Each trial uses the same production read-only assessment path with [Sleipnir v1.22.2](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/docs/CLI.md), with a coordinator and eight review workers on `chatgpt/gpt-6.3-astra` at medium effort. Each trial builds a synthetic change in a fresh Git repository. Docker and ordinary file-only workers receive its checkout. Restricted workers receive a bounded evidence package in an empty workspace. No GitHub token, actual pull request, labels, behavioral checks or review history enter the trial. The harness never posts the results.
 
@@ -11,12 +11,27 @@ Each trial uses the same production read-only assessment path with [Sleipnir v1.
 | C · Deep | Consumers, negative controls and evidence against a suspected regression | 3 workers | Off |
 | D · Standard with map | Same as B, with up to 12,288 bytes of dependency context | 2 workers | On |
 | E · Independent panel | Same standard depth and map as D, eight separate reviewers and up to 4 KiB of HEAD source excerpts | 2 workers | On |
+| F · Calibrated wording | E with extra instructions about supported inputs, observable results and precise citations | 2 workers | On |
+| G · Balanced map | E with a compact map that interleaves edits, tests and callers | 2 workers | Balanced |
+| H · Both changes | E with F's wording and G's map presentation | 2 workers | Balanced |
 
 B and D isolate the effect of giving a standard review the map. Their checkout and model are identical. D builds a fresh index for each trial, so its elapsed time includes the map build. For cache reuse and skipped commits, see [map and memory validation](validation.md). C changes both instructions and the agreement threshold.
 
-E is an opt-in pilot. Eight independent, single-agent Sleipnir sessions review the same synthetic PR. A ninth session coordinates their answers after all eight workers finish. All nine use Astra 6.3 at medium effort with the same sandbox policy. One panel counts as one review. Its latency and token totals include the coordinator. Each session receives one ninth of the configured budget, rounded down to six decimal places. A zero share is invalid. Review trials still need eight usable worker assessments.
+E through H are opt-in panels. Eight independent, single-agent Sleipnir sessions review the same synthetic PR. A ninth session coordinates their answers after all eight workers finish. All nine use Astra 6.3 at medium effort with the same sandbox policy. One panel counts as one review. Its latency and token totals include the coordinator. Each session receives one ninth of the configured budget, rounded down to six decimal places. A zero share is invalid. Review trials still need eight usable worker assessments.
 
-D and E both build the impact map and get the same dependency hints. For workers with a checkout, only E adds a source briefing of at most 4 KiB from HEAD, which may include callers identified by the map. This D/E comparison combines a change in orchestration with a change in evidence. For evidence-only workers, D and E receive the same bounded source evidence.
+D and E build the same impact map and receive the same dependency hints. For workers with a checkout, E through H add a source briefing of at most 4 KiB from HEAD, which may include callers identified by the map. The D/E comparison combines a change in orchestration with a change in evidence. Evidence-only workers in D through H receive the same bounded source excerpts.
+
+### Compare panel wording and map presentation
+
+E is the baseline for a two-by-two experiment. F and H give all eight reviewers and their coordinator additional wording about comparing the same supported case on base and HEAD. G and H change how the existing dependency graph is presented within the same 12 KiB limit. The balanced format assigns local IDs to paths, labels their roles and sends typed links. It can fit a different selection of paths within that budget. The underlying graph, excerpt selection, agreement rules, model and scoring stay fixed.
+
+| Question | Matched comparisons |
+| --- | --- |
+| Does calibrated wording help? | Compare F with E under the original map, then H with G under the balanced map. |
+| Does balanced map presentation help? | Compare G with E under the original wording, then H with F under the calibrated wording. |
+| Does one change depend on the other? | Compare the two wording differences on the same families. E against H alone combines both changes. |
+
+Use a common set of completed cases for all four arms when examining interactions. Comparison rows in `report.md` use pairwise completion, so differing exclusions can change the case mix. Their intervals are descriptive. For independent corpora with matched settings, the [cross-corpus comparison](multicorpus.md) groups twins and repeats into families and adjusts pooled significance tests for multiple comparisons.
 
 ## Validate offline
 
@@ -28,10 +43,13 @@ Run these commands at the repository root with Go and Git available.
 
 ```sh
 go run ./cmd/argus-bench -split all -configs A,B,C,D
+go run ./cmd/argus-bench -split dev -configs E,F,G,H -limit 2
 go test -race -count=1 ./internal/bench ./cmd/argus-bench
 ```
 
-Without `-live`, the first command validates the labels, snapshot bounds, twin identities and changed lines against temporary Git histories. It plans 96 reviews, calls no model and writes no scores. Selecting `-configs A,B,C,D,E` plans 120 reviews and ten pairwise comparisons. Earlier A–D selections retain their existing matrix identity under the same runtime and inputs. The tests include synthetic event streams through the production assessment path, all 512 possible three-by-three matching graphs, attempts with missing workers, checkpoint recovery and false-alarm controls. A separate test compares the scores with an independent calculation for all 256 ways two comments and two labels can agree on location and text, in all four input orders. None measures live model quality.
+Without `-live`, the CLI validates labels, snapshot bounds, twin identities and changed lines against temporary Git histories. It calls no model and writes no scores. The first command plans 96 reviews. The second plans eight reviews on one development pair. Across the full core corpus, selecting `-configs A,B,C,D,E` plans 120 reviews and ten pairwise comparisons. Selecting `-configs A,B,C,D,E,F,G,H` plans 192 reviews and 28 comparisons. The maximum remains 4,096 reviews per matrix. Earlier A–E selections retain their matrix identity under the same runtime and inputs.
+
+The tests exercise synthetic event streams through the production assessment path, including the map and wording received by each panel session. They also check missing workers, checkpoint recovery, false-alarm controls and all 512 possible three-by-three matching graphs. A separate test compares scores with an independent calculation for all 256 ways two comments and two labels can agree on location and text, in all four input orders. None measures live model quality.
 
 To measure the evaluator itself, run the in-memory benchmarks. They exclude the model, checkout, fixture loading, file writes and network time. The scoring benchmark compares two labels against 2, 24 and 128 synthetic comments. The summary benchmark computes all six pairwise intervals over 96 or 480 synthetic trials. The import benchmark checks the schema, counters and ratios in a 96-trial summary.
 
@@ -71,7 +89,7 @@ The console runs one trial at a time. The CLI allows up to three parallel trials
 
 ### File-only workers
 
-The `-file-only` flag selects the packaged file-only launcher for every chosen configuration, including E. The CLI uses Docker unless explicitly given this flag. A file-only run requires the packaged Linux amd64 worker with `/usr/local/bin/argus-fileonly` and `/usr/local/bin/sleipnir`. The default binary name resolves to that fixed path in this mode. Other binary overrides and `-image` conflict with the selected runtime.
+The `-file-only` flag selects the packaged file-only launcher for every chosen configuration, including all four panel settings. The CLI uses Docker unless explicitly given this flag. A file-only run requires the packaged Linux amd64 worker with `/usr/local/bin/argus-fileonly` and `/usr/local/bin/sleipnir`. The default binary name resolves to that fixed path in this mode. Other binary overrides and `-image` conflict with the selected runtime.
 
 Validate the matrix offline from the repository root. This step does not run the launcher, test kernel support or start a model.
 
@@ -93,19 +111,19 @@ Before starting pending live reviews the benchmark checks the launcher and execu
 Use `-file-only -restricted` to benchmark the production path for untrusted changes. Both flags are required. The benchmark still uses synthetic PRs. It verifies the changes in the trusted process and gives each worker an empty workspace with a bounded evidence package. The worker receives no checkout, free-form hints or remembered project text. Missing prerequisites stop the review without falling back to ordinary workers.
 
 ```sh
-go run ./cmd/argus-bench -file-only -restricted -split all -configs A,B,C,D,E
+go run ./cmd/argus-bench -file-only -restricted -split all -configs A,B,C,D,E,F,G,H
 ```
 
-This validates 120 planned reviews offline. For a live paired experiment, use the same fixture selection, round count, budget, timeout and concurrency as the ordinary file-only run. Give it a fresh output directory.
+This validates 192 planned reviews offline. For a live paired experiment, use the same fixture selection, round count, budget, timeout and concurrency as the ordinary file-only run. Give it a fresh output directory.
 
 ```sh
 argus-bench -live -file-only -restricted -corpus /usr/share/argus/fixtures \
   -configs D,E -limit 2 -parallel 1 -out argus-benchmark/panel-evidence
 ```
 
-The mandatory change text must be complete and safe to supply. A partial, clipped, rejected or oversized change fails the trial before any score is assigned. A–C receive the change and optional HEAD excerpts. D and E also receive bounded context from a map built for the verified base and head. In each two-commit fixture, the base commit is also the merge base. An invalid map identity fails the trial.
+The mandatory change text must be complete and safe to supply. A partial, clipped, rejected or oversized change fails the trial before any score is assigned. A–C receive the change and optional HEAD excerpts. D through H also receive bounded context from a map built for the verified base and head. G and H use the balanced presentation in this runtime too. In each two-commit fixture, the base commit is also the merge base. An invalid map identity fails the trial.
 
-The **Evidence-only coverage** table separates rejected change evidence from limits on optional context. `evidence_diff` groups incomplete, clipped, unsafe or oversized required changes. It cannot identify which of those conditions occurred. The optional `limited_maps` counter covers D/E attempts whose dependency map flagged partial coverage or truncation. It includes retries and does not change the score. It does not measure every omission from bounded map text or source excerpts.
+The **Evidence-only coverage** table separates rejected change evidence from limits on optional context. `evidence_diff` groups incomplete, clipped, unsafe or oversized required changes. It cannot identify which of those conditions occurred. The optional `limited_maps` counter covers attempts in D through H whose dependency map flagged partial coverage or truncation. It includes retries and does not change the score. It does not measure every omission from bounded map text or source excerpts.
 
 The failure codes distinguish workspace and evidence preparation from worker failures. A trial with no usage event still contributes to the missing-usage count. Failed reviews never enter the clean-control or completed-review denominator. Their labels remain in the recall floor.
 

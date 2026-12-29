@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -17,7 +18,7 @@ import (
 var (
 	ErrEvaluationDisabled = errors.New("live evaluations are unavailable")
 	ErrEvaluationRunning  = errors.New("an evaluation is already running")
-	ErrEvaluationOptions  = errors.New("choose unique configurations A–E, a supported corpus and split, and zero or an even case count within the corpus limit. Evidence-only runs require file-only workers")
+	ErrEvaluationOptions  = errors.New("choose unique configurations A–H, a supported corpus and split, and a case count offered for that corpus. Evidence-only runs require file-only workers")
 )
 
 // Evaluator owns one serial matrix. Only a caller with live readiness can
@@ -201,13 +202,12 @@ func (e *Evaluator) StartMatrix(configs, split string, limit int, corpus string,
 		return ErrEvaluationOptions
 	}
 	ids := strings.Split(configs, ",")
-	seen := ""
+	allowed := bench.ConfigIDs()
 	for i := range ids {
 		id := strings.TrimSpace(ids[i])
-		if len(id) != 1 || !strings.Contains("ABCDE", id) || strings.Contains(seen, id) {
+		if !slices.Contains(allowed, id) || slices.Contains(ids[:i], id) {
 			return ErrEvaluationOptions
 		}
-		seen += id
 		ids[i] = id
 	}
 	o := e.defaults

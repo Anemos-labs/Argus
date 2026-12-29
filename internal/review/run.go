@@ -22,6 +22,9 @@ import (
 // Config contains deployment settings and the effective project policy for
 // one review. Neither repository content nor a webhook can set these values.
 type Config struct {
+	// Experimental evaluation profiles. Only the trusted benchmark planner
+	// selects them. Repository settings and webhook data cannot enable them.
+	Calibrated, Balanced                       bool
 	Restricted                                 bool
 	FileOnly                                   bool
 	RelatedPaths                               []string

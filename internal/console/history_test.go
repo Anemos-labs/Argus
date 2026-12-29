@@ -442,3 +442,53 @@ func TestHistoryRuntimeIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryLegacyAndEightConfigurationReports(t *testing.T) {
+	e := evaluationFixture(t)
+	h, c := historyHandler(t, e)
+	o := e.defaults
+	o.Binary = "sleipnir"
+	reports := map[string]bench.Summary{}
+	for _, configs := range []string{"A,B,C", "A,B,C,D,E", "A,B,C,D,E,F,G,H"} {
+		o.Configs = configs
+		for _, runtime := range []string{"", bench.FileOnlyRuntime, bench.EvidenceOnlyRuntime} {
+			o.FileOnly, o.Restricted = runtime != "", runtime == bench.EvidenceOnlyRuntime
+			s := historyPreview(t, o)
+			b := historyPayload(t, s)
+			id := historyID(b)
+			n := len(strings.Split(configs, ","))
+			if len(s.Configs) != n || len(s.Comparisons) != n*(n-1)/2 || s.Runtime != runtime {
+				t.Fatal("configuration or comparison count changed")
+			}
+			historyCheck(t, h, historyRequest("POST", historyURL, b, c), 200)
+			reports[id] = s
+		}
+	}
+	// Reopen offline to check both the durable index and the full reports,
+	// including all 28 pairwise comparisons in each eight-arm selection.
+	offline := NewEvaluator(filepath.Dir(e.dir), "", review.Config{}, false)
+	defer offline.Close()
+	h, c = historyHandler(t, offline)
+	list := historyGet(t, h, c)
+	if len(reports) != 9 || len(list.Items) != len(reports) || list.Skipped != 0 {
+		t.Fatal("different configuration sets or runtimes were merged or lost")
+	}
+	for _, item := range list.Items {
+		s, ok := reports[item.ID]
+		if !ok || item.PlanID != s.PlanID || item.Runtime != s.Runtime || !reflect.DeepEqual(item.Configs, s.Configs) {
+			t.Fatal("archived index metadata changed after restart")
+		}
+		w := historyCheck(t, h, historyRequest("GET", historyURL+"/"+item.ID, nil, c), 200)
+		got, err := bench.DecodeSummary(w.Body.Bytes())
+		if err != nil || !reflect.DeepEqual(got, s) {
+			t.Fatal("archived panel report changed after restart")
+		}
+		delete(reports, item.ID)
+	}
+	bad := historyPreview(t, o)
+	bad.Comparisons[27] = bad.Comparisons[0]
+	historyCheck(t, h, historyRequest("POST", historyURL, historyPayload(t, bad), c), 400)
+	bad = historyPreview(t, o)
+	bad.Comparisons = bad.Comparisons[:27]
+	historyCheck(t, h, historyRequest("POST", historyURL, historyPayload(t, bad), c), 400)
+}

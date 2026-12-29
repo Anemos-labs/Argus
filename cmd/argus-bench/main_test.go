@@ -22,6 +22,11 @@ func TestCLIValidationAndHelpAreOffline(t *testing.T) {
 	if !errors.Is(err, flag.ErrHelp) || !strings.Contains(stderr.String(), "Validation") && !strings.Contains(stderr.String(), "validates") || strings.Contains(stderr.String(), hidden) {
 		t.Fatal("unexpected help", err)
 	}
+	for _, description := range []string{"F panel with calibrated wording", "G panel with balanced map", "H panel with both"} {
+		if !strings.Contains(stderr.String(), description) {
+			t.Fatal("missing configuration help", description)
+		}
+	}
 	stderr.Reset()
 	err = run(t.Context(), []string{"-corpus", "../../benchmarks/fixtures", "-configs", "B,D", "-limit", "2", "-sleipnir", "missing-test-binary", "-out", hidden}, &stdout, &stderr)
 	if err != nil || !strings.Contains(stdout.String(), "4 planned reviews") || !strings.Contains(stdout.String(), "Validation only") || stderr.Len() != 0 {
@@ -92,6 +97,11 @@ func TestCLIExplicitPanelValidation(t *testing.T) {
 		{"E", "2 planned reviews"},
 		{"D,E", "4 planned reviews"},
 		{"A,B,C,D,E", "10 planned reviews"},
+		{"F", "2 planned reviews"},
+		{"G", "2 planned reviews"},
+		{"H", "2 planned reviews"},
+		{"E,F,G,H", "8 planned reviews"},
+		{"A,B,C,D,E,F,G,H", "16 planned reviews"},
 	} {
 		args := []string{"-corpus", "../../benchmarks/fixtures", "-sleipnir", "unavailable", "-limit", "2"}
 		if tc.configs != "" {

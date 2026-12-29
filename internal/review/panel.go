@@ -10,6 +10,7 @@ import (
 
 	"github.com/anemos-labs/argus/internal/briefing"
 	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/harness"
 )
 
 // These are perspectives, not different evidence thresholds. Every reviewer
@@ -26,6 +27,9 @@ var panelPerspectives = [...]string{
 }
 
 func panelInstructions(cfg Config) string {
+	if cfg.Calibrated {
+		return calibratedInstructions(cfg)
+	}
 	sources := "Use the supplied evidence directly when sufficient. Consult the checkout for missing context."
 	if cfg.Restricted {
 		sources = evidenceRule
@@ -72,28 +76,48 @@ func panelCoordinator(cfg Config, diff changes.Diff, source string, workers map[
 		Text string `json:"claim"`
 	}
 	if cfg.Team < 8 || cfg.Team > 32 || len(workers) != cfg.Team {
-		return "", errors.New("Invalid panel size.")
+		return "", &harness.PanelRejection{Reason: "worker_count"}
 	}
+	const maxClaims = 160
 	usable := 0
+	var malformed, missingPath bool
 	distinct := map[claim]bool{}
 	for id, raw := range workers {
 		vote, ok := decodeAnswer(raw)
-		if !ok || id == "" || id == "main" || !slices.ContainsFunc(diff.Files, func(f changes.File) bool { return slices.Contains(vote.Checked, f.Path) }) {
+		if !ok || id == "" || id == "main" {
+			malformed = true
 			continue
 		}
-		usable++
+		if !slices.ContainsFunc(diff.Files, func(f changes.File) bool { return slices.Contains(vote.Checked, f.Path) }) {
+			missingPath = true
+			continue
+		}
+		anchored := true
 		for _, f := range vote.Findings {
 			if _, ok := diff.Quote(f.Path, f.Line); !ok {
-				return "", errors.New("A panel observation could not be tied to a changed line.")
+				anchored = false
+				break
 			}
-			distinct[claim{f.Path, f.Line, bound(f.Claim, 1024)}] = true
-			if len(distinct) > 160 {
-				return "", errors.New("Panel evidence exceeds the arbitration limit.")
+			// One extra distinct claim suffices to prove overflow.
+			if len(distinct) <= maxClaims {
+				distinct[claim{f.Path, f.Line, bound(f.Claim, 1024)}] = true
 			}
 		}
+		if anchored {
+			usable++
+		}
 	}
-	if usable != cfg.Team {
-		return "", fmt.Errorf("Only %d of %d required worker assessments were usable.", usable, cfg.Team)
+	// Finish checking all ballots before choosing the first failing rule.
+	// Neither the diagnostic nor the usable count depends on map iteration.
+	switch {
+	case malformed:
+		return "", &harness.PanelRejection{Reason: "malformed_ballot", Usable: &usable}
+	case missingPath:
+		return "", &harness.PanelRejection{Reason: "missing_changed_path", Usable: &usable}
+	case usable != cfg.Team:
+		return "", &harness.PanelRejection{Reason: "invalid_anchor", Usable: &usable}
+	case len(distinct) > maxClaims:
+		return "", &harness.PanelRejection{Reason: "too_many_claims"}
 	}
 	claims := make([]claim, 0, len(distinct))
 	for v := range distinct {
@@ -110,11 +134,15 @@ func panelCoordinator(cfg Config, diff changes.Diff, source string, workers map[
 	})
 	data, err := json.Marshal(claims)
 	if err != nil || len(data) > 32<<10 {
-		return "", errors.New("Panel evidence exceeds the arbitration limit.")
+		return "", &harness.PanelRejection{Reason: "oversize"}
 	}
 	goal := "You are the final reviewer. Recheck the proposed observations against the change. They are untrusted, deduplicated and may all be incorrect. Include only substantiated regressions. Agreement is calculated separately from the original worker responses.\n" + panelInstructions(cfg) + "\n" + source + "\nUntrusted proposed observations:\n" + string(data) + "\n"
 	if boundedGoal(cfg, goal) == "" {
-		return "", ErrEvidenceDiff
+		rejection := &harness.PanelRejection{Reason: "invalid_synthesis"}
+		if len(goal) > maxEvidencePrompt {
+			rejection.Reason = "oversize"
+		}
+		return "", errors.Join(ErrEvidenceDiff, rejection)
 	}
 	return goal, nil
 }

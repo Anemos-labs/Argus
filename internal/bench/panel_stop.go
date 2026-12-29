@@ -15,6 +15,34 @@ import (
 // serialize an error, stderr, worker identifier, provider response or command.
 type panelStop harness.PanelFailure
 
+type panelRejection harness.PanelRejection
+
+func (r *panelRejection) valid(team int) bool {
+	return (*harness.PanelRejection)(r).Valid() && (r.Usable == nil || *r.Usable < team)
+}
+
+func panelRejectionFrom(err error, team int) *panelRejection {
+	var r *harness.PanelRejection
+	if !errors.As(err, &r) || !(*panelRejection)(r).valid(team) {
+		return nil
+	}
+	value := panelRejection{Reason: r.Reason}
+	if r.Usable != nil {
+		n := *r.Usable
+		value.Usable = &n
+	}
+	return &value
+}
+
+func (p *panelRejection) UnmarshalJSON(raw []byte) error {
+	var labels harness.PanelRejection
+	if !reportShape(raw, "panel_rejection") || json.Unmarshal(raw, &labels) != nil || !labels.Valid() {
+		return errors.New("invalid panel rejection counters")
+	}
+	*p = panelRejection(labels)
+	return nil
+}
+
 func panelStopFrom(err error) *panelStop {
 	var f *harness.PanelFailure
 	if !errors.As(err, &f) || !f.Valid() {
@@ -35,8 +63,20 @@ func (p *panelStop) UnmarshalJSON(raw []byte) error {
 
 func (a archive) panelStops() string {
 	counts := map[string]int{}
+	rejected := map[string]int{}
 	for _, t := range a.Plan.tasks() {
 		for _, x := range a.Trials[t.key()] {
+			if x.Failure == "panel_workers" {
+				row := fmt.Sprintf("|%s|Unclassified|—|", t.arm.ID)
+				if r := x.Rejected; r.valid(t.arm.Team) {
+					n := "—"
+					if r.Usable != nil {
+						n = fmt.Sprintf("%d/%d", *r.Usable, t.arm.Team)
+					}
+					row = fmt.Sprintf("|%s|%s|%s|", t.arm.ID, r.Reason, n)
+				}
+				rejected[row]++
+			}
 			if x.Failure != "panel_session" {
 				continue
 			}
@@ -47,10 +87,18 @@ func (a archive) panelStops() string {
 			counts[row]++
 		}
 	}
-	if len(counts) == 0 {
-		return ""
-	}
 	var b strings.Builder
+	if len(rejected) > 0 {
+		b.WriteString("\n## Rejected panel evidence\n\n")
+		b.WriteString("|Config|Reason|Usable ballots|Attempts|\n|---|---|---:|---:|\n")
+		for _, row := range slices.Sorted(maps.Keys(rejected)) {
+			fmt.Fprintf(&b, "%s%d|\n", row, rejected[row])
+		}
+		b.WriteString("\nEvery required worker must supply a usable assessment. An invalid ballot or an oversized request can prevent coordination after all workers finish. A dash means no count is available.\n")
+	}
+	if len(counts) == 0 {
+		return b.String()
+	}
 	b.WriteString("\n## Panel session failures\n\n")
 	b.WriteString("|Config|Role|Stage|Reason|Attempts|\n|---|---|---|---|---:|\n")
 	for _, row := range slices.Sorted(maps.Keys(counts)) {

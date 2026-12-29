@@ -21,14 +21,15 @@ import (
 type attempt struct {
 	score
 	harness.Stats
-	Diagnostics   *diagnostics `json:"diagnostics,omitempty"`
-	PanelStop     *panelStop   `json:"panel_stop,omitempty"`
-	StartedAt     time.Time    `json:"started_at"`
-	Seconds       float64      `json:"seconds"`
-	Failure       string       `json:"failure,omitempty"`
-	UsageKnown    bool         `json:"usage_known"`
-	UsableWorkers *int         `json:"usable_workers,omitempty"`
-	MapLimited    bool         `json:"map_limited,omitempty"`
+	Diagnostics   *diagnostics    `json:"diagnostics,omitempty"`
+	PanelStop     *panelStop      `json:"panel_stop,omitempty"`
+	Rejected      *panelRejection `json:"panel_rejection,omitempty"`
+	StartedAt     time.Time       `json:"started_at"`
+	Seconds       float64         `json:"seconds"`
+	Failure       string          `json:"failure,omitempty"`
+	UsageKnown    bool            `json:"usage_known"`
+	UsableWorkers *int            `json:"usable_workers,omitempty"`
+	MapLimited    bool            `json:"map_limited,omitempty"`
 }
 
 const maxAttempts = 3
@@ -133,6 +134,9 @@ func (a archive) validateCounters() error {
 			return invalid
 		}
 		for i, x := range trials {
+			if x.Rejected != nil && (x.Failure != "panel_workers" || !x.Rejected.valid(t.arm.Team)) {
+				return invalid
+			}
 			if x.PanelStop != nil && (x.Failure != "panel_session" || !(*harness.PanelFailure)(x.PanelStop).Valid()) {
 				return invalid
 			}

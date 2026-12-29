@@ -35,12 +35,13 @@ func reportKeys[T any]() map[string]reportField {
 }
 
 var reportFields = map[string]map[string]reportField{
-	"root":        reportKeys[Summary](),
-	"configs":     reportKeys[Metrics](),
-	"breakdown":   reportKeys[Breakdown](),
-	"comparisons": reportKeys[Comparison](),
-	"diagnostics": reportKeys[diagnostics](),
-	"panel_stop":  reportKeys[panelStop](),
+	"root":            reportKeys[Summary](),
+	"configs":         reportKeys[Metrics](),
+	"breakdown":       reportKeys[Breakdown](),
+	"comparisons":     reportKeys[Comparison](),
+	"diagnostics":     reportKeys[diagnostics](),
+	"panel_stop":      reportKeys[panelStop](),
+	"panel_rejection": reportKeys[panelRejection](),
 }
 
 var rowLimits = map[string]int{"configs": len(arms), "breakdown": maxStrata * len(arms), "comparisons": pairCount(len(arms))}

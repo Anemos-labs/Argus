@@ -142,7 +142,7 @@ func Panel(ctx context.Context, cfg Config, binary, chatGPTFile, src, parent str
 		return fail(ctx.Err())
 	}
 	if err != nil || !validPanelGoal(goal) {
-		return fail(ErrPanelWorkers)
+		return fail(panelRejection(err, goal, cfg.Team))
 	}
 	main := runner.run(ctx, "coordinator", goal)
 	total.Plan = total.Plan && main.stats.Plan

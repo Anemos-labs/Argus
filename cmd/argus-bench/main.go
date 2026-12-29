@@ -46,7 +46,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	f.StringVar(&o.Split, "split", o.Split, "dev, holdout, or all")
 	f.StringVar(&o.Suite, "suite", o.Suite, "one benchmark suite, default all")
 	f.StringVar(&o.Cases, "cases", o.Cases, "comma-separated case IDs within the selected split and suite")
-	f.StringVar(&o.Configs, "configs", o.Configs, "A survey, B standard, C deep, D standard with impact map, E standard with impact map and independent panel")
+	f.StringVar(&o.Configs, "configs", o.Configs, "A survey, B standard, C deep, D standard with impact map, E standard independent panel with map, F panel with calibrated wording, G panel with balanced map, H panel with both")
 	f.IntVar(&o.Repeat, "repeat", o.Repeat, "independent rounds on every case (1..20)")
 	f.IntVar(&o.Limit, "limit", o.Limit, "maximum cases, zero for all, use even counts to include both twins")
 	f.IntVar(&o.Parallel, "parallel", o.Parallel, "concurrent review jobs (1..3), each with 8 workers and a coordinator")

@@ -235,7 +235,7 @@ func TestGitlinkAdmissionRequiresCurrentManualVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	evidence, err := buildEvidence(t.Context(), dir, first, current, diff, &Outcome{Base: first, Map: &mapping})
+	evidence, err := (Config{}).buildEvidence(t.Context(), dir, first, current, diff, &Outcome{Base: first, Map: &mapping})
 	if err != nil || !strings.Contains(evidence, "External contents were not inspected") {
 		t.Fatalf("restricted prompt omitted pointer-only scope: %v", err)
 	}

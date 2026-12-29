@@ -100,7 +100,8 @@ func TestEvaluatorAdmission(t *testing.T) {
 		limit       int
 	}{
 		{"", "dev", 2}, {"A,,B", "dev", 2}, {"D,D", "dev", 0}, {"b", "dev", 2},
-		{" A,A ", "dev", 2}, {"AB", "dev", 2}, {"F", "dev", 2}, {"A", "dev", 3},
+		{" A,A ", "dev", 2}, {"AB", "dev", 2}, {"I", "dev", 2}, {"A", "dev", 3},
+		{"F, G,F", "dev", 2}, {"H, H", "dev", 2}, {"A,B,C,D,E,F,G,H,A", "dev", 2}, {"F,G,h", "dev", 2},
 		{"A", "dev", 10}, {"A", "holdout", -2}, {"A", "all", 0}, {"A", "holdout ", 2},
 	} {
 		if err := e.Start(item.arms, item.split, item.limit); !errors.Is(err, ErrEvaluationOptions) {
@@ -123,6 +124,71 @@ func TestEvaluatorAdmission(t *testing.T) {
 	e.Close()
 	if !errors.Is(e.Start("A", "dev", 2), ErrEvaluationDisabled) {
 		t.Fatal("closed evaluator accepted work")
+	}
+}
+
+func TestEvaluatorExplicitConfigurationSubsets(t *testing.T) {
+	e := NewEvaluator(t.TempDir(), "", review.Config{}, false)
+	defer e.Close()
+	if e.defaults.Configs != "A,B,C" {
+		t.Fatal("default evaluations opted into additional configurations")
+	}
+	// Disabled evaluators check the selection without dispatching work.
+	// Exercise every nonempty subset, including each independent panel alone.
+	const ids = "ABCDEFGH"
+	for mask := 1; mask < 1<<len(ids); mask++ {
+		var chosen []string
+		for i, id := range ids {
+			if mask&(1<<i) != 0 {
+				chosen = append(chosen, string(id))
+			}
+		}
+		if err := e.Start(strings.Join(chosen, ", "), "dev", 2); err != ErrEvaluationDisabled {
+			t.Fatalf("valid selection %v returned %v", chosen, err)
+		}
+	}
+}
+
+func TestEvaluatorIndependentPanelAPI(t *testing.T) {
+	e := evaluationFixture(t)
+	called := make(chan bench.Options, 1)
+	e.run = func(ctx context.Context, o bench.Options) (bench.Summary, error) {
+		select {
+		case called <- o:
+			return bench.Summary{}, errors.New("synthetic stop before model execution")
+		case <-ctx.Done():
+			return bench.Summary{}, ctx.Err()
+		}
+	}
+	h, cookie := historyHandler(t, e)
+	post := func(configs string, code int) {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{"configs": configs, "split": "dev", "limit": 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		historyCheck(t, h, historyRequest("POST", "/api/evaluations/run", data, cookie), code)
+	}
+	post("H, F,H", 400)
+	post("F,G,I", 400)
+	for _, ids := range []string{"H,F,G,E", "A,B,C,D,E,F,G,H", "A,B,C"} {
+		post(strings.ReplaceAll(ids, ",", ", "), 200)
+		o := selectedOptions(t, e, called)
+		want := e.defaults
+		want.Configs, want.Limit = ids, 2
+		if o != want || o.BudgetUSD != 2 || o.Timeout != 20*time.Minute || o.Parallel != 1 {
+			t.Fatal("panel selection changed order, per-trial budget, timeout or concurrency")
+		}
+		s := historyPreview(t, o)
+		ordered := strings.Split(ids, ",")
+		if len(s.Configs) != len(ordered) || s.Planned != len(ordered)*2 {
+			t.Fatal("unexpected panel matrix size")
+		}
+		for i, m := range s.Configs {
+			if m.ID != ordered[i] || strings.Contains("EFGH", m.ID) && (m.Depth != "standard" || m.Team != 8 || !m.Impact) {
+				t.Fatal("planner changed a configuration ID or panel settings")
+			}
+		}
 	}
 }
 

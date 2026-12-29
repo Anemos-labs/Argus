@@ -79,7 +79,7 @@ func TestPanelRequiresExplicitSelection(t *testing.T) {
 	if _, err := PlanID(tiny); err != nil {
 		t.Fatal("panel budget check applied to historical route")
 	}
-	for _, bad := range []string{"E,E", "e", "D,E,E", "F"} {
+	for _, bad := range []string{"E,E", "e", "D,E,E", "I", "F,F", "G,H,G", "h"} {
 		o.Configs = bad
 		if _, err := PlanID(o); err == nil {
 			t.Fatalf("invalid request %q accepted", bad)

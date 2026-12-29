@@ -65,10 +65,11 @@ type arm struct {
 	Impact bool   `json:"impact"`
 }
 
-// Arm IDs are part of both the checkpoint and the plan identity. E is
-// explicitly selected. Keeping the existing fields preserves the canonical
-// serialization and identity of every earlier A–D selection.
-func (a arm) panel() bool { return a.ID == "E" }
+// The ID binds both panel factors. Deriving them here keeps the serialized
+// arms and matrix identities of earlier experiments byte-for-byte stable.
+func (a arm) calibrated() bool { return a.ID == "F" || a.ID == "H" }
+func (a arm) balanced() bool   { return a.ID == "G" || a.ID == "H" }
+func (a arm) panel() bool      { return a.ID == "E" || a.calibrated() || a.balanced() }
 
 func pairCount(n int) int { return n * (n - 1) / 2 }
 
@@ -78,6 +79,19 @@ var arms = []arm{
 	{"C", "deep", 8, false},
 	{"D", "standard", 8, true},
 	{"E", "standard", 8, true},
+	{"F", "standard", 8, true},
+	{"G", "standard", 8, true},
+	{"H", "standard", 8, true},
+}
+
+// ConfigIDs returns the supported configuration IDs in canonical order.
+// Callers may modify the result without changing the planner or defaults.
+func ConfigIDs() []string {
+	ids := make([]string, len(arms))
+	for i, a := range arms {
+		ids[i] = a.ID
+	}
+	return ids
 }
 
 type sample struct {
@@ -276,7 +290,7 @@ func (o Options) matrix(cases []fixture) (plan, error) {
 		id := strings.TrimSpace(part)
 		idx := slices.IndexFunc(arms, func(a arm) bool { return a.ID == id })
 		if idx < 0 || slices.Contains(p.Arms, arms[idx]) {
-			return p, errors.New("configs must be unique members of A,B,C,D,E")
+			return p, errors.New("configs must be unique members of " + strings.Join(ConfigIDs(), ","))
 		}
 		// Panel divides the per-trial ceiling among all workers plus the
 		// coordinator and rounds down to whole millionths of a dollar.

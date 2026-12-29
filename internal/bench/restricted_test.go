@@ -39,7 +39,7 @@ func TestRestrictedRequiresFileOnly(t *testing.T) {
 	if o.Restricted {
 		t.Fatal("restricted mode must be explicit")
 	}
-	o.Configs = "A,B,C,D,E"
+	o.Configs = "A,B,C,D,E,F,G,H"
 	o.Cases = "salt-33"
 	o.Restricted = true
 	if _, err := PlanID(o); err == nil || !strings.Contains(err.Error(), "-file-only") {
@@ -47,7 +47,7 @@ func TestRestrictedRequiresFileOnly(t *testing.T) {
 	}
 	o.FileOnly = true
 	s, err := Preview(o)
-	if err != nil || s.Runtime != EvidenceOnlyRuntime || s.Planned != 5 {
+	if err != nil || s.Runtime != EvidenceOnlyRuntime || s.Planned != 8 {
 		t.Fatal("invalid restricted preview", err)
 	}
 	requireRoundTrip(t, s)
@@ -191,7 +191,7 @@ func TestRestrictedFailureCodes(t *testing.T) {
 // production evidence gate with generated text, no login and no model.
 func TestRestrictedTruncationCannotScoreClean(t *testing.T) {
 	o := testOptions(t)
-	o.Configs = "A,B,C,D,E"
+	o.Configs = "A,B,C,D,E,F,G,H"
 	o.Restricted, o.FileOnly = true, true
 	o.Cases = "amber-23,amber-61"
 	_, cases, err := o.prepareMatrix()
@@ -233,7 +233,7 @@ func TestRestrictedTruncationCannotScoreClean(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := a.summarize(time.Now())
-	if s.Failed != 10 || s.Completed != 0 || s.Runtime != EvidenceOnlyRuntime || o.Gate.Check(s) == nil {
+	if s.Failed != 16 || s.Completed != 0 || s.Runtime != EvidenceOnlyRuntime || o.Gate.Check(s) == nil {
 		t.Fatal("incomplete evidence certified")
 	}
 	requireRoundTrip(t, s)

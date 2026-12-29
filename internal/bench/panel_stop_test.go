@@ -123,3 +123,86 @@ func TestPanelFailureTypedFromProcess(t *testing.T) {
 		t.Fatal("lost typed process failure", a.panelStops())
 	}
 }
+
+func TestPanelRejectionCounters(t *testing.T) {
+	n := 7
+	source := &harness.PanelRejection{Reason: "invalid_anchor", Usable: &n}
+	detail := panelRejectionFrom(fmt.Errorf("sentinel-private-data: %w", source), 8)
+	if detail == nil || !detail.valid(8) || detail.valid(7) || *detail.Usable != 7 || detail.Reason != "invalid_anchor" {
+		t.Fatal("lost rejection reason or wrong team bound")
+	}
+	n = 8
+	if panelRejectionFrom(source, 8) != nil || *detail.Usable != 7 || panelRejectionFrom(harness.ErrPanelWorkers, 8) != nil {
+		t.Fatal("retained mutable or invalid count")
+	}
+	o := testOptions(t)
+	o.Configs, o.Limit = "E", 2
+	a := measured(t, o)
+	k := a.Plan.tasks()[0].key()
+	failed := attempt{Failure: "panel_workers", StartedAt: time.Now(), Rejected: detail}
+	unmeasured := failed
+	unmeasured.Rejected = nil
+	a.Trials[k] = []attempt{unmeasured, failed, a.Trials[k][0]}
+	root := testRoot(t, freeze(t, a))
+	prior, err := loadArchive(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := prior.writeReports(root)
+	if err != nil || s.Retries != 2 || s.Configs[0].Failures["panel_workers"] != 2 {
+		t.Fatal("bad retry accounting", err)
+	}
+	requireRoundTrip(t, s)
+	b, err := root.ReadFile("report.md")
+	if err != nil || !bytes.Contains(b, []byte("|E|invalid_anchor|7/8|1|")) || !bytes.Contains(b, []byte("|E|Unclassified|—|1|")) {
+		t.Fatal("missing panel rejection coverage", err)
+	}
+	checkMarkdownTables(t, string(b))
+	for _, name := range []string{"results.json", "summary.json", "report.md"} {
+		data, err := root.ReadFile(name)
+		if err != nil || bytes.Contains(data, []byte("sentinel-private-data")) || name == "summary.json" && bytes.Contains(data, []byte("panel_rejection")) {
+			t.Fatal("unexpected diagnostics in " + name)
+		}
+	}
+	for _, raw := range []string{
+		`{"reason":"invalid_anchor","usable":32}`,
+		`{"reason":"invalid_anchor","usable":-1}`,
+		`{"reason":"invalid_anchor","usable":null}`,
+		`{"reason":"invalid_anchor","usable":3,"extra":"private"}`,
+		`{"reason":"oversize","usable":3}`,
+		`{"reason":"oversize","reason":"empty_synthesis"}`,
+		`{"Reason":"empty_synthesis"}`,
+		`{"reason":"untrusted"}`,
+	} {
+		var v panelRejection
+		if json.Unmarshal([]byte(raw), &v) == nil {
+			t.Fatal("accepted invalid rejection counters")
+		}
+	}
+	a.Trials[k][1].Failure = "timeout"
+	if a.validateCounters() == nil {
+		t.Fatal("wrong failure type accepted")
+	}
+	a.Trials[k][1] = failed
+	*detail.Usable = 8
+	if a.validateCounters() == nil {
+		t.Fatal("out-of-range usable count accepted")
+	}
+}
+
+func TestPanelRejectionThroughProcess(t *testing.T) {
+	o := isolatedOptions(t, 0, "E")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(o.Binary), "wrong-source"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Run(t.Context(), o, nil); err == nil || s.Failed != 2 {
+		t.Fatal("expected rejected panel", err)
+	}
+	a, err := loadArchive(testRoot(t, o.Out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(a.panelStops(), "|E|missing_changed_path|0/8|2|") {
+		t.Fatal("lost typed rejection", a.panelStops())
+	}
+}

@@ -125,7 +125,7 @@ func TestRestrictedWorkerGetsOnlyImmutableEvidence(t *testing.T) {
 func TestRestrictedPromptContracts(t *testing.T) {
 	h, d, out := evidenceHistory(t)
 	out.Map.Partial, out.Map.Truncated = true, true // only optional hints are incomplete
-	source, err := buildEvidence(t.Context(), h.origin, h.fork, h.head, d, &out)
+	source, err := (Config{}).buildEvidence(t.Context(), h.origin, h.fork, h.head, d, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestRestrictedEvidenceRejectsPartialOrUnsafeInput(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			copy := d
 			mutate(&copy)
-			if evidence, err := buildEvidence(t.Context(), h.origin, h.fork, h.head, copy, &out); evidence != "" || !errors.Is(err, ErrEvidenceDiff) {
+			if evidence, err := (Config{}).buildEvidence(t.Context(), h.origin, h.fork, h.head, copy, &out); evidence != "" || !errors.Is(err, ErrEvidenceDiff) {
 				t.Fatal("incomplete or unsafe source accepted")
 			}
 		})
@@ -205,17 +205,17 @@ func TestRestrictedEvidenceRejectsPartialOrUnsafeInput(t *testing.T) {
 	for _, head := range []string{h.fork, h.main} {
 		bad := *out.Map
 		bad.Head = head
-		if _, err := buildEvidence(t.Context(), h.origin, h.fork, h.head, d, &Outcome{Map: &bad}); !errors.Is(err, ErrEvidenceData) {
+		if _, err := (Config{}).buildEvidence(t.Context(), h.origin, h.fork, h.head, d, &Outcome{Map: &bad}); !errors.Is(err, ErrEvidenceData) {
 			t.Fatal("map from another revision accepted")
 		}
 	}
-	if _, err := buildEvidence(t.Context(), h.origin, h.fork, h.head, d, &Outcome{Map: out.Map, Base: h.fork}); !errors.Is(err, ErrEvidenceData) {
+	if _, err := (Config{}).buildEvidence(t.Context(), h.origin, h.fork, h.head, d, &Outcome{Map: out.Map, Base: h.fork}); !errors.Is(err, ErrEvidenceData) {
 		t.Fatal("map from another target accepted")
 	}
-	if _, err := buildEvidence(t.Context(), t.TempDir(), h.fork, h.head, d, nil); !errors.Is(err, ErrEvidenceData) {
+	if _, err := (Config{}).buildEvidence(t.Context(), t.TempDir(), h.fork, h.head, d, nil); !errors.Is(err, ErrEvidenceData) {
 		t.Fatal("missing snapshot accepted")
 	}
-	if text, err := buildEvidence(t.Context(), h.origin, h.fork, h.head, d, nil); err != nil || !strings.Contains(text, d.Context) || strings.Contains(text, "badge.py") {
+	if text, err := (Config{}).buildEvidence(t.Context(), h.origin, h.fork, h.head, d, nil); err != nil || !strings.Contains(text, d.Context) || strings.Contains(text, "badge.py") {
 		t.Fatal("a missing optional map must leave the full change intact")
 	}
 }
@@ -288,5 +288,39 @@ func TestRestrictedAssessFailsBeforeModelAndCleansWorkspace(t *testing.T) {
 	}
 	if report, _, err := AssessRestricted(t.Context(), cfg, h.origin, cfg.Work, h.head, head, nil); report != nil || !errors.Is(err, ErrEvidenceDiff) {
 		t.Fatal("a clipped line did not prevent model launch")
+	}
+}
+
+func TestRestrictedVariantsOnlyChangeSelectedInput(t *testing.T) {
+	h, d, out := evidenceHistory(t)
+	cfg := evidenceConfig(t.TempDir())
+	cfg.Panel = true
+	inputs := make(map[[2]bool]string)
+	for _, balanced := range []bool{false, true} {
+		for _, calibrated := range []bool{false, true} {
+			run := cfg
+			run.Balanced, run.Calibrated = balanced, calibrated
+			pkg, err := run.buildEvidence(t.Context(), h.origin, h.fork, h.head, d, &out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(pkg, "Code map sample, untrusted data.") != balanced || !strings.Contains(pkg, d.Context) ||
+				strings.Contains(pkg, "mutable text") || strings.Contains(pkg, out.Memory.Context) || len(pkg) > maxEvidenceSource {
+				t.Fatal("variant changed the evidence source or used the wrong map")
+			}
+			prompt := panelAssignment(run, pkg, 0)
+			if strings.Contains(prompt, "Do not invent invariants.") != calibrated || !strings.Contains(prompt, evidenceRule) || !strings.Contains(prompt, pkg) {
+				t.Fatal("variant changed review restrictions")
+			}
+			inputs[[2]bool{balanced, calibrated}] = pkg
+		}
+		if inputs[[2]bool{balanced, true}] != inputs[[2]bool{balanced, false}] {
+			t.Fatal("instruction change affected evidence")
+		}
+	}
+	ordinary := inputs[[2]bool{}]
+	want := strings.Replace(ordinary, out.Map.Context(maxEvidenceMap), out.Map.BalancedPrompt(maxEvidenceMap), 1)
+	if inputs[[2]bool{true, false}] != want || want == ordinary {
+		t.Fatal("changed more than map formatting")
 	}
 }

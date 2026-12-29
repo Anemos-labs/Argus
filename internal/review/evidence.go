@@ -55,7 +55,7 @@ func prepareWorker(ctx context.Context, cfg Config, src, parent, base, head stri
 	if !cfg.FileOnly {
 		return workerInput{}, ErrEvidenceMode
 	}
-	evidence, err := buildEvidence(ctx, src, base, head, d, out)
+	evidence, err := cfg.buildEvidence(ctx, src, base, head, d, out)
 	if err != nil {
 		return workerInput{}, err
 	}
@@ -81,7 +81,7 @@ func prepareWorker(ctx context.Context, cfg Config, src, parent, base, head stri
 	return workerInput{src: filepath.Join(job, "src"), parent: job, evidence: evidence}, nil
 }
 
-func buildEvidence(ctx context.Context, src, base, head string, d changes.Diff, out *Outcome) (string, error) {
+func (cfg Config) buildEvidence(ctx context.Context, src, base, head string, d changes.Diff, out *Outcome) (string, error) {
 	// Partial concerns the verified objects and ranges. Truncated concerns
 	// their presentation. Neither can be recovered from the worker's cwd.
 	if d.Partial || d.Truncated || len(d.Files) == 0 || len(d.Files) > maxChangedFiles ||
@@ -96,7 +96,11 @@ func buildEvidence(ctx context.Context, src, base, head string, d changes.Diff, 
 		if m.Head != head || (out.Base != "" && m.Base != out.Base) {
 			return "", ErrEvidenceData
 		}
-		impact = bound(m.Context(maxEvidenceMap), maxEvidenceMap)
+		if cfg.Balanced {
+			impact = bound(m.BalancedPrompt(maxEvidenceMap), maxEvidenceMap)
+		} else {
+			impact = bound(m.Context(maxEvidenceMap), maxEvidenceMap)
+		}
 		mapped = m.ImpactedPaths
 	}
 	changed := make([]string, 0, len(d.Files))
