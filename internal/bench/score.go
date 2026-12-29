@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/anemos-labs/reviewer/internal/review"
+	"github.com/anemos-labs/argus/internal/review"
 )
 
 // score only stores aggregate counts. No generated prose, source snippets or

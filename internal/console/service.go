@@ -13,13 +13,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/appconfig"
-	"github.com/anemos-labs/reviewer/internal/github"
-	"github.com/anemos-labs/reviewer/internal/harness"
-	"github.com/anemos-labs/reviewer/internal/memory"
-	"github.com/anemos-labs/reviewer/internal/queue"
-	"github.com/anemos-labs/reviewer/internal/review"
-	"github.com/anemos-labs/reviewer/internal/webhook"
+	"github.com/anemos-labs/argus/internal/appconfig"
+	"github.com/anemos-labs/argus/internal/github"
+	"github.com/anemos-labs/argus/internal/harness"
+	"github.com/anemos-labs/argus/internal/memory"
+	"github.com/anemos-labs/argus/internal/queue"
+	"github.com/anemos-labs/argus/internal/review"
+	"github.com/anemos-labs/argus/internal/webhook"
 )
 
 type Config struct {

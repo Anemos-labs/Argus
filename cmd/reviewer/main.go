@@ -18,10 +18,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/appconfig"
-	"github.com/anemos-labs/reviewer/internal/console"
-	"github.com/anemos-labs/reviewer/internal/harness"
-	"github.com/anemos-labs/reviewer/internal/review"
+	"github.com/anemos-labs/argus/internal/appconfig"
+	"github.com/anemos-labs/argus/internal/console"
+	"github.com/anemos-labs/argus/internal/harness"
+	"github.com/anemos-labs/argus/internal/review"
 )
 
 var version = "dev"

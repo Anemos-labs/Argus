@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/harness"
-	"github.com/anemos-labs/reviewer/internal/review"
+	"github.com/anemos-labs/argus/internal/harness"
+	"github.com/anemos-labs/argus/internal/review"
 )
 
 // Keep each failed attempt for cost and reliability reporting. Retrying never

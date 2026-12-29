@@ -3,8 +3,8 @@ package benchproof
 import (
 	"testing"
 
-	"github.com/anemos-labs/reviewer/internal/codemap"
-	"github.com/anemos-labs/reviewer/internal/memory"
+	"github.com/anemos-labs/argus/internal/codemap"
+	"github.com/anemos-labs/argus/internal/memory"
 )
 
 // BenchmarkReviewContext times the same PR and memory transition with three

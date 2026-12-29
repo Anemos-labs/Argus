@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/changes"
-	"github.com/anemos-labs/reviewer/internal/harness"
+	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/harness"
 )
 
 const AssessmentVersion = "argus-readonly/v2"

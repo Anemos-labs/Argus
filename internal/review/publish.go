@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/anemos-labs/reviewer/internal/github"
-	"github.com/anemos-labs/reviewer/internal/webhook"
+	"github.com/anemos-labs/argus/internal/github"
+	"github.com/anemos-labs/argus/internal/webhook"
 )
 
 func (rn *Runner) publicationWarning(action string, err error) {

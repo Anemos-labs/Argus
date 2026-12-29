@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/anemos-labs/reviewer/internal/webhook"
+	"github.com/anemos-labs/argus/internal/webhook"
 )
 
 var (

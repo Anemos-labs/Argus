@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/codemap"
-	"github.com/anemos-labs/reviewer/internal/harness"
-	"github.com/anemos-labs/reviewer/internal/review"
+	"github.com/anemos-labs/argus/internal/codemap"
+	"github.com/anemos-labs/argus/internal/harness"
+	"github.com/anemos-labs/argus/internal/review"
 )
 
 // ImpactContextBytes is the review prompt budget for the impact map in arm D.

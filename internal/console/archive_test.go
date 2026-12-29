@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/codemap"
-	"github.com/anemos-labs/reviewer/internal/memory"
-	"github.com/anemos-labs/reviewer/internal/review"
-	"github.com/anemos-labs/reviewer/internal/webhook"
+	"github.com/anemos-labs/argus/internal/codemap"
+	"github.com/anemos-labs/argus/internal/memory"
+	"github.com/anemos-labs/argus/internal/review"
+	"github.com/anemos-labs/argus/internal/webhook"
 )
 
 func confirmRemoval(repo string) map[string]any {

@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/bench"
-	"github.com/anemos-labs/reviewer/internal/codemap"
+	"github.com/anemos-labs/argus/internal/bench"
+	"github.com/anemos-labs/argus/internal/codemap"
 )
 
 type knownGraph struct {

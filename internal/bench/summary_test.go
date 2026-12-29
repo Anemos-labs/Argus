@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/harness"
+	"github.com/anemos-labs/argus/internal/harness"
 )
 
 func testOptions(t *testing.T) Options {

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/github"
+	"github.com/anemos-labs/argus/internal/github"
 )
 
 var objectID = regexp.MustCompile("^[0-9a-f]{40}$")

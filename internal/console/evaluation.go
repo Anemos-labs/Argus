@@ -10,8 +10,8 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/anemos-labs/reviewer/internal/bench"
-	"github.com/anemos-labs/reviewer/internal/review"
+	"github.com/anemos-labs/argus/internal/bench"
+	"github.com/anemos-labs/argus/internal/review"
 )
 
 var (

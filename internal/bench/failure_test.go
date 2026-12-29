@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/anemos-labs/reviewer/internal/harness"
+	"github.com/anemos-labs/argus/internal/harness"
 )
 
 func TestFailureCodesDoNotLeakOutput(t *testing.T) {

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/anemos-labs/reviewer/internal/queue"
-	"github.com/anemos-labs/reviewer/internal/webhook"
+	"github.com/anemos-labs/argus/internal/queue"
+	"github.com/anemos-labs/argus/internal/webhook"
 )
 
 // Exercise the path from signed HTTP requests through admission to actual

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/codemap"
-	"github.com/anemos-labs/reviewer/internal/github"
-	"github.com/anemos-labs/reviewer/internal/webhook"
+	"github.com/anemos-labs/argus/internal/codemap"
+	"github.com/anemos-labs/argus/internal/github"
+	"github.com/anemos-labs/argus/internal/webhook"
 )
 
 type removalRequest struct {

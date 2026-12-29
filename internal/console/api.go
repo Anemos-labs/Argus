@@ -14,13 +14,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/adminauth"
-	"github.com/anemos-labs/reviewer/internal/appconfig"
-	"github.com/anemos-labs/reviewer/internal/codemap"
-	"github.com/anemos-labs/reviewer/internal/github"
-	"github.com/anemos-labs/reviewer/internal/harness"
-	"github.com/anemos-labs/reviewer/internal/memory"
-	"github.com/anemos-labs/reviewer/internal/webhook"
+	"github.com/anemos-labs/argus/internal/adminauth"
+	"github.com/anemos-labs/argus/internal/appconfig"
+	"github.com/anemos-labs/argus/internal/codemap"
+	"github.com/anemos-labs/argus/internal/github"
+	"github.com/anemos-labs/argus/internal/harness"
+	"github.com/anemos-labs/argus/internal/memory"
+	"github.com/anemos-labs/argus/internal/webhook"
 )
 
 //go:embed web

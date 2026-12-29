@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/github"
-	"github.com/anemos-labs/reviewer/internal/webhook"
+	"github.com/anemos-labs/argus/internal/github"
+	"github.com/anemos-labs/argus/internal/webhook"
 )
 
 // Keep synthetic GitHub writes entirely in process.

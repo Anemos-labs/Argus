@@ -20,7 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/anemos-labs/reviewer/internal/github"
+	"github.com/anemos-labs/argus/internal/github"
 )
 
 // Change lists the inclusive ranges of lines written by a pull request.

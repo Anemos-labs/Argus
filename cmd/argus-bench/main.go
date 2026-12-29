@@ -13,7 +13,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/anemos-labs/reviewer/internal/bench"
+	"github.com/anemos-labs/argus/internal/bench"
 )
 
 func main() {

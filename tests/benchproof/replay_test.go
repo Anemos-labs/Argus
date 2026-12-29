@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anemos-labs/reviewer/internal/codemap"
-	"github.com/anemos-labs/reviewer/internal/memory"
+	"github.com/anemos-labs/argus/internal/codemap"
+	"github.com/anemos-labs/argus/internal/memory"
 )
 
 type fixture struct {

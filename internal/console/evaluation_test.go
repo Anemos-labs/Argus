@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/bench"
-	"github.com/anemos-labs/reviewer/internal/review"
+	"github.com/anemos-labs/argus/internal/bench"
+	"github.com/anemos-labs/argus/internal/review"
 )
 
 // No live runner is used in these tests. Use the actual planner on a local

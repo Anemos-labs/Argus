@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/github"
+	"github.com/anemos-labs/argus/internal/github"
 )
 
 const findingsJSON = `{"scan":"review-abcdef1","commit":"abcdef1234567","base":"0123456789","depth":"standard","phase":"done",

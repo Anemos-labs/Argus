@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/anemos-labs/reviewer/internal/harness"
+	"github.com/anemos-labs/argus/internal/harness"
 )
 
 // Only emit stable, allowlisted codes. External errors can include model

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/codemap"
-	"github.com/anemos-labs/reviewer/internal/github"
-	"github.com/anemos-labs/reviewer/internal/harness"
+	"github.com/anemos-labs/argus/internal/codemap"
+	"github.com/anemos-labs/argus/internal/github"
+	"github.com/anemos-labs/argus/internal/harness"
 )
 
 // TestLiveSyntheticReview exercises the actual runner on one self-contained

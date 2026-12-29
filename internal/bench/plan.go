@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/harness"
-	"github.com/anemos-labs/reviewer/internal/review"
+	"github.com/anemos-labs/argus/internal/harness"
+	"github.com/anemos-labs/argus/internal/review"
 )
 
 const protocol = "argus-bench/v1"

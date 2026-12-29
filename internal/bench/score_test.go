@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/anemos-labs/reviewer/internal/review"
+	"github.com/anemos-labs/argus/internal/review"
 )
 
 func finding(id, claim string, line int) review.Finding {

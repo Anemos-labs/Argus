@@ -17,7 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/anemos-labs/reviewer/internal/github"
+	"github.com/anemos-labs/argus/internal/github"
 )
 
 // Input is a write-only admin request. JSON responses expose only AppID.
