@@ -26,12 +26,29 @@ test('live topology updates without losing the selected dependency or map contro
   const scene=page.locator('.orbit');
   await scene.waitFor();
   // A visible DOM container alone is insufficient. Verify the renderer
-  // painted a non-empty center even if initial visibility records coalesced.
+  // painted visible labels even if initial visibility records coalesced.
   await page.waitForFunction(()=>{
-    const c=document.querySelector('.orbit canvas');
-    return c.width>300 && c.getContext('2d').getImageData((c.width+205*devicePixelRatio)/2,c.height/2,1,1).data[3]>0;
+    const c=document.querySelector('.orbit-overlay');
+    return c.width>300 && c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(x=>x>0);
   });
   const select=scene.locator('select');
+  const surface=scene.locator('.orbit-space');
+  const supportsGL=await surface.evaluate(c=>Boolean(c.getContext('webgl2')));
+  assert.equal(await surface.isVisible(),supportsGL);
+  if (supportsGL) {
+    const overlay=scene.locator('.orbit-overlay');
+    const scroll=await page.evaluate(()=>window.scrollY);
+    await overlay.hover();
+    await page.mouse.wheel(0,-120);
+    await page.waitForFunction(()=>document.querySelector('.orbit-camera button:nth-child(2)').textContent==='127%');
+    assert.equal(await page.evaluate(()=>window.scrollY),scroll);
+    await overlay.dispatchEvent('wheel',{deltaY:120,deltaMode:0,cancelable:true});
+    assert.equal(await role(scene,'Reset camera').innerText(),'100%');
+    await overlay.dispatchEvent('wheel',{deltaY:-3,deltaMode:1,cancelable:true});
+    assert.equal(await role(scene,'Reset camera').innerText(),'110%');
+    await role(scene,'Reset camera').click();
+    assert.equal(await surface.evaluate(c=>c.getContext('webgl2').getError()),0);
+  }
   const live=state.runs[0].live;
   if (process.env.ARGUS_TEST_PREVIEW) {
     await page.waitForTimeout(1700);
@@ -69,7 +86,7 @@ test('authenticated activity feed patches counters and preserves the camera unti
   }});
   const scene=page.locator('.orbit');
   await role(scene,'Expand map').click();
-  const camera=await scene.locator('canvas').elementHandle();
+  const camera=await scene.locator('.orbit-overlay').elementHandle();
   const bounds=await camera.boundingBox();
   assert.ok(bounds.width>1300 && bounds.height>860,JSON.stringify(bounds));
   live.groups[0].agents[1].events=354;

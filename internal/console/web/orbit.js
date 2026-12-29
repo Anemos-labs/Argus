@@ -61,19 +61,20 @@ function position(n,s,x,y,rx,ry,paused) {
   n.size = 1.65+depth*.78+Math.min(n.degree*.19,1.9)+(n.target?1.5:0);
   n.color = n.target?mint:n.changed?gold:ice;
 }
-function labels(c,s,x,y,focus,left) {
+export function labels(c,s,x,y,focus,left) {
   const boxes = [];
   c.font='500 11px'+mono;
   for (const n of [...s.nodes].sort((a,b)=>b.rank-a.rank)) {
+    if (n.occluded || n.x<left || n.x>s.w-6 || n.y<24 || n.y>s.h-28) continue;
     if (boxes.length >= (s.w<600?5:s.expanded?22:12)) break;
     const name=n.path.split('/').pop();
-    const label = s.expanded ? n.path.split('/').slice(-2).join('/') : name;
+    const label = s.expanded || s.eye ? n.path.split('/').slice(-2).join('/') : name;
     const text=label.length>23?'…'+label.slice(-22):label;
     const width=c.measureText(text).width+14;
     const px=Math.max(left,Math.min(s.w-width-9,n.x+(n.x>x?14:-width-14)));
     const py=n.y+(n.y>y?6:-26);
     if (py<60 || py>s.h-(s.w<=700?110:76) ||
-      (Math.abs(py+10-y)<52 && px<x+54 && px+width>x-54) ||
+      (Math.abs(py+10-y)<(s.eye?.r*.66||52) && px<x+(s.eye?.r*.64||54) && px+width>x-(s.eye?.r*.64||54)) ||
       boxes.some(box=>box.x<px+width+7 && box.x+box.w+7>px && Math.abs(box.y-py)<23)) continue;
     boxes.push({x:px,w:width,y:py});
     const color=n.path===focus?'#ffffff':n.color;

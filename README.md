@@ -10,7 +10,7 @@ Use **Overview** for setup progress, project status and recent activity. Once a 
 
 **Overview → Live activity** shows the active pass, elapsed time, and verified paths. Open a running job for its deadline and full team breakdown. While the page is visible, the console checks a small authenticated activity feed every second. Closing the page leaves the review running.
 
-* Drag the map to rotate it. Select a file to follow its incoming and outgoing links. **Expand** fills the window and **Pause** stops the motion while counters keep updating. The same controls work on a saved **Code map**.
+* Drag horizontally to orbit and vertically to tilt. In the 3D view, use the wheel or trackpad over the map to zoom. Select the percentage to reset the camera. Select a file to follow its incoming and outgoing links. **Expand** fills the window and **Pause** stops the motion while counters keep updating. The same controls work on a saved **Code map**.
 * Moving dots show the direction of sampled static dependencies. Green files belong to the current pass. The map cannot tell which files an individual agent read.
 * A diamond marks the lead process. Circles represent observed workers. Filled markers indicate a finished response. Signals come from changes in event counts. Tool turns consume tokens even if nobody has finished an answer.
 * The live agent sample shows up to 32 participants per process in order of observation. Counters reset on each pass and may change when Sleipnir reconciles usage. Argus keeps this feed in memory and discards it when the run ends. The run record keeps coverage, results and reported usage.

@@ -1,5 +1,6 @@
+import {spaceRenderer} from './space.js';
 import {h} from './ui.js';
-import {drawOrbit} from './orbit.js';
+import {drawOrbit, labels} from './orbit.js';
 
 // Reuse the same canvas during dashboard refreshes. Detached views are never
 // retained in a global cache (in particular across logout and org changes).
@@ -10,7 +11,12 @@ export function activityScene(run, saved = false) {
     previous.update(run);
     return previous.root;
   }
-  const canvas = h('canvas', {'aria-hidden':'true'});
+  const canvas = h('canvas', {class:'orbit-overlay','aria-hidden':'true'});
+  const space = h('canvas', {class:'orbit-space','aria-hidden':'true'});
+  const reset = h('button',{'aria-label':'Reset camera'},'Reset');
+  const plus = h('button',{'aria-label':'Zoom in'},'+');
+  const minus = h('button',{'aria-label':'Zoom out'},'−');
+  const camera = h('div','orbit-camera',minus,reset,plus);
   const title = h('strong'), totals = h('span');
   const motion = h('button', {'aria-label':'Pause map motion'});
   const expand = h('button', {'aria-label':'Expand map'});
@@ -22,10 +28,25 @@ export function activityScene(run, saved = false) {
   const guide = h('div','orbit-guide','◇ Lead   ○ Worker   ● Replied   ·   Arcs point to dependencies');
   const key = h('div','orbit-key');
   const root = h('section',{class:'orbit','aria-label':'Dependency constellation'},
-    canvas,roster,progress,guide,h('div','orbit-top',h('div','orbit-heading',title,totals),h('div','orbit-controls',motion,expand)),
+    canvas,space,camera,roster,progress,guide,h('div','orbit-top',h('div','orbit-heading',title,totals),h('div','orbit-controls',motion,expand)),
     h('div','orbit-base',key,select),info);
   const ctx = canvas.getContext('2d');
-  const scene = {nodes:[],links:[],groups:[],rotation:0,time:0,selected:'',hover:'',saved};
+  let renderer;
+  try {renderer=spaceRenderer(space);} catch { /* The 2D view remains usable. */ }
+  camera.hidden=space.hidden=!renderer;
+  space.addEventListener('webglcontextlost',()=>{
+    renderer=null;
+    space.hidden=camera.hidden=true;
+    scene.eye=null;
+    for (const n of scene.nodes) n.occluded=false;
+    invalidate();
+  });
+  function release() {
+    observer.disconnect();resize.disconnect();
+    renderer?.dispose();
+    renderer=null;
+  }
+  const scene = {nodes:[],links:[],groups:[],rotation:.32,pitch:.31,zoom:1,time:0,selected:'',hover:'',saved};
   let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let drag, frame, last, visible = false, dirty = true;
   const invalidate = () => {dirty = true;};
@@ -77,14 +98,16 @@ export function activityScene(run, saved = false) {
     const samePass = scene.pass===live.since;
     scene.pass = live.since;
     scene.groups = (live.groups || []).map((g,i)=>{
-      const prev = samePass && scene.groups[i];
+      const prev = samePass ? scene.groups[i] : null;
       const pulse = prev && g.events>prev.events ? scene.time : prev?.pulse ?? -10;
       const observed = (g.agents || []).map((a,j)=>({
-        ...a, fresh:!!prev && a.events>(prev.observed[j]?.events || 0)
+        ...a, fresh:!!prev && a.events>(prev.observed[j]?.events || 0),
+        pulse:prev && a.events>(prev.observed[j]?.events || 0)?scene.time:prev?.observed[j]?.pulse ?? -10
       }));
       return {...g,pulse,observed};
     });
     scene.stage = live.stage;
+    scene.agent=null;
     const scroll = roster.scrollTop;
     roster.hidden = !scene.groups.length;
     roster.replaceChildren(...scene.groups.map((g,i)=>{
@@ -95,7 +118,9 @@ export function activityScene(run, saved = false) {
           h('span','',g.expected?g.workers+'/'+g.expected:'Lead')),
         workers.length>0 && h('div','orbit-workers',workers.map((a,j)=>{
           const text=(a.main?'Lead':'Agent '+(j+1))+' · '+a.events+' events · '+a.responses+' turns'+(a.replied?' · Replied':'');
-          return h('span',{class:(a.main?'lead ':'')+(a.replied?'answered ':'')+(a.fresh?'signal':''),role:'img','aria-label':text,title:text});
+          return h('span',{class:(a.main?'lead ':'')+(a.replied?'answered ':'')+(a.fresh?'signal':''),role:'img','aria-label':text,title:text,
+            onpointerenter:()=>{scene.agent=[i,j];invalidate();},
+            onpointerleave:()=>{scene.agent=null;invalidate();}});
         })));
     }));
     roster.scrollTop = scroll;
@@ -121,6 +146,24 @@ export function activityScene(run, saved = false) {
     expand.setAttribute('aria-label',expand.textContent+' map');
     invalidate();
   }
+  function setZoom(value) {
+    scene.zoom=Math.min(3.5,Math.max(.4,value));
+    reset.textContent = Math.round(scene.zoom*100)+'%';
+    reset.title='Reset camera';
+    scene.hover='';
+    invalidate();
+  }
+  setZoom(1);
+  minus.onclick = () => setZoom(scene.zoom/1.2);
+  plus.onclick = () => setZoom(scene.zoom*1.2);
+  reset.onclick = () => {scene.rotation=.32;scene.pitch=.31;setZoom(1);choose('');};
+  canvas.addEventListener('wheel',event=>{
+    if (!renderer || !event.deltaY) return;
+    event.preventDefault();
+    const unit=event.deltaMode===1?16:event.deltaMode===2?canvas.clientHeight:1;
+    const delta=Math.max(-180,Math.min(180,event.deltaY*unit));
+    setZoom(scene.zoom*Math.exp(-delta*(event.ctrlKey?.008:.002)));
+  },{passive:false});
   motion.onclick = () => { paused = !paused; controls(); };
   expand.onclick = () => { root.classList.toggle('expanded'); controls(); expand.focus({preventScroll:true}); };
   root.onkeydown = e => {
@@ -139,6 +182,7 @@ export function activityScene(run, saved = false) {
     const rect = canvas.getBoundingClientRect();
     let best = 16, path = '';
     for (const n of scene.nodes) {
+      if (n.occluded) continue;
       const d = Math.hypot(n.x+rect.left-e.clientX,n.y+rect.top-e.clientY);
       if (d<best) { best=d; path=n.path; }
     }
@@ -146,27 +190,31 @@ export function activityScene(run, saved = false) {
   }
   canvas.onpointerdown = e => {
     canvas.setPointerCapture(e.pointerId);
-    drag = {x:e.clientX, angle:scene.rotation};
+    drag = {x:e.clientX,y:e.clientY,angle:scene.rotation,pitch:scene.pitch};
   };
   canvas.onpointermove = e => {
-    if (drag) scene.rotation = drag.angle+(e.clientX-drag.x)*.008;
+    if (drag) {
+      scene.rotation = drag.angle-(e.clientX-drag.x)*.008;
+      scene.pitch = Math.max(-1.48,Math.min(1.48,drag.pitch+(e.clientY-drag.y)*.007));
+    }
     scene.hover = drag?'':hit(e); invalidate();
   };
   canvas.onpointerleave = () => {scene.hover=''; invalidate();};
   canvas.onpointercancel = () => {drag=null;};
   canvas.onpointerup = e => {
-    if (drag && Math.abs(drag.x-e.clientX)<4) choose(hit(e));
+    if (drag && Math.hypot(drag.x-e.clientX,drag.y-e.clientY)<4) choose(hit(e));
     drag = null;
   };
   function animate(now) {
-    if (!root.isConnected) { observer.disconnect(); resize.disconnect(); return; }
+    if (!root.isConnected) { release(); return; }
     if (!visible) {frame=null;return;}
     frame = requestAnimationFrame(animate);
-    if (!dirty && (paused || now-last < 1000/30)) return;
+    if (!dirty && (paused || now-last < 1000/50)) return;
+    scene.frameMs = last ? now-last : 0;
     const delta = paused || !last ? 0 : Math.min(.08,(now-last)/1000);
     last = now;
     scene.time += delta;
-    if (!drag && !scene.hover && !scene.selected) scene.rotation += delta*.052;
+    if (!drag && !scene.hover && !scene.selected) scene.rotation += delta*.092;
     if (dirty) {
       scene.w = canvas.clientWidth; scene.h = canvas.clientHeight;
       const scale = Math.min(1.75,window.devicePixelRatio || 1);
@@ -176,11 +224,17 @@ export function activityScene(run, saved = false) {
       }
       dirty=false;
     }
-    if (scene.w && scene.h) drawOrbit(ctx,scene,paused);
+    if (!scene.w || !scene.h) return;
+    if (renderer) {
+      renderer.draw(scene,paused);
+      ctx.clearRect(0,0,scene.w,scene.h);
+      const left=scene.groups.length && scene.w>800 ? 205 : 0;
+      labels(ctx,scene,scene.eye.x,scene.eye.y,scene.hover||scene.selected,left+6);
+    } else drawOrbit(ctx,scene,paused);
   }
   const observer = new IntersectionObserver(entries=>{
     visible = entries.at(-1).isIntersecting;
-    if (!root.isConnected) { observer.disconnect(); resize.disconnect(); }
+    if (!root.isConnected) { release(); }
     else if (visible && !frame) {invalidate(); frame=requestAnimationFrame(animate);}
   });
   const resize = new ResizeObserver(invalidate);
