@@ -81,6 +81,9 @@ func filename(name string) string {
 	case "go.sum":
 		return "go.sum"
 	}
+	if action := actionsFilename(name); action != "" {
+		return action
+	}
 	if image := dockerFilename(base); image != "" {
 		return image
 	}
@@ -201,6 +204,9 @@ func parse(file string, data []byte) (snapshot, bool) {
 		return s, ok
 	case "Dockerfile", "Containerfile":
 		ok := s.parseDocker(data)
+		return s, ok
+	case "workflow.yml", "workflow.yaml":
+		ok := s.parseActions(data)
 		return s, ok
 	case "requirements.txt", "requirements.in", "requirements.pip",
 		"constraints.txt", "constraints.in", "constraints.pip":

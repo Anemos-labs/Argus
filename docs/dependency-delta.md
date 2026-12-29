@@ -42,6 +42,7 @@ false. Neither flag identifies an actual download or verifies a publisher.
 | `go.mod` | Single and grouped `require` declarations | Requires a module declaration. Allows ordinary `go` and `toolchain` directives. Comments, including `// indirect`, do not affect rows. Unhandled directives such as `replace` suppress the comparison. |
 | `go.sum` | `h1` records for archives and `go.mod` files separately | Matches module, version and record type. A new checksum record can coexist with old versions. Additions and removals stay separate because checksum history does not select a version. |
 | [Python requirements and constraints](#python-requirements-and-constraints) | Exact pins and optional inline SHA-256 | Skips markers and ranges. Includes, URLs and global options suppress the comparison. |
+| [GitHub Actions](action-declarations.md) | Literal step-level `uses` declarations in simple workflows | Supported tags and commit changes only. The comparison omits raw commit IDs. |
 | [Dockerfile and Containerfile](docker-declarations.md) | Literal `FROM` image labels, tag or digest changes and registry changes | Omits the registry and digest values. Image arguments and ambiguous syntax suppress the comparison. |
 
 Identifiers use a restricted ASCII grammar and conservative length, character
