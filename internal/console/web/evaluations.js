@@ -19,7 +19,9 @@ const corpora = [
   {id:'fixtures',label:'Core fixtures',max:8},
   {id:'challenge',label:'Challenge',max:12,focus:'Multi-file changes checked against written policies.'},
   {id:'selfreview',label:'Argus self-review',max:12,focus:'Synthetic Go changes to Argus itself.'},
-  {id:'constraints',label:'Constraints',max:8,focus:'Supported input ranges and closely matched controls.'}
+  {id:'constraints',label:'Constraints',max:8,focus:'Supported input ranges and closely matched controls.'},
+  {id:'continuity',label:'Project continuity',max:16,fullOnly:true,
+    focus:'Identical patches appear in projects with opposite contracts. All four blocks run together. Expected labels are withheld from reviewers.'}
 ];
 
 function availableCorpora({corpora: offered = ['fixtures']}) {
@@ -137,11 +139,13 @@ function runMatrix(ctx, available) {
     split.value = core ? fixtureSplit : 'holdout';
     holdout.hidden = core;
     holdout.textContent = core ? '' : item.max + ' cases · Holdout only. ' + item.focus;
-    const sizes = Array.from({length:item.max/2}, (_,i) => (i+1)*2);
-    sizes.push(0);
-    const requested = limit.value || '2';
-    limit.replaceChildren(...sizes.map(size => h('option', {value:size}, size ? size + ' cases' : 'All cases')));
-    limit.value = sizes.includes(Number(requested)) ? requested : '2';
+    const sizes = item.fullOnly ? [0] : [...Array.from({length:item.max/2}, (_,i) => (i+1)*2), 0];
+    // Leaving a full-only corpus must not select all cases on the next one.
+    const requested = limit.disabled || !limit.value ? sizes[0] : Number(limit.value);
+    limit.disabled = Boolean(item.fullOnly);
+    const all = item.fullOnly ? 'All ' + item.max + ' cases' : 'All cases';
+    limit.replaceChildren(...sizes.map(size => h('option', {value:size}, size ? size + ' cases' : all)));
+    limit.value = String(sizes.includes(requested) ? requested : sizes[0]);
     update();
   }
   function update() {
@@ -171,7 +175,7 @@ function runMatrix(ctx, available) {
     if (!data.has('arm')) throw new Error('Choose at least one configuration.');
     // Disabled controls are absent from FormData. Read the locked values
     // directly and retain the original payload for default fixture runs.
-    const request = {configs:data.getAll('arm').join(','), split:split.value, limit:Number(data.get('limit'))};
+    const request = {configs:data.getAll('arm').join(','), split:split.value, limit:Number(limit.value)};
     if (corpus.value !== 'fixtures') request.corpus = corpus.value;
     if (data.has('restricted')) request.restricted = true;
     return ctx.change('evaluations/run', request, 'Evaluation requested');

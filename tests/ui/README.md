@@ -15,6 +15,8 @@ The first suite intercepts all browser requests and serves local assets with a r
 
 The suite checks five viewport widths and flags serious or critical axe findings. These automated checks complement manual keyboard, screen reader and visual testing.
 
+First-install checks cover offline and live profiles, host-managed credentials, local provider status, manual GitHub App registration and webhook setup. Registration tests intercept navigation before any GitHub request. Runtime checks simulate a slow response, an overlapping check, isolation failure and expired sessions. They verify that provider and evaluation controls follow the latest state after success or failure. The shared `browser.cjs` harness only serves synthetic responses.
+
 Evaluation checks simulate deployments with different sets of benchmark corpora. They verify compatibility with legacy fixture requests, holdout-only splits and case limits for Challenge, Argus self-review and Constraints, explicit selection of evidence-only runs, and separate runtime and corpus labels in comparisons.
 
 Revision checks use synthetic PR metadata. They verify that previews and queueing are separate actions, stale or consumed approvals require a fresh preview, and restricted reviews require the file-only runtime. The tests also cover opt-in supply verification for matching commits and comparisons across Docker, file-only and evidence-only reports.

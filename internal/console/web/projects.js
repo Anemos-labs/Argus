@@ -1,5 +1,5 @@
 import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, field, select, table,
-  muted, hash, capitalize, date, relative, fmt, formDialog, modal, runtimeLabel, fileOnlyInfo} from './ui.js';
+  muted, hash, capitalize, date, relative, fmt, formDialog, modal, fileOnlyInfo} from './ui.js';
 import {feedbackSummary} from './feedback.js';
 import {previewReview} from './revision.js';
 
@@ -335,7 +335,7 @@ export function runDialog(ctx, project, map = false, number = null, previous = n
   });
 }
 
-function setup(ctx) {
+export function setup(ctx) {
   const replacing = ctx.system.github;
   const key = h('input', {type:'file', accept:'.pem,.key', required:true, name:'key'});
   const secret = h('input', {type:'password', name:'secret', required:true, autocomplete:'new-password',
@@ -346,9 +346,9 @@ function setup(ctx) {
     field('Numeric App ID', h('input', {name:'appId', type:'number', min:1, max:Number.MAX_SAFE_INTEGER,
       placeholder:'GitHub App ID', required:true, inputmode:'numeric'}), 'Use the App ID from the app settings page.'),
     field('Private key', key, 'Choose the GitHub PEM file with one RSA key of at least 2048 bits.'),
-    field('Webhook secret', secret, 'Use 32–512 bytes without leading or trailing spaces. Enter the same secret in GitHub.'),
+    field('Webhook secret', secret, 'Use 32–512 bytes without leading or trailing spaces. Argus requires this even for manual reviews. Use the same secret when enabling GitHub deliveries.'),
     replacing && checkbox('confirm', 'Replace the stored credentials', 'This can affect every connected project.', false, true),
-    h('small', 'privacy', icon('lock', 15), 'Credentials are sent to this Argus server only.')
+    h('small', 'privacy', icon('lock', 15), 'Argus stores these App credentials in a private, unencrypted file. Ask the host admin to protect the state volume. Keep provider logins out of this form.')
   ], replacing ? 'Replace credentials' : 'Save credentials', async data => {
     const file = data.get('key');
     if (!file.size || file.size > 65536) throw new Error('Select a valid PEM file up to 64 KB.');
@@ -596,47 +596,5 @@ export function projects(ctx, id) {
     ctx.projects.length ? panel('Repositories · ' + ctx.projects.length, search, list) :
       panel(null, null, empty('projects', 'Add your first project',
         'Connect a GitHub App to choose repositories, set review policies and build code maps.', connectButton(ctx)))
-  ];
-}
-
-function appInstructions() {
-  return h('details', 'guide', h('summary', '', 'GitHub App setup guide'),
-    h('ol', '',
-      h('li', '', 'Create a GitHub App under your organization’s developer settings.'),
-      h('li', '', 'Grant read access to Contents and Metadata. Grant read and write access to Pull requests and Issues. Enable Checks write permission for merge checks.'),
-      h('li', '', 'Subscribe to Pull request, Issue comment and Push events. Route the public HTTPS webhook to ',
-        h('code', '', '/webhook'), '. Keep the console and its API private.'),
-      h('li', '', 'Generate a private key, choose a webhook secret of at least 32 characters and save both here with the App ID.'),
-      h('li', '', 'Install the App on selected repositories. Return to Projects and choose Add project.'),
-      h('li', '', 'To enforce an enabled merge check, require Argus / review in the repository’s branch rules.')));
-}
-
-export function settings(ctx) {
-  const s = ctx.system;
-  return [
-    heading('Settings', 'Manage the GitHub App and inspect the review service across all organizations.'),
-    s.offline && note('This server is offline. Credentials can be stored, but discovery, indexing and PR reviews require host connectivity.', 'amber'),
-    h('div', 'split',
-      panel('GitHub App', ready(s.github, 'Configured', 'Setup required'),
-        h('dl', 'settings-list', setting('App', s.appName || '—'), setting('Bot mention', s.bot ? '@' + s.bot : '—'),
-          setting('Webhook', s.webhook ? 'Configured' : 'Not configured'), setting('Endpoint', h('code', '', '/webhook'))),
-        h('div', 'panel-actions', s.setupLocked ? muted('Credentials are managed on the host.') :
-          !ctx.demo && button(s.github ? 'Replace credentials' : 'Connect GitHub', () => setup(ctx), s.github ? 'key' : 'plus', s.github ? '' : 'primary')),
-        appInstructions()),
-      panel('Sleipnir', ready(s.engine || s.heimdallm, 'Available', 'Unavailable'),
-        h('dl', 'settings-list', setting('Review runtime',runtimeLabel(s.offline ? 'offline' : s.runtime)),
-          setting('Astra subscription', ready(s.engine, 'Available', 'Unavailable')),
-          setting('Heimdallm', ready(s.heimdallm, 'Available', 'Unavailable')),
-          setting('Default model', s.model || '—'), setting('Reasoning effort', capitalize(s.effort)),
-          setting('Review workers', fmt(s.workers)), setting('Active jobs', fmt(s.active)), setting('Waiting jobs', fmt(s.waiting))),
-        s.runtime === 'file-only' && h('p','panel-copy',fileOnlyInfo),
-        s.engineStatus && h('p', 'panel-copy', s.engineStatus),
-        !ctx.demo && !s.offline && s.runtime !== 'offline' && h('div','panel-actions',
-          h('a',{href:'/api/licenses/sleipnir',class:'text-link',target:'_blank',rel:'noopener noreferrer'},
-            icon('file',15),'Sleipnir v1.22.2 license')))),
-    panel('Console', null, h('dl', 'settings-list', setting('Version', s.version || '—'),
-      setting('GitHub network access', s.offline ? 'Offline' : 'Enabled'),
-      setting('Review policies', anchor('projects', 'Manage projects', 'text-link', 'projects')),
-      setting('Last map', date(ctx.data.projects.map(p => p.mapAt).filter(Boolean).sort().at(-1))))),
   ];
 }

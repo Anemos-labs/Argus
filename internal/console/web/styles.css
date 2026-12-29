@@ -285,7 +285,7 @@ nav .count {margin-left:auto;min-width:21px;padding:1px 5px;text-align:center;bo
 .banner.sample {background:var(--gold-bg);color:var(--gold)}
 .banner.disconnected {background:#351e26;color:var(--red)}
 .banner .button.quiet {color:inherit;min-height:26px;font-size:12px;padding:3px 8px;border-color:color-mix(in srgb,currentColor 26%,transparent)}
-#refresh[aria-busy] svg {animation:rotation 1s linear infinite}
+#refresh[aria-busy] svg,#runtime-recheck[aria-busy] svg {animation:rotation 1s linear infinite}
 @keyframes rotation {to {transform:rotate(360deg)}}
 
 /* Layout, data tables and reusable panels */
@@ -334,6 +334,32 @@ summary {cursor:pointer;color:var(--soft);font-size:13px;font-weight:550}
 summary:hover {color:var(--gold)}
 .guide ol {font-size:13px;line-height:1.7;color:var(--muted);padding-left:20px}
 .guide li {margin-top:12px}
+.setup-next {
+  display:flex;align-items:center;justify-content:space-between;gap:18px;padding:20px var(--pad);border-radius:var(--r);
+  border:1px solid #494339;background:linear-gradient(114deg,#26252a,#191e29 80%);min-width:0
+}
+.setup-next .eyebrow {color:var(--gold);margin-bottom:4px}
+.setup-next h2 {font-size:19px;letter-spacing:-.025em}
+.setup-next p {max-width:700px;font-size:13px;margin-top:2px}
+.setup-next>.button {flex:none}
+.setup-panels>.panel {display:flex;flex-direction:column}
+.setup-panels .panel-top .icon {color:var(--muted)}
+.setup-panels .settings-list {padding-bottom:0}
+.setup-copy,.engine-status {font-size:13px;line-height:1.55;color:var(--muted);margin:0 var(--pad) 16px}
+.setup-panels .settings-list+.setup-copy {border-top:1px solid var(--rule);padding-top:13px}
+.engine-status {padding:10px 13px;background:var(--canvas);border-radius:8px;color:var(--soft)}
+.setup-panels .panel-actions {margin-top:0;font-size:12px}
+.setup-panels .guide:first-of-type {margin-top:auto}
+.setup-panels .guide code {color:var(--soft);font-size:12px}
+.console-stats {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 42px}
+@media(max-width:750px) {
+  .setup-next {align-items:flex-start;flex-direction:column;gap:12px}
+  .console-stats {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:400px) {
+  .setting {flex-wrap:wrap;gap:5px 10px}
+  .setting dd {margin-inline-start:auto}
+}
 .empty {display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:220px;padding:36px 20px;text-align:center;gap:9px}
 .empty .symbol {width:50px;height:50px;border-radius:14px;color:var(--gold);margin-bottom:6px}
 .empty h3 {font-size:17px}

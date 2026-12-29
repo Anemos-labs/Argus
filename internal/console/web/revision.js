@@ -85,7 +85,8 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
     const changed = previous && ['head','base','baseRef'].some(key => previous[key] && previous[key] !== preview[key]);
     previous = {head:preview.head,base:preview.base,baseRef:preview.baseRef};
     const restricted = preview.restricted || !preview.private;
-    const allowed = preview.allowed && (!restricted || ctx.system.runtime === 'file-only');
+    const needsIsolation = restricted && ctx.system.runtime !== 'file-only';
+    const allowed = preview.allowed && !needsIsolation;
     const prior = supplyReport(ctx.runs,preview.supplyRun,project,preview);
     const status = h('div',{class:'form-error',role:'alert',hidden:true});
     const revision = h('div','revision-details',
@@ -104,8 +105,8 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
     const body = h('div','dialog-content',revision,
       changed && note('The target branch or commits changed since your last view. Check the new head and base before approving.','amber'),
       restricted && note(restriction,'amber'),
-      !allowed && note(restricted ? 'Review blocked. This project needs an available file-only worker.' :
-        'Review blocked by the current project policy. Check the service status in Settings.','red'),
+      !allowed && note(needsIsolation ? 'Review blocked. This project needs an available file-only worker.' :
+        'Review blocked. Check the project settings and recheck the review provider in Settings before requesting a new preview.','red'),
       allowed && !restricted && note('This review uses the displayed commits and can publish comments on GitHub. Eligible project memories may be included.'),
       allowed && project.models?.length > 0 && note('Heimdallm will receive source context. External charges may apply.','amber'),
       allowed && preview.supplyRun && (prior ? h('div','supply-approval',

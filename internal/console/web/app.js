@@ -1,6 +1,7 @@
 import {h, icon, anchor, button, iconButton, eyebrow, field, modal, muted, toast, tick} from './ui.js';
 import {overview, reviews, reviewDetail} from './reviews.js';
-import {projects, settings} from './projects.js';
+import {projects} from './projects.js';
+import {settings} from './readiness.js';
 import {memory, codeMap} from './knowledge.js';
 import {evaluations} from './evaluations.js';
 import {sample} from './sample.js';
@@ -27,6 +28,7 @@ let failure = '';
 let updating = false;
 let pending = false;
 let drawer;
+let runtimeCheck;
 
 const logo = () => h('div', 'brand', h('img', {src: './icon.svg', width: 37, height: 37, alt: ''}), 'Argus');
 const owner = repo => repo.split('/')[0];
@@ -60,7 +62,7 @@ async function request(path, data, tag = '') {
 // request. Neither the credential nor any review data goes to browser storage.
 function signIn(message = '') {
   sequence++;
-  snapshot = demo = undefined;
+  snapshot = demo = runtimeCheck = undefined;
   fetched = failure = scope = stateTag = '';
   pending = updating = false;
   view = {};
@@ -197,6 +199,28 @@ async function change(path, data, message, route) {
   toast(message);
 }
 
+async function recheckRuntime() {
+  if (!snapshot || demo || snapshot.system.offline || runtimeCheck?.busy) return;
+  const focused = document.activeElement.id === 'runtime-recheck';
+  const check = runtimeCheck = {busy:true};
+  render();
+  try {
+    const result = await access('engine/refresh', {});
+    if (result?.ok !== true) throw new Error('Argus could not confirm the runtime check.');
+  } catch (err) {
+    check.error = err.message;
+  }
+  // A failed worker check can disable both providers and evaluations.
+  // Authentication changes discard the old request and its result.
+  if (runtimeCheck !== check) return;
+  check.busy = false;
+  check.finished = new Date().toISOString();
+  await refresh(true);
+  if (focused && document.activeElement === document.body && runtimeCheck === check) {
+    document.getElementById('runtime-recheck')?.focus({preventScroll:true});
+  }
+}
+
 function go(path) {
   if (location.hash === '#/' + path) render();
   else location.hash = '/' + path;
@@ -230,7 +254,8 @@ function context() {
   const projects = data.projects.filter(inScope);
   const runs = data.runs.filter(inScope).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   return {scope, orgs, projects, runs, data, system: data.system, demo: Boolean(demo), view, go, get: path => access(path), post: access, change,
-    chooseScope, toggleDemo, update: patch => { Object.assign(view, patch); render(); }};
+    chooseScope, toggleDemo, runtimeCheck, recheckRuntime, failure,
+    update: patch => { Object.assign(view, patch); render(); }};
 }
 
 function navigation(ctx, current) {

@@ -15,12 +15,15 @@ type evaluationBundle struct {
 }
 
 var packagedHoldouts = [...]struct {
-	id    string
-	limit int
+	id       string
+	cases    int
+	fullOnly bool
 }{
-	{"challenge", 12},
-	{"selfreview", 12},
-	{"constraints", 8},
+	{"challenge", 12, false},
+	{"selfreview", 12, false},
+	{"constraints", 8, false},
+	// Every shorter prefix splits at least one opposing-project block.
+	{"continuity", 16, true},
 }
 
 func validCorpusSelection(id, split string, limit int) bool {
@@ -32,7 +35,7 @@ func validCorpusSelection(id, split string, limit int) bool {
 	}
 	for _, h := range packagedHoldouts {
 		if id == h.id {
-			return split == "holdout" && limit <= h.limit
+			return split == "holdout" && limit <= h.cases && (!h.fullOnly || limit == 0)
 		}
 	}
 	return false
@@ -85,8 +88,8 @@ func evaluationBundles(fixtures, root string) []evaluationBundle {
 		// Validate the actual paired snapshots once at startup without a
 		// worker. StartMatrix plans them again before touching stored data.
 		opts := bench.Defaults()
-		opts.Corpus, opts.Split = path, "holdout"
-		if _, err := bench.Preview(opts); err == nil {
+		opts.Corpus, opts.Split, opts.Configs = path, "holdout", "A"
+		if plan, err := bench.Preview(opts); err == nil && (!h.fullOnly || plan.Planned == h.cases) {
 			found = append(found, evaluationBundle{id: h.id, path: path, dir: dir})
 		}
 	}

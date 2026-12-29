@@ -1,129 +1,7 @@
-// This browser harness intercepts every request. It never reads a token,
-// uses an installation, sends a webhook, or starts a model.
 const assert = require('node:assert/strict');
-const {test, before, after} = require('node:test');
-const path = require('node:path');
-const {chromium,firefox,webkit} = require('playwright');
-const engine = {chromium,firefox,webkit}[process.env.ARGUS_UI_BROWSER || 'chromium'];
+const {test} = require('node:test');
 const axe = require('axe-core');
-
-const web = path.resolve(__dirname, '../../internal/console/web');
-const origin = 'http://127.0.0.1:40331';
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
-const role = (page, name) => page.getByRole('button', {name, exact:true});
-const link = (page, name) => page.getByRole('link', {name, exact:true});
-const heading = (page, name) => page.getByRole('heading', {name, exact:true});
-const last = calls => calls.at(-1);
-const revision = (number,changes = {}) => ({
-  number,head:'a'.repeat(40),base:'b'.repeat(40),baseRef:'main',private:true,restricted:false,draft:false,
-  allowed:true,permit:'synthetic-approval-' + number,...changes
-});
-const project = (repo, id) => ({
-  repo, id, branch:'main', installation:42, repositoryId:100, private:true, enabled:true,
-  automatic:false, depth:'standard', team:8, budget:4, timeoutMinutes:90, memoryDays:30,
-  gate:'off', rules:[], models:[], memories:[], map:null, mapAt:null
-});
-const fixture = () => ({
-  projects:[project('Lyra/merchant','p1'),project('Atlas/client','p2')],
-  system:{version:'test', workers:2, waiting:0, active:0, github:true, engine:true, heimdallm:false,
-    model:'Example model', effort:'medium', runtime:'docker', appName:'Test installation', bot:'argus', webhook:true, offline:false},
-  runs:[], evaluations:null
-});
-
-let browser;
-before(async () => { browser = await engine.launch(); });
-after(async () => { await browser?.close(); });
-
-async function session(t, {state = fixture(), signedIn = true, respond, respondState, width = 1360} = {}) {
-  const page = await browser.newPage({viewport:{width, height:920}, serviceWorkers:'block'});
-  const errors = [], calls = [];
-  t.after(async () => {
-    await page.close();
-    assert.deepEqual(errors, []);
-  });
-  page.setDefaultTimeout(10000);
-  page.on('pageerror', err => errors.push(err.message));
-  page.on('console', msg => {
-    if (msg.type() === 'error' && !msg.text().includes('Failed to load resource')) errors.push(msg.text());
-  });
-  await page.route('**/*', async route => {
-    const req = route.request();
-    const url = new URL(req.url());
-    if (url.origin !== origin) {
-      errors.push('Unexpected network destination');
-      return route.abort();
-    }
-    if (url.pathname.startsWith('/api/')) {
-      const target = url.pathname + url.search;
-      if (req.method() === 'POST') {
-        if (req.headers()['x-argus'] !== '1' || req.headers()['content-type'] !== 'application/json' ||
-            req.headers().origin !== origin) errors.push('Missing same-origin JSON headers');
-      }
-      if (target === '/api/login') {
-        signedIn = req.postDataJSON().token === 'synthetic-token';
-        return route.fulfill({status:signedIn ? 200 : 401, json:signedIn ? {ok:true} : {error:'Access denied'}});
-      }
-      if (!signedIn) return route.fulfill({status:401, json:{error:'Authentication required'}});
-      if (target === '/api/state') return route.fulfill(respondState?.(req.headers()) || {json:state});
-      if (target === '/api/logout') {
-        signedIn = false;
-        return route.fulfill({json:{ok:true}});
-      }
-      const call = {target, method:req.method(), data:req.postDataJSON()};
-      calls.push(call);
-      return route.fulfill(respond?.(call) || {json:target.endsWith('/preview') ? revision(call.data.number) : {ok:true}});
-    }
-    const file = url.pathname.slice(1) || 'index.html';
-    if (!/^[a-z0-9.-]+$/.test(file) || file.startsWith('.')) {
-      errors.push('Unexpected asset');
-      return route.abort();
-    }
-    return route.fulfill({path:path.join(web, file),headers:{'Content-Security-Policy':csp}});
-  });
-  await page.goto(origin);
-  await page.locator('h1').waitFor();
-  return {page, calls, state, expire:() => {signedIn = false;}};
-}
-
-async function navigate(page, target) {
-  await page.evaluate(target => {
-    if (location.hash === '#/' + target) return;
-    return new Promise(resolve => {
-      window.addEventListener('hashchange', () => resolve(), {once:true});
-      location.hash = '/' + target;
-    });
-  }, target);
-  await page.waitForFunction(target => (
-    document.querySelector('nav a[aria-current]')?.getAttribute('href') === '#/' + target.split('/')[0]
-  ), target);
-}
-
-async function submit(page, label) {
-  const dialog = page.getByRole('dialog');
-  await role(dialog, label).click();
-  await dialog.waitFor({state:'hidden'});
-}
-
-async function approveReview(page) {
-  await role(page,'Preview revision').click();
-  const dialog = page.getByRole('dialog',{name:'Confirm review'});
-  assert.equal(await role(dialog,'Start review').isDisabled(),true);
-  await dialog.getByLabel(/I approve reviewing PR/).check();
-  await role(dialog,'Start review').click();
-  await dialog.waitFor({state:'hidden'});
-}
-
-async function auditLayout(page) {
-  await page.evaluate(() => document.fonts.ready);
-  return page.evaluate(async () => {
-    const violations = (await window.axe.run(document)).violations
-      .filter(v=>['serious','critical'].includes(v.impact)).map(v=>v.id + ' ' + v.nodes[0].target);
-    for (const node of [document.documentElement,...document.querySelectorAll('dialog[open]')]) {
-      if (node.scrollWidth > node.clientWidth+1) violations.push(node.tagName + ' overflow');
-    }
-    return violations;
-  });
-}
+const {role,link,heading,last,revision,project,fixture,origin,session,navigate,submit,approveReview,auditLayout} = require('./browser.cjs');
 
 test('same-origin login, failed attempt, session expiry and sign out leave no browser storage', async t => {
   const {page, expire} = await session(t, {signedIn:false});
@@ -382,6 +260,21 @@ test('restricted previews require a file-only deployment and never offer confirm
   assert.equal(await role(dialog,'Start review').count(),0);
   await role(dialog,'Cancel').click();
   assert.deepEqual(calls,[{target:'/api/projects/p1/preview',method:'POST',data:{number:72}}]);
+});
+
+test('a blocked file-only preview points to current provider and project settings', async t => {
+  const state = fixture();
+  state.system.runtime = 'file-only';
+  const {page,calls} = await session(t,{state,respond:call => ({json:revision(call.data.number,
+    {allowed:false,permit:'',restricted:call.data.number === 18})})});
+  for (const number of [17,18]) {
+    const dialog = await previewDialog(page,number);
+    await dialog.getByText(/recheck the review provider in Settings/).waitFor();
+    assert.equal(await dialog.getByText(/needs an available file-only worker/).count(),0);
+    assert.equal(await role(dialog,'Start review').count(),0);
+    await role(dialog,'Cancel').click();
+  }
+  assert.deepEqual(calls.map(call => call.target),['/api/projects/p1/preview','/api/projects/p1/preview']);
 });
 
 test('review permits are ephemeral, commit-bound and single-use even after failed submission', async t => {

@@ -4,6 +4,7 @@ import {connectButton, runControl, runDialog, reviewerAvailable, modelList} from
 import {findingActions} from './feedback.js';
 import {projectNoteButton} from './knowledge.js';
 import {reviewSafety, pendingSupply} from './revision.js';
+import {serviceStatus} from './readiness.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
   critical:'red', high:'orange', medium:'amber', low:'blue'};
@@ -110,6 +111,7 @@ function findingEvidence(finding) {
 function onboarding(ctx) {
   const s = ctx.system;
   const available = !s.offline && s.github;
+  const provider = !s.offline && (s.engine || s.heimdallm);
   const step = (done, glyph, title, desc) => h('li', '',
     h('div', 'mini-icon ' + (done ? 'green' : ''), icon(done ? 'check' : glyph, 18)),
     h('div', 'stack', h('strong', '', title), h('span', 'muted', desc)));
@@ -118,23 +120,22 @@ function onboarding(ctx) {
     h('section', 'intro',
       h('div', 'intro-content', eyebrow('Getting started'),
         h('h2', '', !s.github ? 'Connect your GitHub App' : available ? 'Choose a repository' : 'GitHub credentials saved'),
-        h('p', '', !s.github ? 'Give Argus access to selected repositories. Set a review policy for each project and track findings here.' :
-          available ? 'Add a project to map the default branch and review its pull requests.' :
+        h('p', '', !s.github ? s.setupLocked ? 'Ask the host admin to configure the App. Check Settings for host requirements and installation steps.' :
+          s.offline ? 'You can save App credentials offline. The host admin must enable a live profile before adding repositories or running reviews.' :
+          'Install the App on selected repositories, then save its credentials. You can start manual reviews without a public webhook.' :
+          available ? 'Add a project to map its default branch. Review policies and project memory stay scoped to each repository.' :
           'This deployment is offline. Enable GitHub access on the host before adding repositories.'),
         actions(connectButton(ctx), button('Explore sample data', ctx.toggleDemo, 'eye'))),
       h('img', {src:'./illustration.svg', alt:''})),
     h('div', 'overview-grid',
-      panel('Setup checklist', muted((s.github ? '1' : '0') + ' of 3'),
+      panel('Setup checklist', muted((Number(Boolean(s.github)) + Number(Boolean(provider))) + ' of 4'),
         h('ol', 'steps',
-          step(s.github, 'key', 'Configure GitHub', 'Save the App ID, private key and webhook secret.'),
-          step(false, 'projects', 'Add a project', 'Choose a repository from an installation and set review limits.'),
-          step(false, 'reviews', 'Run a review', 'Start with a pull request number or enable automatic reviews.'))),
-      panel('Service status', anchor('settings', 'Settings', 'text-link'),
-        h('dl', 'settings-list',
-          h('div', 'setting', h('dt', '', 'GitHub App'), h('dd', '', s.github ? badge('Configured','green') : badge('Needs setup','amber'))),
-          h('div', 'setting', h('dt', '', 'Network'), h('dd', '', s.offline ? badge('Offline') : badge('Enabled','green'))),
-          h('div', 'setting', h('dt', '', 'Sleipnir'), h('dd', '', s.engine || s.heimdallm ? badge('Available','green') : badge('Unavailable','amber'))),
-          h('div', 'setting', h('dt', '', 'Review workers'), h('dd', '', fmt(s.workers))))))];
+          step(s.github, 'key', 'Configure GitHub', s.setupLocked ? 'App credentials are managed by the host admin.' : 'Save the App ID, private key and webhook secret.'),
+          step(false, 'projects', 'Add a project', 'Select a repository from the installation and build its code map.'),
+          step(provider, 'engine', 'Check the review runtime', provider ? 'Local checks passed. A test run can verify provider access.' :
+            'Ask the host admin to provision a dedicated provider login, then recheck in Settings.'),
+          step(false, 'reviews', 'Test a manual review', 'Confirm a known pull request revision. Eligible reviews can publish to GitHub.'))),
+      serviceStatus(ctx))];
 }
 
 function historyChart(runs, count) {

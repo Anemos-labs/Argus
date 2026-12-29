@@ -15,7 +15,7 @@ import (
 	"github.com/anemos-labs/argus/internal/review"
 )
 
-// All four synthetic directories live under a temporary root. The public
+// All synthetic directories live under a temporary root. The public
 // constructor sees an ordinary custom path. Only this test substitutes a
 // temporary directory for the installation root, with no external worker.
 func packagedEvaluator(t *testing.T) (*Evaluator, <-chan bench.Options) {
@@ -26,7 +26,7 @@ func packagedEvaluator(t *testing.T) (*Evaluator, <-chan bench.Options) {
 	}
 	fixtures := filepath.Join(root, "fixtures")
 	writeEvaluationPair(t, fixtures, "dev", "")
-	for name, pairs := range map[string]int{"challenge": 6, "selfreview": 6, "constraints": 4} {
+	for name, pairs := range map[string]int{"challenge": 6, "selfreview": 6, "constraints": 4, "continuity": 8} {
 		for pair := range pairs {
 			writeEvaluationPair(t, filepath.Join(root, name), "holdout", fmt.Sprintf("%s%d-", name, pair))
 		}
@@ -56,7 +56,7 @@ func packagedEvaluator(t *testing.T) (*Evaluator, <-chan bench.Options) {
 		t.Fatal("a custom directory exposed its siblings")
 	}
 	e.bundles = evaluationBundles(fixtures, root)
-	if !slices.Equal(e.Corpora(), []string{"fixtures", "challenge", "selfreview", "constraints"}) {
+	if !slices.Equal(e.Corpora(), []string{"fixtures", "challenge", "selfreview", "constraints", "continuity"}) {
 		t.Fatal("missing packaged holdouts")
 	}
 	return e, called
@@ -133,7 +133,7 @@ func TestEvaluationMatrixInvalidChoices(t *testing.T) {
 			t.Fatal("unrecognized browser input reached the filesystem")
 		}
 	}
-	for _, id := range []string{"challenge", "selfreview", "constraints"} {
+	for _, id := range []string{"challenge", "selfreview", "constraints", "continuity"} {
 		for _, split := range []string{"dev", "all", " holdout", ""} {
 			if err := e.StartMatrix("D", split, 2, id, false); err != ErrEvaluationOptions {
 				t.Fatal("a holdout selection accepted an unsupported split")
@@ -255,7 +255,7 @@ func TestEvaluationBundleReplaced(t *testing.T) {
 	if err := e.StartMatrix("A", "holdout", 2, "challenge", false); err != ErrEvaluationDisabled {
 		t.Fatal("a replacement directory ran under a prior selection")
 	}
-	if got := e.Corpora(); !slices.Equal(got, []string{"fixtures", "selfreview", "constraints"}) {
+	if got := e.Corpora(); !slices.Equal(got, []string{"fixtures", "selfreview", "constraints", "continuity"}) {
 		t.Fatal("missing or changed packages affected unrelated choices")
 	}
 }
@@ -274,7 +274,7 @@ func TestEvaluationMatrixAdminAPI(t *testing.T) {
 	}
 	raw := f.call("/api/state", nil, 200)
 	if err := json.Unmarshal(raw, &state); err != nil || !state.System.Benchmark ||
-		!slices.Equal(state.System.Corpora, []string{"fixtures", "challenge", "selfreview", "constraints"}) ||
+		!slices.Equal(state.System.Corpora, []string{"fixtures", "challenge", "selfreview", "constraints", "continuity"}) ||
 		strings.Contains(string(raw), filepath.Dir(e.defaults.Corpus)) {
 		t.Fatal("dashboard omitted available corpus IDs or exposed the installation path")
 	}
@@ -301,6 +301,13 @@ func TestEvaluationMatrixAdminAPI(t *testing.T) {
 			t.Fatal("constraints launch lost the selected case count or evidence mode")
 		}
 	}
+	req["corpus"] = "continuity"
+	f.call(path, req, 400)
+	req["limit"] = 0
+	f.call(path, req, 200)
+	if opts := selectedOptions(t, e, called); !opts.Restricted || opts.Split != "holdout" || opts.Limit != 0 || filepath.Base(opts.Corpus) != "continuity" {
+		t.Fatal("continuity request did not use a complete holdout")
+	}
 	req["corpus"] = e.defaults.Corpus
 	if raw := f.call(path, req, 400); strings.Contains(string(raw), e.defaults.Corpus) {
 		t.Fatal("invalid selection disclosed a path")
@@ -308,5 +315,55 @@ func TestEvaluationMatrixAdminAPI(t *testing.T) {
 	f.call(path, map[string]any{"configs": "A,B,C", "split": "dev", "limit": 0}, 200)
 	if opts := selectedOptions(t, e, called); opts != e.defaults {
 		t.Fatal("legacy admin API launch changed its default matrix")
+	}
+}
+
+func TestContinuityUsesCompleteHoldout(t *testing.T) {
+	e, called := packagedEvaluator(t)
+	for _, restricted := range []bool{false, true} {
+		for limit := 1; limit <= 18; limit++ {
+			if err := e.StartMatrix("A", "holdout", limit, "continuity", restricted); err != ErrEvaluationOptions {
+				t.Fatalf("continuity accepted explicit limit %d", limit)
+			}
+		}
+		if err := e.StartMatrix("A,B,C,D,E", "holdout", 0, "continuity", restricted); err != nil {
+			t.Fatal(err)
+		}
+		o := selectedOptions(t, e, called)
+		s, err := bench.Preview(o)
+		if err != nil || s.Planned != 80 || s.Completed != 0 || s.Failed != 0 || o.Restricted != restricted ||
+			o.Limit != 0 || o.Cases != "" || o.Suite != "" || o.Split != "holdout" || filepath.Base(o.Corpus) != "continuity" {
+			t.Fatal("incomplete or filtered continuity matrix")
+		}
+	}
+}
+
+func TestContinuityUnavailableWithIncompletePackage(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fixtures := filepath.Join(root, "fixtures")
+	writeEvaluationPair(t, fixtures, "dev", "")
+	for pair := range 9 {
+		writeEvaluationPair(t, filepath.Join(root, "continuity"), "holdout", fmt.Sprintf("pair%d-", pair))
+		bundles := evaluationBundles(fixtures, root)
+		if (len(bundles) == 1) != (pair == 7) {
+			t.Fatal("only a complete 16-case continuity package may be offered")
+		}
+	}
+}
+
+// Check only aggregate dry plans. The console and its tests never need
+// individual holdout identifiers, labels or source code.
+func TestFrozenContinuityDryPlan(t *testing.T) {
+	for _, mode := range []string{"", bench.FileOnlyRuntime, bench.EvidenceOnlyRuntime} {
+		o := bench.Defaults()
+		o.Corpus, o.Split, o.Configs = "../../benchmarks/continuity", "holdout", "A,B,C,D,E"
+		o.FileOnly, o.Restricted = mode != "", mode == bench.EvidenceOnlyRuntime
+		plan, err := bench.Preview(o)
+		if err != nil || plan.Runtime != mode || plan.Planned != 80 || plan.Completed != 0 || plan.Failed != 0 {
+			t.Fatal("the full continuity dry plan must schedule 80 trials without starting any workers")
+		}
 	}
 }
