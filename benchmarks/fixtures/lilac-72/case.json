@@ -1,0 +1,18 @@
+{
+  "id": "lilac-72",
+  "suite": "context",
+  "split": "holdout",
+  "language": "python",
+  "title": "Fold each banner batch into an artist dictionary",
+  "pair": "banner",
+  "expected": [
+    {
+      "path": "ribbonbox/state.py",
+      "start": 2,
+      "end": 2,
+      "category": "recency",
+      "pattern": "(?i)\\bolder\\b|stale|out[ -]of[ -]order|arrival order|version|latest|most recent|revok|withdraw",
+      "description": "Last arrival wins even when it is an older decision. A delayed approval can undo a more recent withdrawal."
+    }
+  ]
+}

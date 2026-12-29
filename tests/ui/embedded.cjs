@@ -1,0 +1,153 @@
+// Exercise the actual Go embed, security headers and auth middleware on a
+// throwaway loopback listener with a synthetic token and a fresh test App key.
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const {spawn, execFileSync} = require('node:child_process');
+const {randomBytes,generateKeyPairSync} = require('node:crypto');
+const {once} = require('node:events');
+const {mkdtempSync,rmSync,mkdirSync,writeFileSync} = require('node:fs');
+const {tmpdir} = require('node:os');
+const {join,resolve} = require('node:path');
+const {createInterface} = require('node:readline');
+const {chromium,firefox} = require('playwright');
+
+async function openService(t, catalog) {
+  const dir = mkdtempSync(join(tmpdir(), 'argus-console-test-'));
+  const bin = join(dir,'reviewer');
+  let service, browser;
+  t.after(async () => {
+    await browser?.close();
+    if (service && service.exitCode == null && service.signalCode == null) {
+      const exited = once(service,'exit');
+      service.kill('SIGTERM');
+      await exited;
+    }
+    rmSync(dir, {recursive:true,force:true});
+  });
+  if (catalog) {
+    mkdirSync(join(dir,'state'), {mode:0o700});
+    writeFileSync(join(dir,'state','catalog.json'), JSON.stringify(catalog), {mode:0o600});
+  }
+  execFileSync('go', ['build','-o',bin,'./cmd/reviewer'], {cwd:resolve(__dirname,'../..')});
+  const token = randomBytes(32).toString('hex');
+  service = spawn(bin, [], {cwd:dir,env:{REVIEWER_ADMIN_TOKEN:token,
+    REVIEWER_STATE:join(dir,'state'),REVIEWER_LIVE:'false',REVIEWER_ADMIN_ADDR:'127.0.0.1:0'}});
+  const reader = createInterface({input:service.stderr});
+  const [line] = await once(reader,'line');
+  const ready = JSON.parse(line);
+  assert.equal(ready.live,false);
+  assert.match(ready.admin,/^127\.0\.0\.1:\d+$/);
+  const origin = 'http://' + ready.admin;
+  browser = await (process.env.ARGUS_UI_BROWSER === 'firefox' ? firefox : chromium).launch();
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  const problems = [];
+  await page.route('**/*', route => {
+    if (new URL(route.request().url()).origin === origin) return route.continue();
+    problems.push('Unexpected network destination');
+    return route.abort();
+  });
+  page.on('pageerror', err => problems.push(err.message));
+  page.on('console', msg => {
+    if (msg.type() === 'error' && !msg.text().includes('401')) problems.push(msg.text());
+  });
+  const home = await page.goto(origin);
+  assert.match(home.headers()['content-security-policy'],/script-src 'self'/);
+  assert.equal(home.headers()['x-content-type-options'],'nosniff');
+  const password = page.getByLabel('Console access token');
+  await password.fill(token);
+  await page.getByRole('button',{name:'Sign in'}).click();
+  const response = page.waitForResponse(r => r.url().endsWith('/api/state') && r.status() === 304);
+  await page.getByRole('button',{name:'Refresh state'}).click();
+  await response;
+  const cookies = await page.context().cookies();
+  assert.equal(cookies.length,1);
+  assert.equal(cookies[0].httpOnly,true);
+  assert.equal(cookies[0].sameSite,'Strict');
+  assert.equal(await page.evaluate(async () => {
+    await document.fonts.ready;
+    return document.fonts.check('14px Inter') && document.fonts.check('26px Manrope');
+  }),true);
+  return {page, password, problems};
+}
+
+test('embedded Argus serves fonts, exchanges a session and saves offline setup', {timeout:90000}, async t => {
+  const {page, password, problems} = await openService(t);
+  await page.getByRole('button',{name:'Connect GitHub'}).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel(/Numeric App ID/).fill('42');
+  const {privateKey} = generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs1',format:'pem'}});
+  await dialog.getByLabel(/Private key/).setInputFiles({
+    name:'generated-test.pem',mimeType:'text/plain',buffer:Buffer.from(privateKey)});
+  await dialog.getByLabel(/Webhook secret/).fill(randomBytes(24).toString('hex'));
+  await dialog.getByRole('button',{name:'Save credentials'}).click();
+  await page.getByRole('heading',{name:'Settings'}).waitFor();
+  await page.getByText('GitHub App 42').waitFor();
+  assert.equal((await page.content()).includes('-----BEGIN'), false);
+  await page.reload();
+  await page.getByText('GitHub App 42').waitFor();
+  await page.getByRole('button',{name:'Sign out'}).click();
+  await password.waitFor();
+  assert.equal((await page.context().cookies()).length,0);
+  assert.deepEqual(problems,[]);
+});
+
+test('real offline API persists rules and scoped memory, then removes only the selected project', {timeout:90000}, async t => {
+  const projects = ['Orbit','Gallery'].map((name,i) => ({
+    id:'44-' + (100 + i), installation:44, repositoryId:100+i, repo:'Lyra/' + name, private:true,
+    branch:'main',enabled:true,automatic:false,depth:'standard',team:8,budget:4,timeoutMinutes:90,
+    memoryDays:30,gate:'off',rules:[],models:[]
+  }));
+  const runs = Array.from({length:20}, (_,index) => {
+    const createdAt = new Date(Date.now()-3600000*(index+1)).toISOString();
+    return {id:'run' + index, repo:projects[0].repo, projectId:projects[0].id, number:100-index, status:'completed',
+      createdAt, startedAt:createdAt,finishedAt:createdAt,depth:'standard',team:8,reason:'manual',message:'Test run',findings:[]};
+  });
+  const {page,problems} = await openService(t,{version:1,projects,runs});
+  const dialog = page.getByRole('dialog');
+  const button = (name,scope=page) => scope.getByRole('button',{name,exact:true});
+  const submit = async name => {
+    await button(name,dialog).click();
+    await dialog.waitFor({state:'hidden'});
+  };
+  await page.getByRole('link',{name:'Projects',exact:true}).click();
+  await page.getByRole('link',{name:'Lyra/Orbit',exact:true}).click();
+  await button('Edit settings').click();
+  await dialog.getByLabel('GitHub merge check').selectOption('high');
+  await button('Add rule').click();
+  await dialog.getByLabel('Rule name').fill('Service tests');
+  await dialog.getByLabel('When this changes').fill('service/**');
+  await dialog.getByLabel('Require a separate change').fill('tests/**');
+  await submit('Save settings');
+  await page.getByText('Service tests').waitFor();
+
+  await button('Memory').click();
+  await button('Add memory').click();
+  await dialog.getByLabel(/Review note/).fill('Review total calculation');
+  await dialog.getByLabel(/Evidence files/).fill('src/total.go');
+  await submit('Save memory');
+  await page.locator('.memory-entry').getByText('Pending').waitFor();
+  await button('Add memory').click();
+  await dialog.getByLabel(/Review note/).fill('Test new features');
+  await dialog.getByLabel('Scope').selectOption('org');
+  await submit('Save memory');
+  await page.reload();
+  await page.getByText('Test new features').waitFor();
+  await page.getByLabel('Project',{exact:true}).selectOption('44-101');
+  await page.waitForURL('**/#/memory/44-101');
+  assert.equal(await page.getByText('Review total calculation').count(),0);
+  await page.getByText('Test new features').waitFor();
+
+  await page.getByRole('link',{name:'Projects',exact:true}).click();
+  await page.getByRole('link',{name:'Lyra/Orbit',exact:true}).click();
+  await button('Remove project').click();
+  await dialog.getByLabel(/Type Lyra\/Orbit to confirm/).fill('Lyra/Orbit');
+  await submit('Remove project');
+  await page.waitForURL('**/#/projects');
+  await page.reload();
+  await page.getByRole('link',{name:'Lyra/Gallery',exact:true}).waitFor();
+  assert.equal(await page.getByText('Lyra/Orbit').count(),0);
+  await page.getByRole('link',{name:'Memory',exact:true}).click();
+  await page.getByText('Test new features').waitFor();
+  assert.deepEqual(problems,[]);
+});

@@ -1,0 +1,153 @@
+# A separate, explicit deployment. Requires the external network policy and
+# sandbox gateway described in docs/isolation.md and docs/sandbox.md.
+name: argus-live
+
+x-private-env: &private-env
+  HTTP_PROXY: ""
+  http_proxy: ""
+  HTTPS_PROXY: ""
+  https_proxy: ""
+  NO_PROXY: ""
+  no_proxy: ""
+  FTP_PROXY: ""
+  ftp_proxy: ""
+  ALL_PROXY: ""
+  all_proxy: ""
+
+x-limits: &limits
+  user: "${ARGUS_UID:?set ARGUS_UID}:${ARGUS_GID:?set ARGUS_GID}"
+  restart: unless-stopped
+  init: true
+  ipc: none
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges=true"]
+  cpus: 0.75
+  mem_limit: 192m
+  memswap_limit: 192m
+  pids_limit: 96
+  ulimits:
+    core: 0
+    nofile: 1024
+  logging:
+    driver: local
+    options:
+      max-file: "3"
+      max-size: 5m
+
+x-egress: &egress
+  <<: *limits
+  image: argus-egress:local
+  pull_policy: never
+  environment: *private-env
+
+services:
+  broker:
+    <<: *egress
+    build:
+      context: ../..
+      dockerfile: deploy/isolated/Dockerfile.live
+      target: egress
+    command: ["broker"]
+    networks: [outbound]
+    environment:
+      <<: *private-env
+      ARGUS_GITHUB_IPV4: ${ARGUS_GITHUB_IPV4:?pin github.com}
+      ARGUS_API_IPV4: ${ARGUS_API_IPV4:?pin api.github.com}
+      ARGUS_CHATGPT_IPV4: ${ARGUS_CHATGPT_IPV4:?pin chatgpt.com}
+      ARGUS_AUTH_IPV4: ${ARGUS_AUTH_IPV4:?pin auth.openai.com}
+    volumes:
+      - type: bind
+        source: ${ARGUS_HOME:?set absolute ARGUS_HOME}/egress
+        target: /run/argus-egress
+        bind: {create_host_path: false}
+
+  bridge:
+    <<: *egress
+    command: ["bridge"]
+    network_mode: none
+    depends_on: [broker]
+    volumes:
+      - type: bind
+        source: ${ARGUS_HOME}/egress
+        target: /run/argus-egress
+        bind: {create_host_path: false}
+        read_only: true
+    healthcheck:
+      test: ["CMD", "/argus-egress", "ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  reviewer:
+    <<: *limits
+    image: argus-live:local
+    pull_policy: never
+    build:
+      context: ../..
+      dockerfile: deploy/isolated/Dockerfile.live
+      target: live
+      args:
+        ARGUS_VERSION: ${ARGUS_VERSION:-dev}
+    # Only the bridge's loopback, no external interface or published ports.
+    network_mode: service:bridge
+    depends_on:
+      bridge:
+        condition: service_healthy
+        restart: true
+    cpus: 4
+    mem_limit: 4g
+    memswap_limit: 4g
+    pids_limit: 512
+    stop_grace_period: 60s
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777
+    environment:
+      <<: *private-env
+      REVIEWER_LIVE: "true"
+      REVIEWER_SOCKET: /var/lib/argus/run/admin.sock
+      REVIEWER_WEBHOOK_SOCKET: /var/lib/argus/webhook/github.sock
+      REVIEWER_STATE: /var/lib/argus/state
+      REVIEWER_ADMIN_TOKEN_FILE: /run/secrets/argus-admin
+      REVIEWER_CHATGPT_FILE: /run/argus-auth/chatgpt.json
+      REVIEWER_SANDBOX_IMAGE: ${ARGUS_SANDBOX_IMAGE:?set pinned sandbox image}
+      REVIEWER_WORK: ${ARGUS_HOME}/work
+      HTTPS_PROXY: http://127.0.0.1:18080
+      NO_PROXY: localhost,127.0.0.1
+    volumes:
+      - type: bind
+        source: ${ARGUS_HOME}/run
+        target: /var/lib/argus/run
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARGUS_HOME}/webhook
+        target: /var/lib/argus/webhook
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARGUS_HOME}/state
+        target: /var/lib/argus/state
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARGUS_HOME}/admin.token
+        target: /run/secrets/argus-admin
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARGUS_HOME}/engine
+        target: /run/argus-engine
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARGUS_HOME}/work
+        target: ${ARGUS_HOME}/work
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARGUS_HOME}/auth
+        target: /run/argus-auth
+        bind: {create_host_path: false}
+
+networks:
+  outbound:
+    external: true
+    name: ${ARGUS_EGRESS_NETWORK:?provide a dedicated outbound-only network with LAN and host denied}

@@ -1,0 +1,18 @@
+{
+  "id": "coral-89",
+  "suite": "context",
+  "split": "dev",
+  "language": "javascript",
+  "title": "Index the gallery labels once per tour",
+  "pair": "cabinet",
+  "expected": [
+    {
+      "path": "catalog.js",
+      "start": 4,
+      "end": 4,
+      "category": "scope",
+      "pattern": "(?i)\\brooms?\\b|colli(?:de|sion)|same (?:slot|number)|duplicate slot|different (?:gallery|exhibit)|cross[ -]room",
+      "description": "A slot number is local to a room. The index collapses same-numbered exhibits and can return a different room\u2019s label."
+    }
+  ]
+}

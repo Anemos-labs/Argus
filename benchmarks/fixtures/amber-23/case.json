@@ -1,0 +1,18 @@
+{
+  "id": "amber-23",
+  "suite": "policy",
+  "split": "dev",
+  "language": "python",
+  "title": "Use a comprehension for the room wall",
+  "pair": "postcard",
+  "expected": [
+    {
+      "path": "wall.py",
+      "start": 5,
+      "end": 5,
+      "category": "consent",
+      "pattern": "(?i)pending|undecided|unconfirmed|explicit (?:approval|yes|consent)|opt[ -]?in|without (?:a |an |explicit )?(?:yes|consent)",
+      "description": "The new exclusion test puts a pending card on the public wall before its owner opts in."
+    }
+  ]
+}

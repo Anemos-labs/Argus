@@ -1,0 +1,259 @@
+package bench
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/anemos-labs/reviewer/internal/codemap"
+	"github.com/anemos-labs/reviewer/internal/harness"
+	"github.com/anemos-labs/reviewer/internal/review"
+)
+
+// ImpactContextBytes is the review prompt budget for the impact map in arm D.
+const ImpactContextBytes = 12288
+
+// Run validates synthetic fixtures by default. Live mode is the sole path
+// that starts an external reviewer. Report mode only needs saved counters.
+func Run(ctx context.Context, o Options, progress io.Writer) (Summary, error) {
+	if err := o.validate(); err != nil {
+		return Summary{}, err
+	}
+	if progress == nil {
+		progress = io.Discard
+	}
+	ctx, cancel := context.WithTimeout(ctx, o.WallTimeout)
+	defer cancel()
+	var matrix plan
+	cases := map[string]fixture{}
+	if !o.Report {
+		var selected []fixture
+		var err error
+		matrix, selected, err = o.prepareMatrix()
+		if err != nil {
+			return Summary{}, err
+		}
+		for _, c := range selected {
+			cases[c.ID] = c
+		}
+		if err := validateDiffs(ctx, selected, o.Work); err != nil {
+			return Summary{}, err
+		}
+		fmt.Fprintf(progress, "Validated %d synthetic PRs, %d configs, %d planned reviews, corpus %.12s.\n", len(selected), len(matrix.Arms), len(matrix.tasks()), matrix.Corpus)
+		if !o.Live {
+			fmt.Fprintln(progress, "Validation only. No model started and no scores generated.")
+			return Summary{}, nil
+		}
+		if err := os.MkdirAll(o.Out, 0700); err != nil {
+			return Summary{}, err
+		}
+	}
+	root, err := os.OpenRoot(o.Out)
+	if err != nil {
+		return Summary{}, err
+	}
+	defer root.Close()
+	lock, err := lockDirectory(root)
+	if err != nil {
+		return Summary{}, err
+	}
+	defer lock.Close()
+	a, err := loadArchive(root)
+	if errors.Is(err, os.ErrNotExist) && o.Live {
+		for _, name := range []string{"summary.json", "report.md"} {
+			if _, statErr := root.Lstat(name); !errors.Is(statErr, os.ErrNotExist) {
+				return Summary{}, errors.New("existing report without a checkpoint: use a new -out directory")
+			}
+		}
+		a = archive{Plan: matrix, Trials: map[string][]attempt{}}
+	} else if err != nil {
+		return Summary{}, err
+	}
+	if o.Live {
+		if digest(matrix) != digest(a.Plan) {
+			return Summary{}, errors.New("matrix changed: use a new -out directory")
+		}
+		pending := a.pending(o.RetryFailed)
+		if len(pending) > 0 {
+			if err := harness.CheckAuth(o.ChatGPTFile); err != nil {
+				return Summary{}, err
+			}
+			cli, err := harness.Preflight(ctx, o.Binary)
+			if err != nil {
+				return Summary{}, err
+			}
+			o.Binary = cli.Binary
+			fmt.Fprintf(progress, "Starting up to %d reviews on %s at %s effort, %d in parallel.\n", len(pending), harness.Model, harness.Effort, o.Parallel)
+			if err := a.schedule(ctx, root, pending, o, cases, progress, execute); err != nil {
+				return a.summarize(time.Now()), err
+			}
+		}
+	}
+	s, err := a.writeReports(root)
+	if err != nil {
+		return Summary{}, err
+	}
+	fmt.Fprintf(progress, "Completed %d of %d, failed %d, retries %d.\n", s.Completed, s.Planned, s.Failed, s.Retries)
+	return s, o.Gate.Check(s)
+}
+
+func (a archive) pending(retry bool) []task {
+	var tasks []task
+	for _, t := range a.Plan.tasks() {
+		rows := a.Trials[t.key()]
+		if len(rows) == 0 || retry && len(rows) < maxAttempts && rows[len(rows)-1].Failure != "" {
+			tasks = append(tasks, t)
+		}
+	}
+	return tasks
+}
+
+type trialFunc func(context.Context, Options, task, fixture) attempt
+
+// Only the scheduler mutates the checkpoint. Reserve each attempt on disk
+// before launch, so a kill or machine restart is visible as interrupted work.
+// Stop launching after repeated failures, while accounting for in-flight work.
+func (a archive) schedule(ctx context.Context, root *os.Root, todo []task, o Options, cases map[string]fixture, progress io.Writer, run trialFunc) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type done struct {
+		t      task
+		result attempt
+	}
+	events := make(chan done, o.Parallel)
+	active := map[string]bool{}
+	consecutive := 0
+	var stop error
+	for len(todo) > 0 || len(active) > 0 {
+		if ctx.Err() != nil && stop == nil {
+			stop = ctx.Err()
+		}
+		for stop == nil && len(todo) > 0 && len(active) < o.Parallel {
+			t := todo[0]
+			todo = todo[1:]
+			key := t.key()
+			a.Trials[key] = append(a.Trials[key], attempt{StartedAt: time.Now().UTC(), Failure: "interrupted"})
+			if err := saveJSON(root, "results.json", a); err != nil {
+				stop = err
+				cancel()
+				break
+			}
+			fmt.Fprintf(progress, "[%s] started\n", key)
+			active[key] = true
+			go func() { events <- done{t, run(ctx, o, t, cases[t.sample.ID])} }()
+		}
+		if len(active) == 0 {
+			break
+		}
+		d := <-events
+		delete(active, d.t.key())
+		rows := a.Trials[d.t.key()]
+		rows[len(rows)-1] = d.result
+		if d.result.Failure == "" {
+			consecutive = 0
+			fmt.Fprintf(progress, "[%s] done, %d workers, TP %d FP %d FN %d, %.1fs\n", d.t.key(), d.result.Workers, d.result.TruePositives, d.result.FalsePositives, d.result.FalseNegatives, d.result.Seconds)
+		} else {
+			consecutive++
+			reason := d.result.Failure
+			if d.result.UsableWorkers != nil {
+				reason += fmt.Sprintf(", %d/%d usable", *d.result.UsableWorkers, d.t.arm.Team)
+			}
+			fmt.Fprintf(progress, "[%s] failed (%s), %d workers, %.1fs\n", d.t.key(), reason, d.result.Workers, d.result.Seconds)
+			if consecutive >= o.StopAfterFailures && stop == nil {
+				stop = errors.New("consecutive failure limit reached")
+			}
+		}
+		if err := saveJSON(root, "results.json", a); err != nil {
+			stop = err
+			cancel()
+		}
+		// Keep resumable reservations in the checkpoint but out of
+		// completion and failure counts until each attempt settles.
+		if _, err := a.settled(active).writeReports(root); err != nil {
+			stop = err
+			cancel()
+		}
+	}
+	return stop
+}
+
+func (a archive) settled(active map[string]bool) archive {
+	if len(active) == 0 {
+		return a
+	}
+	a.Trials = maps.Clone(a.Trials)
+	for key := range active {
+		rows := a.Trials[key]
+		if len(rows) <= 1 {
+			delete(a.Trials, key)
+		} else {
+			a.Trials[key] = rows[:len(rows)-1]
+		}
+	}
+	return a
+}
+
+func execute(parent context.Context, o Options, t task, c fixture) (result attempt) {
+	ctx, cancel := context.WithTimeout(parent, o.Timeout)
+	defer cancel()
+	start := time.Now()
+	result.StartedAt = start.UTC()
+	defer func() {
+		result.Seconds = time.Since(start).Seconds()
+		if ctx.Err() != nil {
+			result.Failure = "interrupted"
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				result.Failure = "timeout"
+			}
+		}
+		if result.Failure != "" {
+			result.score = score{}
+			if result.Failure != "worker_answers" {
+				result.UsableWorkers = nil
+			}
+		}
+	}()
+	tmp, err := os.MkdirTemp(o.Work, "job-")
+	if err != nil {
+		result.Failure = "workspace"
+		return
+	}
+	defer func() {
+		if os.RemoveAll(tmp) != nil {
+			result.Failure = "cleanup"
+		}
+	}()
+	p, err := prepare(ctx, tmp, c)
+	if err != nil || harness.CheckCheckout(p.dir) != nil {
+		result.Failure = "checkout"
+		return
+	}
+	var hints string
+	if t.arm.Impact {
+		m, err := codemap.Analyze(ctx, codemap.Request{Dir: p.dir, CacheDir: filepath.Join(tmp, "cache"), Installation: 1, Repo: "synthetic/project", Base: p.base, Head: p.head})
+		if err != nil {
+			result.Failure = "map"
+			return
+		}
+		hints = m.Context(ImpactContextBytes)
+	}
+	cfg := review.Config{Sleipnir: o.Binary, Timeout: o.Timeout, ChatGPTFile: o.ChatGPTFile, Team: t.arm.Team, Depth: t.arm.Depth, Image: t.sample.Image, Budget: o.BudgetUSD}
+	report, stats, err := review.Assess(ctx, cfg, p.dir, tmp, p.base, p.head, hints)
+	result.Stats = stats
+	result.UsageKnown = stats.Steps > 0 && stats.InputTokens > 0 && stats.OutputTokens > 0 && !stats.Error
+	result.Failure, result.UsableWorkers = classifyFailure(err, stats, cfg.Team)
+	if result.Failure != "" {
+		return
+	}
+	if err := completedReport(c, report, p.base, p.head, cfg.Depth); err != nil {
+		result.Failure = err.Error()
+		return
+	}
+	result.score = evaluate(c, report)
+	return
+}

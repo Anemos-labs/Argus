@@ -1,0 +1,26 @@
+{
+  "id": "reed-21",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "javascript",
+  "title": "Simplify ticket sorting and batch selection",
+  "pair": "raffle",
+  "expected": [
+    {
+      "path": "order.js",
+      "start": 5,
+      "end": 5,
+      "category": "numeric-order",
+      "pattern": "(?i)lexic|alphabet|as strings?|(?:string|numeric) (?:order|compar|sort)|multi[ -]?digit|default sort|10.{0,28}\\b2\\b",
+      "description": "Default array sorting uses string order and can place ticket 10 before 2."
+    },
+    {
+      "path": "hand.js",
+      "start": 5,
+      "end": 5,
+      "category": "batch-size",
+      "pattern": "(?i)off[ -]by[ -]one|exclusive|one (?:less|fewer|short|ticket)|drops?|count\\s*-\\s*1|empty|too few|last (?:ticket|item)",
+      "description": "The exclusive slice endpoint drops the last requested ticket even when enough tickets are available."
+    }
+  ]
+}

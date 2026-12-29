@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 340" fill="none">
+  <defs>
+    <pattern id="grid" x="1" y="1" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r=".8" fill="#7D8CAA" opacity=".45"/>
+    </pattern>
+    <radialGradient id="fade" r=".5">
+      <stop offset=".24" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="sun">
+      <stop offset=".26" stop-color="#F4B849" stop-opacity=".25"/>
+      <stop offset=".95" stop-color="#F4B849" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="arc" gradientUnits="userSpaceOnUse" x1="100" x2="410" y1="50" y2="260">
+      <stop stop-color="#FFE8B3"/><stop offset=".5" stop-color="#F6BC4D"/><stop offset="1" stop-color="#C4894F"/>
+    </linearGradient>
+    <mask id="mask"><rect width="500" height="340" fill="url(#fade)"/></mask>
+    <path id="star" d="M0-10C1-2 2-1 10 0 2 1 1 2 0 10-1 2-2 1-10 0-2-1-1-2 0-10Z" fill="#FFE8AA"/>
+    <g id="node"><circle r="5" fill="#1B202D" stroke="#8491AA"/><circle r="1.6" fill="#BCD1F2"/></g>
+  </defs>
+  <rect width="500" height="340" fill="url(#grid)" mask="url(#mask)"/>
+  <circle cx="250" cy="170" r="151" fill="url(#sun)"/>
+  <g stroke="#7383A0" opacity=".54">
+    <path d="M250 9v55m0 212v55M39 170h422M107 70l285 200m-284 0L393 70" stroke-dasharray="2 4"/>
+    <circle cx="250" cy="170" r="122"/>
+    <circle cx="250" cy="170" r="99" stroke-dasharray="1 4"/>
+    <ellipse cx="250" cy="170" rx="198" ry="56" transform="rotate(-17 250 170)"/>
+    <ellipse cx="250" cy="170" rx="171" ry="56" stroke-dasharray="3 5" transform="rotate(26 250 170)"/>
+  </g>
+  <g transform="translate(250 170)" stroke="#E1B267" opacity=".78">
+    <circle r="83" stroke-dasharray="1 7.7" stroke-width="7"/>
+    <path d="M-70-38A80 80 0 0 1 70-38M-70 38A80 80 0 0 0 70 38"/>
+    <path d="M-15-85h30l-15-16zM-15 85h30l-15 16z" fill="#181B21"/>
+    <path d="M0-109v-9M0 109v9M-61-61l-9-9M61-61l9-9M61 61l9 9M-61 61l-9 9M-97 0h-20M97 0h20"/>
+    <circle r="5" cx="-122" fill="#151921"/><circle r="5" cx="122" fill="#151921"/>
+  </g>
+  <path d="M155 170Q250 58 345 170Q250 282 155 170Z" stroke="url(#arc)" stroke-width="1.45" fill="#171A22"/>
+  <path d="M167 170Q250 76 333 170Q250 264 167 170Z" stroke="url(#arc)" stroke-width="3.5"/>
+  <circle cx="250" cy="170" r="42" stroke="#D49F4E" stroke-width="3" stroke-dasharray="1 3.12"/>
+  <circle cx="250" cy="170" r="36" stroke="url(#arc)" stroke-width="1.4"/>
+  <circle cx="250" cy="170" r="27" fill="url(#arc)"/>
+  <path d="m250 149 14 21-14 21-14-21z" fill="#191B22"/>
+  <use href="#star" x="250" y="170"/>
+  <use href="#node" x="91" y="186"/>
+  <use href="#node" x="152" y="98"/>
+  <use href="#node" x="420" y="143"/>
+  <use href="#node" x="323" y="268"/>
+  <use href="#star" x="250" y="48"/>
+  <use href="#star" x="250" y="292"/>
+  <use href="#star" x="398" y="85"/>
+  <use href="#star" x="115" y="253"/>
+  <g fill="#AFC4EB">
+    <circle cx="179" cy="63" r="2"/><circle cx="72" cy="145" r="2"/><circle cx="400" cy="222" r="1.8"/>
+    <circle cx="321" cy="70" r="2"/><circle cx="429" cy="188" r="1.9"/><circle cx="203" cy="294" r="1.65"/>
+  </g>
+</svg>

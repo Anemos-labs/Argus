@@ -1,0 +1,148 @@
+import {h, svg, anchor, button, formDialog, field, heading, panel, badge, empty, note, table, select, muted, hash, capitalize, date, fmt, pct, duration} from './ui.js';
+
+const money = value => Number.isFinite(value) ? '$' + value.toFixed(4) : '—';
+const points = value => Number.isFinite(value) ? (value > 0 ? '+' : '') + fmt(value * 100) + ' pp' : '—';
+const label = config => h('div', 'arm', h('strong', '', config.id),
+  h('div', 'stack', capitalize(config.depth) + (config.impact ? ' + map' : ''), h('small', '', config.team + ' agents')));
+
+// Keep a common zero baseline. Report undefined rates separately so a
+// configuration with no completed trials never appears to have scored zero.
+function comparisonChart(ctx, configs) {
+  const metrics = [
+    ['f1','F1 score',pct,'Harmonic mean of precision and recall on completed trials.'],
+    ['precision','Precision',pct,'Share of predicted findings that matched an expected finding.'],
+    ['recall','Recall',pct,'Share of expected findings matched in completed trials.'],
+    ['recall_floor','Recall floor',pct,'Recall counting failed and unstarted trials as missed labels.'],
+    ['clean_false_alarm_rate','False alarms',pct,'Share of clean controls that drew a finding. Lower is better.'],
+    ['location_accuracy','Location accuracy',pct,'Share of text matches with a correct source location.'],
+    ['twin_pass_rate','Twin pass rate',pct,'Share of completed positive and control pairs that both passed.'],
+    ['median_seconds','Median runtime',duration,'Median elapsed time of completed trials.'],
+    ['p95_seconds','P95 runtime',duration,'95th percentile of elapsed time on completed trials.'],
+    ['input_tokens','Input tokens',fmt,'Recorded input across all attempts. Missing usage is excluded.'],
+    ['output_tokens','Output tokens',fmt,'Recorded output across all attempts. Missing usage is excluded.']
+  ];
+  const [key, labelText, format, description] = metrics.find(([key]) => key === ctx.view.metric) || metrics[0];
+  const control = select('Compare metric', metrics.map(([key,label]) => [key,label]), key,
+    event => ctx.update({metric:event.target.value}));
+  const values = configs.map(c => format === fmt && (!c.attempts || c.missing_usage >= c.attempts) ? null : c[key]);
+  const limit = format === pct ? 1 : Math.max(...values.filter(Number.isFinite),1);
+  const smaller = ['clean_false_alarm_rate','median_seconds','p95_seconds'].includes(key);
+  return panel('Compare configurations', control,
+    h('div', 'compare', configs.map((c, index) => {
+      const value = values[index];
+      const known = Number.isFinite(value);
+      return h('div', 'compare-row', label(c),
+        h('div', 'measure', known ? svg('svg',{viewBox:'0 0 100 10', preserveAspectRatio:'none', 'aria-hidden':'true'},
+          svg('rect',{width:Math.max(0,Math.min(100,100*value/limit)),height:10, class:smaller ? 'inverse' : 'normal'})) :
+          h('span', 'unknown', 'No data')),
+        h('strong', '', format(value)));
+    })),
+    h('p', 'panel-copy', description, ' ', labelText, ' scale from zero to ', format(limit), '.'));
+}
+
+function quality(configs) {
+  return table(['Configuration', 'Completed', 'Precision', 'Recall', 'Recall floor', 'F1', 'Location', 'False alarms'],
+    configs.map(c => [label(c), fmt(c.completed) + ' / ' + fmt(c.planned), pct(c.precision), pct(c.recall), pct(c.recall_floor),
+      h('div', 'score', pct(c.f1), Number.isFinite(c.f1) && h('progress', {value:c.f1, max:1, 'aria-label':'F1 for ' + c.id})),
+      pct(c.location_accuracy), pct(c.clean_false_alarm_rate)]));
+}
+
+function costs(configs) {
+  return table(['Configuration','Attempts','Failed','Retries','Min workers','Input tokens','Output tokens','Median','P95','Billed','List estimate','Missing usage'],
+    configs.map(c => [label(c),fmt(c.attempts),fmt(c.failed),fmt(c.retries),c.completed ? fmt(c.worker_min) : '—',
+      fmt(c.input_tokens), fmt(c.output_tokens),
+      duration(c.median_seconds),duration(c.p95_seconds),c.attempts > c.missing_usage ? money(c.cost_usd) : '—',c.attempts > c.missing_usage ? money(c.list_usd) : '—',fmt(c.missing_usage)]));
+}
+
+function comparisons(rows) {
+  return panel('Paired trials', null,
+    table(['Left vs right','Pairs','Excluded','Wins','Ties','Losses','F1 difference','95% interval'],
+      rows.map(c => [h('strong','', c.left + ' vs ' + c.right),fmt(c.pairs),fmt(c.excluded),fmt(c.wins),fmt(c.ties),fmt(c.losses),
+        points(c.delta_f1),Number.isFinite(c.low_95) && Number.isFinite(c.high_95) ? points(c.low_95) + ' to ' + points(c.high_95) : '—'])),
+    h('p', 'panel-copy', 'Each pair covers one fixture and round completed by both configurations. Wins and positive F1 differences favor the left configuration. Differences use percentage points.'));
+}
+
+function breakdown(ctx, rows) {
+  const filters = ['split','language','suite'];
+  const selects = filters.map(key => {
+    const values = [...new Set(rows.map(row => row[key]))].sort();
+    return select(capitalize(key), [['','All ' + key + 's'], ...values.map(value => [value,value])],
+      ctx.view[key] || '', event => ctx.update({[key]:event.target.value}));
+  });
+  const filtered = rows.filter(row => filters.every(key => !ctx.view[key] || row[key] === ctx.view[key]));
+  return panel('By benchmark', null, h('div','filters',selects),
+    filtered.length ? table(['Configuration','Split','Suite','Language','Trials','Precision','Recall','F1'],
+      filtered.map(c => [label(c), c.split, c.suite, c.language, fmt(c.completed), pct(c.precision), pct(c.recall), pct(c.f1)])) :
+      empty('search', 'No matching benchmarks', 'Try a different language, suite or split.'));
+}
+
+function runMatrix(ctx) {
+  const options = [['A','Survey'], ['B','Standard'], ['C','Deep'], ['D','Standard with impact map']];
+  const count = h('small', {role:'status'});
+  const inputs = options.map(([value]) => h('input', {type:'checkbox', name:'arm', value, checked:value !== 'D', onchange:update}));
+  const limit = select('Cases per configuration', [[2,'2 cases'],[4,'4 cases'],[6,'6 cases'],[8,'8 cases'],[0,'All cases']], 2, update, {name:'limit'});
+  function update() {
+    const selected = inputs.filter(input => input.checked).length;
+    count.textContent = limit.value === '0' ? 'All available cases for ' + selected + ' configurations.' :
+      selected * Number(limit.value) + ' planned trials, one at a time.';
+  }
+  update();
+  formDialog('Start evaluation', [
+    h('fieldset', 'matrix', h('legend', '', 'Configurations'),
+      options.map(([id, label],i) => h('label', 'check-field', inputs[i], id + ' · ' + label))),
+    h('div', 'fields', field('Split', select('Split', [['dev','Development'],['holdout','Holdout']], 'dev', null, {name:'split'})),
+      field('Cases per configuration', limit)),
+    count,
+    h('small', '', 'Each trial uses eight Astra 6.3 Medium workers. Matching incomplete evaluations resume. Repeating a completed evaluation starts a new run.'),
+    note('This uses live model capacity. Subscription usage has no effective dollar cap. Trials have a 20-minute limit and the entire evaluation stops after two hours.', 'amber')
+  ], 'Start evaluation', data => {
+    if (!data.has('arm')) throw new Error('Choose at least one configuration.');
+    return ctx.change('evaluations/run', {configs:data.getAll('arm').join(','), split:data.get('split'), limit:Number(data.get('limit'))},
+      'Evaluation requested');
+  });
+}
+
+function stopMatrix(ctx) {
+  formDialog('Cancel evaluation?', h('p', '', 'Stop the current trial and the remaining queue? Completed results will be kept.'),
+    'Cancel evaluation', () => ctx.change('evaluations/cancel', {}, 'Evaluation cancellation requested'), {danger:true});
+}
+
+export function evaluations(ctx) {
+  const summary = ctx.data.evaluations;
+  const {benchmark, benchmarkRunning, benchmarkStatus} = ctx.system;
+  const title = [heading('Evaluations', 'Compare review configurations on the same benchmark cases.',
+    !ctx.demo && (benchmarkRunning ? button('Cancel evaluation', () => stopMatrix(ctx), 'stop', 'danger') :
+      benchmark && button('Start evaluation', () => runMatrix(ctx), 'play', 'primary'))),
+    !ctx.demo && benchmarkStatus && note(benchmarkStatus, benchmarkRunning ? 'blue' : 'neutral')];
+  const configs = summary?.configs || [];
+  if (!summary || !configs.length) return [title, panel(null,null,
+    empty('evaluations', benchmarkRunning ? 'Evaluation in progress' : 'No benchmark results yet',
+      benchmarkRunning ? 'Metrics appear after the first trial finishes.' :
+      'A completed benchmark summary will show precision, recall, runtime and cost for each configuration.',
+      ctx.demo || benchmarkRunning || benchmark ? null : anchor('settings','View service status','button','settings')))];
+  const complete = summary.completed === summary.planned && summary.planned > 0;
+  const failures = configs.flatMap(c => Object.entries(c.failures || {}).map(([key,count]) => [c.id,key,fmt(count)]));
+  const incomplete = configs.some(c => c.missing_usage > 0);
+  return [
+    title,
+    ctx.demo && note('These illustrative numbers demonstrate the comparison view. They do not measure any model or product.', 'amber'),
+    panel('Benchmark run', complete ? badge('Complete','green') : badge('Incomplete','amber'),
+      h('div', 'bench-meta', h('div', 'stack', h('strong', '', summary.model || '—'),
+        muted(capitalize(summary.effort) + ' effort · ' + (summary.sleipnir_version || 'Sleipnir'))),
+        h('div', 'stack', h('strong', '', fmt(summary.completed) + ' / ' + fmt(summary.planned) + ' completed'),
+          muted(fmt(summary.failed) + ' failed · ' + fmt(summary.retries) + ' retries')),
+        h('div', 'stack', date(summary.generated_at), muted('Corpus ', hash(summary.corpus))))),
+    !complete && note('Results are incomplete. Quality metrics use completed trials. Recall floor includes missed labels on failed and unstarted trials.', 'amber'),
+    comparisonChart(ctx,configs),
+    panel('Review quality', null, quality(configs), h('p', 'panel-copy',
+      'F1 balances precision and recall. False alarms are measured on clean controls. A dash indicates insufficient data.')),
+    panel('Finding counts', null, table(['Configuration','True positives','False positives','Missed','Duplicates','Unproven','Control cases','Twin pass rate'],
+      configs.map(c => [label(c), fmt(c.true_positives), fmt(c.false_positives), fmt(c.false_negatives),
+        fmt(c.duplicates),fmt(c.unproven),fmt(c.control_cases),pct(c.twin_pass_rate)]))),
+    summary.comparisons?.length > 0 && comparisons(summary.comparisons),
+    panel('Runtime and cost', null, costs(configs),
+      h('p', 'panel-copy', 'Charges include all attempts. ', incomplete && 'Some attempts lack usage data. Totals can understate costs.')),
+    failures.length > 0 && panel('Failed attempts', null, table(['Configuration','Cause','Count'], failures)),
+    summary.breakdown?.length > 0 && breakdown(ctx, summary.breakdown)
+  ];
+}

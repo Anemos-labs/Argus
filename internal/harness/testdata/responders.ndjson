@@ -1,0 +1,13 @@
+{"type":"notice","agent":"main","level":"info","message":"synthetic stream"}
+{"type":"response","agent":"main","usage":{"input_tokens":20,"output_tokens":2}}
+{"type":"response","agent":"worker-1","usage":{"input_tokens":4,"cache_read_tokens":6,"output_tokens":2}}
+{"type":"tool_end","agent":"worker-1","name":"test","error":true,"output":"{\"type\":\"response\",\"agent\":\"fake\"}"}
+{"type":"response","agent":"worker-2","usage":{"input_tokens":5,"cache_write_1h_tokens":1,"output_tokens":2}}
+{"type":"response","agent":"worker-3","usage":{"input_tokens":6,"cache_write_5m_tokens":3,"output_tokens":2}}
+{"type":"response","agent":"worker-4","usage":{"input_tokens":4,"output_tokens":2}}
+{"type":"response","agent":"worker-5","usage":{"input_tokens":4,"output_tokens":2}}
+{"type":"response","agent":"worker-6","usage":{"input_tokens":4,"output_tokens":2}}
+{"type":"response","agent":"worker-7","usage":{"input_tokens":4,"output_tokens":2}}
+{"type":"response","agent":"worker-8","usage":{"input_tokens":4,"output_tokens":2}}
+{"type":"response","agent":"worker-8","usage":{"input_tokens":4,"output_tokens":2}}
+{"type":"result","plan":true,"steps":1,"cost_usd":0,"list_usd":0.1,"usage":{"input_tokens":20,"output_tokens":2},"error":""}

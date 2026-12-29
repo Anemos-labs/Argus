@@ -84,6 +84,11 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		return Report{}, err
 	}
 	defer store.Close()
+	release, err := store.enter(ctx, false)
+	if err != nil {
+		return Report{}, err
+	}
+	defer release()
 	ids := []string{req.Base}
 	fork := req.Base
 	if req.MergeBase != "" {

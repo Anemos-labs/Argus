@@ -1,0 +1,18 @@
+{
+  "id": "salt-33",
+  "suite": "context",
+  "split": "dev",
+  "language": "python",
+  "title": "Use a slice for the next batch of tiles",
+  "pair": "mosaic",
+  "expected": [
+    {
+      "path": "parts/display.py",
+      "start": 3,
+      "end": 3,
+      "category": "allocation",
+      "pattern": "(?i)negative|over(?:age|[ -]?(?:budget|limit|capacity|quota|allocat))|(?:reduce|lower|shrink).{0,24}(?:limit|allocation|capacity)|from the end",
+      "description": "When a reduced allocation leaves a negative spare count, Python slicing can still hand out tiles."
+    }
+  ]
+}

@@ -1,0 +1,281 @@
+package console
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/anemos-labs/reviewer/internal/appconfig"
+	"github.com/anemos-labs/reviewer/internal/github"
+	"github.com/anemos-labs/reviewer/internal/harness"
+	"github.com/anemos-labs/reviewer/internal/memory"
+	"github.com/anemos-labs/reviewer/internal/queue"
+	"github.com/anemos-labs/reviewer/internal/review"
+	"github.com/anemos-labs/reviewer/internal/webhook"
+)
+
+type Config struct {
+	State, API, Corpus, Version string
+	Workers                     int
+	Review                      review.Config
+	Live                        bool
+	Credentials                 *appconfig.Input
+	Log                         *slog.Logger
+}
+
+// Service locks catalog mutations and queue admission together. No GitHub API
+// calls, indexing, or model operations execute while the lock is held.
+type Service struct {
+	heimdallm    bool
+	cfg          Config
+	q            *queue.Queue
+	mem          *memory.Store
+	eval         *Evaluator
+	engine       bool
+	engineStatus string
+	mu           sync.Mutex
+	db           catalog
+	app          *github.App
+	hook         *webhook.Handler
+	appName      string
+	// Tests replace execute before admitting work.
+	execute func(context.Context, *review.Runner, webhook.Job) review.Outcome
+}
+
+func Open(ctx context.Context, c Config) (*Service, error) {
+	if c.Workers < 1 || c.Workers > 16 || c.State == "" || c.Review.Work == "" {
+		return nil, errors.New("invalid service configuration")
+	}
+	if c.Log == nil {
+		c.Log = slog.Default()
+	}
+	db, err := load(c.State)
+	if err != nil {
+		return nil, err
+	}
+	mem, err := memory.Open(filepath.Join(c.State, "memory"))
+	if err != nil {
+		return nil, err
+	}
+	if err = os.MkdirAll(c.Review.Work, 0700); err != nil {
+		return nil, err
+	}
+	c.Review.CacheDir = filepath.Join(c.State, "maps")
+	s := &Service{cfg: c, mem: mem, db: db, execute: func(ctx context.Context, r *review.Runner, j webhook.Job) review.Outcome { return r.Run(ctx, j) }}
+	s.engineStatus = "Offline deployment. Review execution and GitHub access are disabled."
+	if c.Live {
+		s.engineStatus = "Configure the isolated Sleipnir login and sandbox."
+		if cap, e := harness.Preflight(ctx, c.Review.Sleipnir); e == nil {
+			s.cfg.Review.Sleipnir = cap.Binary
+			s.heimdallm = harness.CheckHeimdallmKey(c.Review.HeimdallmKey) == nil
+			if harness.CheckAuth(c.Review.ChatGPTFile) == nil {
+				s.engine = true
+				s.engineStatus = "Sleipnir " + cap.Version + " configured. Each run checks for active workers."
+			}
+		} else {
+			s.engineStatus = "Sleipnir failed preflight. Install " + harness.Version + "."
+		}
+	}
+	credentials := c.Credentials
+	if credentials == nil {
+		values, e := appconfig.Load(s.credentialsDir())
+		if e == nil {
+			credentials = &values
+		} else if !errors.Is(e, os.ErrNotExist) {
+			return nil, e
+		}
+	}
+	if credentials != nil {
+		app, e := credentials.Validate(c.API)
+		if e != nil {
+			return nil, e
+		}
+		s.configure(app, credentials.WebhookSecret, "")
+	}
+	if err = s.db.save(c.State); err != nil {
+		return nil, err
+	}
+	s.eval = NewEvaluator(c.State, c.Corpus, s.cfg.Review, s.engine)
+	s.q = queue.New(c.Workers, s.work)
+	return s, nil
+}
+
+func (s *Service) credentialsDir() string { return filepath.Join(s.cfg.State, "credentials") }
+
+func (s *Service) configure(app *github.App, secret, name string) {
+	s.app, s.appName = app, name
+	if name == "" {
+		s.appName = fmt.Sprintf("GitHub App %d", app.ID)
+	}
+	s.hook = &webhook.Handler{Secret: []byte(secret), Bot: s.cfg.Review.Bot, Log: s.cfg.Log, Admit: s.admit, Push: s.admit, Cancel: s.cancelPR}
+}
+
+func (s *Service) Close() {
+	s.eval.Close()
+	s.q.Close()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.db.Runs {
+		if r.FinishedAt == nil {
+			s.db.finish(r.ID, "canceled", "The service shut down.")
+		}
+	}
+	if s.db.save(s.cfg.State) != nil {
+		s.cfg.Log.Error("could not persist final job status")
+	}
+}
+
+func (s *Service) Webhook() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("/webhook", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		hook := s.hook
+		s.mu.Unlock()
+		if !s.cfg.Live || hook == nil {
+			http.Error(w, "not configured", http.StatusServiceUnavailable)
+			return
+		}
+		hook.ServeHTTP(w, r)
+	})
+	m.HandleFunc("GET /healthz", s.health)
+	return m
+}
+func (s *Service) health(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	fmt.Fprintf(w, "ok %d waiting\n", s.q.Len())
+}
+
+func (s *Service) commit(next catalog) bool {
+	next.prune()
+	if next.save(s.cfg.State) != nil {
+		s.cfg.Log.Error("project catalog update failed")
+		return false
+	}
+	s.db = next
+	return true
+}
+
+func (s *Service) admit(j webhook.Job) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.db.project(projectID(j.Installation, j.RepositoryID))
+	if p == nil || !p.Enabled || !strings.EqualFold(p.Repo, j.Repo) {
+		return true
+	}
+	if j.Number > 0 && !p.Automatic && j.Reason != "command" {
+		return true
+	}
+	return s.enqueue(*p, j)
+}
+
+func (s *Service) enqueue(p Project, j webhook.Job) bool {
+	if s.app == nil || !s.cfg.Live || !p.Enabled || j.Number > 0 && (len(p.Models) == 0 && !s.engine || len(p.Models) > 0 && !s.heimdallm) {
+		return false
+	}
+	j.ID = rand.Text()
+	j.Repo = p.Repo
+	run := Run{Models: p.Models, ID: j.ID, ProjectID: p.ID, Repo: p.Repo, Number: j.Number, Reason: j.Reason, CreatedAt: time.Now().UTC(), Team: p.Team, Depth: p.Depth, Outcome: review.Outcome{Status: "queued", Head: j.Head, Message: "Waiting for an available worker.", Findings: []review.Summary{}}}
+	if j.Number == 0 {
+		run.Team = 0
+		run.Depth = "index"
+	}
+	next := s.db.clone()
+	next.Runs = append([]Run{run}, next.Runs...)
+	// Persist admission before the worker can start. The worker also takes mu.
+	if !s.commit(next) {
+		return false
+	}
+	accepted, superseded, duplicate := s.q.TryAddDetail(j)
+	if !accepted || duplicate {
+		s.db.Runs = s.db.Runs[1:]
+		s.persist()
+	} else if superseded != "" {
+		s.db.finish(superseded, "canceled", "A newer request replaced this queued job.")
+		s.persist()
+	}
+	return accepted
+}
+
+func (s *Service) persist() {
+	s.db.prune()
+	if s.db.save(s.cfg.State) != nil {
+		s.cfg.Log.Error("could not save job status")
+	}
+}
+
+func (s *Service) cancelPR(j webhook.Job) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.q.CancelJob(j) {
+		for _, r := range s.db.Runs {
+			if r.ProjectID == projectID(j.Installation, j.RepositoryID) && r.Number == j.Number && r.FinishedAt == nil {
+				s.db.finish(r.ID, "canceled", "The pull request closed or returned to draft.")
+			}
+		}
+		s.persist()
+	}
+}
+
+func (s *Service) stop(id string) bool {
+	if !s.q.CancelID(id) {
+		return false
+	}
+	s.db.finish(id, "canceled", "Stopped by an administrator.")
+	return true
+}
+
+func (s *Service) work(ctx context.Context, j webhook.Job) {
+	s.mu.Lock()
+	id := projectID(j.Installation, j.RepositoryID)
+	project, run := s.db.project(id), s.db.run(j.ID)
+	if run == nil || run.FinishedAt != nil || project == nil || !project.Enabled || !strings.EqualFold(project.Repo, j.Repo) || ctx.Err() != nil {
+		s.db.finish(j.ID, "canceled", "Project access or request changed before execution.")
+		s.persist()
+		s.mu.Unlock()
+		return
+	}
+	p := *project
+	cfg := s.cfg.Review
+	cfg.Gate, cfg.Models, cfg.Rules = p.Gate, p.Models, p.Rules
+	run.Models = p.Models
+	cfg.Depth, cfg.Team, cfg.Budget, cfg.Timeout = p.Depth, p.Team, p.Budget, time.Duration(p.TimeoutMinutes)*time.Minute
+	now := time.Now().UTC()
+	run.StartedAt, run.Status, run.Message = &now, "running", "Checking repository access."
+	if j.Number != 0 {
+		run.Team, run.Depth = p.Team, p.Depth
+	}
+	runner := &review.Runner{App: s.app, Cfg: cfg, Log: s.cfg.Log, Memory: s.mem, Progress: func(o review.Outcome) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if r := s.db.run(j.ID); r != nil && r.FinishedAt == nil {
+			r.Outcome = o
+		}
+	}}
+	s.mu.Unlock()
+	outcome := s.execute(ctx, runner, j)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.db.run(j.ID); r != nil && r.FinishedAt == nil {
+		end := time.Now().UTC()
+		if ctx.Err() != nil {
+			outcome.Status, outcome.Message = "canceled", "The job was canceled or superseded."
+		}
+		r.Outcome, r.FinishedAt = outcome, &end
+		// A PR overlay belongs only to its run. Never replace a default-branch
+		// map in project state with an unmerged change.
+		if j.Number == 0 && outcome.Map != nil && (outcome.Status == "completed" || outcome.Status == "partial") {
+			if current := s.db.project(id); current != nil && current.Branch == p.Branch && strings.EqualFold(current.Repo, p.Repo) {
+				current.Map, current.MapAt = outcome.Map, &end
+			}
+		}
+		s.persist()
+	}
+}

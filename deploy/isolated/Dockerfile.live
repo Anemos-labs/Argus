@@ -1,0 +1,44 @@
+# Optional online build. Runtime containers remain unprivileged and isolated.
+ARG ARGUS_VERSION=dev
+FROM golang:1.26.10-bookworm@sha256:5de7c99eb78ca5e515a4c340235d0955ec5964a5071c492c15503d7c267da473 AS base
+WORKDIR /src
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+COPY go.mod ./
+
+FROM base AS proxy
+COPY deploy/isolated/egress ./deploy/isolated/egress
+RUN --network=none go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' \
+    -o /out/argus-egress ./deploy/isolated/egress
+
+FROM scratch AS egress
+COPY --from=proxy --chmod=0555 /out/argus-egress /argus-egress
+USER 65532:65532
+ENTRYPOINT ["/argus-egress"]
+
+FROM base AS harness
+# Pin the release and its module contents. Go verifies the transitive checksums.
+RUN go mod download -json github.com/anemos-labs/sleipnir@v1.22.2 > /tmp/module.json \
+    && grep -Fq '"Sum": "h1:gLeTZDlJ6QH1Dmt61y9rYwJz7iLG8n6EJr+mT6VQOuk="' /tmp/module.json \
+    && GOBIN=/out go install -trimpath -ldflags='-s -w -buildid=' github.com/anemos-labs/sleipnir/cmd/sleipnir@v1.22.2
+
+FROM base AS binaries
+ARG ARGUS_VERSION
+COPY cmd/reviewer ./cmd/reviewer
+COPY internal ./internal
+COPY deploy/sandbox ./deploy/sandbox
+RUN --network=none go build -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X main.version=${ARGUS_VERSION}" \
+    -o /out/reviewer ./cmd/reviewer \
+    && go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o /out/docker ./deploy/sandbox
+
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS live
+ARG ARGUS_VERSION
+LABEL org.opencontainers.image.revision="${ARGUS_VERSION}"
+RUN apk add --no-cache git bash ca-certificates
+# "docker" is a narrowly scoped sandbox RPC client. The Docker CLI and engine
+# socket are both absent. Never replace it with a general Docker client.
+COPY --from=binaries --chmod=0555 /out/reviewer /out/docker /usr/local/bin/
+COPY --from=harness --chmod=0555 /out/sleipnir /usr/local/bin/
+COPY benchmarks/fixtures /usr/share/argus/fixtures
+ENV HOME=/tmp SLEIPNIR_BIN=/usr/local/bin/sleipnir REVIEWER_BENCH_CORPUS=/usr/share/argus/fixtures
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/reviewer"]

@@ -1,28 +1,71 @@
-# The review service. Fill .env (see .env.example) and the two secret files, then: docker compose up -d --build
+# Offline control plane. Run deploy/isolated/prepare.sh first. See docs/isolation.md
+# for SSH access and the separately provisioned live review infrastructure.
 services:
   reviewer:
-    build: .
+    build:
+      context: .
+      args:
+        ARGUS_VERSION: ${ARGUS_VERSION:-dev}
+    pull_policy: never
+    image: argus-admin:compose
+    container_name: ${ARGUS_CONTAINER:-argus}
+    labels:
+      io.anemos.argus.service: admin-compose
+    user: "${ARGUS_UID:-1000}:${ARGUS_GID:-1000}"
     restart: unless-stopped
-    ports:
-      - "${REVIEWER_PORT:-8080}:8080"
-    env_file: .env
+    init: true
+    network_mode: none
+    ipc: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges=true"]
+    cpus: 1
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 128
+    ulimits:
+      core: 0
+      nofile: 1024
+    logging:
+      driver: local
+      options:
+        max-file: "3"
+        max-size: 5m
+    stop_grace_period: 30s
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
     environment:
-      GITHUB_APP_PRIVATE_KEY_FILE: /run/secrets/github_app_key
-      GITHUB_WEBHOOK_SECRET_FILE: /run/secrets/github_webhook_secret
-      REVIEWER_WORK: ${REVIEWER_WORK:-/srv/reviewer/work}
+      # Discard optional Docker client proxy settings at runtime.
+      HTTP_PROXY: ""
+      http_proxy: ""
+      HTTPS_PROXY: ""
+      https_proxy: ""
+      NO_PROXY: ""
+      no_proxy: ""
+      FTP_PROXY: ""
+      ftp_proxy: ""
+      ALL_PROXY: ""
+      all_proxy: ""
+      REVIEWER_SOCKET: /var/lib/argus/run/admin.sock
+      REVIEWER_STATE: /var/lib/argus/state
+      REVIEWER_WORK: /tmp/work
+      REVIEWER_ADMIN_TOKEN_FILE: /run/secrets/argus-admin
+      GOMEMLIMIT: 384MiB
+      GOMAXPROCS: 1
     volumes:
-      # Sleipnir starts one sandbox container per review through the host's engine. Access to this socket is root on the
-      # host: run the service on a machine (or a VM) dedicated to it.
-      - /var/run/docker.sock:/var/run/docker.sock
-      # The sandbox mounts the clone at the same path it has here, and the engine resolves that path on the host: the work
-      # directory must have the same path on both sides.
-      - ${REVIEWER_WORK:-/srv/reviewer/work}:${REVIEWER_WORK:-/srv/reviewer/work}
-    secrets:
-      - github_app_key
-      - github_webhook_secret
-
-secrets:
-  github_app_key:
-    file: ./secrets/github-app.pem
-  github_webhook_secret:
-    file: ./secrets/webhook-secret
+      - type: bind
+        source: ${ARGUS_HOME:-${HOME}/.local/share/argus}/run
+        target: /var/lib/argus/run
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ARGUS_HOME:-${HOME}/.local/share/argus}/state
+        target: /var/lib/argus/state
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ARGUS_HOME:-${HOME}/.local/share/argus}/admin.token
+        target: /run/secrets/argus-admin
+        read_only: true
+        bind:
+          create_host_path: false

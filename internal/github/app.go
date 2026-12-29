@@ -1,5 +1,6 @@
-// Package github is the little of GitHub's REST API the reviewer needs, authenticated as a GitHub App: a JWT signed with the
-// app's private key buys a short-lived installation token for the repository a webhook came from.
+// Package github is the subset of GitHub's REST API used by the reviewer.
+// An App signs its own JWTs and exchanges them for narrowly scoped, expiring
+// installation tokens. The key and installation credentials stay in memory.
 package github
 
 import (
@@ -15,24 +16,47 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// App is a GitHub App: its id and private key, and the API it talks to.
+// App is shared by the workers of one GitHub App. Configure it before use.
 type App struct {
 	ID   int64
-	Key  *rsa.PrivateKey
-	API  string // https://api.github.com unless GitHub Enterprise
-	HTTP *http.Client
+	Key  *rsa.PrivateKey `json:"-"`
+	API  string
+	HTTP *http.Client `json:"-"`
 
-	mu     sync.Mutex
-	tokens map[int64]token
-	now    func() time.Time
+	mu      sync.Mutex
+	tokens  map[scope]token
+	pending map[scope]*exchange
+	paused  map[int64]time.Time // shared by an installation, 0 for app JWTs
+	now     func() time.Time
+}
+
+// Keep cached installation tokens and the private key out of formatted logs.
+func (a *App) String() string   { return fmt.Sprintf("GitHub App %d", a.ID) }
+func (a *App) GoString() string { return a.String() }
+
+type access uint8
+
+const (
+	discover access = iota // metadata only, across one installation
+	fetch                  // contents only, for repository maps and git
+	publish                // pull requests and their comments
+	reaction               // reactions to command comments
+	checks                 // opt-in PR checks
+)
+
+type scope struct {
+	installation int64
+	repo         string // canonical lowercase owner/name, empty only for discovery
+	access       access
 }
 
 type token struct {
@@ -40,31 +64,67 @@ type token struct {
 	expires time.Time
 }
 
+// exchange coalesces concurrent token requests without holding the app's lock
+// over HTTP or making a canceled waiter wait for a worker in another project.
+type exchange struct {
+	done      chan struct{}
+	tok       token
+	err       error
+	abandoned bool
+}
+
 // NewApp reads the app's PEM private key (PKCS#1 as GitHub issues it, or PKCS#8).
 func NewApp(id int64, pemKey []byte, api string) (*App, error) {
-	blk, _ := pem.Decode(pemKey)
-	if blk == nil {
-		return nil, errors.New("the GitHub App private key is not PEM")
-	}
-	var key *rsa.PrivateKey
-	if k, err := x509.ParsePKCS1PrivateKey(blk.Bytes); err == nil {
-		key = k
-	} else if k8, err8 := x509.ParsePKCS8PrivateKey(blk.Bytes); err8 == nil {
-		rk, ok := k8.(*rsa.PrivateKey)
-		if !ok {
-			return nil, errors.New("the GitHub App private key is not an RSA key")
-		}
-		key = rk
-	} else {
-		return nil, fmt.Errorf("the GitHub App private key cannot be read: %w", err)
+	if id <= 0 {
+		return nil, errors.New("invalid GitHub App ID")
 	}
 	if api == "" {
 		api = "https://api.github.com"
 	}
-	return &App{ID: id, Key: key, API: strings.TrimRight(api, "/"), HTTP: &http.Client{Timeout: 30 * time.Second}, tokens: map[int64]token{}, now: time.Now}, nil
+	u, err := url.Parse(api)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(api, "#") {
+		return nil, errors.New("invalid GitHub API URL")
+	}
+	ip, _ := netip.ParseAddr(u.Hostname())
+	if u.Scheme != "https" && !(u.Scheme == "http" && ip.IsLoopback()) {
+		return nil, errors.New("GitHub API must use HTTPS except on loopback")
+	}
+	key := parseKey(pemKey)
+	if key == nil {
+		return nil, errors.New("the GitHub App private key must be one unencrypted PKCS#1 or PKCS#8 RSA PEM key")
+	}
+	return &App{
+		ID: id, Key: key, API: strings.TrimRight(api, "/"),
+		HTTP:   &http.Client{Timeout: 30 * time.Second},
+		tokens: make(map[scope]token), pending: make(map[scope]*exchange),
+		paused: make(map[int64]time.Time), now: time.Now,
+	}, nil
 }
 
-// JWT is the app's own token (RS256), valid for nine minutes from a minute ago, as GitHub asks to allow for clock drift.
+func parseKey(p []byte) *rsa.PrivateKey {
+	p = bytes.TrimSpace(p)
+	begin := []byte("-----BEGIN ")
+	if !bytes.HasPrefix(p, begin) || bytes.Count(p, begin) != 1 {
+		return nil
+	}
+	block, rest := pem.Decode(p)
+	if block == nil || len(rest) != 0 || len(block.Headers) != 0 {
+		return nil
+	}
+	switch block.Type {
+	case "RSA PRIVATE KEY":
+		key, _ := x509.ParsePKCS1PrivateKey(block.Bytes)
+		return key
+	case "PRIVATE KEY":
+		key, _ := x509.ParsePKCS8PrivateKey(block.Bytes)
+		rsaKey, _ := key.(*rsa.PrivateKey)
+		return rsaKey
+	default:
+		return nil
+	}
+}
+
+// JWT is the app's own token, valid for nine minutes from a minute ago, to allow for clock drift.
 func (a *App) JWT() (string, error) {
 	now := a.now()
 	head := b64(`{"alg":"RS256","typ":"JWT"}`)
@@ -73,89 +133,143 @@ func (a *App) JWT() (string, error) {
 	sum := sha256.Sum256([]byte(signing))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, a.Key, crypto.SHA256, sum[:])
 	if err != nil {
-		return "", err
+		return "", errors.New("GitHub App signing failed")
 	}
 	return signing + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
 func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
 
-// Token is an installation token, reused until five minutes before it expires.
-func (a *App) Token(ctx context.Context, installation int64) (string, error) {
-	a.mu.Lock()
-	if t, ok := a.tokens[installation]; ok && a.now().Add(5*time.Minute).Before(t.expires) {
-		a.mu.Unlock()
-		return t.value, nil
+func (a *App) signed(ctx context.Context, method, path string, in, out any) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	a.mu.Unlock()
 	jwt, err := a.JWT()
 	if err != nil {
-		return "", err
+		return err
+	}
+	return a.do(ctx, authorization{value: jwt}, method, path, in, out)
+}
+
+func (a *App) issue(ctx context.Context, s scope) (token, error) {
+	permissions := map[string]string{"metadata": "read"}
+	params := map[string]any{"permissions": permissions}
+	if s.repo != "" {
+		_, name, _ := strings.Cut(s.repo, "/")
+		params["repositories"] = []string{name}
+		switch s.access {
+		case fetch:
+			permissions["contents"] = "read"
+		case publish:
+			permissions["pull_requests"] = "write"
+		case reaction:
+			permissions["issues"] = "write"
+		case checks:
+			permissions["checks"] = "write"
+		}
 	}
 	var out struct {
-		Token     string    `json:"token"`
-		ExpiresAt time.Time `json:"expires_at"`
+		Token        string            `json:"token"`
+		ExpiresAt    time.Time         `json:"expires_at"`
+		Permissions  map[string]string `json:"permissions"`
+		Selection    string            `json:"repository_selection"`
+		Repositories []Repository      `json:"repositories"`
 	}
-	if err := a.do(ctx, "Bearer "+jwt, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", installation), nil, &out); err != nil {
-		return "", fmt.Errorf("installation token: %w", err)
+	path := fmt.Sprintf("/app/installations/%d/access_tokens", s.installation)
+	if err := a.signed(ctx, http.MethodPost, path, params, &out); err != nil {
+		return token{}, fmt.Errorf("installation token: %w", err)
 	}
-	a.mu.Lock()
-	a.tokens[installation] = token{out.Token, out.ExpiresAt}
-	a.mu.Unlock()
-	return out.Token, nil
+	if out.Token == "" || len(out.Token) > 16384 || !out.ExpiresAt.After(a.now()) ||
+		strings.IndexFunc(out.Token, func(r rune) bool { return r <= ' ' || r > '~' }) >= 0 {
+		return token{}, errors.New("GitHub returned an invalid installation token")
+	}
+	// Some API versions omit optional metadata. Reject explicit grants outside
+	// our request, including a different owner with the same repository name.
+	if s.repo != "" && (out.Selection != "" && out.Selection != "selected" || out.Repositories != nil &&
+		(len(out.Repositories) != 1 || !ValidRepo(out.Repositories[0].FullName) || !strings.EqualFold(out.Repositories[0].FullName, s.repo))) {
+		return token{}, errors.New("GitHub returned an unexpected repository scope")
+	}
+	for key, grant := range out.Permissions {
+		if grant != "none" && grant != permissions[key] {
+			return token{}, errors.New("GitHub returned unexpected installation permissions")
+		}
+	}
+	return token{value: out.Token, expires: out.ExpiresAt}, nil
 }
 
-// Client is the API as one installation.
-func (a *App) Client(ctx context.Context, installation int64) (*Client, error) {
-	t, err := a.Token(ctx, installation)
-	if err != nil {
+func (a *App) credential(ctx context.Context, s scope) (string, error) {
+	if s.installation <= 0 || s.access > checks || (s.access == discover && s.repo != "") || (s.access != discover && !ValidRepo(s.repo)) {
+		return "", errors.New("invalid GitHub installation or repository scope")
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		a.mu.Lock()
+		if t, ok := a.tokens[s]; ok && a.now().Add(5*time.Minute).Before(t.expires) {
+			a.mu.Unlock()
+			return t.value, nil
+		}
+		if x := a.pending[s]; x != nil {
+			a.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-x.done:
+				if err := ctx.Err(); err != nil {
+					return "", err
+				}
+				if x.abandoned {
+					// The worker that started it stopped. A live waiter can take over.
+					continue
+				}
+				return x.tok.value, x.err
+			}
+		}
+		x := &exchange{done: make(chan struct{})}
+		a.pending[s] = x
+		a.mu.Unlock()
+
+		x.tok, x.err = a.issue(ctx, s)
+		x.abandoned = x.err != nil && ctx.Err() != nil
+		a.mu.Lock()
+		delete(a.pending, s)
+		if x.err == nil {
+			// Bound memory even for an installation serving many repositories.
+			if len(a.tokens) >= 2048 {
+				var oldest scope
+				for k, v := range a.tokens {
+					if oldest.installation == 0 || v.expires.Before(a.tokens[oldest].expires) {
+						oldest = k
+					}
+				}
+				delete(a.tokens, oldest)
+			}
+			a.tokens[s] = x.tok
+		}
+		close(x.done)
+		a.mu.Unlock()
+		return x.tok.value, x.err
+	}
+}
+
+// ClientFor grants the permissions needed to read and comment on one repository.
+func (a *App) ClientFor(ctx context.Context, installation int64, repo string) (*Client, error) {
+	return a.client(ctx, scope{installation, repo, publish})
+}
+
+// ReadOnlyClientFor is for work that never publishes comments, such as deep maps.
+func (a *App) ReadOnlyClientFor(ctx context.Context, installation int64, repo string) (*Client, error) {
+	return a.client(ctx, scope{installation, repo, fetch})
+}
+
+func (a *App) client(ctx context.Context, s scope) (*Client, error) {
+	if s.repo != "" && !ValidRepo(s.repo) {
+		return nil, errInput
+	}
+	s.repo = strings.ToLower(s.repo)
+	if _, err := a.credential(ctx, s); err != nil {
 		return nil, err
 	}
-	return &Client{app: a, auth: "token " + t, Token: t}, nil
-}
-
-// Error is an API answer outside 2xx.
-type Error struct {
-	Status int
-	Body   string
-}
-
-func (e *Error) Error() string { return fmt.Sprintf("GitHub API %d: %s", e.Status, e.Body) }
-
-func (a *App) do(ctx context.Context, auth, method, path string, in, out any) error {
-	var body io.Reader
-	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
-			return err
-		}
-		body = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, a.API+path, body)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", auth)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", "anemos-reviewer")
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	res, err := a.HTTP.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
-	if err != nil {
-		return err
-	}
-	if res.StatusCode/100 != 2 {
-		return &Error{Status: res.StatusCode, Body: strings.TrimSpace(string(data[:min(len(data), 2000)]))}
-	}
-	if out != nil && len(data) > 0 {
-		return json.Unmarshal(data, out)
-	}
-	return nil
+	return &Client{app: a, scope: s}, nil
 }

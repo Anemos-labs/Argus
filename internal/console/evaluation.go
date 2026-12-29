@@ -1,0 +1,308 @@
+package console
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+
+	"github.com/anemos-labs/reviewer/internal/bench"
+	"github.com/anemos-labs/reviewer/internal/review"
+)
+
+var (
+	ErrEvaluationDisabled = errors.New("live evaluations are unavailable")
+	ErrEvaluationRunning  = errors.New("an evaluation is already running")
+	ErrEvaluationOptions  = errors.New("choose unique configurations A, B, C or D, a dev or holdout split, and 0, 2, 4, 6 or 8 cases")
+)
+
+// Evaluator owns one serial matrix. Only a caller with live readiness can
+// launch jobs. An offline console can still read previously saved measurements.
+type Evaluator struct {
+	dir      string
+	defaults bench.Options
+	run      func(context.Context, bench.Options) (bench.Summary, error)
+
+	mu        sync.Mutex
+	available bool
+	active    *evaluation
+	message   string
+}
+
+type evaluation struct {
+	cancel   context.CancelFunc
+	done     chan struct{}
+	stopping bool
+	prepared bool
+}
+
+func NewEvaluator(stateDir, corpus string, cfg review.Config, available bool) *Evaluator {
+	o := bench.Defaults()
+	o.Live = true
+	o.Corpus, o.Work, o.ChatGPTFile, o.Image = corpus, cfg.Work, cfg.ChatGPTFile, cfg.Image
+	if cfg.Sleipnir != "" {
+		o.Binary = cfg.Sleipnir
+	}
+	if cfg.Budget > 0 {
+		o.BudgetUSD = min(o.BudgetUSD, cfg.Budget)
+	}
+	if cfg.Timeout > 0 {
+		o.Timeout = min(o.Timeout, cfg.Timeout)
+	}
+	dir := ""
+	if stateDir != "" {
+		dir = filepath.Join(stateDir, "bench")
+		o.Out = filepath.Join(dir, "console")
+	}
+	available = available && dir != "" && strings.TrimSpace(corpus) != ""
+	if available {
+		info, err := os.Stat(corpus)
+		available = err == nil && info.IsDir()
+	}
+	return &Evaluator{
+		dir: dir, defaults: o, available: available,
+		run: func(ctx context.Context, opts bench.Options) (bench.Summary, error) {
+			return bench.Run(ctx, opts, nil)
+		},
+	}
+}
+
+func evaluationDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("unavailable evaluation directory")
+	}
+	return nil
+}
+
+// Status returns only validated reports. Each poll reads the latest atomic
+// snapshot, so no progress goroutine or copy of a model response is needed.
+func (e *Evaluator) Status() (available, running bool, message string, summary *bench.Summary) {
+	e.mu.Lock()
+	available, running, message = e.available, e.active != nil, e.message
+	preparing := running && !e.active.prepared
+	e.mu.Unlock()
+	if preparing || e.dir == "" {
+		return
+	}
+
+	if err := evaluationDirectory(e.dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return available, running, "Benchmark storage is unavailable.", nil
+	}
+	var paths []string
+	if err := evaluationDirectory(e.defaults.Out); err == nil {
+		paths = append(paths, filepath.Join(e.defaults.Out, "summary.json"))
+	} else if !errors.Is(err, os.ErrNotExist) && message == "" {
+		message = "Benchmark storage is unavailable."
+	}
+	if !running {
+		// The top-level file may be supplied by the CLI on a read-only
+		// deployment. Never overwrite it with console results.
+		paths = append(paths, filepath.Join(e.dir, "summary.json"), filepath.Join(e.dir, "console-previous.json"))
+	}
+	for _, path := range paths {
+		s, err := bench.ReadSummary(path)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) && message == "" {
+				message = "A saved evaluation could not be verified."
+			}
+			continue
+		}
+		if summary == nil || s.GeneratedAt.After(summary.GeneratedAt) {
+			summary = &s
+		}
+	}
+	if message == "" {
+		switch {
+		case summary != nil && summary.Completed != summary.Planned:
+			message = "Saved results are incomplete."
+		case !available:
+			message = "Live evaluations are unavailable."
+		}
+	}
+	return
+}
+
+func (e *Evaluator) Start(configs, split string, limit int) error {
+	if len(configs) > 32 || split != "dev" && split != "holdout" || limit < 0 || limit > 8 || limit%2 != 0 {
+		return ErrEvaluationOptions
+	}
+	ids := strings.Split(configs, ",")
+	seen := ""
+	for i := range ids {
+		id := strings.TrimSpace(ids[i])
+		if len(id) != 1 || !strings.Contains("ABCD", id) || strings.Contains(seen, id) {
+			return ErrEvaluationOptions
+		}
+		seen += id
+		ids[i] = id
+	}
+	o := e.defaults
+	o.Configs, o.Split, o.Limit = strings.Join(ids, ","), split, limit
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.available {
+		return ErrEvaluationDisabled
+	}
+	if e.active != nil {
+		return ErrEvaluationRunning
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), o.WallTimeout)
+	job := &evaluation{cancel: cancel, done: make(chan struct{})}
+	e.active = job
+	e.message = "Validating the selected cases."
+	go e.evaluate(ctx, job, o)
+	return nil
+}
+
+func (e *Evaluator) evaluate(ctx context.Context, job *evaluation, o bench.Options) {
+	message := "Evaluation could not start. Check the fixtures and benchmark storage."
+	defer func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		switch ctx.Err() {
+		case context.Canceled:
+			message = "Evaluation canceled."
+		case context.DeadlineExceeded:
+			message = "Evaluation reached the time limit."
+		}
+		job.cancel()
+		e.active = nil
+		e.message = message
+		close(job.done)
+	}()
+	if ctx.Err() != nil {
+		return
+	}
+	preview, err := bench.Preview(o)
+	if err != nil || ctx.Err() != nil {
+		return
+	}
+	if os.MkdirAll(e.dir, 0o700) != nil || evaluationDirectory(e.dir) != nil {
+		return
+	}
+	// Serialize rotation across service restarts and concurrent processes.
+	// bench.Run also protects its own output directory for the entire trial.
+	lock, err := os.Open(e.dir)
+	if err != nil {
+		return
+	}
+	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		message = "Benchmark storage is in use."
+		return
+	}
+	if err := e.prepare(ctx, &o, preview.PlanID); err != nil || ctx.Err() != nil {
+		return
+	}
+	e.mu.Lock()
+	if job.stopping {
+		e.mu.Unlock()
+		return
+	}
+	job.prepared = true
+	e.message = fmt.Sprintf("Running %d trials with %s on the %s split.", preview.Planned, o.Configs, o.Split)
+	e.mu.Unlock()
+
+	s, err := e.run(ctx, o)
+	switch {
+	case s.Planned == 0 || s.PlanID != preview.PlanID:
+		message = "No new results. Check the reviewer runtime and credentials."
+	case err != nil || s.Completed != s.Planned || s.Failed > 0:
+		message = fmt.Sprintf("Evaluation incomplete. %d of %d trials completed, %d failed.", s.Completed, s.Planned, s.Failed)
+	default:
+		message = fmt.Sprintf("Evaluation complete. All %d trials finished.", s.Planned)
+	}
+}
+
+// Only the UI's fixed output directory is reused. The matrix identity includes
+// both snapshots, labels, reviewer version, timeouts and the selected arms.
+func (e *Evaluator) prepare(ctx context.Context, o *bench.Options, plan string) error {
+	err := evaluationDirectory(o.Out)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(filepath.Join(o.Out, "results.json"))
+	checkpoint := err == nil
+	if checkpoint && !info.Mode().IsRegular() || err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.New("invalid benchmark checkpoint")
+	}
+	path := filepath.Join(o.Out, "summary.json")
+	s, err := bench.ReadSummary(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if !checkpoint {
+			return nil
+		}
+		// Recover an interrupted first trial from the durable checkpoint.
+		// Report mode loads existing counters only and never starts a reviewer.
+		read := *o
+		read.Live, read.Report = false, true
+		_, _ = bench.Run(ctx, read, nil)
+		s, err = bench.ReadSummary(path)
+	}
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if resumeEvaluation(s, plan, checkpoint) {
+		o.RetryFailed = true
+		return nil
+	}
+	// Keep one previous report and its underlying counters in case a new
+	// matrix fails before its first result. Leave unrelated files alone.
+	if err := os.Rename(path, filepath.Join(e.dir, "console-previous.json")); err != nil {
+		return err
+	}
+	for _, name := range []string{"results.json", "report.md"} {
+		prev := filepath.Join(e.dir, "console-previous-"+name)
+		if err := os.Rename(filepath.Join(o.Out, name), prev); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// A report alone cannot resume work. The scheduler needs its checkpoint to
+// skip completed trials, track retries and retain their original costs.
+func resumeEvaluation(previous bench.Summary, plan string, checkpoint bool) bool {
+	return checkpoint && previous.PlanID == plan && previous.Completed+previous.Failed < previous.Planned
+}
+
+// Cancel requests shutdown without admitting another matrix until the runner
+// has drained its workers and written the last checkpoint.
+func (e *Evaluator) Cancel() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.active == nil || e.active.stopping {
+		return false
+	}
+	e.active.stopping = true
+	e.message = "Stopping the evaluation."
+	e.active.cancel()
+	return true
+}
+
+// Close prevents new work, cancels any active job and waits for cleanup.
+func (e *Evaluator) Close() {
+	e.mu.Lock()
+	e.available = false
+	job := e.active
+	e.mu.Unlock()
+	if job != nil {
+		e.Cancel()
+		<-job.done
+	}
+}

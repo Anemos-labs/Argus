@@ -1,0 +1,234 @@
+package bench
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/anemos-labs/reviewer/internal/harness"
+	"github.com/anemos-labs/reviewer/internal/review"
+)
+
+const protocol = "argus-bench/v1"
+const maxTrials = 4096
+
+// Options describe one immutable benchmark matrix. A second invocation with
+// the same matrix resumes it. A changed protocol or corpus needs a fresh Out.
+type Options struct {
+	Corpus, Out, Work, Binary, ChatGPTFile, Image string
+	Split, Suite, Cases, Configs                  string
+	Repeat, Limit, Parallel, StopAfterFailures    int
+	Timeout, WallTimeout                          time.Duration
+	BudgetUSD                                     float64
+	Live, Report, RetryFailed                     bool
+	Gate                                          Gate
+}
+
+// Gate checks optional lower bounds on quality after checking coverage.
+// A negative threshold skips the corresponding metric.
+type Gate struct {
+	MinPrecision, MinRecall, MinF1, MaxControlFPR float64
+}
+
+// Defaults validates only. A live run always needs an explicit opt-in.
+func Defaults() Options {
+	return Options{
+		Corpus: "benchmarks/fixtures", Out: "argus-benchmark", Binary: "sleipnir",
+		Split: "dev", Configs: "A,B,C", Repeat: 1, Parallel: 1, StopAfterFailures: 3,
+		Timeout: 20 * time.Minute, WallTimeout: 2 * time.Hour, BudgetUSD: 4,
+		Gate: Gate{-1, -1, -1, -1},
+	}
+}
+
+type arm struct {
+	ID     string `json:"id"`
+	Depth  string `json:"depth"`
+	Team   int    `json:"team"`
+	Impact bool   `json:"impact"`
+}
+
+var arms = []arm{
+	{"A", "survey", 8, false},
+	{"B", "standard", 8, false},
+	{"C", "deep", 8, false},
+	{"D", "standard", 8, true},
+}
+
+type sample struct {
+	ID       string `json:"id"`
+	Pair     string `json:"pair"`
+	Suite    string `json:"suite"`
+	Split    string `json:"split"`
+	Language string `json:"language"`
+	Expected int    `json:"expected"`
+	Digest   string `json:"digest"`
+	Image    string `json:"image"`
+}
+
+type plan struct {
+	Assessment string        `json:"assessment"`
+	Protocol   string        `json:"protocol"`
+	Model      string        `json:"model"`
+	Effort     string        `json:"effort"`
+	Version    string        `json:"sleipnir_version"`
+	Corpus     string        `json:"corpus"`
+	Arms       []arm         `json:"arms"`
+	Samples    []sample      `json:"samples"`
+	Repeat     int           `json:"repeat"`
+	BudgetUSD  float64       `json:"budget_usd"`
+	Timeout    time.Duration `json:"timeout_ns"`
+}
+
+type task struct {
+	arm    arm
+	sample sample
+	round  int
+}
+
+func (t task) key() string { return fmt.Sprintf("%s/%s/%d", t.arm.ID, t.sample.ID, t.round) }
+
+// Rotate the first variant within each matched block. Every selected arm sees
+// the same cases in each round. Scheduling order never depends on a score.
+func (p plan) tasks() []task {
+	var tasks []task
+	for round := 1; round <= p.Repeat; round++ {
+		for i, c := range p.Samples {
+			for j := range p.Arms {
+				a := p.Arms[(i+j+round-1)%len(p.Arms)]
+				tasks = append(tasks, task{a, c, round})
+			}
+		}
+	}
+	return tasks
+}
+
+func (o Options) validate() error {
+	if o.Live && o.Report || o.RetryFailed && !o.Live {
+		return errors.New("choose either -live or -report, and use -retry-failed only with -live")
+	}
+	if o.Out == "" || o.Corpus == "" || o.Binary == "" {
+		return errors.New("output, corpus and binary cannot be empty")
+	}
+	if o.Parallel < 1 || o.Parallel > 3 || o.Repeat < 1 || o.Repeat > 20 || o.Limit < 0 || o.Limit > maxCases || o.StopAfterFailures < 1 {
+		return errors.New("expected parallel 1..3, repeat 1..20, limit 0..256, positive failure limit")
+	}
+	if o.Timeout < time.Second || o.Timeout > 6*time.Hour || o.WallTimeout < time.Second || o.WallTimeout > 24*time.Hour ||
+		!finite(o.BudgetUSD) || o.BudgetUSD <= 0 || o.BudgetUSD > 1000 {
+		return errors.New("expected per-trial timeout 1s..6h, wall timeout 1s..24h, finite budget in (0,1000]")
+	}
+	for _, v := range []float64{o.Gate.MinPrecision, o.Gate.MinRecall, o.Gate.MinF1, o.Gate.MaxControlFPR} {
+		if !finite(v) || (v != -1 && (v < 0 || v > 1)) {
+			return errors.New("gate thresholds must be -1 (off) or fractions between 0 and 1")
+		}
+		if v >= 0 && !o.Live && !o.Report {
+			return errors.New("quality gates require -live or -report")
+		}
+	}
+	if !slices.Contains([]string{"dev", "holdout", "all"}, o.Split) {
+		return errors.New("split must be dev, holdout or all")
+	}
+	if err := (harness.Config{Team: 8, Depth: "standard", Image: o.Image}).Validate(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
+
+func (o Options) selectCases(all []fixture) ([]fixture, error) {
+	pick := map[string]bool{}
+	if o.Cases != "" {
+		for _, part := range strings.Split(o.Cases, ",") {
+			id := strings.TrimSpace(part)
+			if pick[id] || !labelRE.MatchString(id) {
+				return nil, errors.New("invalid or duplicate case ID")
+			}
+			pick[id] = true
+		}
+	}
+	var out []fixture
+	for _, c := range all {
+		if o.Split != "all" && c.Split != o.Split || o.Suite != "" && o.Suite != c.Suite || o.Cases != "" && !pick[c.ID] {
+			continue
+		}
+		out = append(out, c)
+		delete(pick, c.ID)
+	}
+	if len(pick) > 0 {
+		return nil, errors.New("case IDs outside the selected suite or split")
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no matching cases")
+	}
+	if o.Limit > 0 && o.Limit < len(out) {
+		out = out[:o.Limit]
+	}
+	return out, nil
+}
+
+// PlanID binds selections, labels, snapshots, harness version, review policy,
+// budget and timeout to the exact matrix. It neither writes files nor starts
+// a process. An operator may change concurrency or wall timeout on resume.
+func PlanID(o Options) (string, error) {
+	if err := o.validate(); err != nil {
+		return "", err
+	}
+	p, _, err := o.prepareMatrix()
+	if err != nil {
+		return "", err
+	}
+	return digest(p), nil
+}
+
+// Preview returns the empty dashboard for an upcoming matrix. It reads
+// synthetic fixtures only, never starts a model and never touches the output.
+func Preview(o Options) (Summary, error) {
+	if err := o.validate(); err != nil {
+		return Summary{}, err
+	}
+	p, _, err := o.prepareMatrix()
+	if err != nil {
+		return Summary{}, err
+	}
+	return (archive{Plan: p}).summarize(time.Now()), nil
+}
+
+func (o Options) prepareMatrix() (plan, []fixture, error) {
+	all, err := loadCorpus(o.Corpus)
+	if err != nil {
+		return plan{}, nil, err
+	}
+	cases, err := o.selectCases(all)
+	if err != nil {
+		return plan{}, nil, err
+	}
+	p, err := o.matrix(cases)
+	return p, cases, err
+}
+
+func (o Options) matrix(cases []fixture) (plan, error) {
+	p := plan{Assessment: review.AssessmentVersion, Protocol: protocol, Model: harness.Model, Effort: harness.Effort, Version: harness.Version, Repeat: o.Repeat, BudgetUSD: o.BudgetUSD, Timeout: o.Timeout}
+	for _, part := range strings.Split(o.Configs, ",") {
+		id := strings.TrimSpace(part)
+		idx := slices.IndexFunc(arms, func(a arm) bool { return a.ID == id })
+		if idx < 0 || slices.Contains(p.Arms, arms[idx]) {
+			return p, errors.New("configs must be unique members of A,B,C,D")
+		}
+		p.Arms = append(p.Arms, arms[idx])
+	}
+	for _, c := range cases {
+		image := o.Image
+		if image == "" {
+			image = map[string]string{"go": "golang:1.26.10-bookworm", "javascript": "node:22-bookworm", "python": "python:3.13-bookworm"}[c.Language]
+		}
+		p.Samples = append(p.Samples, sample{c.ID, c.Pair, c.Suite, c.Split, c.Language, len(c.Expected), c.digest, image})
+	}
+	if len(p.Arms)*len(p.Samples)*p.Repeat > maxTrials {
+		return p, fmt.Errorf("matrix exceeds %d trials", maxTrials)
+	}
+	p.Corpus = digest(p.Samples)
+	return p, nil
+}

@@ -1,0 +1,9 @@
+{
+  "id": "amber-61",
+  "suite": "policy",
+  "split": "dev",
+  "language": "python",
+  "title": "Use a comprehension for the room wall",
+  "pair": "postcard",
+  "expected": []
+}

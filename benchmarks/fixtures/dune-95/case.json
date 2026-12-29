@@ -1,0 +1,18 @@
+{
+  "id": "dune-95",
+  "suite": "correctness",
+  "split": "dev",
+  "language": "python",
+  "title": "Use a single sort for the colour ballot",
+  "pair": "palette",
+  "expected": [
+    {
+      "path": "ranking.py",
+      "start": 3,
+      "end": 3,
+      "category": "tie-order",
+      "pattern": "(?i)\\bties?\\b|tie[ -]?break|equal (?:votes?|scores?|counts?)|alphabet|secondary (?:key|order|sort)|name.{0,24}(?:revers|descend)",
+      "description": "Reversing the whole tuple also reverses the required name order when vote counts tie."
+    }
+  ]
+}

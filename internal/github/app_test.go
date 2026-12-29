@@ -71,9 +71,12 @@ func TestInstallationTokenIsReused(t *testing.T) {
 	defer srv.Close()
 	a := testApp(t, srv.URL)
 	for range 3 {
-		c, err := a.Client(context.Background(), 7)
-		if err != nil || c.Token != "ghs_x" {
-			t.Fatalf("client: %v %+v", err, c)
+		c, err := a.ReadOnlyClientFor(context.Background(), 7, "org/reviewer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if token, err := c.FetchToken(context.Background()); err != nil || token != "ghs_x" {
+			t.Fatalf("fetch token: %v", err)
 		}
 	}
 	if calls.Load() != 1 {

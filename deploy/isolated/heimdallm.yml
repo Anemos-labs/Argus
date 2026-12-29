@@ -1,0 +1,15 @@
+# Explicit overlay for live.yml. Base deployments cannot reach this provider.
+services:
+  broker:
+    command: ["broker-heimdallm"]
+    environment:
+      ARGUS_HEIMDALLM_IPV4: ${ARGUS_HEIMDALLM_IPV4:?pin api-staging.heimdallm.com}
+  reviewer:
+    environment:
+      HEIMDALLM_API_KEY_FILE: /run/secrets/heimdallm
+    volumes:
+      - type: bind
+        source: ${ARGUS_HOME:?set absolute ARGUS_HOME}/heimdallm.key
+        target: /run/secrets/heimdallm
+        read_only: true
+        bind: {create_host_path: false}

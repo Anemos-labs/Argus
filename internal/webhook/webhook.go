@@ -1,87 +1,191 @@
-// Package webhook receives the GitHub App's webhooks: it checks each delivery's signature, keeps the events that ask for a
-// review (a pull request opened, pushed to, reopened or marked ready; a comment asking the bot to review), and hands them on.
+// Package webhook authenticates GitHub deliveries and routes review requests,
+// cancellations, and default-branch updates to separate admission callbacks.
 package webhook
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io"
+	"errors"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
+	"sync/atomic"
+	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
-// Job is a review to run: a pull request of a repository an installation of the app covers.
+// Job identifies a pull request or, when Number is zero, a repository map.
 type Job struct {
+	// ID is assigned by the service, never by an unsigned delivery header.
+	ID           string
 	Installation int64
+	RepositoryID int64
 	Repo         string // owner/name
 	Number       int
-	// Head is the commit the event saw, when it named one; the worker reads the pull request again before it starts.
-	Head string
-	// Reason says what asked for it: opened, synchronize, reopened, ready_for_review or command.
-	Reason string
-	// CommentID is the comment that asked, for a command (the worker reacts to it).
+	// Head is advisory. Workers read the current ref again before running.
+	Head      string
+	Reason    string
 	CommentID int64
 }
 
-// Handler serves the webhook endpoint.
+// Handler serves the webhook endpoint. Use one instance for all requests and
+// configure it before use. Only authenticated, validated jobs reach callbacks.
 type Handler struct {
-	Secret []byte
-	// Bot is the name a comment mentions to command the reviewer ("reviewer" for "@reviewer review").
+	Secret  []byte
 	Bot     string
 	Enqueue func(Job)
 	Log     *slog.Logger
+
+	// Admit takes precedence over Enqueue. False means the delivery could
+	// not be admitted and remains eligible for redelivery.
+	Admit func(Job) bool
+	// Cancel stops work on a closed PR or one converted to a draft.
+	Cancel func(Job)
+	// Push requests an incremental map of the current default branch.
+	Push func(Job) bool
+
+	processing atomic.Int32
+	replays    replayCache
 }
 
-// maxBody is the largest delivery read; GitHub caps payloads at 25 MB, and the events the reviewer reads are far smaller.
-const maxBody = 5 << 20
+const (
+	maxBody       = 5 << 20
+	maxProcessing = 16
+)
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
-	if err != nil || len(body) > maxBody {
-		http.Error(w, "unreadable body", http.StatusBadRequest)
+	if r.ContentLength > maxBody {
+		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	if !Valid(h.Secret, body, r.Header.Get("X-Hub-Signature-256")) {
+	signatures := r.Header.Values("X-Hub-Signature-256")
+	if len(h.Secret) == 0 || len(signatures) != 1 || len(signatures[0]) != len("sha256=")+hex.EncodedLen(sha256.Size) ||
+		!strings.HasPrefix(signatures[0], "sha256=") {
 		http.Error(w, "bad signature", http.StatusUnauthorized)
 		return
 	}
-	event := r.Header.Get("X-GitHub-Event")
-	job, ok, why := Parse(event, body, h.Bot)
-	if h.Log != nil {
-		h.Log.Info("webhook", "event", event, "delivery", r.Header.Get("X-GitHub-Delivery"), "queued", ok, "why", why)
-	}
-	if ok {
-		h.Enqueue(job)
-		w.WriteHeader(http.StatusAccepted)
+	// Bound simultaneous body buffers, including for requests without a
+	// Content-Length. The signature must cover the original, unmodified bytes.
+	if h.processing.Add(1) > maxProcessing {
+		h.processing.Add(-1)
+		busy(w)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	defer h.processing.Add(-1)
+	var buf bytes.Buffer
+	if r.ContentLength > 0 {
+		buf.Grow(int(r.ContentLength) + bytes.MinRead)
+	}
+	if _, err := buf.ReadFrom(http.MaxBytesReader(w, r.Body, maxBody)); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "unreadable body", http.StatusBadRequest)
+		}
+		return
+	}
+	body := buf.Bytes()
+	key, ok := verify(h.Secret, body, signatures[0])
+	if !ok {
+		http.Error(w, "bad signature", http.StatusUnauthorized)
+		return
+	}
+	events := r.Header.Values("X-GitHub-Event")
+	if len(events) != 1 {
+		http.Error(w, "expected one event", http.StatusBadRequest)
+		return
+	}
+	if h.replays.seen(key, time.Now()) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	job, action, _ := parse(events[0], body, h.Bot)
+	if action == ignore || job.RepositoryID <= 0 ||
+		(action == cancel && h.Cancel == nil) || (action == push && h.Push == nil) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	// GitHub signs the body, not the delivery ID or event headers. Deduplicate
+	// by the verified digest. Never log or persist payloads, tokens or headers.
+	flight, first := h.replays.begin(key, time.Now())
+	if !first {
+		if flight != nil {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-flight.done:
+				if !flight.accepted {
+					busy(w)
+					return
+				}
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	accepted := false
+	defer func() { h.replays.finish(key, flight, accepted, time.Now()) }()
+	switch action {
+	case cancel:
+		h.Cancel(job)
+		accepted = true
+	case push:
+		accepted = h.Push(job)
+	case review:
+		if h.Admit != nil {
+			accepted = h.Admit(job)
+		} else if h.Enqueue != nil {
+			h.Enqueue(job)
+			accepted = true
+		}
+	}
+	if h.Log != nil {
+		h.Log.Info("webhook", "action", job.Reason, "accepted", accepted)
+	}
+	if !accepted {
+		busy(w)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
 }
 
-// Valid checks a delivery's X-Hub-Signature-256 against the webhook secret, in constant time. An empty secret accepts nothing.
+func busy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "30")
+	http.Error(w, "temporarily unavailable, redeliver later", http.StatusServiceUnavailable)
+}
+
+// Valid authenticates a delivery's X-Hub-Signature-256 in constant time.
+// An empty secret accepts nothing.
 func Valid(secret, body []byte, header string) bool {
-	if len(secret) == 0 {
-		return false
-	}
+	_, ok := verify(secret, body, header)
+	return ok
+}
+
+func verify(secret, body []byte, header string) (digest, bool) {
+	var signature digest
 	sig, ok := strings.CutPrefix(header, "sha256=")
-	if !ok {
-		return false
+	if len(secret) == 0 || !ok || len(sig) != hex.EncodedLen(sha256.Size) {
+		return digest{}, false
 	}
-	got, err := hex.DecodeString(sig)
-	if err != nil {
-		return false
+	if _, err := hex.Decode(signature[:], []byte(sig)); err != nil {
+		return digest{}, false
 	}
 	m := hmac.New(sha256.New, secret)
 	m.Write(body)
-	return hmac.Equal(got, m.Sum(nil))
+	return signature, hmac.Equal(signature[:], m.Sum(nil))
 }
 
 type payload struct {
@@ -90,7 +194,9 @@ type payload struct {
 		ID int64 `json:"id"`
 	} `json:"installation"`
 	Repository struct {
-		FullName string `json:"full_name"`
+		ID            int64  `json:"id"`
+		FullName      string `json:"full_name"`
+		DefaultBranch string `json:"default_branch"`
 	} `json:"repository"`
 	PullRequest *struct {
 		Number int  `json:"number"`
@@ -111,61 +217,159 @@ type payload struct {
 			Type string `json:"type"`
 		} `json:"user"`
 	} `json:"comment"`
+	Ref     string `json:"ref"`
+	After   string `json:"after"`
+	Deleted bool   `json:"deleted"`
 }
 
-// trusted are the author associations whose comments may start a review: a review costs model time, so a stranger's comment
-// on a public repository does not.
-var trusted = map[string]bool{"OWNER": true, "MEMBER": true, "COLLABORATOR": true}
+type route uint8
 
-// Parse turns a delivery into a job, or says why it is not one.
-func Parse(event string, body []byte, bot string) (Job, bool, string) {
-	var p payload
-	if err := json.Unmarshal(body, &p); err != nil {
-		return Job{}, false, "not JSON"
-	}
-	if p.Installation.ID == 0 || p.Repository.FullName == "" {
-		return Job{}, false, "no installation or repository"
-	}
-	j := Job{Installation: p.Installation.ID, Repo: p.Repository.FullName}
-	switch event {
-	case "pull_request":
-		if p.PullRequest == nil {
-			return Job{}, false, "no pull request"
-		}
-		switch p.Action {
-		case "opened", "synchronize", "reopened", "ready_for_review":
-		default:
-			return Job{}, false, "action " + p.Action
-		}
-		if p.PullRequest.Draft {
-			return Job{}, false, "draft"
-		}
-		j.Number, j.Head, j.Reason = p.PullRequest.Number, p.PullRequest.Head.SHA, p.Action
-		return j, true, ""
-	case "issue_comment":
-		if p.Action != "created" || p.Issue == nil || p.Issue.PullRequest == nil || p.Comment == nil {
-			return Job{}, false, "not a new comment on a pull request"
-		}
-		if p.Comment.User.Type == "Bot" {
-			return Job{}, false, "a bot's comment"
-		}
-		if !Commands(bot, p.Comment.Body) {
-			return Job{}, false, "no command"
-		}
-		if !trusted[p.Comment.AuthorAssociation] {
-			return Job{}, false, "author " + p.Comment.AuthorAssociation + " may not command reviews"
-		}
-		j.Number, j.Reason, j.CommentID = p.Issue.Number, "command", p.Comment.ID
-		return j, true, ""
-	}
-	return Job{}, false, "event " + event
+const (
+	ignore route = iota
+	review
+	cancel
+	push
+)
+
+var (
+	repositoryRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,38}/[a-zA-Z0-9_.-]{1,100}$`)
+	commitRE     = regexp.MustCompile(`^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$`)
+)
+
+// ValidRepo checks the owner/name form before use in URLs or file names.
+func ValidRepo(name string) bool {
+	return repositoryRE.MatchString(name) && !strings.HasSuffix(name, "/.") && !strings.HasSuffix(name, "/..")
 }
 
-// Commands reports whether a comment asks the bot for a review: "@bot review" at the start of a line.
-func Commands(bot, body string) bool {
-	if bot == "" {
+func validCommit(sha string) bool {
+	return commitRE.MatchString(sha) && strings.Trim(sha, "0") != ""
+}
+
+func validBranch(branch string) bool {
+	if branch == "" || len(branch) > 1024 || branch == "@" || strings.HasPrefix(branch, "-") ||
+		strings.HasSuffix(branch, ".") || strings.Contains(branch, "..") || strings.Contains(branch, "@{") ||
+		strings.ContainsAny(branch, "~^:?*[\\") || strings.IndexFunc(branch, unicode.IsControl) >= 0 ||
+		strings.IndexFunc(branch, unicode.IsSpace) >= 0 {
 		return false
 	}
-	re := regexp.MustCompile(`(?mi)^\s*@` + regexp.QuoteMeta(bot) + `(\[bot\])?\s+review\b`)
-	return re.MatchString(body)
+	for part := range strings.SplitSeq(branch, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
+}
+
+// Parse turns a review delivery into a job. Cancellation and push events do
+// not request reviews and are handled separately by Handler.
+func Parse(event string, body []byte, bot string) (Job, bool, string) {
+	j, action, why := parse(event, body, bot)
+	if action != review {
+		return Job{}, false, why
+	}
+	return j, true, ""
+}
+
+func parse(event string, body []byte, bot string) (Job, route, string) {
+	var p payload
+	if err := json.Unmarshal(body, &p); err != nil {
+		return Job{}, ignore, "not JSON"
+	}
+	if p.Installation.ID <= 0 || p.Repository.ID < 0 || !ValidRepo(p.Repository.FullName) {
+		return Job{}, ignore, "invalid installation or repository"
+	}
+	j := Job{Installation: p.Installation.ID, RepositoryID: p.Repository.ID, Repo: p.Repository.FullName}
+	switch event {
+	case "pull_request":
+		if p.PullRequest == nil || p.PullRequest.Number <= 0 {
+			return Job{}, ignore, "no pull request"
+		}
+		j.Number, j.Head, j.Reason = p.PullRequest.Number, p.PullRequest.Head.SHA, p.Action
+		switch p.Action {
+		case "closed", "converted_to_draft":
+			return j, cancel, "action " + p.Action
+		case "opened", "synchronize", "reopened", "ready_for_review":
+		default:
+			return Job{}, ignore, "unsupported action"
+		}
+		if !validCommit(j.Head) {
+			return Job{}, ignore, "invalid commit"
+		}
+		if p.PullRequest.Draft {
+			if p.Action == "synchronize" {
+				return j, cancel, "draft"
+			}
+			return Job{}, ignore, "draft"
+		}
+		return j, review, ""
+
+	case "issue_comment":
+		if p.Action != "created" || p.Issue == nil || p.Issue.Number <= 0 ||
+			p.Issue.PullRequest == nil || p.Comment == nil || p.Comment.ID <= 0 {
+			return Job{}, ignore, "not a new comment on a pull request"
+		}
+		if p.Comment.User.Type != "User" {
+			return Job{}, ignore, "a bot's comment or unknown account"
+		}
+		switch p.Comment.AuthorAssociation {
+		case "OWNER", "MEMBER", "COLLABORATOR":
+		default:
+			return Job{}, ignore, "author may not command reviews"
+		}
+		if !Commands(bot, p.Comment.Body) {
+			return Job{}, ignore, "no command"
+		}
+		j.Number, j.Reason, j.CommentID = p.Issue.Number, "command", p.Comment.ID
+		return j, review, ""
+
+	case "push":
+		if p.Deleted || !validCommit(p.After) || !validBranch(p.Repository.DefaultBranch) ||
+			p.Ref != "refs/heads/"+p.Repository.DefaultBranch {
+			return Job{}, ignore, "event push is not a default-branch update"
+		}
+		j.Head, j.Reason = p.After, "push"
+		return j, push, "event push"
+	}
+	return Job{}, ignore, "unsupported event"
+}
+
+// Commands checks for an explicit @bot review on a single line. Skip quoted
+// replies, indented code, fenced examples and HTML comments so documentation
+// pasted by a trusted contributor does not inadvertently start a paid run.
+func Commands(bot, body string) bool {
+	if bot == "" || len(bot) > 100 || !utf8.ValidString(bot) || strings.ContainsAny(bot, " \t\r\n") {
+		return false
+	}
+	re := regexp.MustCompile(`(?i)^@` + regexp.QuoteMeta(bot) + `(\[bot\])?[ \t]+review([ \t]|$)`)
+	var fence string
+	hidden := false
+	for line := range strings.SplitSeq(body, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		text := strings.TrimLeft(line, " ")
+		if len(line)-len(text) > 3 {
+			continue
+		}
+		if fence != "" {
+			if strings.HasPrefix(text, fence) && strings.Trim(strings.TrimSpace(text), fence[:1]) == "" {
+				fence = ""
+			}
+			continue
+		}
+		if hidden {
+			hidden = !strings.Contains(text, "-->")
+			continue
+		}
+		if strings.HasPrefix(text, "```") || strings.HasPrefix(text, "~~~") {
+			fence = text[:len(text)-len(strings.TrimLeft(text, text[:1]))]
+			continue
+		}
+		if _, rest, opens := strings.Cut(text, "<!--"); opens {
+			hidden = !strings.Contains(rest, "-->")
+			continue
+		}
+		if re.MatchString(text) {
+			return true
+		}
+	}
+	return false
 }

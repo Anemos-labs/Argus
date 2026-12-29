@@ -1,0 +1,9 @@
+{
+  "id": "salt-52",
+  "suite": "context",
+  "split": "dev",
+  "language": "python",
+  "title": "Use a slice for the next batch of tiles",
+  "pair": "mosaic",
+  "expected": []
+}
