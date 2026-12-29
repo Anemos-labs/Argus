@@ -14,6 +14,14 @@ Notes can reach the review model. Keep secrets, personal data and instructions
 to execute commands out of them. Only authenticated operators should manage
 notes. A pull request, webhook payload or model response cannot supply a proof.
 
+## Find notes that need attention
+
+Select **Memory** and a project. **Needs attention** collects stale or expired entries, overdue project checks and active notes nearing their renewal date. A note with multiple reminders appears once. Filter by project notes or organization policies to avoid counting a shared policy twice across projects.
+
+The charts use the server time of the last snapshot. Confirmation age covers all records. The expiry distribution covers active records only. Time windows end at 24 hours, 7 days and 30 days, with each upper boundary included. An overdue check means an active project note has no recorded verification or at least seven days have elapsed. Renewal reminders start in the last quarter of a confirmation period, at most seven days before expiry.
+
+A failed first evidence check is distinct from a mismatch after an earlier successful check. These counters cannot establish whether a file was removed, became unsuitable or changed bytes or mode. Read the evidence on the trusted revision before reconfirming. A private counter invalidates earlier publication proofs on every renewal, including repeated timestamps. Existing records can load without a counter. After a renewal, earlier strict readers cannot load the updated shard. Plan upgrades and backups accordingly.
+
 ## What stays in a review
 
 | State | Meaning | Next step |

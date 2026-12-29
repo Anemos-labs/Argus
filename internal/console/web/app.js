@@ -23,6 +23,7 @@ let demo;
 let scope = '';
 let view = {};
 let sequence = 0;
+let sessionEpoch = 0;
 let fetched = '';
 let failure = '';
 let updating = false;
@@ -54,13 +55,19 @@ async function request(path, data, tag = '') {
     err.status = res.status;
     throw err;
   }
-  if (path === 'state') return {data:await res.json(), tag:res.headers.get('ETag') || ''};
+  if (path === 'state') {
+    const data = await res.json();
+    const observed = res.headers.get('X-Argus-Observed-At');
+    if (observed) for (const p of data.projects || []) p.memoryHealthAsOf = observed;
+    return {data, tag:res.headers.get('ETag') || ''};
+  }
   return res.json();
 }
 
 // The access token is exchanged for an HttpOnly session through a same-origin
 // request. Neither the credential nor any review data goes to browser storage.
 function signIn(message = '') {
+  sessionEpoch++;
   sequence++;
   snapshot = demo = runtimeCheck = undefined;
   fetched = failure = scope = stateTag = '';
@@ -181,14 +188,21 @@ async function refresh(manual = false) {
 async function access(path, data) {
   if (demo) throw new Error('Sample data is read-only.');
   if (failure) throw new Error('Reconnect to Argus and try again.');
+  const epoch = sessionEpoch;
+  let value;
   try {
-    return await request(path, data);
+    value = await request(path, data);
   } catch (err) {
+    // A late result from a closed session must never replace the current UI
+    // or sign out a different operator who has already signed in again.
+    if (epoch !== sessionEpoch) throw new Error('Session changed.');
     if (err.status === 401) signIn('Session expired. Sign in again to continue.');
     if (!err.status && data === undefined) throw new Error('Could not retrieve data. Check the connection and try again.');
     if (!err.status) throw new Error('Could not confirm the request. Refresh to check its status before retrying.');
     throw err;
   }
+  if (epoch !== sessionEpoch) throw new Error('Session changed.');
+  return value;
 }
 
 async function change(path, data, message, route) {

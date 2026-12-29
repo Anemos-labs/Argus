@@ -153,3 +153,31 @@ test('runtime checks are unavailable offline, in the sample workspace and across
   assert.equal(await role(page,'Recheck runtime').isEnabled(),true);
   assert.deepEqual(calls,[refreshCall]);
 });
+
+test('a delayed 401 from a prior session cannot sign out the current operator', async t => {
+  let release;
+  const pending = new Promise(resolve => {release = resolve;});
+  const {page} = await session(t,{state:freshSetup(),respond:async call => {
+    assert.deepEqual(call,refreshCall);
+    await pending;
+    return {status:401,json:{error:'Prior session ended'}};
+  }});
+  const request = page.waitForRequest(req => req.url().endsWith('/api/engine/refresh'));
+  await navigate(page,'settings');
+  await role(page,'Recheck runtime').click();
+  await request;
+  await role(page,'Sign out').click();
+  await page.getByLabel('Console access token').fill('synthetic-token');
+  await role(page,'Sign in').click();
+  await heading(page,'Security overview').waitFor();
+  await navigate(page,'settings');
+  const reply = page.waitForResponse(res => res.url().endsWith('/api/engine/refresh'));
+  release();
+  const response = await reply;
+  await response.finished();
+  // Interact in the new session after delivery to catch a late sign-in reset.
+  await navigate(page,'evaluations');
+  await navigate(page,'settings');
+  assert.equal(await role(page,'Recheck runtime').isEnabled(),true);
+  assert.equal(await page.getByText(/Prior session ended|Session expired|Checking runtime/).count(),0);
+});

@@ -33,6 +33,14 @@ Test selection runs on the full three-hop caller set before display limits are a
 
 A baseline path search accepts an exact path or a case-insensitive substring. The exact path wins, then results are alphabetical. Select a matching path to see its direct consumers and dependencies. Search requires the expected base ID and matching project scope. It validates the saved snapshot and reads the compact search index without decoding file-level symbols or resolving imports again. Search returns an unavailable result if the map is missing, corrupt or stale. A missing search result can also mean the file falls outside parser coverage.
 
+## Trace a path in the current baseline
+
+In **Code map**, select a project, search the full index for a file and open **Multi-hop explorer**. Choose **Callers** to see consumers or **Dependencies** to follow imports. Set a limit from one to six hops and select **Trace paths**. Leave the target blank to browse by distance. An exact, case-sensitive target path asks for one shortest recorded route. Each link retains its source-to-dependency direction, even when reading a chain of callers in reverse.
+
+The authenticated API looks up an existing map by installation, repository and the displayed base commit. It reads no working files and sends no model requests. Refresh if that revision is no longer current. The explorer samples up to 80 paths and 160 links while preserving the selected route. Total counts refer to the requested depth before sampling. A partial index, a depth limit or dynamic loading can hide real relationships. An absent route does not prove that two components are independent.
+
+Use [the map retrieval experiment](map-proof.md) for cache performance and [the fixed-budget comparison](map-budget.md) for the optional compact map in benchmark configurations G and H.
+
 ## Coverage and limits
 
 | Source | Local relationships |

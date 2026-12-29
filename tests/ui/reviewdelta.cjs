@@ -1,0 +1,342 @@
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const axe = require('axe-core');
+const {fixture, session, navigate, heading, role, submit, auditLayout} = require('./browser.cjs');
+
+const endpoint = '/api/runs/current/comparison';
+const compare = page => role(page,'Compare revisions');
+const hide = page => role(page,'Hide comparison');
+const view = page => page.getByRole('region',{name:'Finding comparison'});
+const metric = (page,label) => view(page).locator('.delta-count').filter({hasText:label});
+const finding = (title,severity,file,line) => ({
+  title,severity,path:'src/' + file + '.go',line,category:'correctness',confirms:3
+});
+function workspace() {
+  const state = fixture();
+  const run = (id,head,age,findings) => {
+    const when = new Date(Date.now()-age*60000).toISOString();
+    return {id,head:head.repeat(40),base:'f'.repeat(40),baseRef:'main',status:'completed',summaryComplete:true,
+      number:41,projectId:'p1',repo:'Lyra/merchant',depth:'standard',team:8,createdAt:when,
+      startedAt:when,finishedAt:when,posted:0,findings};
+  };
+  const current = run('current','a',1,[
+    finding('Moved entry','low','ledger',9),
+    finding('Repeated entry','high','subtotal',12),
+    finding('Ambiguous entry','medium','order',5),
+    finding('Current entry','critical','total',2)
+  ]);
+  const prior = run('prior','b',3,[
+    finding('Earlier <b data-plain>entry</b>','medium','ledger',4),
+    finding('Former title','high','subtotal',12),
+    finding('Earlier only','low','cost',8),
+    finding('Earlier location','medium','order',5)
+  ]);
+  prior.posted = 1;
+  prior.feedback = [{index:0,outcome:'incorrect',updatedAt:prior.finishedAt}];
+  state.runs = [current,run('same-head','a',2,[]),prior,run('older','c',4,[])];
+  return state;
+}
+function result() {
+  // Out-of-order rows also exercise stored index zero on both sides.
+  return {state:'available',priorRunId:'prior',current:[
+    {index:2,state:'needs_recheck'},{index:1,state:'same_anchor',priorIndex:1},
+    {index:3,state:'new'},{index:0,state:'possible_move',priorIndex:0}
+  ],priorOnly:[2],recheckPrior:[3]};
+}
+const blocked = state => ({state,current:[],priorOnly:[],recheckPrior:[]});
+
+test('comparisons are on demand and preserve the exact baseline, feedback indices and severity order',async t => {
+  const state = workspace();
+  const {page,calls} = await session(t,{state,respond:call => {
+    if (call.target === endpoint) return {json:result()};
+    if (call.target.endsWith('/feedback')) {
+      state.runs[0].feedback = [{...call.data,updatedAt:new Date().toISOString()}];
+    }
+  }});
+  await navigate(page,'reviews/current');
+  assert.equal(await compare(page).getAttribute('aria-expanded'),'false');
+  assert.deepEqual(calls,[]);
+  await compare(page).press('Enter');
+  await heading(page,'Finding comparison').waitFor();
+  assert.deepEqual(calls.map(c => [c.method,c.target]),[['GET',endpoint]]);
+  assert.equal(await hide(page).getAttribute('aria-expanded'),'true');
+  const link = view(page).getByRole('link',{name:/Prior run bbbbbbbb/});
+  assert.equal(await link.getAttribute('href'),'#/reviews/prior');
+  assert.match(await view(page).innerText(),/may predate the change/);
+  const rows = page.locator('.findings li:visible');
+  assert.deepEqual(await rows.locator('.delta-tag .badge').allTextContents(),
+    ['New to comparison','Same anchor','Needs recheck','Possible move']);
+  assert.match(await rows.last().innerText(),/L4 → L9.*Previously medium.*<b data-plain>entry<\/b>/);
+  assert.equal(await page.locator('[data-plain]').count(),0);
+  assert.match(await rows.nth(1).innerText(),/Former title/);
+  assert.match(await rows.nth(2).innerText(),/No unique pairing/);
+  assert.equal(await role(page,'Edit feedback').count(),0);
+  assert.equal(await role(view(page),'Rate finding').count(),0);
+  const earlier = view(page).locator('.delta-prior-list li');
+  assert.match(await earlier.first().innerText(),/Not reported this run[\s\S]*Earlier only/);
+  assert.match(await earlier.last().innerText(),/Needs recheck[\s\S]*Earlier location/);
+  await metric(page,'Same anchor').press('Space');
+  assert.equal(await rows.count(),1);
+  assert.match(await rows.first().innerText(),/Repeated entry/);
+  await metric(page,'Possible move').press('Enter');
+  assert.equal(await metric(page,'Possible move').getAttribute('aria-pressed'),'true');
+  assert.equal(await metric(page,'Same anchor').getAttribute('aria-pressed'),'false');
+  assert.equal(await rows.count(),1);
+  assert.match(await rows.first().innerText(),/Moved entry/);
+  await role(rows.first(),'Rate finding').click();
+  await page.getByRole('dialog').getByLabel('Rating').selectOption('helpful');
+  await submit(page,'Save feedback');
+  await role(page,'Edit feedback').waitFor();
+  assert.equal(await rows.count(),1);
+  assert.equal(await metric(page,'Possible move').getAttribute('aria-pressed'),'true');
+  assert.match(await view(page).innerText(),/source text match at a different line/);
+  assert.deepEqual(calls.slice(1),[{target:'/api/projects/p1/runs/current/feedback',method:'POST',
+    data:{index:0,head:state.runs[0].head,outcome:'helpful'}}]);
+  await link.click();
+  await page.locator('.findings li strong').filter({hasText:'Former title'}).waitFor();
+  assert.equal(new URL(page.url()).hash,'#/reviews/prior');
+  assert.equal(await view(page).count(),0);
+  assert.equal(calls.length,2);
+});
+
+test('empty current findings retain prior comments and keyboard paging for a full history',async t => {
+  const state = workspace(), prior = state.runs[2];
+  state.runs[0].findings = [];
+  prior.findings = Array.from({length:100},(_,i) => finding('Earlier item '+(i+1),'medium','p'.repeat(145),i+1));
+  prior.posted = 9;
+  const delta = {...result(),current:[],priorOnly:prior.findings.map((_,i)=>i),recheckPrior:[]};
+  const {page,calls} = await session(t,{state,width:320,respond:() => ({json:delta})});
+  await navigate(page,'reviews/current');
+  await compare(page).press('Enter');
+  await view(page).getByText(/does not prove a fix/).waitFor();
+  assert.match(await view(page).innerText(),/9 GitHub comments/);
+  assert.match(await view(page).innerText(),/No current findings/);
+  assert.equal(await view(page).locator('.delta-count').count(),0);
+  const items = view(page).locator('li:visible');
+  assert.equal(await items.count(),5);
+  assert.match(await items.first().innerText(),/Earlier item 1\b/);
+  const next = role(view(page),'Next'),previous = role(view(page),'Previous');
+  assert.equal(await previous.isDisabled(),true);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  for (let i=1;i<20;i++) await next.press('Enter');
+  assert.equal(await next.isDisabled(),true);
+  assert.equal(await previous.evaluate(el => document.activeElement === el),true);
+  assert.match(await items.last().innerText(),/Earlier item 100/);
+  assert.match(await view(page).innerText(),/96–100 of 100/);
+  await previous.press('Enter');
+  assert.match(await items.first().innerText(),/Earlier item 91/);
+  const old = await view(page).elementHandle();
+  await role(page,'Refresh state').click();
+  await page.waitForFunction(el => !el.isConnected,old);
+  assert.match(await items.first().innerText(),/Earlier item 91/);
+  assert.match(await view(page).innerText(),/91–95 of 100/);
+  assert.equal(calls.length,1);
+});
+
+test('mobile and desktop filters remain readable and hiding the comparison restores every finding',async t => {
+  const state = workspace();
+  state.runs[2].findings[0].title = 'x'.repeat(180);
+  state.runs[2].findings[2].title = 'y'.repeat(180);
+  const {page} = await session(t,{state,respond:() => ({json:result()})});
+  await navigate(page,'reviews/current');
+  await compare(page).click();
+  await heading(page,'Finding comparison').waitFor();
+  await page.evaluate(axe.source);
+  for (const width of [320,390,620,820,1030,1360]) {
+    await page.setViewportSize({width,height:840});
+    assert.deepEqual(await auditLayout(page),[], 'comparison layout at ' + width);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(
+      '.review-delta,.delta-toolbar,.delta-revisions,.delta-tag,.delta-count,.delta-prior-list')]
+      .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className)),[]);
+  }
+  const filter = metric(page,'Needs recheck');
+  await filter.press('Enter');
+  assert.equal(await page.locator('.findings li:visible').count(),1);
+  await filter.press('Enter');
+  assert.equal(await page.locator('.findings li:visible').count(),4);
+  await metric(page,'New to comparison').press('Enter');
+  await hide(page).press('Enter');
+  assert.equal(await page.locator('.findings li:visible').count(),4);
+  assert.equal(await page.locator('.delta-tag:visible').count(),0);
+  assert.equal(await view(page).count(),0);
+  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length),0);
+});
+
+test('comparison gaps explain the limit without selecting an older baseline',async t => {
+  const limits = [
+    ['no_baseline',/no retained review/],
+    ['incomplete',/findings are incomplete/],
+    ['scope_changed',/review scope changed/],
+    ['profile_changed',/settings changed/],
+    ['unavailable',/retained history/]
+  ];
+  let state;
+  const {page,calls} = await session(t,{state:workspace(),respond:() => ({json:blocked(state)})});
+  await navigate(page,'reviews/current');
+  for (const [reason,copy] of limits) {
+    state = reason;
+    await compare(page).click();
+    await view(page).getByText(copy).waitFor();
+    assert.equal(await view(page).getByRole('link').count(),0);
+    assert.equal(await page.locator('.delta-tag:visible').count(),0);
+    await hide(page).click();
+  }
+  assert.equal(calls.length,limits.length);
+  assert.ok(calls.every(c => c.method === 'GET' && c.target === endpoint));
+});
+
+test('inconsistent pairs, expired history and read errors never display a partial result',async t => {
+  const state = workspace();
+  state.runs.push({...state.runs[2],id:'other-project',projectId:'p2',repo:'Atlas/client'});
+  const invalid = [
+    {json:{...result(),priorRunId:'removed'}},
+    {json:{...result(),priorRunId:'other-project'}},
+    {json:{...result(),priorOnly:[0]}},
+    {json:{...result(),recheckPrior:[]}},
+    {json:{...result(),current:result().current.map(m => m.index === 0 ? {...m,priorIndex:10} : m)}},
+    {json:{...result(),current:result().current.map(m => m.index === 2 ? {...m,index:3} : m)}},
+    {status:503,json:{error:'Internal synthetic detail'}}
+  ];
+  let i = 0;
+  const {page,calls} = await session(t,{state,respond:() => invalid[i++] || {json:result()}});
+  await navigate(page,'reviews/current');
+  await compare(page).click();
+  const retry = role(view(page),'Retry comparison');
+  for (let j=0;j<invalid.length;j++) {
+    await retry.waitFor();
+    assert.doesNotMatch(await view(page).innerText(),/Internal synthetic detail|Earlier only/);
+    assert.equal(await view(page).getByRole('link').count(),0);
+    assert.equal(await page.locator('.delta-tag:visible').count(),0);
+    await retry.press('Enter');
+  }
+  await heading(page,'Finding comparison').waitFor();
+  assert.equal(calls.length,invalid.length+1);
+  assert.equal(await hide(page).evaluate(el => document.activeElement === el),true);
+  // A retained response cannot outlive its prior run.
+  state.runs = state.runs.filter(run => run.id !== 'prior');
+  await role(page,'Refresh state').click();
+  await compare(page).waitFor();
+  assert.equal(await view(page).count(),0);
+  assert.equal(calls.length,invalid.length+1);
+});
+
+function deferred() {
+  let release;
+  const wait = new Promise(resolve => {release = resolve;});
+  return {wait,release};
+}
+async function finish(page,hold,response) {
+  const pending = page.waitForResponse(r => r.url().endsWith(endpoint));
+  hold.release(response);
+  await (await pending).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+}
+
+test('a newer explicit comparison wins and changing the selected run discards a pending reply',async t => {
+  const first = deferred(), third = deferred();
+  const responses = [first.wait,{json:blocked('no_baseline')},third.wait];
+  const {page,calls} = await session(t,{state:workspace(),respond:() => responses.shift()});
+  await navigate(page,'reviews/current');
+  await compare(page).click();
+  await view(page).getByText('Comparing revisions…').waitFor();
+  await hide(page).press('Enter');
+  await compare(page).press('Enter');
+  await view(page).getByText(/no retained review/).waitFor();
+  await finish(page,first,{json:result()});
+  assert.match(await view(page).innerText(),/no retained review/);
+  await hide(page).click();
+  const oldControl = await compare(page).elementHandle();
+  await compare(page).click();
+  await view(page).getByText('Comparing revisions…').waitFor();
+  await navigate(page,'reviews/prior');
+  await navigate(page,'reviews/current');
+  await finish(page,third,{json:result()});
+  await oldControl.evaluate(el => {el.click();el.click();});
+  assert.equal(await view(page).count(),0);
+  assert.equal(await compare(page).getAttribute('aria-expanded'),'false');
+  assert.equal(calls.length,3);
+});
+
+test('an organization switch, a closed session and a late 401 cannot restore or replace a different view',async t => {
+  const switchOrg = deferred(), logout = deferred(), late401 = deferred();
+  const responses = [switchOrg.wait,logout.wait,late401.wait];
+  const {page,expire} = await session(t,{state:workspace(),respond:() => responses.shift()});
+  async function start() {
+    await navigate(page,'reviews/current');
+    await compare(page).click();
+    await view(page).getByText('Comparing revisions…').waitFor();
+  }
+  async function signIn() {
+    await page.getByLabel('Console access token').fill('synthetic-token');
+    await role(page,'Sign in').click();
+    await heading(page,'Security overview').waitFor();
+  }
+  await start();
+  await page.getByLabel('Organization').selectOption('Atlas');
+  await heading(page,'Reviews').waitFor();
+  await finish(page,switchOrg,{json:result()});
+  assert.doesNotMatch(await page.locator('main').innerText(),/Lyra|Earlier only/);
+  await page.getByLabel('Organization').selectOption('');
+  await start();
+  await role(page,'Sign out').click();
+  await heading(page,'Sign in to Argus').waitFor();
+  await finish(page,logout,{json:result()});
+  assert.doesNotMatch(await page.locator('body').innerText(),/Lyra|Earlier only/);
+  await signIn();
+  await start();
+  await role(page,'Sign out').click();
+  await heading(page,'Sign in to Argus').waitFor();
+  await signIn();
+  await finish(page,late401,{status:401,json:{error:'Earlier session expired'}});
+  assert.equal(await heading(page,'Security overview').count(),1);
+  await navigate(page,'reviews/current');
+  expire();
+  await compare(page).click();
+  await heading(page,'Sign in to Argus').waitFor();
+  assert.equal(await view(page).count(),0);
+});
+
+test('sample data, code maps and active runs never request comparisons',async t => {
+  const state = workspace();
+  state.runs[0].number = 0;
+  state.runs[1].status = 'running';
+  state.runs[1].finishedAt = null;
+  const {page,calls} = await session(t,{state});
+  await navigate(page,'reviews/current');
+  assert.equal(await compare(page).count(),0);
+  await navigate(page,'reviews/same-head');
+  assert.equal(await compare(page).count(),0);
+  await role(page,'Explore sample data').click();
+  await navigate(page,'reviews/run-2');
+  await heading(page,'Findings').waitFor();
+  assert.equal(await compare(page).count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('a full current report can filter against an empty prior report without changing stored order',async t => {
+  const state = workspace();
+  state.runs[0].findings = Array.from({length:100},(_,i) =>
+    finding('Line '+(i+1), i === 99 ? 'high' : 'medium','list',i+1));
+  state.runs[2].findings = [];
+  state.runs[2].feedback = [];
+  state.runs[2].posted = 0;
+  const delta = {state:'available',priorRunId:'prior',priorOnly:[],recheckPrior:[],
+    current:state.runs[0].findings.map((_,index) => ({index,state:'new'}))};
+  const {page,calls} = await session(t,{state,respond:() => ({json:delta})});
+  await navigate(page,'reviews/current');
+  await compare(page).press('Enter');
+  const available = metric(page,'New to comparison');
+  await available.press('Enter');
+  assert.match(await view(page).innerText(),/Showing 100 of 100/);
+  assert.equal(await view(page).locator('details').count(),0);
+  assert.equal(await view(page).locator('button:disabled').count(),3);
+  const rows = page.locator('.findings li:visible');
+  assert.equal(await rows.count(),100);
+  assert.match(await rows.first().innerText(),/Line 100/);
+  await role(rows.first(),'Rate finding').click();
+  await page.getByRole('dialog').getByLabel('Rating').selectOption('follow_up');
+  await submit(page,'Save feedback');
+  assert.deepEqual(calls[1],{target:'/api/projects/p1/runs/current/feedback',method:'POST',
+    data:{index:99,head:state.runs[0].head,outcome:'follow_up'}});
+});

@@ -2,6 +2,7 @@ import {h, svg, icon, anchor, button, actions, heading, panel, badge, empty, not
   muted, hash, capitalize, date, relative, fmt, duration, formDialog} from './ui.js';
 import {connectButton, runControl, runDialog, reviewerAvailable, modelList} from './projects.js';
 import {findingActions} from './feedback.js';
+import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
 import {reviewSafety, pendingSupply} from './revision.js';
 import {serviceStatus} from './readiness.js';
@@ -318,6 +319,7 @@ export function reviewDetail(ctx, id) {
   // Feedback addresses the stored finding index, even when display order differs.
   const findings = (run.findings || []).map((finding,index) => ({finding,index}))
     .sort((a,b) => severity.indexOf(findingLevel(a.finding)) - severity.indexOf(findingLevel(b.finding)));
+  const comparison = reviewDelta(ctx,run);
   const item = (name, value) => h('div', 'setting', h('dt', '', name), h('dd', '', value));
   return [
     back,
@@ -353,11 +355,13 @@ export function reviewDetail(ctx, id) {
         h('dl', 'settings-list', item('Included', fmt(run.memory?.included)), item('Active', fmt(run.memory?.active)),
           item('Pending', fmt(run.memory?.pending)), item('Stale or expired', run.memory ? fmt(run.memory.stale + run.memory.expired) : '—')))),
     run.number > 0 && teams(run),
-    run.number > 0 && panel('Findings', muted(fmt(findings.length)),
+    run.number > 0 && panel('Findings', comparison ?
+      h('div','delta-toolbar',muted(fmt(findings.length)),comparison.toggle) : muted(fmt(findings.length)),
+      comparison?.content,
       findings.length ? h('ol', 'findings', findings.map(({finding:f,index}) =>
         h('li', '', state(findingLevel(f)), h('div', 'stack', h('strong', '', f.title || f.category || 'Finding'),
           h('small', '', f.category && f.category + ' · ', f.path && h('code', '', f.path + (f.line ? ':' + f.line : ''))),
-          findingEvidence(f),findingActions(ctx,project,run,index,!run.restricted && projectNoteButton(ctx,project,f.path)))))) :
+          comparison?.markers[index],findingEvidence(f),findingActions(ctx,project,run,index,!run.restricted && projectNoteButton(ctx,project,f.path)))))) :
         empty('shield', 'No findings recorded', run.status === 'completed' ? 'This run returned no findings.' :
           'An unfinished review cannot establish that a pull request is clear.'))
   ];

@@ -12,6 +12,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,8 +42,10 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	api.HandleFunc("POST /api/projects/{id}/preview", s.preview)
 	api.HandleFunc("POST /api/projects/{id}/run", s.start)
 	api.HandleFunc("POST /api/runs/{id}/cancel", s.cancel)
+	api.HandleFunc("GET /api/runs/{id}/comparison", s.compareRuns)
 	api.HandleFunc("POST /api/projects/{id}/runs/{run}/feedback", s.findingFeedback)
 	api.HandleFunc("GET /api/projects/{id}/map", s.neighborhood)
+	api.HandleFunc("POST /api/projects/{id}/map/trace", s.traceMap)
 	api.HandleFunc("GET /api/projects/{id}/pulls", s.pullRequests)
 	api.HandleFunc("POST /api/projects/{id}/memory", s.notes)
 	api.HandleFunc("POST /api/projects/{id}/memory/{note}/{action}", s.notes)
@@ -141,11 +144,21 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	system["benchmark"], system["benchmarkRunning"], system["benchmarkStatus"] = available, running, status
 	type view struct {
 		Project
-		FeedbackSummary FeedbackSummary      `json:"feedbackSummary"`
-		Memories        []memory.Entry       `json:"memories"`
-		Health          memory.HealthSummary `json:"memoryHealth"`
+		FeedbackSummary FeedbackSummary        `json:"feedbackSummary"`
+		Memories        []memory.Entry         `json:"memories"`
+		Health          memory.HealthSummary   `json:"memoryHealth"`
+		Breakdown       memory.HealthBreakdown `json:"memoryBreakdown"`
 	}
 	ratings := feedbackTotals(db.Runs)
+	// clone deliberately shares the immutable finding slices. Make private
+	// copies before removing the local comparison keys from the wire view.
+	for i := range db.Runs {
+		run := &db.Runs[i]
+		run.Findings = slices.Clone(run.Findings)
+		for j := range run.Findings {
+			run.Findings[j].AnchorKey = ""
+		}
+	}
 	projects := make([]view, 0, len(db.Projects))
 	now := time.Now().UTC()
 	for _, p := range db.Projects {
@@ -157,9 +170,29 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		if entries == nil {
 			entries = []memory.Entry{}
 		}
-		projects = append(projects, view{Project: p, FeedbackSummary: ratings[p.ID], Memories: entries, Health: memory.Health(entries, now)})
+		projects = append(projects, view{Project: p, FeedbackSummary: ratings[p.ID], Memories: entries,
+			Health: memory.Health(entries, now), Breakdown: memory.ExplainHealth(entries, now)})
 	}
+	// Keep the observation time out of the body so unchanged state can
+	// still revalidate using the same entity tag.
+	w.Header().Set("X-Argus-Observed-At", now.Format(time.RFC3339Nano))
 	snapshot(w, r, map[string]any{"system": system, "projects": projects, "runs": db.Runs, "evaluations": summary})
+}
+
+func (s *Service) compareRuns(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.mu.Lock()
+	run := s.db.run(id)
+	if run == nil || run.Number < 1 || s.db.project(run.ProjectID) == nil {
+		s.mu.Unlock()
+		reject(w, 404, "Pull request review not found.")
+		return
+	}
+	// No I/O. Keep the bounded comparison and current scope consistent.
+	result := CompareFindings(s.db.Runs, id)
+	s.mu.Unlock()
+	w.Header().Set("Cache-Control", "no-store")
+	response(w, 200, result)
 }
 
 // The public list is never fetched when rendering status, switching

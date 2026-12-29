@@ -1,0 +1,59 @@
+/* Review comparison. Never reorder the original list or its feedback controls. */
+.delta-toolbar {display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
+.delta-toolbar>.muted {font-size:12.5px}
+.delta-toggle[aria-expanded="true"] {background:#192a41;border-color:#3d5d83;color:var(--blue)}
+.review-delta {
+  margin:0 var(--pad) 16px;padding:16px;display:grid;grid-template-columns:minmax(0,1fr);
+  gap:11px;min-width:0;border:1px solid #34435a;border-radius:10px;
+  background:linear-gradient(115deg,#152030,#121822 65%);font-size:13px;
+}
+.review-delta .delta-header,.delta-revisions,.delta-error,.delta-pager,.delta-tag {
+  display:flex;align-items:center;flex-wrap:wrap;min-width:0;gap:8px 12px;
+}
+.review-delta .delta-header,.delta-error,.delta-pager {justify-content:space-between}
+.delta-revisions {color:var(--muted);font-size:12px}
+.delta-revisions .text-link {font-size:12px;min-height:28px;padding:2px 0}
+.delta-revisions code {font-size:12px}
+.delta-info {font-size:12.5px;color:var(--soft)}
+.delta-counts {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.delta-count {
+  display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-start;gap:3px 9px;
+  padding:10px 12px;border:1px solid var(--border);border-radius:8px;text-align:left;
+  background:var(--panel);min-height:48px;line-height:1.35;font-size:12px;
+}
+.delta-count strong {font:700 19px/1.2 var(--title)}
+.delta-count span {color:var(--soft)}
+.delta-count:disabled {opacity:1;color:var(--muted)}
+.delta-count:disabled span {color:var(--faint)}
+.delta-count:hover:enabled {background:var(--hover);border-color:var(--muted)}
+.delta-count[aria-pressed="true"] {background:#23334b;border-color:var(--blue)}
+.delta-count[aria-pressed="true"] span {color:var(--text);font-weight:630}
+.delta-status:empty {display:none}
+.delta-prior {min-width:0;border-top:1px solid #303c4e;padding-top:10px}
+.delta-prior summary {cursor:pointer;font-weight:600;color:var(--text);padding:4px 0}
+.delta-prior summary::marker {color:var(--blue)}
+.delta-prior p {color:var(--muted);font-size:12.5px;margin:5px 0}
+.delta-prior-list {list-style:none;padding:0;margin-top:12px}
+.delta-prior-list li {
+  display:grid;grid-template-columns:154px minmax(0,1fr);align-items:start;
+  justify-items:start;gap:8px 14px;padding:12px 0;border-top:1px solid var(--border);
+}
+.delta-prior-list li:last-child {padding-bottom:2px}
+.delta-prior-list li .stack {max-width:100%}
+.delta-prior-list .badge,.delta-tag .badge {white-space:normal}
+.delta-pager {margin-top:12px}
+.findings li:has(.delta-tag.delta-filtered) {display:none}
+.delta-tag {margin-top:6px;gap:4px 9px}
+.delta-tag small {margin:0;min-width:0}
+.delta-tag .delta-previous {max-width:100%}
+@media (max-width:1000px) {
+  .delta-counts {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:570px) {
+  .review-delta {padding:12px;gap:10px}
+  .delta-count {align-items:flex-start;flex-direction:column;padding:9px}
+  .delta-prior-list li {grid-template-columns:minmax(0,1fr)}
+  .review-delta .button,.delta-toolbar .button {min-height:38px;white-space:normal}
+  .delta-revisions {gap:4px 8px}
+  .delta-tag .badge {font-size:11px}
+}

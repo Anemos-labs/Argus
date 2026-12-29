@@ -1,6 +1,8 @@
 import {h, svg, icon, anchor, button, heading, panel, badge, empty, note, field, select, muted, hash,
   capitalize, date, relative, fmt, formDialog} from './ui.js';
 import {connectButton, runControl, projectSelector} from './projects.js';
+import {memoryHealth} from './memoryhealth.js';
+import {traceExplorer} from './trace.js';
 
 const getProject = (ctx, id) => id ? ctx.projects.find(p => p.id === id) : ctx.projects[0];
 const noProject = page => empty('projects','Project unavailable','Select a project from the current organization.',
@@ -125,15 +127,17 @@ export function memory(ctx, id) {
   const controls = new Map();
   const status = select('Memory status', [['', 'All statuses'], ...Object.keys(statuses).map(key => [key, capitalize(key)])],
     ctx.view.status || '', filter);
+  const healthView = memoryHealth(ctx, project, {status, search, list, filter});
   function filter() {
     ctx.view.query = search.value;
     ctx.view.status = status.value;
     for (const [key,control] of controls) control.setAttribute('aria-pressed', String(key === status.value));
     const term = search.value.trim().toLowerCase();
-    const filtered = entries.filter(e => (!status.value || e.status === status.value) &&
+    const filtered = entries.filter(e => healthView.matches(e) && (!status.value || e.status === status.value) &&
       [e.text, ...(e.paths || [])].join(' ').toLowerCase().includes(term));
     list.replaceChildren(filtered.length ? h('ul', 'memory-list', filtered.map(e => memoryRow(ctx, project, e))) :
       empty('search', 'No matching memories', 'Try another status or search term.'));
+    healthView.sync(filtered.length);
   }
   search.addEventListener('input', filter);
   filter();
@@ -147,6 +151,7 @@ export function memory(ctx, id) {
         return control;
       })),
     health(ctx, project),
+    healthView.element,
     entries.length ? panel(null, null, h('div', 'filters', search, status), list) :
       panel(null, null, empty('memory', 'No memories yet',
         'Add a project note with supporting files, or share a time-limited policy with this installation.'))
@@ -229,6 +234,7 @@ function neighborhood(file, incoming, outgoing, kind, choose) {
   return h('div', 'graph-scroll', wide, compact);
 }
 
+
 function explorer(ctx, project, report, canSearch) {
   const changed = new Set(report.changed_paths || []);
   const impacted = new Set(report.impacted_paths || []);
@@ -243,7 +249,8 @@ function explorer(ctx, project, report, canSearch) {
   const status = h('small', {role:'status'});
   const submit = button('Search full index', () => lookup(search.value), 'search','small');
   const reset = button('Show sample', () => {search.value = ''; filter();}, null,'quiet small');
-  let seq = 0, cached = null;
+  let seq = 0, cached = null, trace = null, stale = false;
+  const markStale = () => { stale = true; delete ctx.view.trace; };
   const pathOption = path => h('button', {type:'button', title:path, class:'file-option',
     'aria-pressed':String(path === ctx.view.node), onclick:() => choose(path)},
     h('span', 'dot ' + kind(path)), h('span', '', path));
@@ -262,47 +269,58 @@ function explorer(ctx, project, report, canSearch) {
   }
 
   function filter() {
-    seq++;
-    submit.disabled = !search.value.trim();
     ctx.view.query = search.value;
     cached = ctx.view.lookup = null;
-    ctx.view.node = '';
     const match = paths.find(path => path.toLowerCase().includes(search.value.trim().toLowerCase()));
     inspect(match);
   }
 
-  async function lookup(query, selectMatch = false) {
-    if (!query || !canSearch) return;
+  async function lookup(query, mode = 'search') {
+    if (!query || !canSearch || !files.isConnected) return;
     if (numBytes(query) > 320) {
       status.textContent = 'Use a query up to 320 bytes.';
       return;
     }
     const current = ++seq;
+    // An exact lookup changes the focus asynchronously. Retire any trace
+    // controls immediately so late responses cannot act on the old file.
+    trace?.remove();
+    delete ctx.view.trace;
     status.textContent = 'Searching…';
     submit.disabled = true;
     try {
       const result = await ctx.get('projects/' + encodeURIComponent(project.id) + '/map?' + new URLSearchParams({q:query}));
       if (current !== seq || !files.isConnected) return;
-      if (result.base !== report.base) throw new Error('The map changed. Refresh before searching.');
-      if (selectMatch && cached) {
+      if (result.base !== report.base || (mode !== 'search' && result.focus !== query)) {
+        markStale();
+        throw new Error('The map changed. Refresh before searching.');
+      }
+      if (mode === 'neighbor' && cached) {
         result.matches = cached.matches;
         result.total = cached.total;
       }
       cached = ctx.view.lookup = result;
+      if (mode === 'center') search.value = ctx.view.query = query;
       inspect(result.focus);
+      if (mode === 'center') detail.querySelector('h3')?.focus();
     } catch (err) {
-      if (current === seq) status.textContent = err.message;
-    } finally {
-      if (current === seq) submit.disabled = !search.value.trim();
+      if (current === seq && files.isConnected) {
+        if (err.status === 409) markStale();
+        inspect(ctx.view.node);
+        status.textContent = err.message;
+      }
     }
   }
 
   function choose(path) {
-    if (cached) lookup(path, true);
+    if (cached) lookup(path, 'neighbor');
     else inspect(path);
   }
 
   function inspect(path) {
+    seq++;
+    submit.disabled = !search.value.trim();
+    if (path !== ctx.view.node) delete ctx.view.trace;
     ctx.view.node = path;
     const focused = detail.contains(document.activeElement);
     const selected = files.contains(document.activeElement);
@@ -315,12 +333,16 @@ function explorer(ctx, project, report, canSearch) {
     const incoming = cached ? cached.incoming || [] : links.filter(link => link.to === path);
     const outgoing = cached ? cached.outgoing || [] : links.filter(link => link.from === path);
     const heading = h('h3', {tabindex:-1}, path);
+    trace = canSearch && report.base && !ctx.failure && (!report.head || report.head === report.base) ?
+      stale ? note('The saved map changed. Refresh the console to trace files again.', 'amber') :
+        traceExplorer(ctx, project, report, path, paths, next => lookup(next, 'center'), markStale) : null;
     const list = (name, edges, consumer) => h('div', '', h('h4', '', name + ' · ' + edges.length),
       edges.length ? h('ul', '', edges.map(link => edgeRow(link, consumer))) : muted(cached ? 'None returned' : 'None in this sample'));
     detail.replaceChildren(h('div', 'inspector-title', heading, badge(capitalize(kind(path)), kind(path))),
       cached?.truncated || cached?.partial ? note('Some files or links are omitted. Verify in source.', 'amber') : '',
       incoming.length + outgoing.length > 0 ? neighborhood(path, incoming, outgoing, kind, choose) :
         h('p', 'panel-copy', cached ? 'No direct links returned for this file.' : 'No direct links to this file in the sample.'),
+      trace,
       h('div', 'edge-lists', list('Used by', incoming, true), list('Depends on', outgoing, false)),
       !ctx.demo && !changed.has(path) ? button('Add memory for file', () => addMemory(ctx, project, path), 'plus', 'small') : '');
     if (focused) heading.focus({preventScroll:true});
