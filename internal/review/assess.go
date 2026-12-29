@@ -15,11 +15,11 @@ import (
 )
 
 // AssessmentVersion identifies changes to the evidence and review protocol.
-// The restricted tool registry applies only to evidence-only reviews. Older
-// restricted counters remain readable but cannot resume in the new runtime.
+// Restricted v4 pairs filtered excerpts across revisions for panel reviews.
+// Older counters remain readable but cannot resume in the new runtime.
 func AssessmentVersion(restricted bool) string {
 	if restricted {
-		return "argus-readonly/v3"
+		return "argus-readonly/v4"
 	}
 	return "argus-readonly/v2"
 }

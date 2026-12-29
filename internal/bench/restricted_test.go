@@ -153,23 +153,33 @@ func TestRestrictedRuntimeComparisonAndResume(t *testing.T) {
 }
 
 func TestRestrictedToolChangeKeepsCountersButRejectsOldResume(t *testing.T) {
-	o := testOptions(t)
-	o.Configs, o.Limit = "D,E", 2
+	o := Defaults()
+	o.Configs = "D,E"
 	o.FileOnly, o.Restricted = true, true
-	current := measured(t, o)
-	if current.Plan.Assessment != "argus-readonly/v3" {
+	p, err := o.matrix([]fixture{{ID: "case-1", Pair: "postcard", Suite: "policy", Split: "dev", Language: "python", digest: strings.Repeat("a", 64)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := archive{Plan: p, Trials: map[string][]attempt{}}
+	for _, task := range p.tasks() {
+		current.Trials[task.key()] = []attempt{goodAttempt(task)}
+	}
+	if current.Plan.Assessment != "argus-readonly/v4" || review.AssessmentVersion(false) != "argus-readonly/v2" {
 		t.Fatalf("restricted assessment has no distinct identity: %s", current.Plan.Assessment)
 	}
-	old := current
-	old.Plan.Assessment = "argus-readonly/v2"
-	if old.validateCounters() != nil || old.validate() == nil {
-		t.Fatal("expected historical evidence-only counters to be readable but not resumable")
-	}
-	before, after := freeze(t, old), freeze(t, current)
-	h, err := Compare(t.Context(), before, after)
-	if err != nil || !h.Complete || !h.Compatible || !slices.Equal(h.Changes, []string{"assessment"}) ||
-		h.Before.PlanID == h.After.PlanID || h.Before.Runtime != EvidenceOnlyRuntime || h.After.Runtime != EvidenceOnlyRuntime {
-		t.Fatalf("historical evidence-only protocol change not identified: %v", err)
+	after := freeze(t, current)
+	for _, version := range []string{"argus-readonly/v2", "argus-readonly/v3"} {
+		old := current
+		old.Plan.Assessment = version
+		if old.validateCounters() != nil || old.validate() == nil {
+			t.Fatal("expected historical evidence-only counters to be readable but not resumable")
+		}
+		before := freeze(t, old)
+		h, err := Compare(t.Context(), before, after)
+		if err != nil || !h.Complete || !h.Compatible || !slices.Equal(h.Changes, []string{"assessment"}) ||
+			h.Before.PlanID == h.After.PlanID || h.Before.Runtime != EvidenceOnlyRuntime || h.After.Runtime != EvidenceOnlyRuntime {
+			t.Fatalf("historical evidence-only protocol change not identified: %v", err)
+		}
 	}
 }
 

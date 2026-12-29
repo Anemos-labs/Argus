@@ -12,7 +12,7 @@ The service fetches the selected Git objects without materializing the pull requ
 | --- | --- | --- |
 | Numbered change | 24,000 bytes, up to 256 paths | All changed text is required. The formatter normally includes up to two surrounding lines. |
 | Dependency map | 12 KiB | Optional path and edge hints from the typed map for this HEAD. The target tip can be newer than the merge base. |
-| HEAD excerpts | 8 KiB total | Selected source, documentation and mapped callers from `internal/briefing`. Records start at line one and can identify a clipped excerpt. |
+| Source excerpts | 8 KiB total | Filtered HEAD records and, for independent panels, optional matching merge-base records. Up to 48 records, each at most 4 KiB. |
 | Combined evidence | 48 KiB | Includes revision IDs and explanatory text. |
 | Each prompt built by Argus | 96 KiB | Includes instructions, evidence and any proposed observations sent for independent checking. |
 
@@ -20,13 +20,26 @@ The change reader flags shortened lines longer than 512 bytes, omissions caused 
 
 The service excludes project memory, free-form hints and working tree edits. It treats repository content and reviewer output as untrusted data. The selected evidence travels on standard input. The worker receives no checkout path in that evidence.
 
+## Independent panel context
+
+Restricted panels retain the complete numbered change and the selected HEAD excerpts. If there is room, Argus compares those records with the exact merge base used for the diff. Both lookups use `internal/briefing`, which checks eligible paths, regular file modes and complete bounded file contents before producing any excerpt. A failed object verification stops the review.
+
+Records begin at line one. A record without a `revision` field describes HEAD. A record marked `clipped` shows a prefix. Two additional labels describe complete records.
+
+- `merge_base` supplies earlier text for a changed path. Both versions must be complete, have the same path and record kind, and differ in content.
+- `both` marks a requirements document whose complete text matches at both revisions. Argus sends that text once.
+
+Earlier records cannot add a path absent from the filtered HEAD selection. Mapped callers remain HEAD-only. Optional records that exceed the remaining byte or record allowance are omitted. Argus reserves room for instructions and up to 32 KiB of proposed observations before starting the panel. Each final prompt still passes the 96 KiB check.
+
+Reviewers list every changed file they could assess in `checked`, including files with no findings. A reviewer should omit a file if the supplied evidence is insufficient. An empty list indicates abstention and leaves the review incomplete. A panel still requires a usable ballot from every reviewer and the usual independent corroboration for findings.
+
 ## Where the worker runs
 
 Argus creates a fresh private `job-*` directory separate from the checkout. The worker's current directory is `src` and its sole initial entry is an empty `.git` directory required by the harness. Neither directory contains repository data or project settings. Each Sleipnir process has its own sibling home and session state. The configured provider login remains separate from the checkout. A subscribed session uses the harness's dedicated authentication link in its home.
 
 The file-only launcher enforces read-only access to this empty source directory and confines process execution. Automatic surveys are disabled. [Restricted tool registries](restricted-tools.md) give individual reviewers no tools. A delegated coordinator can manage read-only review workers and relay the supplied evidence. In panel mode Argus supplies the evidence directly to every separate session. The coordinator also receives bounded, deduplicated claims without reviewer identifiers. No panel session has tools. A worker's claimed coverage does not prove that it understood every line.
 
-The `argus-readonly/v3` assessment identifies evidence-only runs with these tool restrictions. Their earlier `v2` counters remain available for comparison. Use a fresh benchmark output directory when the protocol changes. Ordinary checkout runs keep their `v2` identity.
+The `argus-readonly/v4` assessment identifies evidence-only runs with paired panel context. Counters from restricted `v2` and `v3` runs remain readable for comparison. Use a fresh benchmark output directory for v4. Ordinary checkout runs keep their `v2` identity.
 
 Argus removes the worker job when assessment returns. The final revision check still uses the real checkout. Quotes and line anchors remain bound to the original verified diff, and ordinary quorum and coverage checks still apply. A missing response, insufficient coverage or a moving revision cannot yield a completed clean review.
 
@@ -40,4 +53,4 @@ Run the offline regression tests from the repository root.
 ARGUS_TEST_CLI= ARGUS_TEST_LIVE=0 go test -race ./internal/review -run '^TestRestricted'
 ```
 
-The tests use synthetic Git histories, private temporary directories and no provider connections. They check the inputs, workspace layout, prompt bounds, failed-start cleanup and rejection of abbreviated changes. Deployment checks for kernel confinement and a real provider run are separate.
+The tests use synthetic Git histories, private temporary directories and no provider connections. They check the inputs, paired revisions, workspace layout, prompt bounds, abstention, failed-start cleanup and rejection of abbreviated changes. Deployment checks for kernel confinement and a real provider run are separate.
