@@ -32,6 +32,9 @@ type Config struct {
 	Depth        string
 	Image        string
 	Budget       float64
+	// Progress runs inline on each process's output reader. A receiver must
+	// return promptly and be safe to call concurrently from different groups.
+	Progress func(Activity) `json:"-"`
 }
 
 // Deliberately narrow subset of Docker image references. Require a tag

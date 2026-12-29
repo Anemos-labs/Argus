@@ -1,3 +1,4 @@
+import {activityScene} from './constellation.js';
 import {h, svg, icon, anchor, button, heading, panel, badge, empty, note, field, select, muted, hash,
   capitalize, date, relative, fmt, formDialog} from './ui.js';
 import {connectButton, runControl, projectSelector} from './projects.js';
@@ -599,6 +600,7 @@ export function codeMap(ctx, id) {
   return [
     run && anchor('reviews/' + encodeURIComponent(run.id), 'Back to run', 'back', 'left'), title,
     snapshot(ctx,project,run,report),
+    activityScene(run || {id:project.id,map:report},true),
     (report.truncated || report.partial) && note([
       report.partial && 'Coverage is incomplete. ' + fmt(report.skipped) + ' files skipped. ',
       report.truncated && 'This sample reached the path, link or traversal limit. ',

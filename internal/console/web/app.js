@@ -1,3 +1,4 @@
+import {tickLive, updateActivity} from './live.js';
 import {h, icon, anchor, button, iconButton, field, modal, muted, toast, tick} from './ui.js';
 import {overview} from './overview.js';
 import {reviews, reviewDetail, reviewFilters, reviewsPath} from './reviews.js';
@@ -22,6 +23,8 @@ const pages = {
 
 let snapshot;
 let stateTag = '';
+let activityTag = '';
+let sampling = false;
 let demo;
 let scope = '';
 let view = {};
@@ -49,7 +52,7 @@ async function request(path, data, tag = '') {
     signal: AbortSignal.timeout(timeout),
     cache: 'no-store', credentials: 'same-origin', redirect: 'error', mode: 'same-origin'
   });
-  if (res.status === 304 && path === 'state' && tag) return {unchanged:true, tag};
+  if (res.status === 304 && (path === 'state' || path === 'activity') && tag) return {unchanged:true, tag};
   if (!res.ok) {
     const reason = (await res.json().catch(() => null))?.error;
     const err = new Error(res.status === 429 ?
@@ -58,6 +61,7 @@ async function request(path, data, tag = '') {
     err.status = res.status;
     throw err;
   }
+  if (path === 'activity') return {data:await res.json(),tag:res.headers.get('ETag') || ''};
   if (path === 'state') {
     const data = await res.json();
     const observed = res.headers.get('X-Argus-Observed-At');
@@ -73,7 +77,7 @@ function signIn(message = '') {
   sessionEpoch++;
   sequence++;
   snapshot = demo = runtimeCheck = undefined;
-  fetched = failure = scope = stateTag = '';
+  fetched = failure = scope = activityTag = stateTag = '';
   pending = updating = false;
   view = {};
   drawer = undefined;
@@ -194,6 +198,7 @@ async function refresh(manual = false) {
       next.projects ||= [];
       next.runs ||= [];
       changed ||= result.tag ? result.tag !== stateTag : JSON.stringify(next) !== JSON.stringify(snapshot);
+      activityTag = '';
       snapshot = next;
       stateTag = result.tag;
     }
@@ -453,7 +458,7 @@ function render(navigated = false) {
     }
   } else if (focusKey && !focused.isConnected) {
     const matching = [...root.querySelectorAll('[aria-label], [id]')].find(el =>
-      (el.getAttribute('aria-label') === focusKey || el.id === focusKey) && el.matches('select, button, input') && el.getClientRects().length);
+      (el.getAttribute('aria-label') === focusKey || el.id === focusKey) && el.matches('select, button, input, a[href]') && el.getClientRects().length);
     matching?.focus({preventScroll:true});
   }
 }
@@ -478,6 +483,42 @@ function poll() {
 }
 document.addEventListener('visibilitychange', poll);
 setInterval(poll, 15000);
+setInterval(() => { if (!document.hidden) tickLive(Date.now()); }, 1000);
+// Fetch only the transient counters in between catalog refreshes. A new
+// stage, pass or run requires a matching coverage and project snapshot.
+async function sampleActivity() {
+  if (document.hidden || demo || !snapshot || updating || sampling ||
+      !['overview','reviews','map'].includes(document.querySelector('main')?.dataset.page)) return;
+  const active = snapshot.runs.filter(run => run.status === 'running');
+  if (!active.length && !snapshot.runs.some(run=>run.status==='queued')) return;
+  if (!snapshot.system.activityFeed || failure || !active.length || !document.querySelector('.live-board')) {
+    poll();
+    return;
+  }
+  if (document.querySelector('dialog[open]')) return;
+  const current = sequence;
+  sampling = true;
+  try {
+    const result = await request('activity',undefined,activityTag);
+    if (current !== sequence || result.unchanged || demo) return;
+    const updates = result.data?.runs;
+    if (!updates || Object.keys(updates).length !== active.length ||
+        active.some(r => !Object.hasOwn(updates,r.id) || !r.live || updates[r.id].since !== r.live.since)) {
+      poll();
+      return;
+    }
+    activityTag = result.tag;
+    for (const run of active) run.live = updates[run.id];
+    if (document.querySelector('dialog[open]') || document.activeElement.matches('input,textarea,select:not(.orbit select)')) {
+      pending = true;
+    } else updateActivity();
+  } catch (err) {
+    if (current !== sequence) return;
+    if (err.status === 401) signIn('Session expired. Sign in again to continue.');
+    else poll();
+  } finally { sampling = false; }
+}
+setInterval(sampleActivity, 1000);
 // Refresh the local console only, while the operator is in the short
 // browser sign-in flow. Polling never contacts a provider.
 setInterval(() => {

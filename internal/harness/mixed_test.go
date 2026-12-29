@@ -104,6 +104,8 @@ func mixedPrompt(workers int, perspective string) string {
 func TestMixedDistinctConcurrentSessions(t *testing.T) {
 	bin, key, src, parent := mixedFixture(t)
 	cfg := Config{Team: 11, Depth: "deep", Image: "offline:fixture", Budget: 4}
+	var activity activityLog
+	cfg.Progress = activity.record
 	models := []string{"heimdallm/example/team-a", "heimdallm/example/team-b", "heimdallm/example/team-c"}
 	perspectives := map[string]bool{}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -125,9 +127,22 @@ func TestMixedDistinctConcurrentSessions(t *testing.T) {
 	if stats.Groups == nil || len(stats.Groups.Items) != 3 {
 		t.Fatal("missing per-model accounting")
 	}
+	completed := activity.completed(t, len(models), stats)
 	homes := map[string]bool{}
 	for i, workers := range []int{4, 4, 3} {
 		group := stats.Groups.Items[i]
+		if a := completed[i]; a.Workers != workers || a.InputTokens != group.Usage.InputTokens || a.OutputTokens != group.Usage.OutputTokens {
+			t.Error("mixed-model activity did not match roster order")
+		}
+		agents := completed[i].Agents
+		if len(agents) != workers+1 || agents[0] != (AgentActivity{Events: 1, Responses: 1, Replied: true, Main: true}) {
+			t.Fatal("incorrect mixed group participants")
+		}
+		for _, agent := range agents[1:] {
+			if agent != (AgentActivity{Events: 2, Responses: 1, Replied: true}) {
+				t.Fatal("incorrect mixed worker activity")
+			}
+		}
 		if group.Usage.Groups != nil || group.Usage.Workers != workers || group.Usage.CostUSD != .25 || !perspectives[group.Focus] {
 			t.Error("incorrect usage for model", i)
 		}
@@ -169,6 +184,9 @@ func TestMixedAllModelsRequired(t *testing.T) {
 			answers, stats, err := Mixed(ctx, cfg, bin, key, src, parent, models, mixedPrompt)
 			if err == nil || answers != nil || !stats.Error || strings.Contains(err.Error(), "fixture-provider-key") {
 				t.Fatal("failed group was accepted or raw error escaped")
+			}
+			if bad != "pause" && !strings.HasPrefix(GroupFailure(err), "Heimdallm group 2 failed.") {
+				t.Fatal("missing safe group number", GroupFailure(err))
 			}
 			left, err := filepath.Glob(filepath.Join(parent, "argus-home-*"))
 			if err != nil || len(left) != 0 {
@@ -232,4 +250,12 @@ func TestMixedPreconditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(Mixed(ctx, cfg, bin, filepath.Join(src, "key"), src, parent, models, mixedPrompt))
+}
+
+func TestGroupFailureDiscardsPrivateDetails(t *testing.T) {
+	raw := fmt.Errorf("private payload")
+	g := group{index: 1, config: Config{Team: 4}, stats: Stats{InputTokens: 120, Workers: 2}}
+	if got := GroupFailure(g.failure(raw)); got != "Heimdallm group 2 failed. 2 of 4 required workers returned a finished response." || strings.Contains(GroupFailure(raw), "private") {
+		t.Fatal("unexpected public diagnosis", got)
+	}
 }

@@ -5,6 +5,7 @@ import {registrationButton} from './registration.js';
 import {serviceStatus} from './readiness.js';
 import {reviewTable, reviewRanges, reviewPeriod, reviewsPath, measuredTokens, reportedCost} from './reviews.js';
 import {safeguardsOverview} from './triage.js';
+import {liveActivity} from './live.js';
 
 const localDay = ms => new Date(ms).toLocaleDateString(undefined,{month:'short',day:'numeric'});
 const compact = new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
@@ -186,12 +187,12 @@ function delivery(ctx) {
       anchor('projects/'+encodeURIComponent(project.id),'Configure reviews','button small','settings')));
 }
 
-function usage(reviews) {
+function usage(reviews, pending) {
   const billed = reviews.filter(reportedCost);
   const measured = reviews.filter(measuredTokens);
   const tokens = measured.reduce((sum,r)=>sum+r.inputTokens+r.outputTokens,0);
   if (!billed.length) return [tokens ? compact.format(tokens) : '—',
-    tokens ? 'Reported by ' + plural(measured.length,'run') : 'No usage reported'];
+    tokens ? 'Reported by ' + plural(measured.length,'run') : pending ? 'Awaiting usage' : 'No usage reported'];
   const cost = billed.reduce((sum,r)=>sum+r.costUsd,0);
   return [tokens ? compact.format(tokens) : '—', (cost < 0.01 ? '<$0.01' : '$'+cost.toFixed(2)) +
     ' from ' + plural(billed.length,'paid run')];
@@ -212,7 +213,10 @@ export function overview(ctx) {
   const median = times.length ? (times[Math.floor((times.length-1)/2)]+times[Math.floor(times.length/2)])/2 : NaN;
   const active = ctx.runs.filter(run=>run.status==='running').length;
   const waiting = ctx.runs.filter(run=>run.status==='queued').length;
-  const [tokens,cost] = usage(reviews);
+  const pending = reviews.filter(run=>run.status==='running' || run.status==='queued').length;
+  const awaiting = pending > 0 && !done.length && !findings.length;
+  const jobCounts = [active > 0 && fmt(active)+' running',waiting > 0 && fmt(waiting)+' waiting'].filter(Boolean);
+  const [tokens,cost] = usage(reviews,pending);
   const metric = (name,value,sub,glyph,route) => anchor(route,[
     h('div','inline',icon(glyph,15),name),h('strong','',value),h('small','',sub)
   ],'pipeline-stat');
@@ -224,12 +228,13 @@ export function overview(ctx) {
         ctx.update({days});
       }),runControl(ctx,undefined,false,'outline')),
     reviewNotice(ctx),
+    liveActivity(ctx),
     h('section',{class:'pipeline','aria-label':'Review metrics'},
-      metric('PR reviews',fmt(reviews.length),fmt(done.length)+' completed','reviews',reports()),
-      metric('Findings',fmt(findings.length),fmt(urgent)+' high or critical','shield',reports({focus:'findings'})),
-      metric('Median time',duration(median),'Completed reviews','clock',reports({status:'completed'})),
+      metric('PR reviews',fmt(reviews.length),!done.length && pending ? fmt(pending)+' in progress' : fmt(done.length)+' completed','reviews',reports()),
+      metric('Findings',awaiting ? '—' : fmt(findings.length),awaiting ? 'Awaiting results' : fmt(urgent)+' high or critical','shield',reports({focus:'findings'})),
+      metric('Median time',duration(median),!done.length && pending ? 'Awaiting completion' : 'Completed reviews','clock',reports({status:'completed'})),
       metric('Tokens',tokens,cost,'engine',reports({focus:'usage'})),
-      metric('Live jobs',fmt(active+waiting),active+' running · '+waiting+' waiting','activity',reviewsPath({status:'active'}))),
+      metric('Live jobs',fmt(active+waiting),jobCounts.join(' · ') || 'No active jobs','activity',reviewsPath({status:'active'}))),
     h('div','operations-grid',
       panel('Review activity',anchor('operations','View performance','text-link','operations'),
         reviews.length ? historyChart(reviews,Number(days)) :

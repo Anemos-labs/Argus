@@ -44,6 +44,10 @@ type goPackage struct {
 }
 
 func resolve(ctx context.Context, files map[string]*file) (graph, error) {
+	return resolveProgress(ctx, files, nil)
+}
+
+func resolveProgress(ctx context.Context, files map[string]*file, progress *activityTracker) (graph, error) {
 	g := graph{paths: slices.Sorted(maps.Keys(files))}
 	r := resolver{files: files, workspaces: map[string]string{}, packages: map[string]*goPackage{}, modules: map[string]*goPackage{}}
 	for _, p := range g.paths {
@@ -75,7 +79,7 @@ func resolve(ctx context.Context, files map[string]*file) (graph, error) {
 			return graph{}, err
 		}
 	}
-	for _, p := range g.paths {
+	for i, p := range g.paths {
 		if err := ctx.Err(); err != nil {
 			return graph{}, err
 		}
@@ -114,6 +118,9 @@ func resolve(ctx context.Context, files map[string]*file) (graph, error) {
 				return g, nil
 			}
 			g.links = append(g.links, Link{From: p, To: to, Kind: deps[to]})
+		}
+		if progress != nil {
+			progress.linked(g.paths[:i+1], g.links)
 		}
 	}
 	g.partial = r.partial

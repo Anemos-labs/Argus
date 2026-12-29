@@ -1,0 +1,79 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {fixture,session,role,auditLayout} = require('./browser.cjs');
+const axe = require('axe-core');
+
+function active() {
+  const state = fixture();
+  const paths = ['queue','store','review','github','harness','codemap','console','webhook'].flatMap(dir =>
+    ['run','cache','graph','index','api','client','events','config','stream','policy'].map(name=>'internal/'+dir+'/'+name+'.go'));
+  const links = paths.map((from,i)=>({from,to:paths[(i*7+1)%paths.length],kind:'import'}));
+  const now = new Date().toISOString();
+  const groups = ['Orion','Lyra','Atlas'].map((label,i)=>({
+    label,agents:Array.from({length:6},(_,j)=>({main:j===0,events:20+j,responses:2,replied:j>0 && j<=i+2})),expected:5,events:146+i*27,workers:2+i,responses:9+i,lastEvent:now
+  }));
+  state.system.active = 1;
+  state.runs.push({id:'live',projectId:'p1',repo:state.projects[0].repo,number:72,startedAt:now,createdAt:now,
+    coverage:{started:2,planned:12,verified:32,paths:213},status:'running',
+    live:{stage:'review',since:now,lastEvent:now,events:519,responses:30,inputTokens:87294,outputTokens:3842,
+      graph:{phase:'complete',parsed:128,reused:3215,edges:7021,headParsed:213,paths,links,changedPaths:paths.slice(0,20)},targets:paths.slice(0,6),groups}});
+  return state;
+}
+
+test('live topology updates without losing the selected dependency or map controls', async t=>{
+  const state=active();
+  const {page}=await session(t,{state});
+  const scene=page.locator('.orbit');
+  await scene.waitFor();
+  const select=scene.locator('select');
+  const live=state.runs[0].live;
+  if (process.env.ARGUS_TEST_PREVIEW) {
+    await page.waitForTimeout(1700);
+    await page.screenshot({path:process.env.ARGUS_TEST_PREVIEW});
+  }
+  await role(scene,'Expand map').click();
+  await role(scene,'Pause map motion').click();
+  await select.selectOption(live.targets[0]);
+  await scene.getByText('→ internal/queue/cache.go · import').click();
+  assert.equal(await select.inputValue(),live.targets[1]);
+  live.graph.paths.push('new.go');
+  live.groups[0].events++;
+  await page.waitForFunction(()=>document.querySelector('.orbit select')?.options.length===82);
+  assert.equal(await select.inputValue(),live.targets[1]);
+  await role(scene,'Play map motion').click();
+  await role(scene,'Collapse map').click();
+  await role(scene,'Clear file focus').click();
+  await page.evaluate(axe.source);
+  for (const width of [1360,375,320]) {
+    await page.setViewportSize({width,height:820});
+    assert.deepEqual(await auditLayout(page),[]);
+  }
+  state.runs[0].status='completed';
+  await scene.waitFor({state:'detached'});
+});
+
+test('authenticated activity feed patches counters and preserves the camera until a pass ends', async t=>{
+  const state=active();
+  state.system.activityFeed=true;
+  const live=state.runs[0].live;
+  let closed=false;
+  const {page}=await session(t,{state,respond:call=>{
+    assert.equal(call.target,'/api/activity');
+    return {json:{runs:closed?{}:{live}}};
+  }});
+  const scene=page.locator('.orbit');
+  await role(scene,'Expand map').click();
+  const camera=await scene.locator('canvas').elementHandle();
+  const bounds=await camera.boundingBox();
+  assert.ok(bounds.width>1300 && bounds.height>860,JSON.stringify(bounds));
+  live.groups[0].agents[1].events=354;
+  live.groups[0].events=479;
+  live.events=852;
+  await scene.getByRole('img',{name:/354 events/}).waitFor();
+  assert.ok(await camera.evaluate(e=>e.isConnected));
+  assert.equal(await page.locator('.live-stats').getByText('852').count(),1);
+  await role(scene,'Collapse map').click();
+  closed=true;
+  state.runs[0].status='failed';
+  await scene.waitFor({state:'detached'});
+});

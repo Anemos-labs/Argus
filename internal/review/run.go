@@ -38,10 +38,14 @@ type Config struct {
 	Depth, Image                               string
 	Budget                                     float64
 	Timeout                                    time.Duration
+	// Activity is local to the running pass. Separate Sleipnir processes
+	// may invoke it concurrently, so receivers must be fast and thread-safe.
+	Activity func(harness.Activity) `json:"-"`
 }
 
 func (c Config) Harness() harness.Config {
-	return harness.Config{FileOnly: c.FileOnly, EvidenceOnly: c.Restricted, Team: c.Team, Depth: c.Depth, Image: c.Image, Budget: c.Budget}
+	return harness.Config{FileOnly: c.FileOnly, EvidenceOnly: c.Restricted, Team: c.Team,
+		Depth: c.Depth, Image: c.Image, Budget: c.Budget, Progress: c.Activity}
 }
 
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
@@ -98,11 +102,22 @@ type Runner struct {
 	Log      *slog.Logger
 	Memory   *memory.Store
 	Progress func(Outcome)
+	// Optional live diagnostics. Each review stage starts a new set of
+	// process counters and is followed by a fresh sample of pass paths.
+	Stage       func(string)
+	Targets     func([]string)
+	MapProgress func(codemap.Activity)
 	// MaintenanceBranch is pinned by the service only for a map_refresh job.
 	MaintenanceBranch string
 	// PolicyCurrent rechecks the snapshot used for this job, without holding
 	// a service lock while checking out data or contacting providers.
 	PolicyCurrent func() bool
+}
+
+func (rn *Runner) stage(name string) {
+	if rn.Stage != nil {
+		rn.Stage(name)
+	}
 }
 
 // Run handles either a signed pull request or a trusted default-branch index
@@ -177,6 +192,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if maintenance && !rn.maintenanceAllowed(ctx, j, defaultBranch) {
 		return finish("skipped", maintenanceStopped)
 	}
+	rn.stage("fetch")
 	// Do not obtain a write grant, start Git, or contact a model while the
 	// provenance and revision of a PR are still unverified.
 	var err error
@@ -270,6 +286,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if err != nil {
 		return fail("The checkout could not be verified. The branch may have moved.")
 	}
+	rn.stage("map")
 	progress("Mapping dependencies against verified Git objects.")
 	// Only default-branch objects can establish memory evidence. Project access
 	// is bound to stable installation and repository IDs as well as full name.
@@ -281,7 +298,8 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		return finish("skipped", "The default branch changed during checkout. Refresh the map.")
 	}
 	scope := memory.Scope{Installation: j.Installation, RepositoryID: j.RepositoryID, Repo: j.Repo}
-	req := codemap.Request{Dir: src, CacheDir: rn.Cfg.CacheDir, RepositoryID: j.RepositoryID, Repo: j.Repo, Installation: j.Installation, Base: trusted}
+	req := codemap.Request{Dir: src, CacheDir: rn.Cfg.CacheDir, RepositoryID: j.RepositoryID,
+		Repo: j.Repo, Installation: j.Installation, Base: trusted, Progress: rn.MapProgress}
 	if pr != nil {
 		// Keep the default branch's reusable index separate from other targets.
 		req.Base, req.Head, req.MergeBase = pr.Base.SHA, pr.Head.SHA, mergeBase
@@ -320,6 +338,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		}
 		return finish("completed", "Default branch indexed and memory revalidated.")
 	}
+	rn.stage("inventory")
 	diff, err := changes.ReadReview(ctx, src, mergeBase, out.Head)
 	if err != nil {
 		return finish("partial", "Git could not read the selected revisions. No model work started.")
@@ -337,6 +356,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if report == nil {
 		return finish("partial", out.Coverage.description())
 	}
+	rn.stage("verify")
 	items, withheld := report.actionable()
 	progress("Rechecking the pull request and project before completing the review.")
 	if ctx.Err() != nil {
@@ -405,6 +425,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		}
 		return finish("completed", "Restricted review complete. Findings remain in Argus.")
 	}
+	rn.stage("publish")
 	out.Posted, err = rn.post(ctx, gh, latest, report)
 	if err != nil {
 		return fail("GitHub did not accept the review. Check permissions and retry.")

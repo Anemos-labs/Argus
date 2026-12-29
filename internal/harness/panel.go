@@ -90,14 +90,17 @@ func Panel(ctx context.Context, cfg Config, binary, chatGPTFile, src, parent str
 			return nil, failed, errors.New("invalid independent review prompt")
 		}
 	}
-	runner := panelRunner{cli.Binary, chatGPTFile, src, parent, panelArgs(cfg), cfg}
+	runner := panelRunner{binary: cli.Binary, auth: chatGPTFile, src: src, parent: parent,
+		args: panelArgs(cfg), config: cfg, index: cfg.Team}
 	workers := make([]panelReply, cfg.Team)
 	workerCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	var wg sync.WaitGroup
 	for i := range workers {
 		wg.Go(func() {
-			workers[i] = runner.run(workerCtx, "worker", goals[i])
+			worker := runner
+			worker.index = i
+			workers[i] = worker.run(workerCtx, "worker", goals[i])
 			if workers[i].err != nil {
 				stop(fmt.Errorf("reviewer %02d: %w", i+1, workers[i].err))
 			}
@@ -187,6 +190,7 @@ type panelRunner struct {
 	binary, auth, src, parent string
 	args                      []string
 	config                    Config
+	index                     int
 }
 
 type panelReply struct {
@@ -222,14 +226,15 @@ func (r panelRunner) run(ctx context.Context, role PanelRole, goal string) (repl
 	processCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	evidence := new(panelEvidence)
-	output := &panelOutput{Stream: Stream{Abort: cancel, panel: evidence}}
+	output := &panelOutput{Stream: Stream{Abort: cancel, panel: evidence,
+		Progress: r.config.Progress, activity: Activity{Group: r.index}}}
 	cmd := r.config.Command(processCtx, r.binary, r.args)
 	cmd.Dir, cmd.Env = r.src, Env(home)
 	cmd.Stdin, cmd.Stdout = strings.NewReader(goal), output
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 2 * time.Second
 	runErr := cmd.Run()
-	reply.stats, err = output.Summary()
+	reply.stats, err = output.summarize()
 	// A failed run may have no terminal record, or one rejected before its
 	// aggregate usage was decoded. Preserve measured response tokens in
 	// either case. Never add both totals, or repair a successful result.
@@ -257,6 +262,7 @@ func (r panelRunner) run(ctx context.Context, role PanelRole, goal string) (repl
 			reply.err = ErrPanelEvidence
 		} else {
 			reply.session = evidence.session
+			output.completeActivity(role == "worker")
 		}
 	}
 	return
@@ -310,7 +316,7 @@ func (p *panelEvidence) observe(kind string, line []byte) bool {
 			return false
 		}
 		u := h.Usage
-		measured := Stats{InputTokens: u.Input + u.CacheReads + u.CacheWrite5 + u.CacheWrite1, CacheReads: u.CacheReads, OutputTokens: u.Output}
+		measured := Stats{InputTokens: u.inputTokens(), CacheReads: u.CacheReads, OutputTokens: u.Output}
 		if p.observed.add(measured) != nil {
 			return false
 		}

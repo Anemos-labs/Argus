@@ -145,11 +145,52 @@ func GroupSize(team, models, i int) int {
 }
 
 type group struct {
+	index   int
 	config  Config
 	model   string
 	goal    string
 	answers map[string]string
 	stats   Stats
+}
+
+type groupFailure struct {
+	number int
+	reason string
+	cause  error
+}
+
+func (e *groupFailure) Error() string {
+	return fmt.Sprintf("Heimdallm group %d failed. %s", e.number, e.reason)
+}
+func (e *groupFailure) Unwrap() error { return e.cause }
+
+// GroupFailure returns a fixed operator-facing diagnosis for the first
+// failing process. Never interpolate subprocess errors, prompts or paths.
+func GroupFailure(err error) string {
+	var failure *groupFailure
+	if errors.As(err, &failure) {
+		return failure.Error()
+	}
+	return "A Heimdallm reviewer group failed. Check the models, sandbox and provider budget."
+}
+
+func (g *group) failure(err error) error {
+	reason := "Sleipnir did not return a complete result."
+	switch {
+	case errors.Is(err, errDrift):
+		reason = "The reported model did not match the roster."
+	case errors.Is(err, errStream):
+		reason = "Sleipnir reported an error or returned an invalid event stream."
+	case g.stats.Plan:
+		reason = "The provider reported an unexpected billing route."
+	case g.stats.CostUSD > g.config.Budget:
+		reason = "The group exceeded its allocated provider budget."
+	case g.stats.Workers < g.config.Team && g.stats.InputTokens > 0:
+		reason = fmt.Sprintf("%d of %d required workers returned a finished response.", g.stats.Workers, g.config.Team)
+	case g.stats.Workers >= g.config.Team:
+		reason = "The group did not produce a usable set of answers."
+	}
+	return &groupFailure{number: g.index + 1, reason: reason, cause: err}
 }
 
 // Mixed runs one Sleipnir process per Heimdallm model with a separate
@@ -208,7 +249,7 @@ func Mixed(ctx context.Context, cfg Config, binary, keyFile, src, parent string,
 		if len(goal) > 8<<20 || strings.TrimSpace(goal) == "" || !utf8.ValidString(goal) || strings.ContainsRune(goal, 0) {
 			return nil, failed, errors.New("invalid mixed review prompt")
 		}
-		groups[i] = group{config: c, model: model, goal: goal}
+		groups[i] = group{index: i, config: c, model: model, goal: goal}
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -216,7 +257,7 @@ func Mixed(ctx context.Context, cfg Config, binary, keyFile, src, parent string,
 	for i := range groups {
 		wg.Go(func() {
 			if err := groups[i].run(ctx, cli.Binary, key, src, parent); err != nil {
-				cancel(fmt.Errorf("review group %d: %w", i+1, err))
+				cancel(groups[i].failure(err))
 			}
 		})
 	}
@@ -274,7 +315,7 @@ func (g *group) run(ctx context.Context, binary string, key []byte, src, parent 
 	defer os.RemoveAll(home)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stream := &Stream{mixedModel: g.model, Abort: cancel}
+	stream := &Stream{mixedModel: g.model, Abort: cancel, Progress: g.config.Progress, activity: Activity{Group: g.index}}
 	cmd := g.config.Command(ctx, binary, g.config.runArgs("-", g.model, ""))
 	cmd.Dir = src
 	cmd.Env = append(Env(home), "HEIMDALLM_API_KEY="+string(key))
@@ -283,7 +324,7 @@ func (g *group) run(ctx context.Context, binary string, key []byte, src, parent 
 	cmd.WaitDelay = 5 * time.Second
 	runErr := cmd.Run()
 	cmd.Env = nil
-	g.stats, err = stream.Summary()
+	g.stats, err = stream.summarize()
 	if err != nil {
 		return err
 	}
@@ -306,6 +347,7 @@ func (g *group) run(ctx context.Context, binary string, key []byte, src, parent 
 		}
 	}
 	g.answers = answers
+	stream.completeActivity(false)
 	return nil
 }
 

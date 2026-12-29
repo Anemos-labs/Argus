@@ -5,6 +5,7 @@ import {findingActions} from './feedback.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
 import {reviewSafety, pendingSupply} from './revision.js';
+import {runProgress} from './live.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
   critical:'red', high:'orange', medium:'amber', low:'blue'};
@@ -220,7 +221,12 @@ export function reviewDetail(ctx, id) {
   // Feedback addresses the stored finding index, even when display order differs.
   const findings = (run.findings || []).map((finding,index) => ({finding,index}))
     .sort((a,b) => severity.indexOf(findingLevel(a.finding)) - severity.indexOf(findingLevel(b.finding)));
-  const comparison = reviewDelta(ctx,run);
+  const active = running(run);
+  const comparison = active ? null : reviewDelta(ctx,run);
+  const priorUsage = run.workers > 0 || run.inputTokens > 0 || run.outputTokens > 0 || run.costUsd > 0;
+  const hasMemory = run.memory && Object.values(run.memory).some(n=>n>0);
+  const waiting = active && !findings.length;
+  const usageCount = n => active && !n ? '—' : fmt(n);
   const item = (name, value) => h('div', 'setting', h('dt', '', name), h('dd', '', value));
   return [
     back,
@@ -229,6 +235,7 @@ export function reviewDetail(ctx, id) {
       !ctx.demo && running(run) && button('Cancel run', () => cancel(ctx, run), 'stop', 'danger'),
       !running(run) && canRerun && button(run.number ? 'Run again' : 'Rebuild map',
         () => runDialog(ctx, project, !run.number, run.number, {head:run.head,base:run.base,baseRef:run.baseRef}), 'refresh', 'primary')),
+    runProgress(ctx,run),
     run.message && note(run.message, run.status === 'failed' ? 'red' : run.status === 'partial' ? 'amber' : 'blue'),
     h('div', 'split',
       panel('Run details', null, h('dl', 'settings-list',
@@ -237,8 +244,8 @@ export function reviewDetail(ctx, id) {
       panel('Code context', run.map && anchor('map/' + encodeURIComponent('run:' + run.id), 'Explore map', 'text-link'),
         h('dl', 'settings-list', run.baseRef && item('Base branch', h('bdi','',run.baseRef)),
           item('Base', hash(run.base || run.map?.base)), item('Head', hash(run.head || run.map?.head)),
-          run.coverage && item('Paths verified',fmt(run.coverage.verified) + ' of ' + fmt(run.coverage.paths)),
-          run.coverage && item('Passes started',fmt(run.coverage.started) + ' of ' + fmt(run.coverage.planned)),
+          !active && run.coverage && item('Paths verified',fmt(run.coverage.verified) + ' of ' + fmt(run.coverage.paths)),
+          !active && run.coverage && item('Passes started',fmt(run.coverage.started) + ' of ' + fmt(run.coverage.planned)),
           item('Indexed files', fmt(run.map?.files)), item('Changed files', fmt(run.map?.changed)), item('Impacted files', fmt(run.map?.impacted))))),
     run.gateConclusion && panel('Merge check', badge(capitalize(run.gateConclusion.replaceAll('_', ' ')),
       run.gateConclusion === 'success' ? 'green' : run.gateConclusion === 'failure' ? 'red' : 'amber'),
@@ -248,23 +255,27 @@ export function reviewDetail(ctx, id) {
       h('ul', 'findings', run.policyFailures.map(rule => h('li','', icon('warning'),
         h('div', 'stack', h('strong','', rule.name), h('code','',rule.path), h('p','',rule.reason)))))),
     run.number > 0 && h('div', 'split',
-      panel('Sleipnir usage', null, h('dl', 'settings-list',
+      panel('Sleipnir usage', active && muted(priorUsage ? 'Earlier passes' : 'Pending'), h('dl', 'settings-list',
         item('Models', modelList(run)),
-        item('Workers observed', fmt(run.workers)), item('Input tokens', fmt(run.inputTokens)),
-        item('Response tokens', fmt(run.outputTokens)), item('Reported cost', cost(run)), item('Comments posted', fmt(run.posted)))),
+        (!active || priorUsage) && [item('Workers observed', usageCount(run.workers)), item('Input tokens', usageCount(run.inputTokens)),
+          item('Response tokens', usageCount(run.outputTokens)), item('Reported cost', cost(run))],
+        (!active || run.posted > 0) && item('Comments posted', fmt(run.posted))),
+        active && !priorUsage && h('p','panel-copy','Usage totals appear when a review pass finishes.')),
       run.restricted ? panel('Review memory',badge('Excluded','neutral',false),
         h('p','panel-copy','Project memories are excluded from restricted reviews.')) :
       panel('Review memory', project && anchor('memory/' + encodeURIComponent(project.id), 'View memory', 'text-link'),
+        active && !hasMemory ? h('p','panel-copy','No memory use reported yet.') :
         h('dl', 'settings-list', item('Included', fmt(run.memory?.included)), item('Active', fmt(run.memory?.active)),
           item('Pending', fmt(run.memory?.pending)), item('Stale or expired', run.memory ? fmt(run.memory.stale + run.memory.expired) : '—')))),
     run.number > 0 && teams(run),
-    run.number > 0 && panel('Findings', comparison ?
+    run.number > 0 && panel('Findings', waiting ? muted('Pending') : comparison ?
       h('div','delta-toolbar',muted(fmt(findings.length)),comparison.toggle) : muted(fmt(findings.length)),
       comparison?.content,
       findings.length ? h('ol', 'findings', findings.map(({finding:f,index}) =>
         h('li', '', state(findingLevel(f)), h('div', 'stack', h('strong', '', f.title || f.category || 'Finding'),
           h('small', '', f.category && f.category + ' · ', f.path && h('code', '', f.path + (f.line ? ':' + f.line : ''))),
           comparison?.markers[index],findingEvidence(f),findingActions(ctx,project,run,index,!run.restricted && projectNoteButton(ctx,project,f.path)))))) :
+        waiting ? h('p','panel-copy','Awaiting review results.') :
         empty('shield', 'No findings recorded', run.status === 'completed' ? 'This run returned no findings.' :
           'An unfinished review cannot establish that a pull request is clear.'))
   ];

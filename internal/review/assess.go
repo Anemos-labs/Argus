@@ -107,7 +107,7 @@ func assessInput(ctx context.Context, cfg Config, src, parent, base, head, hints
 			return boundedGoal(group, "Group focus: "+perspective+"\n"+task(group))
 		})
 		if err != nil {
-			err = errors.New("A Heimdallm reviewer group failed. Check the models, sandbox and provider budget.")
+			err = errors.New(harness.GroupFailure(err))
 		}
 	default:
 		goal := boundedGoal(cfg, task(cfg))
@@ -147,11 +147,16 @@ func delegated(ctx context.Context, cancel context.CancelFunc, cfg Config, args 
 	cmd := cfg.Harness().Command(ctx, cfg.Sleipnir, args)
 	cmd.Dir, cmd.Env = src, harness.Env(home)
 	cmd.Stdin = strings.NewReader(goal)
-	stream := &harness.Stream{Abort: cancel}
+	stream := &harness.Stream{Abort: cancel, Progress: cfg.Activity}
 	cmd.Stdout = stream
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 15 * time.Second
 	runErr := cmd.Run()
+	if runErr != nil {
+		// Keep measured usage without signaling successful completion for
+		// a process that failed after writing its terminal record.
+		stream.Progress = nil
+	}
 	stats, err = stream.Summary()
 	answers := stream.Answers()
 	if err != nil {

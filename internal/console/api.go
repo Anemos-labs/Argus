@@ -33,6 +33,7 @@ var assets embed.FS
 func (s *Service) Admin(token string) (http.Handler, error) {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/state", s.state)
+	api.HandleFunc("GET /api/activity", s.activityFeed)
 	api.HandleFunc("GET /api/operations", s.operations)
 	api.HandleFunc("POST /api/model/pause", s.pauseModel)
 	api.HandleFunc("POST /api/model/resume", s.resumeModel)
@@ -147,11 +148,13 @@ func (s *Service) runtime() string {
 func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	db := s.db.clone()
+	runs := s.runViews(db.Runs)
 	waiting, active := s.q.Snapshot()
 	system := map[string]any{"runtime": s.runtime(), "version": s.cfg.Version, "model": harness.Model, "effort": harness.Effort, "workers": s.cfg.Workers,
 		"active": len(active), "waiting": len(waiting), "github": s.app != nil, "engine": s.engine, "engineStatus": s.engineStatus,
 		"appName": s.appName, "bot": s.cfg.Review.Bot, "webhook": s.cfg.Live && s.hook != nil, "offline": !s.cfg.Live, "setupLocked": s.cfg.Credentials != nil, "heimdallm": s.heimdallm}
 	evaluation := s.eval.snapshot()
+	system["activityFeed"] = true
 	system["modelPause"] = s.pauseStatus()
 	system["webhookConfigured"] = s.hook != nil
 	system["providerSetup"] = s.providerView(adminauth.Current(r), evaluation.running)
@@ -206,7 +209,27 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	// Keep the observation time out of the body so unchanged state can
 	// still revalidate using the same entity tag.
 	w.Header().Set("X-Argus-Observed-At", now.Format(time.RFC3339Nano))
-	snapshot(w, r, map[string]any{"system": system, "projects": projects, "runs": db.Runs, "evaluations": summary})
+	snapshot(w, r, map[string]any{"system": system, "projects": projects, "runs": runs, "evaluations": summary})
+}
+
+// Live polling reads only the running jobs. Never clone history or visit
+// the queue, project catalog, memory store or evaluation service here.
+func (s *Service) activityFeed(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	runs := make(map[string]*liveActivity, len(s.activity))
+	for i := range s.db.Runs {
+		if len(runs) == len(s.activity) {
+			break
+		}
+		run := &s.db.Runs[i]
+		if live := s.liveForRun(run); live != nil {
+			runs[run.ID] = live
+		}
+	}
+	s.mu.Unlock()
+	snapshot(w, r, struct {
+		Runs map[string]*liveActivity `json:"runs"`
+	}{runs})
 }
 
 func (s *Service) operations(w http.ResponseWriter, r *http.Request) {

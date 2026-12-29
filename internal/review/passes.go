@@ -104,6 +104,26 @@ func planPasses(diff changes.Diff, restricted bool) ([]changes.Diff, ReviewCover
 
 type assessment func(context.Context, Config, string, string, string, string, string, *Outcome, *changes.Diff) (*Report, harness.Stats, error)
 
+// Only the admitted diff metadata identifies targets. Never parse a model
+// response, prompt, tool event or mapped neighbor for live path labels.
+func (rn *Runner) startPass(pass changes.Diff) {
+	rn.stage("review")
+	if rn.Targets == nil {
+		return
+	}
+	const limit = 40
+	paths := make([]string, 0, min(limit, len(pass.Files)))
+	for _, file := range pass.Files {
+		if validCitePath(file.Path) && !slices.Contains(paths, file.Path) {
+			paths = append(paths, file.Path)
+			if len(paths) == limit {
+				break
+			}
+		}
+	}
+	rn.Targets(paths)
+}
+
 func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j webhook.Job, diff changes.Diff, out *Outcome, progress func(string), run assessment) (*Report, error) {
 	cfg := rn.Cfg
 	cfg.Restricted = out.Restricted
@@ -156,6 +176,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 		}
 		c.Started++
 		publish()
+		rn.startPass(passes[i])
 		progress(fmt.Sprintf("Reviewing pass %d of %d · %d of %d paths verified.", i+1, len(passes), c.Verified, c.Paths))
 		part := *out
 		part.Teams = nil

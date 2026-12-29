@@ -30,6 +30,9 @@ type Request struct {
 	MergeBase        string // optional PR fork point, distinct from the trusted tip
 	Rebuild          bool
 	SupportingInputs bool `json:"-"` // opt-in, in-memory offline replay hints
+	// Progress is called synchronously during Analyze. Return promptly and
+	// avoid re-entering cache operations from the callback.
+	Progress func(Activity) `json:"-"`
 }
 
 // Report gives totals for the baseline and bounded samples for the UI and
@@ -107,6 +110,10 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 	if err := g.commits(ctx, ids); err != nil {
 		return Report{}, err
 	}
+	var progress *activityTracker
+	if req.Progress != nil {
+		progress = startActivity(req.Progress)
+	}
 	var base *snapshot
 	if !req.Rebuild {
 		base, err = store.load(loadSnapshot)
@@ -123,7 +130,7 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		if err != nil {
 			return Report{}, err
 		}
-		index, err := g.index(ctx, t, base)
+		index, err := g.index(ctx, t, base, progress)
 		if err != nil {
 			return Report{}, err
 		}
@@ -141,8 +148,11 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		report.Languages[language(p)]++
 		report.Partial = report.Partial || f.Partial
 	}
+	if progress != nil {
+		progress.linking(report, base.resolved)
+	}
 	if !warm {
-		base.resolved, err = resolve(ctx, base.Files)
+		base.resolved, err = resolveProgress(ctx, base.Files, progress)
 		if err != nil {
 			return Report{}, err
 		}
@@ -164,7 +174,10 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		if err != nil {
 			return Report{}, err
 		}
-		newFiles, err := g.index(ctx, delta, base)
+		if progress != nil {
+			progress.overlay(report.Edges, delta)
+		}
+		newFiles, err := g.index(ctx, delta, base, progress)
 		if err != nil {
 			return Report{}, err
 		}
@@ -180,7 +193,7 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 				delete(overlay, edited.path)
 			}
 			maps.Copy(overlay, newFiles.files)
-			after, err = resolve(ctx, overlay)
+			after, err = resolveProgress(ctx, overlay, progress)
 			if err != nil {
 				return Report{}, err
 			}
@@ -199,6 +212,9 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		}
 	}
 	report.Truncated = report.Truncated || report.Partial
+	if progress != nil && ctx.Err() == nil {
+		progress.complete(report)
+	}
 	return report, ctx.Err()
 }
 
@@ -216,7 +232,7 @@ type indexed struct {
 // index reuses a record only for an identical blob and parser, even across
 // renames or many missing pushes. Process paths in a fixed order so the index
 // remains deterministic at the resource limits.
-func (g git) index(ctx context.Context, t tree, prior *snapshot) (indexed, error) {
+func (g git) index(ctx context.Context, t tree, prior *snapshot, progress *activityTracker) (indexed, error) {
 	result := indexed{files: map[string]*file{}, skipped: t.skipped}
 	prev := make(map[string]*file)
 	if prior != nil {
@@ -288,6 +304,9 @@ func (g git) index(ctx context.Context, t tree, prior *snapshot) (indexed, error
 			result.reused++
 		} else {
 			result.parsed++
+		}
+		if progress != nil {
+			progress.indexed(p, result.parsed, result.reused)
 		}
 	}
 

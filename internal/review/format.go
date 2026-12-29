@@ -383,9 +383,12 @@ var (
 )
 
 func validCite(c Cite) bool {
-	return c.Line > 0 && c.Line < 1<<30 && len(c.File) <= 512 && c.File != "." &&
-		fs.ValidPath(c.File) && !strings.ContainsAny(c.File, "\\:") &&
-		strings.IndexFunc(c.File, unsafeRune) < 0 && !sensitive.MatchString(c.File)
+	return c.Line > 0 && c.Line < 1<<30 && validCitePath(c.File)
+}
+
+func validCitePath(path string) bool {
+	return len(path) <= 512 && path != "." && fs.ValidPath(path) && !strings.ContainsAny(path, "\\:") &&
+		strings.IndexFunc(path, unsafeRune) < 0 && !sensitive.MatchString(path)
 }
 
 // Link builds a GitHub permalink or returns an empty string for unsafe locations.

@@ -107,3 +107,58 @@
   .delivery .panel-top {flex-wrap:wrap;gap:7px}
   .delivery-next .button {width:100%}
 }
+
+/* The same snapshot powers the fleet overview and the individual run. */
+/* Avoid layout containment above the map's fixed expanded view. */
+.live-board {border-color:#374354}
+.live-board>.panel-top {min-height:48px;padding-block:12px;flex-wrap:wrap;gap:7px 14px}
+.live-board>.panel-top .inline {gap:9px}
+.live-board>.panel-top .icon {color:var(--blue)}
+.live-job {display:grid;grid-template-columns:minmax(0,1fr);gap:13px;padding:15px var(--pad);border-top:1px solid var(--border)}
+.live-line,.live-times,.live-stage,.live-link,.live-finished {display:flex;align-items:center}
+.live-line,.live-times {flex-wrap:wrap;gap:8px 16px}
+.live-line {font-size:13px}
+.live-link {min-width:0;max-width:100%;gap:7px;font-weight:620;font-size:14px}
+.live-link .icon {color:var(--muted)}
+.live-link:hover,.live-link:hover .icon {color:var(--gold)}
+.live-stage {color:var(--blue);gap:9px;padding-left:4px}
+.live-dot {flex:none;width:7px;height:7px;background:currentColor;border-radius:100%;box-shadow:0 0 0 4px #8fb8ff15}
+.live-queued {padding-block:11px}
+.live-queued .live-stage {color:var(--gold)}
+.live-queued .live-dot {background:none;box-shadow:none;border:1.5px solid currentColor}
+@media(prefers-reduced-motion:no-preference) {
+  .live-dot.pulsing {animation:live-pulse 2.6s ease-out infinite}
+  @keyframes live-pulse {0%,100% {box-shadow:0 0 0 2px #8fb8ff18} 52% {box-shadow:0 0 0 6px #8fb8ff24}}
+}
+.live-pass {padding:3px 8px;font:560 12px/1.4 var(--mono);border-radius:5px;background:var(--raised);color:var(--soft)}
+.live-times {margin-left:auto;font-size:12px;gap:5px 15px;color:var(--muted)}
+.live-times:empty {display:none}
+.live-times [data-live-at] {font-weight:550;color:var(--soft);white-space:nowrap}
+.live-stats {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(114px,100%),1fr));gap:10px 14px}
+.live-metric {display:grid;align-content:start;gap:3px;min-width:0}
+.live-metric dt {color:var(--muted);font-size:12px}
+.live-metric dd {font-size:16px;font-weight:620;letter-spacing:-.025em;line-height:1.35}
+.live-metric progress {display:block;max-width:180px;width:100%;height:4px;margin-top:6px;appearance:none;border:none;background:var(--hover);border-radius:4px;overflow:hidden}
+.live-metric progress::-webkit-progress-bar {background:var(--hover)}
+.live-metric progress::-webkit-progress-value {background:var(--blue);border-radius:4px}
+.live-metric progress::-moz-progress-bar {background:var(--blue);border-radius:4px}
+.live-breakdown {display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:10px}
+.live-groups {display:grid;width:100%;grid-template-columns:repeat(auto-fit,minmax(min(213px,100%),1fr));gap:8px;list-style:none;padding:0}
+.live-group {border-radius:7px;border:1px solid var(--border);background:var(--rail);padding:9px 11px;font-size:12px;min-width:0}
+.live-group-heading,.live-group-numbers {display:flex;gap:4px 10px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.live-group-heading bdi {font-weight:610;color:var(--soft)}
+.live-finished {color:var(--soft);font-size:11.5px;gap:4px}
+.live-group-numbers {color:var(--muted);margin-top:4px}
+.live-group-numbers strong {color:var(--blue);font-weight:550}
+.live-hint {font-size:12px;color:var(--muted)}
+@media (min-width:775px) and (max-width:1170px) {
+  .live-stats:has(.live-metric:nth-child(6)) {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media (max-width:775px) {
+  .live-line {gap:8px 12px}
+  .live-link {flex-basis:100%}
+  .live-times {flex-basis:100%;margin-left:0}
+  .live-stats {grid-template-columns:repeat(auto-fit,minmax(min(110px,100%),1fr));gap:12px}
+  .live-metric dd {font-size:15px}
+  .live-group {padding:8px 10px}
+}

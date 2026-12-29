@@ -39,6 +39,7 @@ type Config struct {
 // Service locks catalog mutations and queue admission together. No GitHub API
 // calls, indexing, or model operations execute while the lock is held.
 type Service struct {
+	activity     map[string]*runActivity
 	maintenance  *mapMaintenance
 	watcher      *reviewWatch
 	approvals    map[string]permit
@@ -504,6 +505,13 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 			r.Outcome = o
 		}
 	}}
+	activity := newRunActivity(ctx, cfg, j.Number > 0, now)
+	if s.activity == nil {
+		s.activity = make(map[string]*runActivity)
+	}
+	s.activity[j.ID] = activity
+	runner.Stage, runner.MapProgress, runner.Targets = activity.stage, activity.graph, activity.targets
+	runner.Cfg.Activity = activity.observe
 	runner.PolicyCurrent = func() bool { return s.currentPolicy(p, j.ID) }
 	if j.Reason == maintenanceReason {
 		runner.MaintenanceBranch = p.Branch
@@ -512,6 +520,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 	outcome := s.execute(ctx, runner, j)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	delete(s.activity, j.ID)
 	if r := s.db.run(j.ID); r != nil && r.FinishedAt == nil {
 		end := time.Now().UTC()
 		if ctx.Err() != nil {
