@@ -69,9 +69,14 @@ type Outcome struct {
 	InputTokens    int             `json:"inputTokens"`
 	OutputTokens   int             `json:"outputTokens"`
 	Posted         int             `json:"posted"`
+
+	// Only complete, untruncated summaries can participate in local history.
+	SummaryComplete bool `json:"summaryComplete,omitempty"`
 }
 
 type Summary struct {
+	// AnchorKey is private catalog data. Strip it before serving run details.
+	AnchorKey        string   `json:"anchorKey,omitempty"`
 	Confirms         int      `json:"confirms"`
 	SupportingModels []string `json:"supportingModels"`
 	Severity         string   `json:"severity"`
@@ -314,13 +319,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 			out.UnresolvedHigh++
 		}
 	}
-	for _, f := range items {
-		if len(out.Findings) >= 100 {
-			break
-		}
-		at := f.at()
-		out.Findings = append(out.Findings, Summary{Confirms: f.Confirms, SupportingModels: out.supportingModels(f), Severity: bound(f.Severity, 24), Category: bound(f.Category, 96), Title: bound(f.Title, 240), Path: bound(at.File, 320), Line: at.Line})
-	}
+	out.recordSummaries(j, items, withheld)
 	// Public, external, automated and ambiguous changes never receive
 	// comments, model text or memory. Only our fixed check can leave Argus.
 	if out.Restricted {

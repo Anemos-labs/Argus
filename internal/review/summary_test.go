@@ -1,0 +1,149 @@
+package review
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/anemos-labs/argus/internal/webhook"
+)
+
+func summaryExample() (webhook.Job, Outcome, Finding) {
+	j := webhook.Job{Installation: 7, RepositoryID: 45, Repo: "demo/shop", Number: 14}
+	out := Outcome{Head: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), BaseRef: "main"}
+	f := Finding{
+		Category: "behavior", Title: "Unintended spacing", Severity: "medium",
+		Claim: "The printed label changes.", Confirms: 2, Status: "confirmed",
+		Anchor: &Cite{File: "label.go", Line: 5, Quote: `return "a  b"`},
+	}
+	return j, out, f
+}
+
+func TestSummaryAnchorExactAndIndependentOfPublishing(t *testing.T) {
+	j, out, f := summaryExample()
+	body := Comment(j.Repo, out.Head, "argus", f)
+	out.recordSummaries(j, []Finding{f}, 0)
+	key := out.Findings[0].AnchorKey
+	if b, err := hex.DecodeString(key); err != nil || len(b) != 16 || !out.SummaryComplete {
+		t.Fatal("missing complete private anchor key")
+	}
+	if strings.Contains(body, key) || Comment(j.Repo, out.Head, "argus", f) != body || !Posted([]string{body})[Fingerprint(f)] {
+		t.Fatal("local comparison changed the GitHub marker or body")
+	}
+	raw, err := json.Marshal(out)
+	var copy Outcome
+	if err != nil || strings.Contains(string(raw), "a  b") || json.Unmarshal(raw, &copy) != nil || !reflect.DeepEqual(out, copy) {
+		t.Fatal("catalog must preserve the key and omit raw source")
+	}
+	next := f
+	next.Anchor = &Cite{File: f.Anchor.File, Line: 20, Quote: f.Anchor.Quote}
+	next.Title, next.Claim, next.Severity = "New wording", "Updated explanation", "high"
+	out.Head = strings.Repeat("c", 40)
+	if summaryAnchor(j, &out, next) != key {
+		t.Fatal("line movement, wording, severity or a fresh head changed the anchor")
+	}
+	next.occurrence = 1
+	if summaryAnchor(j, &out, next) != key || Fingerprint(next) == Fingerprint(f) {
+		t.Fatal("source-order ordinals must affect only GitHub de-duplication")
+	}
+	next.occurrence = 0
+	next.Anchor.Quote = `return "a b"`
+	if summaryAnchor(j, &out, next) == key || Fingerprint(next) != Fingerprint(f) {
+		t.Fatal("comparison must retain exact whitespace even within a string literal")
+	}
+}
+
+func TestSummaryAnchorScopes(t *testing.T) {
+	j, out, f := summaryExample()
+	key := summaryAnchor(j, &out, f)
+	for name, change := range map[string]func(*webhook.Job, *Outcome, *Finding){
+		"installation": func(j *webhook.Job, _ *Outcome, _ *Finding) { j.Installation++ },
+		"repository":   func(j *webhook.Job, _ *Outcome, _ *Finding) { j.RepositoryID++ },
+		"rename":       func(j *webhook.Job, _ *Outcome, _ *Finding) { j.Repo = "demo/store" },
+		"pull":         func(j *webhook.Job, _ *Outcome, _ *Finding) { j.Number++ },
+		"restricted":   func(_ *webhook.Job, o *Outcome, _ *Finding) { o.Restricted = true },
+		"base":         func(_ *webhook.Job, o *Outcome, _ *Finding) { o.Base = strings.Repeat("c", 40) },
+		"branch":       func(_ *webhook.Job, o *Outcome, _ *Finding) { o.BaseRef = "Main" },
+		"category":     func(_ *webhook.Job, _ *Outcome, f *Finding) { f.Category = "format" },
+		"path":         func(_ *webhook.Job, _ *Outcome, f *Finding) { f.Anchor.File = "Label.go" },
+		"indent":       func(_ *webhook.Job, _ *Outcome, f *Finding) { f.Anchor.Quote = "\t" + f.Anchor.Quote },
+	} {
+		t.Run(name, func(t *testing.T) {
+			j, out, f := summaryExample()
+			change(&j, &out, &f)
+			if summaryAnchor(j, &out, f) == key {
+				t.Fatal("scope or code change reused a private anchor")
+			}
+		})
+	}
+}
+
+func TestSummaryAnchorDeletionSurvivor(t *testing.T) {
+	// Different deletions can cite exactly the same surviving line. The
+	// comparison may label only the source anchor as identical.
+	j, old, f := summaryExample()
+	f.Anchor.Quote = "return labels"
+	f.Claim = "The deletion removed sorting."
+	old.recordSummaries(j, []Finding{f}, 0)
+	_, now, _ := summaryExample()
+	now.Head = strings.Repeat("c", 40)
+	f.Claim = "The deletion removed trimming."
+	now.recordSummaries(j, []Finding{f}, 0)
+	if !old.SummaryComplete || !now.SummaryComplete || old.Findings[0].AnchorKey != now.Findings[0].AnchorKey {
+		t.Fatal("claim wording affected the identity of a surviving code anchor")
+	}
+}
+
+func TestSummaryBoundsAndOptOut(t *testing.T) {
+	for _, n := range []int{0, MaxFindingSummaries, MaxFindingSummaries + 1} {
+		j, out, f := summaryExample()
+		items := make([]Finding, n)
+		for i := range items {
+			at := *f.Anchor
+			at.Line += i
+			items[i] = f
+			items[i].Anchor = &at
+		}
+		out.recordSummaries(j, items, 0)
+		if out.Findings == nil || len(out.Findings) != min(n, MaxFindingSummaries) || out.SummaryComplete != (n <= MaxFindingSummaries) {
+			t.Fatalf("incorrect completeness or limit for %d findings", n)
+		}
+		for i, s := range out.Findings {
+			if (s.AnchorKey != "") != out.SummaryComplete || s.Line != i+5 {
+				t.Fatal("incorrect anchor retention or reordered findings")
+			}
+		}
+	}
+	for _, reason := range []string{"withheld", "unresolved", "high", "redacted", "clipped", "missing", "category", "location"} {
+		t.Run(reason, func(t *testing.T) {
+			j, out, f := summaryExample()
+			_, _, ok := summaryExample()
+			withheld := 0
+			switch reason {
+			case "withheld":
+				withheld = 1
+			case "unresolved":
+				out.Unresolved = 1
+			case "high":
+				out.UnresolvedHigh = 1
+			case "redacted":
+				f.Anchor.Quote = "token = example"
+			case "clipped":
+				f.Anchor.File = strings.Repeat("p", 321)
+			case "missing":
+				f.Anchor.Quote = ""
+			case "category":
+				f.Category = ""
+			case "location":
+				f.Anchor.Line = 0
+			}
+			out.recordSummaries(j, []Finding{ok, f}, withheld)
+			if out.SummaryComplete || len(out.Findings) != 2 || out.Findings[0].AnchorKey != "" ||
+				out.Findings[1].AnchorKey != "" || len(out.Findings[1].Path) > 320 {
+				t.Fatal("incomplete comparison evidence should preserve bounded display summaries only")
+			}
+		})
+	}
+}
