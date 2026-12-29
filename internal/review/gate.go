@@ -22,5 +22,8 @@ func gateResult(mode string, out Outcome) (string, string) {
 			return "failure", "A corroborated finding met the selected threshold. See the pull request review."
 		}
 	}
+	if out.UnresolvedHigh > 0 || (mode == "all" && out.Unresolved > 0) {
+		return "action_required", "A reviewer concern at the selected threshold lacks independent agreement. Check the change before merging."
+	}
 	return "success", "Required checks completed. No corroborated finding met the selected threshold."
 }

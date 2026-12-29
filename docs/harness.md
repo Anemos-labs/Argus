@@ -50,6 +50,14 @@ The offline conformance test uses a synthetic CLI. It checks concurrent groups, 
 - The harness explicitly selects a Docker image, defaulting to `golang:1.26.10-bookworm`, and never enables sandbox networking. An explicit image avoids [automatic dependency downloads](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/internal/sandbox/sandbox.go). Preload images and pin them by digest for reproducible deployments. The engine may otherwise need registry access.
 - Only `DOCKER_HOST` and `HTTPS_PROXY` can pass through from the operator's environment. The harness supplies a dedicated home, state directory, fixed executable search path and isolated Git settings. The host still needs a separately isolated engine and egress policy. The CLI flags alone cannot isolate a Docker daemon.
 
+## Reading a team result
+
+**Requested** counts the worker slots allocated before launch. **Responded** counts distinct workers that completed a response. **Usable** counts the workers whose final response met the review schema. A coordinator does not count toward the worker total. Incomplete teams cannot publish a successful review.
+
+**Nominated** counts distinct issues proposed by this model's coordinator, before combining the roster. **Corroborated** counts the actionable findings receiving at least one supporting vote from this model's workers. Two workers of the same model can agree. The list of supporting models shows how many distinct model groups voted for a finding. It is possible for a team's workers to support another coordinator's nomination.
+
+Time and cost are separate measures. Token counts include each model's coordinator and all child responses, including unsuccessful attempts with recorded usage. A failed job may have incomplete usage. A zero on a failed job is not evidence that no requests were charged.
+
 ## Interpreting evidence
 
 The review requests 8 to 32 workers in total. Argus counts distinct non-coordinator IDs with a completed response containing output tokens. This establishes participation. It cannot prove simultaneous activity, independent reasoning or adequate coverage. A valid stream needs a coordinator response, a successful terminal result, the requested number of responding workers and the expected billing route. The review layer separately checks the workers' answers.

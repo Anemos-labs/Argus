@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const gitBatch = 96
+
 func (file Evidence) valid(hashLength int) bool {
 	return (file.Mode == "100644" || file.Mode == "100755") &&
 		len(file.Blob) == hashLength && shaPattern.MatchString(file.Blob)
@@ -33,9 +35,8 @@ func inspectTree(ctx context.Context, checkout, sha string, paths []string, chec
 	}
 	// Bound command-line and subprocess output sizes even if every note
 	// specifies MaxPaths distinct, very long paths.
-	const batch = 96
 	for _, group := range independentPaths(paths) {
-		for names := range slices.Chunk(group, batch) {
+		for names := range slices.Chunk(group, gitBatch) {
 			args := []string{
 				"--git-dir=" + gitDir, "--literal-pathspecs", "--no-replace-objects",
 				"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false",

@@ -325,11 +325,15 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method + " " + suffix {
 	case "GET ":
-		respond(github.Repository{ID: 41, FullName: pipelineRepo, DefaultBranch: "main"})
+		name := "main"
+		if a.tc.change == "late-rename" && a.branches >= 2 {
+			name = "trunk"
+		}
+		respond(github.Repository{ID: 41, FullName: pipelineRepo, DefaultBranch: name})
 	case "GET /branches/main":
 		a.branches++
 		sha := a.h.main
-		if a.tc.change == "default-moved" && a.branches > 1 {
+		if a.tc.change == "default-moved" && a.branches > 1 || a.tc.change == "late-default" && a.branches > 2 {
 			sha = a.h.fork
 		}
 		respond(map[string]any{"name": "main", "commit": map[string]string{"sha": sha}})
@@ -441,10 +445,31 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 	app.HTTP = server.Client()
 	var logs bytes.Buffer
 	runner := Runner{Cfg: cfg, App: app, Memory: s, Log: slog.New(slog.NewJSONHandler(&logs, nil))}
+	runner.Progress = func(snapshot Outcome) {
+		if snapshot.Memory.Context != "" || len(snapshot.Findings) != 0 {
+			t.Error("progress included note text or unverified findings")
+		}
+		if tc.change == "revoke-note" && strings.HasPrefix(snapshot.Message, "Rechecking") {
+			entries, err := s.List(scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if entry.Text == pipelineNote {
+					if err := s.Revoke(scope, entry.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+	}
 	job := webhook.Job{Repo: pipelineRepo, Installation: 9, RepositoryID: 41, Number: tc.number, Reason: "manual"}
 	out := runner.Run(t.Context(), job)
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if out.Memory.Context != "" || out.Status == "skipped" && len(out.Findings) != 0 {
+		t.Error("history retained private memory or superseded summaries")
+	}
 	if out.Status != tc.status || out.GateConclusion != tc.conclusion || a.finished != tc.conclusion {
 		t.Fatalf("status=%q check=%q delivered=%q reason=%q, want %q and %q", out.Status, out.GateConclusion, a.finished, out.Message, tc.status, tc.conclusion)
 	}
@@ -534,6 +559,11 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 		if a.prs < 2 || len(a.reviews) != 1 || out.Posted != 1 || len(out.Findings) != 1 || out.Findings[0].Line != 2 {
 			t.Fatalf("expected one confirmed review after a recheck, got %d reviews, %d posted, %d summaries", len(a.reviews), out.Posted, len(out.Findings))
 		}
+		if len(out.Teams) != 1 || out.Teams[0].Model != harness.Model || out.Teams[0].Usable != 8 || out.Teams[0].Responded != 8 ||
+			out.Teams[0].Corroborated != 1 || out.Teams[0].Nominated != 1 || out.Teams[0].InputTokens != 81 || out.Findings[0].Confirms != 8 ||
+			!slices.Equal(out.Findings[0].SupportingModels, []string{harness.Model}) {
+			t.Error("wrong model attribution in job summary")
+		}
 		r := a.reviews[0]
 		if r.Event != "COMMENT" || r.CommitID != a.head() || len(r.Comments) != 1 {
 			t.Fatal("invalid review event or commit")
@@ -578,6 +608,9 @@ func TestRunnerLocalPipeline(t *testing.T) {
 		{"superseded-head", "high", 7, "head-moved", "skipped", "cancelled", false},
 		{"superseded-base", "high", 7, "base-moved", "skipped", "cancelled", false},
 		{"default-changed-during-fetch", "all", 7, "default-moved", "skipped", "cancelled", false},
+		{"note-revoked-during-assessment", "all", 7, "revoke-note", "skipped", "cancelled", false},
+		{"default-changed-after-assessment", "all", 7, "late-default", "skipped", "cancelled", false},
+		{"default-renamed-after-assessment", "all", 7, "late-rename", "skipped", "cancelled", false},
 		{"unexpected-fetched-head", "all", 7, "wrong-ref", "failed", "action_required", false},
 		{"unchanged-line", "high", 7, "invalid-anchor", "partial", "action_required", false},
 		{"malformed-worker", "high", 7, "malformed", "failed", "action_required", false},

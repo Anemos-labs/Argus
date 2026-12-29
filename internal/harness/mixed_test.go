@@ -122,8 +122,15 @@ func TestMixedDistinctConcurrentSessions(t *testing.T) {
 	if len(answers) != 14 || len(perspectives) != 3 {
 		t.Fatalf("missing answers or perspectives: %d %d", len(answers), len(perspectives))
 	}
+	if stats.Groups == nil || len(stats.Groups.Items) != 3 {
+		t.Fatal("missing per-model accounting")
+	}
 	homes := map[string]bool{}
 	for i, workers := range []int{4, 4, 3} {
+		group := stats.Groups.Items[i]
+		if group.Usage.Groups != nil || group.Usage.Workers != workers || group.Usage.CostUSD != .25 || !perspectives[group.Focus] {
+			t.Error("incorrect usage for model", i)
+		}
 		prefix := fmt.Sprintf("m%d/", i+1)
 		if answers[prefix+"main"] != "coordinator "+models[i] || answers[prefix+"review-1"] != "worker "+models[i] {
 			t.Fatal("colliding or mislabeled group responses")

@@ -21,6 +21,10 @@ const AssessmentVersion = "argus-readonly/v2"
 // independent, read-only functional reviews and collects structured answers
 // directly from Sleipnir. No reviewer-supplied report file is trusted.
 func Assess(ctx context.Context, cfg Config, src, parent, base, head, hints string) (*Report, harness.Stats, error) {
+	return assess(ctx, cfg, src, parent, base, head, hints, nil)
+}
+
+func assess(ctx context.Context, cfg Config, src, parent, base, head, hints string, outcome *Outcome) (*Report, harness.Stats, error) {
 	var stats harness.Stats
 	args, err := cfg.Harness().RunArgs("-")
 	if err != nil {
@@ -48,6 +52,7 @@ func Assess(ctx context.Context, cfg Config, src, parent, base, head, hints stri
 			group.Team = n
 			return "Group focus: " + perspective + "\n" + prompt(group, base, head, diff, hints)
 		})
+		outcome.recordTeams(cfg, total, answers)
 		if e != nil {
 			return nil, total, errors.New("A Heimdallm reviewer group failed. Check the models, sandbox and provider budget.")
 		}
@@ -75,6 +80,8 @@ func Assess(ctx context.Context, cfg Config, src, parent, base, head, hints stri
 	cmd.WaitDelay = 15 * time.Second
 	runErr := cmd.Run()
 	stats, err = stream.Summary()
+	answers := stream.Answers()
+	outcome.recordTeams(cfg, stats, answers)
 	if err != nil {
 		return nil, stats, err
 	}
@@ -89,7 +96,7 @@ func Assess(ctx context.Context, cfg Config, src, parent, base, head, hints stri
 	if after, e := git(ctx, src, "", "rev-parse", "--verify", "HEAD"); e != nil || after != head {
 		return nil, stats, errors.New("The checkout moved during review.")
 	}
-	rep, err := assemble(cfg, base, head, diff, stream.Answers())
+	rep, err := assemble(cfg, base, head, diff, answers)
 	return rep, stats, err
 }
 
@@ -283,7 +290,7 @@ func corroborates(a, b observation) bool {
 // catches a problem the others missed. Only independent child answers count
 // towards the final evidence threshold, never the coordinators' summaries.
 func combineGroups(cfg Config, answers map[string]string) (map[string]string, error) {
-	if len(cfg.Models) == 0 || harness.ValidateModels(cfg.Models) != nil {
+	if cfg.Team < 8 || cfg.Team > 32 || len(cfg.Models) == 0 || harness.ValidateModels(cfg.Models) != nil {
 		return nil, errors.New("Invalid model roster.")
 	}
 	combined := ballot{Findings: []observation{}}
@@ -313,12 +320,10 @@ func combineGroups(cfg Config, answers map[string]string) (map[string]string, er
 				combined.Findings = append(combined.Findings, v)
 			}
 		}
-		needed := cfg.Team / len(cfg.Models)
-		if i < cfg.Team%len(cfg.Models) {
-			needed++
-		}
+		needed := harness.GroupSize(cfg.Team, len(cfg.Models), i)
 		for id, raw := range answers {
-			if !strings.HasPrefix(id, prefix) || id == prefix+"main" {
+			worker, member := strings.CutPrefix(id, prefix)
+			if !member || worker == "" || worker == "main" || strings.Contains(worker, "/") {
 				continue
 			}
 			if _, ok := decodeAnswer(raw); ok {

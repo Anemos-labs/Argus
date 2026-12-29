@@ -43,25 +43,30 @@ type Outcome struct {
 	GateConclusion string           `json:"gateConclusion,omitempty"`
 	PolicyFailures []policy.Failure `json:"policyFailures"`
 
-	Status       string          `json:"status"`
-	Message      string          `json:"message"`
-	Head         string          `json:"head"`
-	Base         string          `json:"base"`
-	Map          *codemap.Report `json:"map"`
-	Memory       memory.Result   `json:"memory"`
-	Findings     []Summary       `json:"findings"`
-	Workers      int             `json:"workers"`
-	InputTokens  int             `json:"inputTokens"`
-	OutputTokens int             `json:"outputTokens"`
-	Posted       int             `json:"posted"`
+	Status         string          `json:"status"`
+	Message        string          `json:"message"`
+	Head           string          `json:"head"`
+	Base           string          `json:"base"`
+	Map            *codemap.Report `json:"map"`
+	Memory         memory.Result   `json:"memory"`
+	Teams          []TeamEvidence  `json:"teams,omitempty"`
+	Unresolved     int             `json:"unresolved"`
+	UnresolvedHigh int             `json:"unresolvedHigh"`
+	Findings       []Summary       `json:"findings"`
+	Workers        int             `json:"workers"`
+	InputTokens    int             `json:"inputTokens"`
+	OutputTokens   int             `json:"outputTokens"`
+	Posted         int             `json:"posted"`
 }
 
 type Summary struct {
-	Severity string `json:"severity"`
-	Category string `json:"category"`
-	Title    string `json:"title"`
-	Path     string `json:"path"`
-	Line     int    `json:"line"`
+	Confirms         int      `json:"confirms"`
+	SupportingModels []string `json:"supportingModels"`
+	Severity         string   `json:"severity"`
+	Category         string   `json:"category"`
+	Title            string   `json:"title"`
+	Path             string   `json:"path"`
+	Line             int      `json:"line"`
 }
 
 type Runner struct {
@@ -78,10 +83,13 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	ctx, cancel := context.WithTimeout(parent, rn.Cfg.Timeout)
 	defer cancel()
 	out = Outcome{Status: "running", Head: j.Head, Findings: []Summary{}}
+	defer func() { out.Memory = out.Memory.Summary() }()
 	progress := func(msg string) {
 		out.Message = msg
 		if rn.Progress != nil {
-			rn.Progress(out)
+			summary := out
+			summary.Memory = summary.Memory.Summary()
+			rn.Progress(summary)
 		}
 	}
 	finish := func(status, msg string) Outcome {
@@ -197,7 +205,6 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		req.Base, req.Head, req.MergeBase = pr.Base.SHA, pr.Head.SHA, mergeBase
 		if pr.Base.Ref != repo.DefaultBranch {
 			req.CacheDir = filepath.Join(dir, "target-cache")
-
 		}
 	}
 	mapping, err := codemap.Analyze(ctx, req)
@@ -213,7 +220,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		}
 		if pr != nil && pr.Base.Ref != repo.DefaultBranch {
 			out.Memory.Context = ""
-			out.Memory.Included = 0
+			out.Memory.Included, out.Memory.FocusedIncluded = 0, 0
 		}
 	}
 	if pr == nil {
@@ -245,13 +252,6 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		return finish("partial", "The review did not finish all required checks. Nothing was published.")
 	}
 	items, withheld := report.actionable()
-	for _, f := range items {
-		if len(out.Findings) >= 100 {
-			break
-		}
-		at := f.at()
-		out.Findings = append(out.Findings, Summary{Severity: bound(f.Severity, 24), Category: bound(f.Category, 96), Title: bound(f.Title, 240), Path: bound(at.File, 320), Line: at.Line})
-	}
 	progress("Rechecking the pull request before posting.")
 	latest, err := gh.PR(ctx, j.Repo, j.Number)
 	if err != nil {
@@ -259,6 +259,43 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	}
 	if !sameRevision(pr, latest) {
 		return finish("skipped", "The pull request changed. Stale results were withheld.")
+	}
+	if out.Memory.Included > 0 {
+		currentRepo, e := gh.Repository(ctx, j.Repo)
+		if e != nil {
+			return fail("Could not recheck the project before publishing.")
+		}
+		if currentRepo.ID != repo.ID || currentRepo.DefaultBranch != repo.DefaultBranch || currentRepo.Archived || currentRepo.Disabled {
+			return finish("skipped", "Project access or the default branch changed. Refresh the project and review again.")
+		}
+		target, e := gh.BranchSHA(ctx, j.Repo, currentRepo.DefaultBranch)
+		if e != nil {
+			return fail("Could not recheck the default branch before publishing.")
+		}
+		valid, e := rn.Memory.Current(scope, target, out.Memory)
+		if e != nil {
+			return fail("Could not recheck the memory used by this review.")
+		}
+		if !valid {
+			return finish("skipped", "The default revision or the memory used in this review changed. Review again.")
+		}
+	}
+	// Only attach finding summaries after the final revision and note checks.
+	// Progress callbacks may still retain a previous outcome with the same
+	// slice. Copy before filling the model contribution counters.
+	out.Teams = append([]TeamEvidence(nil), out.Teams...)
+	out.Unresolved = report.Counts.Unproven
+	for _, f := range report.Unproven() {
+		if f.Severity == "high" || f.Severity == "critical" {
+			out.UnresolvedHigh++
+		}
+	}
+	for _, f := range items {
+		if len(out.Findings) >= 100 {
+			break
+		}
+		at := f.at()
+		out.Findings = append(out.Findings, Summary{Confirms: f.Confirms, SupportingModels: out.supportingModels(f), Severity: bound(f.Severity, 24), Category: bound(f.Category, 96), Title: bound(f.Title, 240), Path: bound(at.File, 320), Line: at.Line})
 	}
 	out.Posted, err = rn.post(ctx, gh, latest, report)
 	if err != nil {
@@ -307,7 +344,7 @@ func complete(r *Report) bool {
 
 func (rn *Runner) scan(ctx context.Context, src, dir string, pr *github.PullRequest, mergeBase string, out *Outcome) (*Report, error) {
 	hints := out.Map.Context(12288) + "\n" + out.Memory.Context
-	report, stats, err := Assess(ctx, rn.Cfg, src, dir, mergeBase, pr.Head.SHA, hints)
+	report, stats, err := assess(ctx, rn.Cfg, src, dir, mergeBase, pr.Head.SHA, hints, out)
 	out.Workers, out.InputTokens, out.OutputTokens, out.CostUSD = stats.Workers, stats.InputTokens, stats.OutputTokens, stats.CostUSD
 	return report, err
 }

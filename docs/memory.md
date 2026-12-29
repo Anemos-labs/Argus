@@ -36,6 +36,20 @@ to 1,024 UTF-8 bytes. Each project note needs 1–8 distinct, repository-relativ
 paths of at most 256 UTF-8 bytes each. Use literal regular files, including the
 filename. Directories, symlinks and submodules do not count as evidence.
 
+The v1 API uses a `paths` array even for a single file. Existing one-file
+notes keep their original confirmation date, expiry and proof. Adding a note
+that depends on several files requires all of them to match. For example,
+this project note ties a claim to a function, two callers and a test.
+
+```json
+{
+  "text": "The exporter and preview use the same rounding function.",
+  "paths": ["money/round.go", "reports/export.go", "reports/preview.go", "reports/round_test.go"],
+  "org": false,
+  "ttlDays": 30
+}
+```
+
 Each project can store 128 notes, plus up to 128 shared policies per
 organization and installation. Revoke obsolete entries to free capacity.
 Review context includes complete records up to 8,192 bytes. Notes with exact
@@ -44,6 +58,25 @@ order of that list. Other project notes follow, then organization policies.
 Within each group, recent confirmations come first. The `active` and
 `included` counts distinguish eligibility from prompt inclusion. The
 `focused` and `focusedIncluded` counts do the same for relevant project notes.
+
+## Reading memory health
+
+The dashboard derives health from the currently visible entries. It does
+not run Git or renew a note when you open the page. Organization policies
+are counted within each project's visible totals, so adding project totals
+can count a shared policy more than once.
+
+| Field | Meaning and action |
+| --- | --- |
+| `active`, `pending`, `stale`, `expired` | Counts at the time of the request. Stale and expired notes need an operator decision. |
+| `verificationDue` | Active project notes whose last saved trusted check is at least seven days old. Refresh the default-branch map to recheck them and collect pending proofs. |
+| `expiringSoon` | Active notes in the final quarter of their confirmation period, up to seven days early. Inspect the claim before renewing. A one-day note gives six hours of warning. |
+| `nextExpiry` | Earliest active expiration, omitted if there are no active notes. |
+| `evidencePaths` | Number of distinct active or pending project paths to check at the next validation. |
+| `shared` | Visible organization policies across all states. |
+
+The reminder counts can overlap. Refreshing a map does not extend a human
+confirmation period. A stale or expired entry stays out of the prompt.
 
 ## What the proof establishes
 
@@ -87,6 +120,18 @@ call `ValidateFor` with changed paths first and related paths next. It considers
 up to 4,096 paths. The list affects ranking for this review only. It cannot
 create evidence, make stale claims eligible or change the stored notes.
 
+Before publication, independently check the repository identity, default
+branch name and its current commit. Pass the fresh trusted commit and the
+live validation result to `Store.Current`. This compares the original prompt
+and the exact selected confirmations against the latest project and shared
+policy records. It rejects a changed revision, revoked or expired note, fresh
+human confirmation or invalidated evidence. Another project's changes and
+notes omitted from this prompt do not invalidate it. Refreshing an unchanged
+proof's timestamp alone also keeps the result valid. A failed verification
+requires a fresh review before publishing those findings. Use
+`Result.Summary()` for progress and history. This keeps the counters and
+removes prompt text and confirmation data from the copy.
+
 Use a dedicated, service-owned local data directory outside all checkouts and
 sandbox mounts. Newly created directories use mode 0700. Per-scope files use
 mode 0600 and store notes and evidence metadata in plaintext. Protect the
@@ -101,8 +146,16 @@ Run the synthetic checks and benchmarks from the repository root.
 ```sh
 go test -race -cover ./internal/memory
 go test -run '^$' -bench BenchmarkValidate -benchmem ./internal/memory
+go test -run TestProofCostAndFailureAtCapacity -bench BenchmarkEvidenceBundles -benchmem ./internal/memory
 go test -run TestSelectionBudget -v -bench BenchmarkContextSelection -benchtime=200x ./internal/memory
 ```
+
+The capacity check uses 128 synthetic notes with eight paths each. It counts
+one Git invocation for eight shared files and eleven invocations for 1,024
+distinct flat paths, with batches of up to 96. Nested paths that overlap a
+directory name may require separate batches. The publication check requires
+no Git invocation. If Git is temporarily unavailable during a new validation,
+the service returns no previous prompt and preserves the pins for a retry.
 
 ## Interpreting the retrieval benchmark
 

@@ -112,6 +112,29 @@ var perspectives = [...]string{
 	"Look for counterexamples that disprove apparent regressions and distinguish intended changes.",
 }
 
+// GroupBreakdown is ordered by the configured roster. Usage never includes
+// nested groups, participant identifiers or answer text.
+type GroupBreakdown struct {
+	Items []GroupUsage
+}
+
+type GroupUsage struct {
+	Focus string
+	Usage Stats
+}
+
+// GroupSize assigns the remainder to the first entries in roster order.
+func GroupSize(team, models, i int) int {
+	if models < 1 || i < 0 || i >= models || team < 1 {
+		return 0
+	}
+	n := team / models
+	if i < team%models {
+		n++
+	}
+	return n
+}
+
 type group struct {
 	config  Config
 	model   string
@@ -170,10 +193,7 @@ func Mixed(ctx context.Context, cfg Config, binary, keyFile, src, parent string,
 	groups := make([]group, len(models))
 	for i, model := range models {
 		c := cfg
-		c.Team = cfg.Team / len(models)
-		if i < cfg.Team%len(models) {
-			c.Team++
-		}
+		c.Team = GroupSize(cfg.Team, len(models), i)
 		c.Budget = share
 		goal := prompt(c.Team, perspectives[i])
 		if len(goal) > 8<<20 || strings.TrimSpace(goal) == "" || !utf8.ValidString(goal) || strings.ContainsRune(goal, 0) {
@@ -193,8 +213,9 @@ func Mixed(ctx context.Context, cfg Config, binary, keyFile, src, parent string,
 	}
 	wg.Wait()
 	all := map[string]string{}
-	var total Stats
+	total := Stats{Groups: &GroupBreakdown{Items: make([]GroupUsage, len(groups))}}
 	for i, g := range groups {
+		total.Groups.Items[i] = GroupUsage{Focus: perspectives[i], Usage: g.stats}
 		if err := total.add(g.stats); err != nil {
 			return nil, failed, err
 		}

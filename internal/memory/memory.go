@@ -73,6 +73,11 @@ type Result struct {
 	Focused         int    `json:"focused"`
 	FocusedIncluded int    `json:"focusedIncluded"`
 	Context         string `json:"-"` // keep claims out of operational status and logs
+
+	// Only the live review can establish that its actual input is current.
+	// History intentionally has neither prompt text nor publication evidence.
+	selectedIDs string
+	proof       [32]byte
 }
 
 const (
@@ -359,7 +364,15 @@ func (s *Store) ValidateFor(ctx context.Context, sc Scope, checkout, baseSHA str
 					return err
 				}
 			}
-			result = buildResult(ordered(project, org), focus)
+			entries := ordered(project, org)
+			result = buildResult(entries, focus)
+			if result.Included > 0 {
+				var ok bool
+				result.proof, ok = result.publicationProof(sh.scope, baseSHA, entries)
+				if !ok {
+					return ErrEvidence
+				}
+			}
 			return nil
 		})
 		if err != nil {
@@ -445,7 +458,7 @@ func prioritize(entries []Entry, focus []string) map[string]int {
 func buildResult(entries []Entry, focus []string) Result {
 	var r Result
 	rank := prioritize(entries, focus)
-	var b strings.Builder
+	var b, ids strings.Builder
 	b.WriteString(promptStart)
 	for _, e := range entries {
 		switch e.Status {
@@ -461,8 +474,10 @@ func buildResult(entries []Entry, focus []string) Result {
 			}
 			if r.Included != 0 {
 				b.WriteByte(',')
+				ids.WriteByte(',')
 			}
 			b.Write(data)
+			ids.WriteString(e.ID)
 			r.Included++
 			if focused {
 				r.FocusedIncluded++
@@ -478,6 +493,7 @@ func buildResult(entries []Entry, focus []string) Result {
 	if r.Included != 0 {
 		b.WriteByte(']')
 		r.Context = b.String()
+		r.selectedIDs = ids.String()
 	}
 	return r
 }
