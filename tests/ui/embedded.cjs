@@ -9,7 +9,8 @@ const {mkdtempSync,rmSync,mkdirSync,writeFileSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join,resolve} = require('node:path');
 const {createInterface} = require('node:readline');
-const {chromium,firefox} = require('playwright');
+const {chromium,firefox,webkit} = require('playwright');
+const engine = {chromium,firefox,webkit}[process.env.ARGUS_UI_BROWSER || 'chromium'];
 
 async function openService(t, catalog) {
   const dir = mkdtempSync(join(tmpdir(), 'argus-console-test-'));
@@ -38,7 +39,7 @@ async function openService(t, catalog) {
   assert.equal(ready.live,false);
   assert.match(ready.admin,/^127\.0\.0\.1:\d+$/);
   const origin = 'http://' + ready.admin;
-  browser = await (process.env.ARGUS_UI_BROWSER === 'firefox' ? firefox : chromium).launch();
+  browser = await engine.launch();
   const page = await browser.newPage();
   page.setDefaultTimeout(10000);
   const problems = [];
@@ -51,15 +52,24 @@ async function openService(t, catalog) {
   page.on('console', msg => {
     if (msg.type() === 'error' && !msg.text().includes('401')) problems.push(msg.text());
   });
+  // Playwright’s WebKit response event reports cached redirects as 200.
+  // Observe the status returned to the application by fetch itself.
+  await page.addInitScript(() => {
+    const send = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await send.apply(window, args);
+      if (args[0] === '/api/state') window.lastStateStatus = response.status;
+      return response;
+    };
+  });
   const home = await page.goto(origin);
   assert.match(home.headers()['content-security-policy'],/script-src 'self'/);
   assert.equal(home.headers()['x-content-type-options'],'nosniff');
   const password = page.getByLabel('Console access token');
   await password.fill(token);
   await page.getByRole('button',{name:'Sign in'}).click();
-  const response = page.waitForResponse(r => r.url().endsWith('/api/state') && r.status() === 304);
   await page.getByRole('button',{name:'Refresh state'}).click();
-  await response;
+  await page.waitForFunction(() => window.lastStateStatus === 304);
   const cookies = await page.context().cookies();
   assert.equal(cookies.length,1);
   assert.equal(cookies[0].httpOnly,true);

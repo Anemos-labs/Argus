@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +23,18 @@ import (
 
 func confirmRemoval(repo string) map[string]any {
 	return map[string]any{"repo": repo, "confirm": true}
+}
+
+func archivePost(ctx context.Context, f *githubConsole, path, data string) int {
+	const origin = "http://localhost:3700"
+	req := httptest.NewRequestWithContext(ctx, "POST", origin+path, strings.NewReader(data))
+	req.Header.Set("Origin", origin)
+	req.Header.Set("X-Argus", "1")
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(f.cookie)
+	w := httptest.NewRecorder()
+	f.api.ServeHTTP(w, req)
+	return w.Code
 }
 
 func TestConsoleRemoveRequiresAuthenticationAndExactConfirmation(t *testing.T) {
@@ -42,6 +56,21 @@ func TestConsoleRemoveRequiresAuthenticationAndExactConfirmation(t *testing.T) {
 		confirmRemoval("Atlas/Beacon "), confirmRemoval("atlas/beacon"), confirmRemoval("Hera/Beacon"),
 	} {
 		f.call(path, req, 400)
+	}
+	for _, malformed := range []string{
+		`{"repo":"Hera/Beacon","repo":"Atlas/Beacon","confirm":true}`,
+		`{"repo":"Atlas/Beacon","confirm":false,"confirm":true}`,
+		`{"repo":"Atlas/Beacon","confirm":true,"confirm":null}`,
+		`{"repo":"Atlas/Beacon","Confirm":false,"confirm":true}`,
+	} {
+		if code := archivePost(t.Context(), f, path, malformed); code != 400 {
+			t.Fatalf("ambiguous confirmation returned %d", code)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if code := archivePost(ctx, f, path, `{"repo":"Atlas/Beacon","confirm":true}`); code != 408 {
+		t.Fatalf("already canceled request returned %d", code)
 	}
 	w := httptest.NewRecorder()
 	f.s.Webhook().ServeHTTP(w, httptest.NewRequest("POST", path, nil))
@@ -218,25 +247,14 @@ func TestConsoleRemoveSerializesNoteWrites(t *testing.T) {
 	scope := f.state().project(t, "71-701").scope()
 	start := make(chan struct{})
 	writes := make(chan int, 12)
-	post := func(path, data string) int {
-		const origin = "http://localhost:3700"
-		req := httptest.NewRequest("POST", origin+atlasAPI+path, strings.NewReader(data))
-		req.Header.Set("Origin", origin)
-		req.Header.Set("X-Argus", "1")
-		req.Header.Set("Content-Type", "application/json")
-		req.AddCookie(f.cookie)
-		w := httptest.NewRecorder()
-		f.api.ServeHTTP(w, req)
-		return w.Code
-	}
 	for range cap(writes) {
 		go func() {
 			<-start
-			writes <- post("memory", `{"text":"fixture","paths":["file.go"]}`)
+			writes <- archivePost(t.Context(), f, atlasAPI+"memory", `{"text":"fixture","paths":["file.go"]}`)
 		}()
 	}
 	close(start)
-	code := post("remove", `{"repo":"Atlas/Beacon","confirm":true}`)
+	code := archivePost(t.Context(), f, atlasAPI+"remove", `{"repo":"Atlas/Beacon","confirm":true}`)
 	for range cap(writes) {
 		if got := <-writes; got != 200 && got != 404 {
 			t.Errorf("concurrent note returned %d", got)
@@ -248,6 +266,104 @@ func TestConsoleRemoveSerializesNoteWrites(t *testing.T) {
 	if notes, err := f.s.mem.List(scope); err != nil || len(notes) > 0 {
 		t.Fatalf("orphaned note after removal: %d %v", len(notes), err)
 	}
+}
+
+type archiveTransport func(*http.Request) (*http.Response, error)
+
+func (a archiveTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return a(r)
+}
+
+func TestConsoleRemoveWinsOverInFlightRefresh(t *testing.T) {
+	f := newGitHubConsole(t)
+	f.register(71, "Atlas/Beacon", 200)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	pause := sync.OnceFunc(func() {
+		close(entered)
+		<-release
+	})
+	var exchanges atomic.Int32
+	// Hold a successful synthetic repository lookup just before the refresh
+	// can commit. All App traffic is served by the in-process fixture.
+	client := *f.s.app.HTTP
+	client.Transport = archiveTransport(func(r *http.Request) (*http.Response, error) {
+		w := httptest.NewRecorder()
+		f.remote.ServeHTTP(w, r)
+		if strings.HasSuffix(r.URL.Path, "/access_tokens") {
+			exchanges.Add(1)
+		}
+		if strings.HasPrefix(r.URL.Path, "/repos/") {
+			pause()
+		}
+		return w.Result(), nil
+	})
+	f.s.app.HTTP = &client
+	result := make(chan int, 1)
+	go func() {
+		result <- archivePost(t.Context(), f, "/api/projects", `{"installation":71,"repo":"Atlas/Beacon"}`)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("refresh did not start")
+	}
+	before := exchanges.Load()
+	f.call(atlasAPI+"remove", confirmRemoval("Atlas/Beacon"), 200)
+	unblock()
+	if code := <-result; code != 409 || len(f.state().Projects) != 0 {
+		t.Fatalf("late refresh resurrected the removed project, status %d", code)
+	}
+	if exchanges.Load() != before {
+		t.Fatal("removal requested a fresh credential")
+	}
+	f.register(71, "Atlas/Beacon", 200)
+	if exchanges.Load() <= before {
+		t.Fatal("explicit re-registration reused a pre-removal cached credential")
+	}
+}
+
+func TestConsoleRemoveWithUnavailableStorage(t *testing.T) {
+	f := newGitHubConsole(t)
+	f.register(71, "Atlas/Beacon", 200)
+	f.call(atlasAPI+"memory", memory.Input{Text: "claim", Paths: []string{"fixture.go"}}, 200)
+	mapping := archivedMap(t, f, f.state().project(t, "71-701").Project)
+	// Replace a fixture file or directory with an empty directory. This
+	// simulates a storage error even on systems with elevated permissions.
+	replace := func(name string) {
+		t.Helper()
+		path := filepath.Join(f.cfg.State, name)
+		if err := os.Rename(path, path+".original"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f.call(atlasAPI+"remove", confirmRemoval("Atlas/Beacon"), 500)
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".original", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace("catalog.json")
+	if p := f.state().project(t, "71-701"); !p.Enabled || len(p.Memories) != 1 {
+		t.Fatal("failed pause mutated project data")
+	}
+	if _, err := codemap.Lookup(t.Context(), mapping, "fixture.go"); err != nil {
+		t.Fatal("failed pause removed map")
+	}
+	replace("memory")
+	if p := f.state().project(t, "71-701"); p.Enabled || len(p.Memories) != 1 {
+		t.Fatal("partial memory cleanup left project live or lost notes")
+	}
+	if _, err := codemap.Lookup(t.Context(), mapping, "fixture.go"); !errors.Is(err, codemap.ErrNoMap) {
+		t.Fatal("expected map removal before memory failure")
+	}
+	f.call(atlasAPI+"remove", confirmRemoval("Atlas/Beacon"), 200)
 }
 
 func TestConsoleHistoryRetentionPreservesUnfinishedWork(t *testing.T) {

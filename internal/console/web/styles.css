@@ -572,3 +572,18 @@ summary:hover {color:var(--gold)}
   .measure:has(.unknown) {height:16px}
   .panel-top .muted {white-space:normal}
 }
+.policy-dialog {scroll-padding-block:80px 90px}
+.policy-dialog>.dialog-heading {position:sticky;top:0;z-index:2;background:var(--panel)}
+.policy-sections {display:flex;align-items:center;gap:2px}
+.policy-sections .button {padding-inline:8px}
+@media(max-width:600px) {
+  .policy-dialog {scroll-padding-top:120px}
+  .policy-dialog>.dialog-heading {flex-wrap:wrap;padding-block:10px}
+  .policy-sections {order:1;width:100%;margin-top:5px}
+}
+select:not([size]) {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+/* WebKit can propagate the intrinsic width of long option text outside
+   a correctly sized native select. Clip the option area, not the page. */
+.select-frame {display:grid;grid-template-columns:minmax(0,1fr);max-width:100%;min-width:0;overflow:hidden;border-radius:8px}
+.select-frame:focus-within {box-shadow:0 0 0 3px #eac76c21}
+.org-select {overflow:hidden}

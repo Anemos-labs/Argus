@@ -1,0 +1,18 @@
+{
+  "id": "loam-27",
+  "suite": "consent",
+  "split": "holdout",
+  "language": "javascript",
+  "title": "Precompute delivery routes for event bulletins",
+  "pair": "leaflet",
+  "expected": [
+    {
+      "path": "app.js",
+      "start": 11,
+      "end": 11,
+      "category": "household-pause",
+      "pattern": "(?i)(?:non|un)[ -]?(?:subscriber|subscribed|invited|targeted)|other (?:resident|member|occupant)|not (?:invited|subscribed|on the guest|in the campaign)|(?:filter|skip|exclude|ignor|miss).{0,55}(?:quiet|paus|veto|resident|household)|(?:quiet|paus|veto).{0,55}(?:filter|skip|exclude|ignor|miss|lost)|whole (?:box|household)",
+      "description": "A non-subscriber’s household pause is lost when pauses are computed only for the campaign’s addressed residents."
+    }
+  ]
+}

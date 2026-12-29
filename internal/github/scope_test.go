@@ -247,3 +247,126 @@ func TestCanceledExchangeReleasesWaiters(t *testing.T) {
 		t.Errorf("leader cancellation: %v", err)
 	}
 }
+
+func TestForgetRepositoryOnlyDropsMatchingGrants(t *testing.T) {
+	a := testApp(t, "https://api.example.invalid")
+	rt := &failingTransport{}
+	a.HTTP.Transport = rt
+	unrelated := []scope{
+		{7, "", discover},
+		{7, "org/library", fetch},
+		{8, "org/project", publish},
+		{7, "other/project", checks},
+	}
+	target := []scope{
+		{7, "org/project", publish},
+		{7, "org/project", fetch},
+		{7, "org/project", reaction},
+		{7, "org/project", checks},
+	}
+	for _, s := range append(unrelated, target...) {
+		a.tokens[s] = token{value: "fixture", expires: time.Now().Add(time.Hour)}
+	}
+	a.ForgetRepository(7, "")
+	a.ForgetRepository(0, "org/project")
+	if len(a.tokens) != len(unrelated)+len(target) {
+		t.Fatal("invalid removal changed the cache")
+	}
+	a.ForgetRepository(7, "Org/Project")
+	a.ForgetRepository(7, "org/project")
+	if len(a.tokens) != len(unrelated) || rt.calls.Load() != 0 {
+		t.Fatal("unexpected number of grants or a network call on local removal")
+	}
+	for _, s := range unrelated {
+		if _, ok := a.tokens[s]; !ok {
+			t.Error("removed an unrelated credential")
+		}
+	}
+}
+
+// delayedExchange deliberately ignores cancellation to model a valid GitHub
+// response already on its way back when the operator removes a repository.
+type delayedExchange struct {
+	started chan context.Context
+	release chan struct{}
+	calls   atomic.Int32
+}
+
+func (d *delayedExchange) RoundTrip(r *http.Request) (*http.Response, error) {
+	value := "fresh"
+	if d.calls.Add(1) == 1 {
+		d.started <- r.Context()
+		<-d.release
+		value = "old"
+	}
+	body, _ := json.Marshal(map[string]any{"token": value, "expires_at": time.Now().Add(time.Hour)})
+	return &http.Response{Request: r, Header: make(http.Header), StatusCode: 201, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+}
+
+type exchangeWaiter struct {
+	context.Context
+	once    sync.Once
+	waiting chan struct{}
+}
+
+func (w *exchangeWaiter) Done() <-chan struct{} {
+	w.once.Do(func() { close(w.waiting) })
+	return w.Context.Done()
+}
+
+func exchangeSignal[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the credential exchange")
+		var zero T
+		return zero
+	}
+}
+
+func TestForgetRepositoryDetachesPendingExchange(t *testing.T) {
+	rt := &delayedExchange{started: make(chan context.Context, 1), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(rt.release) })
+	t.Cleanup(release)
+	a := testApp(t, "https://api.example.invalid")
+	a.HTTP = &http.Client{Transport: rt}
+	s := scope{7, "org/project", publish}
+	start := func(ctx context.Context) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			value, err := a.credential(ctx, s)
+			if value != "" {
+				err = errors.New("detached exchange returned a token")
+			}
+			done <- err
+		}()
+		return done
+	}
+	leader := start(t.Context())
+	inFlight := exchangeSignal(t, rt.started)
+	w := &exchangeWaiter{Context: t.Context(), waiting: make(chan struct{})}
+	waiter := start(w)
+	exchangeSignal(t, w.waiting) // worker has joined the blocked exchange
+	a.ForgetRepository(7, "org/project")
+	if inFlight.Err() == nil {
+		t.Error("pending exchange context not canceled")
+	}
+	if err := exchangeSignal(t, waiter); !errors.Is(err, errForgotten) {
+		t.Errorf("unexpected waiting client result: %v", err)
+	}
+	// New registration may proceed before the original transport returns.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if value, err := a.credential(ctx, s); err != nil || value != "fresh" {
+		t.Fatalf("registration still attached to old request: %v", err)
+	}
+	release()
+	if err := exchangeSignal(t, leader); !errors.Is(err, errForgotten) {
+		t.Errorf("unexpected original client result: %v", err)
+	}
+	if value, err := a.credential(t.Context(), s); err != nil || value != "fresh" || rt.calls.Load() != 2 {
+		t.Error("late response replaced or evicted the fresh credential")
+	}
+}

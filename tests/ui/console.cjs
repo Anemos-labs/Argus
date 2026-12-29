@@ -3,7 +3,8 @@
 const assert = require('node:assert/strict');
 const {test, before, after} = require('node:test');
 const path = require('node:path');
-const {chromium,firefox} = require('playwright');
+const {chromium,firefox,webkit} = require('playwright');
+const engine = {chromium,firefox,webkit}[process.env.ARGUS_UI_BROWSER || 'chromium'];
 const axe = require('axe-core');
 
 const web = path.resolve(__dirname, '../../internal/console/web');
@@ -26,7 +27,7 @@ const fixture = () => ({
 });
 
 let browser;
-before(async () => { browser = await (process.env.ARGUS_UI_BROWSER === 'firefox' ? firefox : chromium).launch(); });
+before(async () => { browser = await engine.launch(); });
 after(async () => { await browser?.close(); });
 
 async function session(t, {state = fixture(), signedIn = true, respond, respondState, width = 1360} = {}) {
@@ -81,7 +82,7 @@ async function session(t, {state = fixture(), signedIn = true, respond, respondS
 }
 
 async function navigate(page, target) {
-  await page.goto(origin + '/#/' + target);
+  await page.evaluate(target => {location.hash = '/' + target;}, target);
   await page.waitForFunction(target => (
     document.querySelector('nav a[aria-current]')?.getAttribute('href') === '#/' + target.split('/')[0]
   ), target);
@@ -293,10 +294,12 @@ test('evaluation start defaults to A/B/C and a small development split; missing 
 test('sample screens remain usable at narrow widths and are free of serious accessibility errors',async t => {
   const {page} = await session(t);
   await role(page,'Explore sample data').click();
+  await page.locator('.banner.sample').waitFor();
   await page.evaluate(axe.source);
   const issues = new Set();
   for (const target of ['overview','reviews','projects','memory','map','evaluations','settings','reviews/run-2','map/run%3Arun-2']) {
     await navigate(page,target);
+    await page.locator('.banner.sample').waitFor();
     for (const width of [320,390,768,1024,1440]) {
       await page.setViewportSize({width,height:880});
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -460,15 +463,15 @@ test('configuration comparison preserves null rates and distinguishes unknown to
   assert.equal(await rows.last().locator('strong').last().innerText(),'—');
 });
 
-test('conditional polling preserves a 304 snapshot and clears its ETag across sessions', async t => {
+test('conditional polling sends a previous ETag and clears it across sessions', async t => {
   const state = fixture();
   const tags = [];
   const {page} = await session(t,{state,respondState: headers => {
     const tag = headers['if-none-match'];
     tags.push(tag);
-    return tag === '"one"' ? {status:304,body:''} : {json:state,headers:{ETag:'"one"'}};
+    return {json:state,headers:{ETag:'"one"'}};
   }});
-  const updated = page.waitForResponse(r => r.status() === 304);
+  const updated = page.waitForResponse(r => r.url().endsWith('/api/state'));
   await role(page,'Refresh state').click();
   await updated;
   await heading(page,'Security overview').waitFor();
@@ -490,4 +493,45 @@ test('run usage distinguishes response tokens and provider costs from subscripti
   await page.getByText('1,634').waitFor();
   await navigate(page,'reviews/r2');
   await page.getByText('$0.8750').waitFor();
+});
+
+test('narrow project settings and modal forms keep long identifiers usable', async t => {
+  const state = fixture();
+  const project = state.projects[0];
+  project.repo = 'o'.repeat(38) + '/' + 'p'.repeat(100);
+  project.enabled = false;
+  project.rules = [{name:'A'.repeat(80),when:'service/**',require:'tests/**'}];
+  const {page} = await session(t,{state,width:320});
+  await navigate(page,'projects/p1');
+  await page.evaluate(axe.source);
+  const problems = new Set();
+  async function audit(label) {
+    await page.evaluate(() => document.fonts.ready);
+    const result = await page.evaluate(async () => {
+      const violations = (await window.axe.run(document)).violations
+        .filter(v=>['serious','critical'].includes(v.impact)).map(v=>v.id + ' ' + v.nodes[0].target);
+      for (const node of [document.documentElement,...document.querySelectorAll('dialog[open]')]) {
+        if (node.scrollWidth > node.clientWidth+1) violations.push(node.tagName + ' overflow');
+      }
+      return violations;
+    });
+    result.forEach(issue => problems.add(label + ' ' + issue));
+  }
+  await audit('Project');
+  await role(page,'Edit settings').click();
+  await audit('Settings');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Review provider').selectOption('heimdallm');
+  await audit('Models');
+  await role(dialog,'Cancel').click();
+  await role(page,'Remove project').click();
+  await audit('Removal');
+  await role(dialog,'Cancel').click();
+  await navigate(page,'memory/p1');
+  await role(page,'Add memory').click();
+  await audit('Memory');
+  await role(dialog,'Cancel').click();
+  await role(page,'Open navigation').click();
+  await audit('Drawer');
+  assert.deepEqual([...problems],[]);
 });

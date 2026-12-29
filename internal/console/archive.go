@@ -1,7 +1,10 @@
 package console
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -11,6 +14,47 @@ import (
 	"github.com/anemos-labs/reviewer/internal/github"
 	"github.com/anemos-labs/reviewer/internal/webhook"
 )
+
+type removalRequest struct {
+	Repo    string
+	Confirm bool
+}
+
+// Standard struct decoding accepts repeated fields and can leave an earlier
+// true value in place when a later value is null. Destructive requests must
+// express a single, unambiguous choice for both fields.
+func (v *removalRequest) UnmarshalJSON(data []byte) error {
+	invalid := errors.New("invalid project removal confirmation")
+	d := json.NewDecoder(bytes.NewReader(data))
+	if token, err := d.Token(); err != nil || token != json.Delim('{') {
+		return invalid
+	}
+	var repo *string
+	var confirm *bool
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return invalid
+		}
+		switch key {
+		case "repo":
+			if repo != nil || d.Decode(&repo) != nil || repo == nil {
+				return invalid
+			}
+		case "confirm":
+			if confirm != nil || d.Decode(&confirm) != nil || confirm == nil {
+				return invalid
+			}
+		default:
+			return invalid
+		}
+	}
+	if _, err := d.Token(); err != nil || repo == nil || confirm == nil {
+		return invalid
+	}
+	v.Repo, v.Confirm = *repo, *confirm
+	return nil
+}
 
 // projectBusy runs under Service.mu, which excludes queue admission. A
 // canceled worker can still be finishing disk writes after its history entry
@@ -35,10 +79,7 @@ func (s *Service) projectBusy(p Project) bool {
 }
 
 func (s *Service) removeProject(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Repo    string `json:"repo"`
-		Confirm bool   `json:"confirm"`
-	}
+	var req removalRequest
 	if !body(w, r, &req) {
 		return
 	}
@@ -75,6 +116,9 @@ func (s *Service) removeProject(w http.ResponseWriter, r *http.Request) {
 	if !s.commit(paused) {
 		reject(w, 500, "Could not pause the project. No data was removed.")
 		return
+	}
+	if s.app != nil {
+		s.app.ForgetRepository(p.Installation, p.Repo)
 	}
 	// Complete an authorized removal even if the browser disconnects.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)

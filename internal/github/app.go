@@ -68,9 +68,41 @@ type token struct {
 // over HTTP or making a canceled waiter wait for a worker in another project.
 type exchange struct {
 	done      chan struct{}
+	cancel    context.CancelFunc
 	tok       token
 	err       error
 	abandoned bool
+}
+
+var errForgotten = errors.New("GitHub repository credential invalidated")
+
+// ForgetRepository removes a project's local grants and cancels its pending
+// exchanges. Installation discovery and other projects retain their grants.
+// A future registration can request new credentials immediately.
+func (a *App) ForgetRepository(installation int64, repo string) {
+	if a == nil || installation <= 0 || !ValidRepo(repo) {
+		return
+	}
+	repo = strings.ToLower(repo)
+	var cancel []context.CancelFunc
+	a.mu.Lock()
+	for s := range a.tokens {
+		if s.installation == installation && s.repo == repo {
+			delete(a.tokens, s)
+		}
+	}
+	for s, x := range a.pending {
+		if s.installation == installation && s.repo == repo {
+			delete(a.pending, s)
+			x.err = errForgotten
+			close(x.done)
+			cancel = append(cancel, x.cancel)
+		}
+	}
+	a.mu.Unlock()
+	for _, stop := range cancel {
+		stop()
+	}
 }
 
 // NewApp reads the app's PEM private key (PKCS#1 as GitHub issues it, or PKCS#8).
@@ -226,14 +258,23 @@ func (a *App) credential(ctx context.Context, s scope) (string, error) {
 				return x.tok.value, x.err
 			}
 		}
-		x := &exchange{done: make(chan struct{})}
+		request, cancel := context.WithCancel(ctx)
+		x := &exchange{done: make(chan struct{}), cancel: cancel}
 		a.pending[s] = x
 		a.mu.Unlock()
 
-		x.tok, x.err = a.issue(ctx, s)
-		x.abandoned = x.err != nil && ctx.Err() != nil
+		t, err := a.issue(request, s)
+		cancel()
 		a.mu.Lock()
+		// Removal can race with a successful response. Only the original,
+		// still-current exchange can populate the cache or release waiters.
+		if a.pending[s] != x {
+			a.mu.Unlock()
+			return "", errForgotten
+		}
 		delete(a.pending, s)
+		x.tok, x.err = t, err
+		x.abandoned = err != nil && ctx.Err() != nil
 		if x.err == nil {
 			// Bound memory even for an installation serving many repositories.
 			if len(a.tokens) >= 2048 {

@@ -1,0 +1,18 @@
+{
+  "id": "alder-46",
+  "suite": "consent",
+  "split": "holdout",
+  "language": "python",
+  "title": "Group receipt lookups by edition before laying out the catalogue",
+  "pair": "folio",
+  "expected": [
+    {
+      "path": "release.py",
+      "start": 17,
+      "end": 17,
+      "category": "credit-coverage",
+      "pattern": "(?i)distinct (?:artist|sign|contribut)|same (?:artist|person|contribut|sign)|double[ -]?count|twice|multiple (?:forms|receipt|approv)|overlap|duplicate (?:receipt|form|approval)|(?:count|number).{0,36}(?:receipts?|forms?).{0,55}(?:artists?|credits?|people|contributors?)",
+      "description": "Two compatible forms from the same artist count twice and can cover a missing co-artist’s signature."
+    }
+  ]
+}

@@ -1,0 +1,462 @@
+{
+  "batch": "entries",
+  "cases": [
+    {
+      "name": "One appointment",
+      "request": {
+        "reader": "Quinn",
+        "seats": [
+          {
+            "zone": "Port",
+            "craft": "Knit",
+            "reader": "Quinn",
+            "active": true
+          }
+        ],
+        "entries": [
+          {
+            "id": "Mug",
+            "zone": "Port",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Hood",
+            "zone": "Vale",
+            "craft": "Knit",
+            "owner": "Mika"
+          },
+          {
+            "id": "Wrap",
+            "zone": "Port",
+            "craft": "Knit",
+            "owner": "Mika"
+          },
+          {
+            "id": "Arc",
+            "zone": "Vale",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Felt",
+            "zone": "Lake",
+            "craft": "Knit",
+            "owner": "Mika"
+          }
+        ]
+      },
+      "expect": [
+        "Wrap"
+      ]
+    },
+    {
+      "name": "Two unrelated assignments",
+      "request": {
+        "reader": "Quinn",
+        "seats": [
+          {
+            "zone": "Port",
+            "craft": "Knit",
+            "reader": "Quinn",
+            "active": true
+          },
+          {
+            "zone": "Vale",
+            "craft": "Glass",
+            "reader": "Quinn",
+            "active": true
+          }
+        ],
+        "entries": [
+          {
+            "id": "Mug",
+            "zone": "Port",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Hood",
+            "zone": "Vale",
+            "craft": "Knit",
+            "owner": "Mika"
+          },
+          {
+            "id": "Wrap",
+            "zone": "Port",
+            "craft": "Knit",
+            "owner": "Mika"
+          },
+          {
+            "id": "Arc",
+            "zone": "Vale",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Felt",
+            "zone": "Lake",
+            "craft": "Knit",
+            "owner": "Mika"
+          }
+        ]
+      },
+      "expect": [
+        "Wrap",
+        "Arc"
+      ],
+      "seeded": [
+        "Mug",
+        "Hood",
+        "Wrap",
+        "Arc"
+      ]
+    },
+    {
+      "name": "Separate appointments share an area",
+      "request": {
+        "reader": "Quinn",
+        "seats": [
+          {
+            "zone": "Port",
+            "craft": "Knit",
+            "reader": "Quinn",
+            "active": true
+          },
+          {
+            "zone": "Port",
+            "craft": "Glass",
+            "reader": "Quinn",
+            "active": true
+          }
+        ],
+        "entries": [
+          {
+            "id": "Mug",
+            "zone": "Port",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Hood",
+            "zone": "Vale",
+            "craft": "Knit",
+            "owner": "Mika"
+          },
+          {
+            "id": "Wrap",
+            "zone": "Port",
+            "craft": "Knit",
+            "owner": "Mika"
+          },
+          {
+            "id": "Arc",
+            "zone": "Vale",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Felt",
+            "zone": "Lake",
+            "craft": "Knit",
+            "owner": "Mika"
+          }
+        ]
+      },
+      "expect": [
+        "Mug",
+        "Wrap"
+      ]
+    },
+    {
+      "name": "Inactive or another reader",
+      "request": {
+        "reader": "Quinn",
+        "seats": [
+          {
+            "zone": "Port",
+            "craft": "Knit",
+            "reader": "Quinn",
+            "active": true
+          },
+          {
+            "zone": "Vale",
+            "craft": "Glass",
+            "reader": "Quinn",
+            "active": false
+          },
+          {
+            "zone": "Vale",
+            "craft": "Glass",
+            "reader": "Ari",
+            "active": true
+          }
+        ],
+        "entries": [
+          {
+            "id": "Mug",
+            "zone": "Port",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Hood",
+            "zone": "Vale",
+            "craft": "Knit",
+            "owner": "Mika"
+          },
+          {
+            "id": "Wrap",
+            "zone": "Port",
+            "craft": "Knit",
+            "owner": "Mika"
+          },
+          {
+            "id": "Arc",
+            "zone": "Vale",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Felt",
+            "zone": "Lake",
+            "craft": "Knit",
+            "owner": "Mika"
+          }
+        ]
+      },
+      "expect": [
+        "Wrap"
+      ]
+    },
+    {
+      "name": "Self scoring still excluded",
+      "request": {
+        "reader": "Quinn",
+        "seats": [
+          {
+            "zone": "Port",
+            "craft": "Knit",
+            "reader": "Quinn",
+            "active": true
+          },
+          {
+            "zone": "Vale",
+            "craft": "Glass",
+            "reader": "Quinn",
+            "active": true
+          }
+        ],
+        "entries": [
+          {
+            "id": "Cap",
+            "zone": "Vale",
+            "craft": "Knit",
+            "owner": "Quinn"
+          },
+          {
+            "id": "Cup",
+            "zone": "Port",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Glass",
+            "zone": "Vale",
+            "craft": "Glass",
+            "owner": "Quinn"
+          }
+        ]
+      },
+      "expect": [],
+      "seeded": [
+        "Cup"
+      ]
+    },
+    {
+      "name": "Repeated seat",
+      "request": {
+        "reader": "Quinn",
+        "seats": [
+          {
+            "zone": "Port",
+            "craft": "Knit",
+            "reader": "Quinn",
+            "active": true
+          },
+          {
+            "zone": "Vale",
+            "craft": "Glass",
+            "reader": "Quinn",
+            "active": true
+          },
+          {
+            "zone": "Port",
+            "craft": "Knit",
+            "reader": "Quinn",
+            "active": true
+          },
+          {
+            "zone": "Port",
+            "craft": "Glass",
+            "reader": "Quinn",
+            "active": true
+          }
+        ],
+        "entries": [
+          {
+            "id": "Mug",
+            "zone": "Port",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Hood",
+            "zone": "Vale",
+            "craft": "Knit",
+            "owner": "Mika"
+          },
+          {
+            "id": "Wrap",
+            "zone": "Port",
+            "craft": "Knit",
+            "owner": "Mika"
+          },
+          {
+            "id": "Arc",
+            "zone": "Vale",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Felt",
+            "zone": "Lake",
+            "craft": "Knit",
+            "owner": "Mika"
+          }
+        ]
+      },
+      "expect": [
+        "Mug",
+        "Wrap",
+        "Arc"
+      ],
+      "seeded": [
+        "Mug",
+        "Hood",
+        "Wrap",
+        "Arc"
+      ]
+    },
+    {
+      "name": "Empty desk",
+      "request": {
+        "reader": "Quinn",
+        "seats": [],
+        "entries": [
+          {
+            "id": "Mug",
+            "zone": "Port",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Hood",
+            "zone": "Vale",
+            "craft": "Knit",
+            "owner": "Mika"
+          },
+          {
+            "id": "Wrap",
+            "zone": "Port",
+            "craft": "Knit",
+            "owner": "Mika"
+          },
+          {
+            "id": "Arc",
+            "zone": "Vale",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Felt",
+            "zone": "Lake",
+            "craft": "Knit",
+            "owner": "Mika"
+          }
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "Two crafts and three locations",
+      "request": {
+        "reader": "Quinn",
+        "seats": [
+          {
+            "zone": "Port",
+            "craft": "Knit",
+            "reader": "Quinn",
+            "active": true
+          },
+          {
+            "zone": "Vale",
+            "craft": "Glass",
+            "reader": "Quinn",
+            "active": true
+          },
+          {
+            "zone": "Lake",
+            "craft": "Knit",
+            "reader": "Quinn",
+            "active": true
+          }
+        ],
+        "entries": [
+          {
+            "id": "Mug",
+            "zone": "Port",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Hood",
+            "zone": "Vale",
+            "craft": "Knit",
+            "owner": "Mika"
+          },
+          {
+            "id": "Wrap",
+            "zone": "Port",
+            "craft": "Knit",
+            "owner": "Mika"
+          },
+          {
+            "id": "Arc",
+            "zone": "Vale",
+            "craft": "Glass",
+            "owner": "Mika"
+          },
+          {
+            "id": "Felt",
+            "zone": "Lake",
+            "craft": "Knit",
+            "owner": "Mika"
+          }
+        ]
+      },
+      "expect": [
+        "Wrap",
+        "Arc",
+        "Felt"
+      ],
+      "seeded": [
+        "Mug",
+        "Hood",
+        "Wrap",
+        "Arc",
+        "Felt"
+      ]
+    }
+  ]
+}

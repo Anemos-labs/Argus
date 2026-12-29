@@ -1,0 +1,9 @@
+{
+  "id": "loam-82",
+  "suite": "consent",
+  "split": "holdout",
+  "language": "javascript",
+  "title": "Precompute delivery routes for event bulletins",
+  "pair": "leaflet",
+  "expected": []
+}

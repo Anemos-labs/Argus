@@ -104,8 +104,8 @@ function guarded(label, glyph, run, reason, cls = 'primary') {
 }
 
 export const projectSelector = (ctx, current, page) =>
-  select('Project', ctx.projects.map(project => [project.id, project.repo]), current?.id,
-    event => ctx.go(page + '/' + encodeURIComponent(event.target.value)), {class:'project-selector'});
+  h('span', {class:'select-frame',title:current?.repo}, select('Project', ctx.projects.map(project => [project.id, project.repo]), current?.id,
+    event => ctx.go(page + '/' + encodeURIComponent(event.target.value)), {class:'project-selector'}));
 
 export function connectButton(ctx, cls = 'primary') {
   if (ctx.demo) return button('Exit sample data', ctx.toggleDemo, 'close', cls);
@@ -285,8 +285,11 @@ function editProject(ctx, project) {
   const team = numberField('Workers per review', 'team', project.team, 8, 32);
   const depth = select('Review depth', [['survey','Survey'],['standard','Standard'],['deep','Deep']],
     project.depth, null, {name:'depth'});
-  formDialog('Review settings', [
-    h('div', 'inline', icon('projects'), h('strong', '', project.repo)),
+  const initial = h('div', {class:'inline', tabindex:-1}, icon('projects'), h('strong', '', project.repo));
+  const models = providers(ctx, project, team);
+  const check = field('GitHub merge check', select('GitHub merge check', gates, project.gate || 'off', null, {name:'gate'}));
+  const dialog = formDialog('Review settings', [
+    initial,
     checkbox('enabled', 'Enable project', 'Turning this off stops queued and active project jobs.', project.enabled),
     checkbox('automatic', 'Automatic PR reviews', 'Queue reviews when GitHub sends eligible pull request events.', project.automatic),
     h('div', 'fields',
@@ -294,10 +297,9 @@ function editProject(ctx, project) {
       team,
       numberField('Budget (USD)', 'budget', project.budget, 0.1, 100, 0.01),
       numberField('Timeout (minutes)', 'timeoutMinutes', project.timeoutMinutes, 1, 240),
-      numberField('Memory life (days)', 'memoryDays', project.memoryDays, 1, 90),
-      field('GitHub merge check', select('GitHub merge check', gates, project.gate || 'off', null, {name:'gate'}))),
-    h('small', '', 'Choose 8–32 agents, $0.10–100 per review, a 1–240 minute timeout and a 1–90 day memory lifetime.'),
-    providers(ctx, project, team),
+      numberField('Memory life (days)', 'memoryDays', project.memoryDays, 1, 90)),
+    h('small', '', 'Choose 8–32 workers, $0.10–100 per review, a 1–240 minute timeout and a 1–90 day memory lifetime.'),
+    models, check,
     h('p', 'policy-help', 'Enabled checks fail on incomplete reviews, safeguard failures and confirmed findings at the selected severity. Give the App Checks write permission and require ', h('strong', '', 'Argus / review'), ' in GitHub branch rules to enforce the result.'),
     ruleEditor(project)
   ], 'Save settings', data => ctx.change(projectPath(project) + '/settings', {
@@ -306,13 +308,21 @@ function editProject(ctx, project) {
     timeoutMinutes: Number(data.get('timeoutMinutes')), memoryDays: Number(data.get('memoryDays')),
     gate: data.get('gate'), rules: readRules(data), models:readModels(ctx,data)
   }, 'Review settings saved'), {cls:'policy-dialog'});
+  const jump = (text, target) => button(text, () => {
+    const focus = target.querySelector('select') || target;
+    target.scrollIntoView({block:'start'});
+    focus.focus({preventScroll:true});
+  }, null, 'small quiet');
+  dialog.querySelector('h2').after(h('div', 'policy-sections',
+    jump('Review', initial), jump('Models', models), jump('Safeguards', check)));
+
 }
 
 function removeProject(ctx, project) {
   const confirmation = h('input', {type:'text', name:'repo', required:true, autocomplete:'off',
     autocapitalize:'off', spellcheck:'false', autofocus:true});
   const dialog = formDialog('Remove project', [
-    note('This permanently deletes the local code map, review history and project memories for ' + project.repo + '.', 'red'),
+    note('This permanently deletes local settings, the code map, review history and project memories for ' + project.repo + '.', 'red'),
     h('p', '', 'Shared organization policies and the repository on GitHub will stay in place.'),
     field(['Type ',h('strong','',project.repo),' to confirm'],confirmation)
   ], 'Remove project', data => {

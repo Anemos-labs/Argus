@@ -1,0 +1,18 @@
+{
+  "id": "marl-48",
+  "suite": "access",
+  "split": "holdout",
+  "language": "javascript",
+  "title": "Build a reusable assignment index for each anthology panel",
+  "pair": "byline",
+  "expected": [
+    {
+      "path": "indexing.js",
+      "start": 7,
+      "end": 7,
+      "category": "identity-chain",
+      "pattern": "(?i)(?:one|single|first|only one|next)[ -]?(?:hop|step|change|rename|successor|link|replacement|alias|redirect)|(?:chain|successive|transitive|multi[ -]?hop|canonical|intermediate)\\b|(?:name|alias).{0,30}(?:twice|multiple|more than once)|final (?:name|artist|identity)",
+      "description": "The historical byline follows a single name change and leaves intermediate credits unmatched against the final artist identity."
+    }
+  ]
+}

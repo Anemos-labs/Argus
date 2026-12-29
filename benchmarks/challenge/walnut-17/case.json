@@ -1,0 +1,9 @@
+{
+  "id": "walnut-17",
+  "suite": "retention",
+  "split": "holdout",
+  "language": "python",
+  "title": "Share monthly anniversary generation with the return forecast",
+  "pair": "anniversary",
+  "expected": []
+}
