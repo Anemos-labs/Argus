@@ -14,6 +14,14 @@ repositories in each organization, then choose **Projects** and **Add project**
 for each repository. Replacing credentials keeps the same App ID while
 projects are registered.
 
+## Current work and history
+
+For connected projects, **Overview** and **Reviews → Current** show current PR work. A separate read-only status request checks up to the 30 most recently reviewed PRs per enabled project. Open PR status is cached for 30 seconds, closed status for two minutes, and merged status for 15 minutes. A missing or unavailable result is labeled unknown. This lookup does not authorize work or change a check.
+
+The queue drops merged and closed PRs and results for superseded commits. A current review without findings can still link to earlier open discussions. **All history** keeps the original run and its feedback. **Closed & merged** narrows the list to those PRs. Historical activity totals still include retained runs.
+
+To remove a finished run, use the trash button in its row or **Delete run** on its report. Check the project, commit and time in the confirmation. Deletion permanently removes the local record, findings and feedback. It preserves project memory, saved project maps, usage limits and GitHub checks, reviews and comments. Wait for any active review, publication or use of the record as checklist evidence to finish first. Deleting the latest run can make an earlier run for the same open revision current again.
+
 ## Choose a pull request
 
 For automatic reviews on eligible private projects, choose **Check GitHub

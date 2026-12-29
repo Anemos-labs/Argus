@@ -56,6 +56,8 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	api.HandleFunc("POST /api/projects/{id}/preview", s.preview)
 	api.HandleFunc("POST /api/projects/{id}/run", s.start)
 	api.HandleFunc("POST /api/runs/{id}/cancel", s.cancel)
+	api.HandleFunc("POST /api/projects/{id}/runs/{run}/delete", s.deleteRun)
+	api.HandleFunc("GET /api/projects/{id}/pull-status", s.pullStatus)
 	api.HandleFunc("POST /api/runs/{id}/report/preview", s.previewReport)
 	api.HandleFunc("POST /api/runs/{id}/report", s.postReport)
 	api.HandleFunc("POST /api/runs/{id}/report/sync", s.syncDiscussions)
@@ -160,6 +162,8 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		"appName": s.appName, "bot": s.cfg.Review.Bot, "webhook": s.cfg.Live && s.hook != nil, "offline": !s.cfg.Live, "setupLocked": s.cfg.Credentials != nil, "heimdallm": s.heimdallm}
 	evaluation := s.eval.snapshot()
 	system["activityFeed"] = true
+	system["runDeletion"] = true
+	system["pullStatus"] = s.cfg.Live && s.app != nil && !s.closing
 	system["fixturePaths"] = s.reportsAvailable()
 	system["githubReports"] = s.reportsAvailable()
 	system["githubThreads"] = s.reportsAvailable()

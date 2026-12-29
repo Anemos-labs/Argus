@@ -1,10 +1,11 @@
-import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table,
+import {h, svg, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table,
   muted, hash, capitalize, date, relative, fmt, duration, formDialog, modal} from './ui.js';
 import {runControl, runDialog, reviewerAvailable, modelList, reviewNotice} from './projects.js';
 import {findingActions} from './feedback.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
-import {reviewSafety, pendingSupply} from './revision.js';
+import {reviewSafety, pendingSupply, finishedWithGaps, coverageOmissions} from './revision.js';
+import {latestReviews} from './triage.js';
 import {runProgress} from './live.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
@@ -44,6 +45,7 @@ export const reportedCost = run => run.models?.length && run.costUsd>0 && Number
 // Only known filter choices belong in the fragment. Search text can include
 // private paths or findings and stays in the current view.
 const filters = {
+  scope:[['','Current'],['all','All history'],['closed','Closed & merged']],
   type:[['','All runs'],['review','PR reviews'],['map','Code maps']],
   days:[['','All dates'],...reviewRanges],
   status:[['','All statuses'],['active','Running or queued'],
@@ -76,41 +78,102 @@ function needsAttention(run) {
     run.policyFailures?.length > 0 || pendingSupply(run);
 }
 
-// One PR can have many historical failures. The attention filter includes
-// only a PR's latest retained run so a newer success clears the warning.
-function latestFailures(runs) {
-  const seen = new Set();
-  return new Set(runs.filter(run => {
-    const key = run.projectId + '#' + run.number;
-    if (!run.number || seen.has(key)) return false;
-    seen.add(key);
-    return needsAttention(run);
-  }).map(run => run.id));
+const closedPR = run => run.number > 0 && ['merged','closed'].includes(run.pullState);
+const archived = run => closedPR(run) || (run.number > 0 && run.pullState === 'outdated');
+
+// Select current PR runs before applying search or date filters. A filter
+// must never turn a superseded failure into the current result.
+const latestSet = ctx => new Set(latestReviews(ctx).map(item=>item.run));
+function latestFailures(latest) {
+  return new Set([...latest].filter(run=>!archived(run) && needsAttention(run)));
+}
+
+function pullLabel(run,latest) {
+  if (!latest || !run.number) return null;
+  const label = {open:'PR open',closed:'PR closed',merged:'PR merged',outdated:'Outdated revision'};
+  const earlier = !running(run) && !archived(run) && !latest.has(run);
+  return h('span','pr-state',earlier && 'Earlier run · ',
+    Object.hasOwn(label,run.pullState) ? label[run.pullState] : 'PR status unknown');
+}
+
+function canDelete(ctx,run) {
+  return ctx?.system.runDeletion === true && !ctx.demo && Boolean(run.projectId && run.id) &&
+    ['completed','partial','failed','skipped','canceled'].includes(run.status) &&
+    typeof run.finishedAt === 'string' && Number.isFinite(Date.parse(run.finishedAt));
+}
+
+function deleteRun(ctx,run,returnTo) {
+  const commit = run.head || run.map?.head || run.base || run.map?.base;
+  const path = 'projects/'+encodeURIComponent(run.projectId)+'/runs/'+encodeURIComponent(run.id)+'/delete';
+  formDialog('Delete run?',[
+    h('div','stack',h('strong','',run.repo+' '+runName(run)),
+      h('span','','Requested '+date(run.createdAt)+' · '+capitalize(run.status)),
+      commit && h('span','',run.number?'Head ':'Commit ',h('code','',commit))),
+    h('p','','This permanently deletes the local run, findings and feedback. GitHub comments and checks, project memory and code maps stay in place.')
+  ],'Delete run',()=>ctx.change(path,{confirm:run.id},'Run deleted',returnTo),{danger:true});
+}
+
+function deleteButton(ctx,run) {
+  return h('button',{type:'button',class:'icon-button delete-run',title:'Delete run',
+    'aria-label':'Delete run for '+run.repo+' '+runName(run)+' requested '+date(run.createdAt),
+    onclick:()=>deleteRun(ctx,run)},
+    svg('svg',{viewBox:'0 0 24 24',width:16,height:16,fill:'none',stroke:'currentColor','stroke-width':1.75,
+      'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'},
+      svg('path',{d:'M4 6h16M9 6V3h6v3M6 6l1 14q0 1 1 1h8q1 0 1-1l1-14M10 10v7m4-7v7'})));
+}
+
+// Keep the search term in this tab only, outside the URL and browser storage.
+// A single return trip from a table row can restore the filtered page.
+let listOrigin;
+function rememberList(ctx,run,links) {
+  if (ctx?.view?.focus === undefined || (!ctx.system.runDeletion && !ctx.system.pullStatus)) return;
+  for (const link of links) link.addEventListener('click',event=>{
+    if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const {query,index}=ctx.view;
+    listOrigin={id:run.id,epoch:ctx.sessionEpoch,org:ctx.scope,demo:ctx.demo,path:reviewsPath(ctx.view),query,index};
+  });
+}
+
+window.addEventListener('hashchange',()=>{
+  if (listOrigin && ![listOrigin.path,runPath(listOrigin)].includes(location.hash.slice(2))) listOrigin=undefined;
+});
+
+function sameOrigin(ctx) {
+  return listOrigin && listOrigin.epoch===ctx.sessionEpoch && listOrigin.org===ctx.scope && listOrigin.demo===ctx.demo;
+}
+
+function runBadge(run) {
+  return finishedWithGaps(run) ? badge('Partial coverage','amber') : state(run.status);
 }
 
 function runState(run) {
+  if (archived(run) && !running(run)) return runBadge(run);
   const label = {success:'Check passed', failure:'Check failed', action_required:'Action required', cancelled:'Check canceled'};
   const check = pendingSupply(run) ? 'Supply verification' : label[run.gateConclusion] ||
     (run.policyFailures?.length ? 'Safeguard failed' : '');
-  return h('div', 'run-state', state(run.status), check && h('small', needsAttention(run) ? 'red' :
+  return h('div', 'run-state', runBadge(run), check && h('small', needsAttention(run) ? 'red' :
     run.gateConclusion === 'success' ? 'green' : 'muted', check));
 }
 
-export function reviewTable(runs) {
+export function reviewTable(runs,ctx,latest = ctx?.system.pullStatus === true ? latestSet(ctx) : null) {
   const rows = runs.map(run => {
     const findings = run.findings || [];
     const worst = severity.find(key => findings.some(f => findingLevel(f) === key));
+    const label = run.repo + ' ' + runName(run);
+    const link = anchor(runPath(run),label,'row-link');
+    const view = h('a',{class:'icon-button',href:'#/'+runPath(run),'aria-label':'View '+label},icon('right'));
+    rememberList(ctx,run,[link,view]);
     return [
       h('div', 'run-label', h('span', 'mini-icon', icon(run.number ? 'reviews' : 'map')),
         h('div', 'stack',
-          anchor(runPath(run), run.repo + ' ' + runName(run), 'row-link'),
+          link,
           h('small', 'inline', run.number ? (run.panel ? 'Panel' : capitalize(run.depth)) : 'Index',
-            run.head && h('span', 'inline', icon('commit', 13), hash(run.head))))),
+            run.head && h('span', 'inline', icon('commit', 13), hash(run.head)),pullLabel(run,latest)))),
       runState(run),
-      worst ? badge(fmt(findings.length) + ' · ' + capitalize(worst), tone[worst], false) :
-        run.number && run.status === 'completed' ? muted('0') : muted('—'),
+      !run.number || running(run) ? muted('—') :
+        worst ? badge(fmt(findings.length) + ' · ' + capitalize(worst),tone[worst],false) : muted('0'),
       runDuration(run), relative(run.createdAt),
-      h('a', {class: 'icon-button', href: '#/' + runPath(run), 'aria-label': 'View ' + run.repo + ' ' + runName(run)}, icon('right'))
+      canDelete(ctx,run) ? h('div','run-actions',deleteButton(ctx,run),view) : view
     ];
   });
   return table(['Run', 'Status', 'Findings', 'Duration', 'Requested', ''], rows, 'runs-table');
@@ -140,13 +203,25 @@ function findingEvidence(finding) {
 
 export function reviews(ctx) {
   const view = ctx.view;
+  if (sameOrigin(ctx) && listOrigin.path===reviewsPath(view) && view.query===undefined) {
+    view.index=listOrigin.index;
+    view.query=listOrigin.query;
+  }
+  listOrigin=undefined;
+  const historyEnabled = ctx.system.pullStatus === true;
+  if (!historyEnabled) view.scope='';
+  const latest = latestSet(ctx);
   const search = h('input', {type:'search', placeholder:'Repository, PR, commit, finding…', 'aria-label':'Search runs', value:view.query || ''});
-  const failed = latestFailures(ctx.runs);
-  const control = (key,label) => select(label,filters[key],view[key],event => {
-    view[key] = event.target.value;
+  const failed = latestFailures(latest);
+  function choose(key,value) {
+    view[key] = value;
     history.replaceState(null,'','#/'+reviewsPath(view));
     filter();
-  });
+  }
+  const control = (key,label) => select(label,filters[key],view[key],event=>choose(key,event.target.value));
+  const scopes = historyEnabled && h('div',{class:'review-scopes',role:'group','aria-label':'Review history'},
+    filters.scope.map(([value,label])=>h('button',{type:'button',value,onclick:()=>choose('scope',value)},
+      label,h('span',{class:'scope-count','aria-hidden':'true'}))));
   const clear = button('Clear filters',()=>{
     history.replaceState(null,'','#/reviews');
     ctx.update({...reviewFilters(),query:'',index:0});
@@ -156,9 +231,9 @@ export function reviews(ctx) {
     control('type','Run type'),control('status','Status'),control('focus','Outcome'),clear);
   function matches(run) {
     switch (view.focus) {
-      case 'attention': return failed.has(run.id);
+      case 'attention': return failed.has(run);
       case 'rules': return run.policyFailures?.length > 0 || pendingSupply(run);
-      case 'supply': return failed.has(run.id) && pendingSupply(run);
+      case 'supply': return failed.has(run) && pendingSupply(run);
       case 'critical': return run.findings?.some(f => ['high','critical'].includes(f.severity));
       case 'findings': return run.findings?.length > 0;
       case 'usage': return measuredTokens(run) || reportedCost(run);
@@ -173,16 +248,29 @@ export function reviews(ctx) {
     clear.hidden = !view.query && !Object.keys(filters).some(key=>view[key]);
     const period = reviewPeriod(view.days);
     view.revalidateAt = period.until;
-    const items = ctx.runs.filter(run => period.includes(run) && matches(run) &&
+    let items = ctx.runs.filter(run => period.includes(run) && matches(run) &&
       (view.status==='active' ? running(run) : !view.status || view.status===run.status) &&
       (!view.type || (run.number ? 'review' : 'map') === view.type) &&
       [run.repo, runName(run), run.head, ...(run.findings || []).map(f => [f.title,f.path,f.category].join(' ')),
         ...(run.policyFailures || []).map(f => [f.name,f.path].join(' ')),
         ...(run.supplyChain || []).map(f => [f.name,f.path].join(' '))].join(' ').toLowerCase().includes(term));
+    if (scopes) {
+      // Even an earlier or closed revision may still have a job to cancel.
+      const subsets = {'':items.filter(run=>!run.number || running(run) || latest.has(run)),
+        all:items,closed:items.filter(closedPR)};
+      for (const tab of scopes.children) {
+        tab.setAttribute('aria-pressed',String(tab.value===view.scope));
+        tab.lastChild.textContent=fmt(subsets[tab.value].length);
+      }
+      items=subsets[view.scope];
+    }
     view.index = Math.min(Math.max(0, Math.ceil(items.length / size) - 1), page);
     const start = view.index * size;
     if (!items.length) {
-      list.replaceChildren(ctx.runs.length ? empty('search', 'No matching runs', 'Try another search term or clear the filters.') :
+      list.replaceChildren(scopes && !view.scope && !view.query && clear.hidden && ctx.runs.length ?
+        empty('reviews','No current runs','Earlier reviews are available in All history.',
+          button('View all history',()=>choose('scope','all'),'clock','small')) :
+        ctx.runs.length ? empty('search', 'No matching runs', 'Try another search term or clear the filters.') :
         empty('reviews', 'No runs yet', 'Your queued reviews, completed scans and code maps will appear here.'));
       return;
     }
@@ -190,7 +278,7 @@ export function reviews(ctx) {
     const next = button('Next', () => filter(view.index + 1), 'right', 'small');
     previous.disabled = !start;
     next.disabled = start + size >= items.length;
-    list.replaceChildren(reviewTable(items.slice(start, start + size)), h('div', 'pager',
+    list.replaceChildren(reviewTable(items.slice(start, start + size),ctx,historyEnabled && latest), h('div', 'pager',
       muted(items.length>size ? (start + 1) + '–' + Math.min(start+size, items.length) + ' of ' : '',
         fmt(items.length),items.length===1 ? ' run' : ' runs'),
       items.length > size && actions(previous, next)));
@@ -198,9 +286,10 @@ export function reviews(ctx) {
   search.addEventListener('input', () => filter());
   filter(view.index);
   return [
-    heading('Reviews', 'Follow the queue and inspect each pull request review or code map build.', runControl(ctx)),
+    heading('Reviews', historyEnabled ? 'Current shows the latest run for each open or unconfirmed PR, all active jobs and code maps.' :
+      'Follow the queue and inspect each pull request review or code map build.', runControl(ctx)),
     reviewNotice(ctx),
-    panel(null, null, toolbar, list)
+    panel(null, null, scopes, toolbar, list)
   ];
 }
 
@@ -218,9 +307,11 @@ function reviewProgressSummary(run) {
   const b=c.ballots;
   const metric=(label,value)=>h('div','',h('dt','',label),h('dd','',value));
   const blocked=run.status==='failed' || run.status==='partial';
+  const partial=run.status==='partial' && c.completed>0 && c.completed===c.planned-(c.repacked||0);
+  const title=partial?'Partial coverage':blocked?'Review incomplete':run.status==='completed'?'Review complete':'Review stopped';
   const ratio=(n,total)=>fmt(n)+' / '+fmt(total);
   return h('section',{class:'review-result panel','aria-label':'Review coverage'},
-    h('div','result-heading',h('h2','',blocked?'Review incomplete':run.status==='completed'?'Review complete':'Review stopped'),
+    h('div','result-heading',h('h2','',title),
       h('span','',runDuration(run))),
     h('dl','result-numbers',
       metric(c.fixtures?'Verified in scope':'Verified paths',ratio(c.verified,c.paths)),
@@ -502,11 +593,14 @@ function previewReport(ctx,project,run) {
 
 export function reviewDetail(ctx, id) {
   const run = ctx.runs.find(r => r.id === id);
-  const back = anchor('reviews','All runs','back','left');
+  const latest = ctx.system.pullStatus === true ? latestSet(ctx) : null;
+  const origin = sameOrigin(ctx) && listOrigin.id===id ? listOrigin.path :
+    latest && run?.number && !latest.has(run) && !running(run) ? 'reviews?scope=all' : 'reviews';
+  const back = anchor(origin,'All runs','back','left');
   if (!run) return [back, empty('search', 'Run unavailable', 'Check the selected organization and refresh the review list.')];
   const project = ctx.projects.find(p => p.id === run.projectId);
-  const canRerun = !ctx.demo && ctx.system.github && !ctx.system.offline && project?.enabled && (!run.number || reviewerAvailable(ctx.system,project));
-  const canReport=!ctx.demo && ctx.system.github && ctx.system.githubReports && !ctx.system.offline && project?.enabled &&
+  const canRerun = !closedPR(run) && !ctx.demo && ctx.system.github && !ctx.system.offline && project?.enabled && (!run.number || reviewerAvailable(ctx.system,project));
+  const canReport=!archived(run) && !ctx.demo && ctx.system.github && ctx.system.githubReports && !ctx.system.offline && project?.enabled &&
     run.restricted && run.number>0 && run.coverage?.verified>0 && run.reason==='manual' && ['completed','partial'].includes(run.status);
   const gitLink = run.number > 0 && /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(run.repo) &&
     h('a', {href:'https://github.com/' + run.repo + '/pull/' + run.number, target:'_blank', rel:'noopener noreferrer', class:'button'}, 'GitHub', icon('external'));
@@ -599,14 +693,16 @@ export function reviewDetail(ctx, id) {
   ] : [message,details,safeguards,usage,findingList];
   return [
     back,
-    heading(run.repo + ' ' + runName(run), h('span', 'inline', state(run.status), 'Requested ' + date(run.createdAt)),
+    heading(run.repo + ' ' + runName(run), h('span', 'inline', runBadge(run), pullLabel(run,latest), 'Requested ' + date(run.createdAt)),
       !ctx.demo && gitLink,
+      canDelete(ctx,run) && button('Delete run',()=>deleteRun(ctx,run,origin),null,'quiet danger-text'),
       canReport && button('Preview GitHub report',()=>previewReport(ctx,project,run),'eye'),
       !ctx.demo && running(run) && button('Cancel run', () => cancel(ctx, run), 'stop', 'danger'),
       !running(run) && canRerun && button(run.number ? 'Run again' : 'Rebuild map',
         () => runDialog(ctx, project, !run.number, run.number, {head:run.head,base:run.base,baseRef:run.baseRef}), 'refresh', 'primary')),
     runProgress(ctx,run),
     reviewProgressSummary(run),
+    !active && coverageOmissions(run),
     run.number>0 && reportDelivery(ctx,run,discussions,filter.jump),
     sections
   ];

@@ -148,11 +148,11 @@ Independently check publishers, sources, checksums, image digests and
 upstream revisions as applicable. Only then confirm every item on the
 [verification checklist](verification-checklist.md) in a fresh preview.
 Leave all items empty to review again without recording verification.
-Completing the checklist links the new run to a completed review awaiting
-verification for the same project, PR, head, base, target branch and
-restriction level. The service validates the checklist again at dispatch
-and compares it with the categories found in the fresh diff. Only a completed review with matching checks retains
-**the operator’s attestation**. Argus does
+Use **Run again** to preview a checklist for the same project, PR, head, base, target branch and restriction level. A completed review qualifies. A partial review qualifies only when Argus inventoried the entire change, verified at least one path and reconfirmed the revision and project at the end. Earlier partial reviews without that inventory record need a new review.
+
+Argus rechecks the selected evidence at dispatch and compares answers with the categories in the fresh diff. A verified inventory can retain the operator’s decision even when the model could not inspect a binary or a withheld file. Coverage remains partial and the merge check remains `action_required`. A failed or canceled run cannot record the decision.
+
+For new reviews, expand the omitted paths in the coverage section to inspect up to 100 screened filenames and the reason each was omitted. GitHub receives only the counts. Argus does
 not verify artifact signatures or validate the operator's evidence. Other
 [project rules](../internal/policy/README.md) and review thresholds still apply.
 

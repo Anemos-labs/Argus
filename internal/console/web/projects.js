@@ -816,7 +816,7 @@ function modeCell(ctx, project) {
 }
 
 function editProject(ctx, project) {
-  const team = numberField('Workers per review', 'team', project.team, 8, workerLimit(project.models?.length));
+  const team = numberField('Workers per review', 'team', project.team, 8, workerLimit(Boolean(project.models?.length)));
   const range = h('small',{id:'worker-range'});
   const depth = select('Review depth', [['survey','Survey'],['standard','Standard'],['deep','Deep']],
     project.depth, null, {name:'depth'});

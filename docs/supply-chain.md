@@ -23,6 +23,12 @@ Compare each changed pointer with an independently trusted upstream revision and
 
 The Git reader retains changed paths of at most 1,024 bytes each within the metadata budget. When it detects a pointer outside those limits or at an unsafe path, it keeps the manual warning and omits that path. If the raw tree diff exceeds 2 MiB, Argus cannot classify it reliably and blocks the incomplete review.
 
+## Script changes and coverage
+
+A supported `package.json` edit can change a test command without changing any dependencies. Argus compares both Git blobs, validates the script maps and requires every other field to be unchanged. Proven script-only edits require a build automation check. Missing, malformed or ambiguous snapshots keep the dependency warning. Other changed manifests and directory rules still apply independently. A parser returning zero version changes does not settle any of these decisions.
+
+A run can finish all model passes and still have partial coverage. The coverage details name omitted paths where available. See [supply-chain evidence](review-trust.md#supply-chain-evidence) for the separate operator checklist.
+
 ## Matching and display
 
 [`policy.SupplyChain`](../internal/policy/supply.go) accepts repository-relative file paths. [Review admission](../internal/review/admission.go) uses `policy.SupplyChainWithGitlinks` with the full path list and the subset marked by [the Git reader](../internal/changes/changes.go). The caller supplies additions, edits, removals and **both** names of a move. An incomplete diff needs separate handling by the caller. The classifier cannot infer missing paths.

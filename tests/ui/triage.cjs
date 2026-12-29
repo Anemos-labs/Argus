@@ -1,5 +1,5 @@
 // All PRs, reports and provider outcomes are fabricated locally. The overview
-// must never ask GitHub or a model whether a retained PR is still current.
+// uses only local, intercepted status responses for retained PRs.
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const axe = require('axe-core');
@@ -180,6 +180,40 @@ test('clean and counts-only reruns keep earlier open or unsynced discussions on 
   assert.deepEqual(calls,[]);
 });
 
+test('the queue counts current PRs and keeps earlier discussions only while a current review exists', async t => {
+  const state = fixture();
+  state.system.pullStatus = true;
+  const archived = {gateConclusion:'failure',policyFailures:[rule],findings:[critical],supplyChain:[previous],
+    githubReport:{syncedAt:new Date().toISOString(),threads:[{index:0}]}};
+  state.runs = [
+    run('merged',21,1,{...archived,pullState:'merged'}),
+    run('closed',22,2,{...archived,pullState:'closed'}),
+    run('old-only',23,3,{...archived,pullState:'outdated'}),
+    run('older',24,7,{...archived,pullState:'outdated'}),
+    run('current',24,4,{pullState:'open',gateConclusion:'failure'}),
+    run('unknown',25,5,{pullState:'unknown'}),
+    run('missing',26,6)
+  ];
+  const {page,calls} = await session(t,{state});
+  const panel=queue(page);
+  await panel.getByText('3 of 3 PRs').waitFor();
+  assert.deepEqual(await ids(page),['current','older','unknown','missing']);
+  assert.equal(await panel.getByText('PR status unknown',{exact:true}).count(),2);
+  await panel.getByText(/could not confirm the PR status/).waitFor();
+  await panel.getByText('Earlier discussions').waitFor();
+  await link(panel,'1 PR needs a merge check or safeguard review').waitFor();
+  for (const [key,n] of Object.entries({supply:0,rules:0,checks:1,high:0,discussions:1})) {
+    assert.equal(await filter(page,key).locator('span').textContent(),String(n));
+  }
+  await filter(page,'discussions').click();
+  assert.deepEqual(await ids(page),['current','older']);
+  for (const run of state.runs) if (run.number>=24 && run.pullState!=='outdated') run.pullState='merged';
+  await role(page,'Refresh state').click();
+  await panel.getByText('No current PR reviews').waitFor();
+  assert.equal(await reports(page).count(),0);
+  assert.deepEqual(calls,[{method:'GET',target:'/api/projects/p1/pull-status',data:null}]);
+});
+
 test('organization scope, latest success and earlier attempts agree with Reviews attention', async t => {
   const {page,calls} = await session(t,{state:history()});
   await link(queue(page),'3 PRs need a merge check or safeguard review').waitFor();
@@ -189,7 +223,7 @@ test('organization scope, latest success and earlier attempts agree with Reviews
   assert.ok(!(await queue(page).innerText()).includes('Lyra'));
   await filter(page,'high').focus();
   await page.keyboard.press('Space');
-  await queue(page).getByText(/This filter matches no retained PRs/).waitFor();
+  await queue(page).getByText(/This filter matches no PRs/).waitFor();
   assert.equal(await reports(page).count(),0);
   await page.getByLabel('Organization').selectOption('Lyra');
   await queue(page).getByText('6 of 7 PRs').waitFor();

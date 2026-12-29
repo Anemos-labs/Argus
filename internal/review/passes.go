@@ -15,23 +15,87 @@ import (
 	"github.com/anemos-labs/argus/internal/webhook"
 )
 
+// ReviewOmission is local run metadata. Public reports use the counts only.
+type ReviewOmission struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+const maxReviewOmissions = 100
+
 // ReviewCoverage counts each path once. Only a complete, independently
 // reviewed pass contributes verified files. No model-supplied text is stored.
 type ReviewCoverage struct {
-	Completed int           `json:"completed,omitempty"`
-	Repacked  int           `json:"repacked,omitempty"`
-	Rejected  int           `json:"rejected,omitempty"`
-	Ballots   *ballotCounts `json:"ballots,omitempty"`
-	Parallel  bool          `json:"parallel,omitempty"`
-	Batch     int           `json:"batch,omitempty"`
-	Fixtures  int           `json:"fixtures,omitempty"`
-	Paths     int           `json:"paths"`
-	Verified  int           `json:"verified"`
-	Binary    int           `json:"binary"`
-	Excluded  int           `json:"excluded"`
-	Planned   int           `json:"planned"`
-	Started   int           `json:"started"`
-	Stop      string        `json:"stop,omitempty"`
+	Completed int              `json:"completed,omitempty"`
+	Repacked  int              `json:"repacked,omitempty"`
+	Rejected  int              `json:"rejected,omitempty"`
+	Ballots   *ballotCounts    `json:"ballots,omitempty"`
+	Parallel  bool             `json:"parallel,omitempty"`
+	Batch     int              `json:"batch,omitempty"`
+	Fixtures  int              `json:"fixtures,omitempty"`
+	Paths     int              `json:"paths"`
+	Verified  int              `json:"verified"`
+	Binary    int              `json:"binary"`
+	Excluded  int              `json:"excluded"`
+	Planned   int              `json:"planned"`
+	Started   int              `json:"started"`
+	Stop      string           `json:"stop,omitempty"`
+	Omissions []ReviewOmission `json:"omissions,omitempty"`
+}
+
+func (c *ReviewCoverage) omit(path, reason string) {
+	if len(c.Omissions) >= maxReviewOmissions || !validCitePath(path) || externalURL.MatchString(path) ||
+		strings.ContainsAny(path, "<>") || slices.ContainsFunc(c.Omissions, func(o ReviewOmission) bool { return o.Path == path }) {
+		return
+	}
+	c.Omissions = append(c.Omissions, ReviewOmission{Path: path, Reason: reason})
+}
+
+// ReadReview emits one piece per text file, in inventory order. Attribute
+// the difference only when the original inventory reconciles exactly.
+func (c *ReviewCoverage) recordBinaries(d changes.Diff) {
+	if !d.InventoryComplete || d.BinaryFiles <= 0 || len(d.Files)-len(d.Pieces) != d.BinaryFiles {
+		return
+	}
+	pieces := d.Pieces
+	var missing []string
+	for _, file := range d.Files {
+		if len(pieces) > 0 && len(pieces[0].Files) == 1 && pieces[0].Files[0].Path == file.Path {
+			pieces = pieces[1:]
+		} else {
+			missing = append(missing, file.Path)
+		}
+	}
+	if len(pieces) == 0 && len(missing) == d.BinaryFiles {
+		for _, path := range missing {
+			c.omit(path, "binary")
+		}
+	}
+}
+
+func (c ReviewCoverage) publish(out *Outcome) {
+	c.Omissions = slices.Clone(c.Omissions)
+	out.Coverage = &c
+}
+
+// Only the final ledger knows which admitted paths never reached quorum.
+// Iterate the original passes in order. Repacked passes share this ledger.
+func (c *ReviewCoverage) finish(out *Outcome, remaining map[string]int, passes []changes.Diff) {
+	for _, pass := range passes {
+		for _, file := range pass.Files {
+			if remaining[file.Path] > 0 {
+				c.omit(file.Path, "unverified")
+			}
+		}
+	}
+	c.publish(out)
+}
+
+func (c *ReviewCoverage) excludePiece(piece changes.Diff, reason string) {
+	c.Excluded++
+	if len(piece.Files) == 1 {
+		c.omit(piece.Files[0].Path, reason)
+	}
 }
 
 // An evidence failure excludes the whole path, even when other sections
@@ -42,6 +106,7 @@ func (c *ReviewCoverage) excludePass(remaining map[string]int, files []changes.F
 		if remaining[f.Path] > 0 {
 			delete(remaining, f.Path)
 			c.Excluded++
+			c.omit(f.Path, "incomplete")
 		}
 	}
 }
@@ -67,16 +132,16 @@ func (c ReviewCoverage) description() string {
 	}
 	if c.Fixtures > 0 {
 		msg = strings.Replace(msg, "changed paths", "in-scope paths", 1)
-		msg += fmt.Sprintf(" %d fixture paths outside model scope.", c.Fixtures)
+		msg += fmt.Sprintf(" %d fixture %s outside model scope.", c.Fixtures, plural(c.Fixtures, "path", "paths"))
 	}
 	if c.Stop != "" {
 		msg += " " + c.Stop
 	}
 	if c.Binary > 0 {
-		msg += fmt.Sprintf(" %d binary or non-UTF-8 files need manual inspection.", c.Binary)
+		msg += fmt.Sprintf(" %d binary or non-UTF-8 %s manual inspection.", c.Binary, plural(c.Binary, "file needs", "files need"))
 	}
 	if c.Excluded > 0 {
-		msg += fmt.Sprintf(" %d changes could not be supplied safely in full.", c.Excluded)
+		msg += fmt.Sprintf(" %d %s could not be supplied safely in full.", c.Excluded, plural(c.Excluded, "change", "changes"))
 	}
 	return msg + " Incomplete review. Findings stay local."
 }
@@ -100,23 +165,43 @@ const batchPathBytes = 1200
 
 func planPasses(diff changes.Diff, restricted bool, pathBudget int) ([]changes.Diff, ReviewCoverage) {
 	c := ReviewCoverage{Paths: len(diff.Files), Binary: diff.BinaryFiles}
+	c.recordBinaries(diff)
 	var passes []changes.Diff
 	groups := [3][]changes.Diff{}
+pieces:
 	for _, piece := range diff.Pieces {
 		if restricted && piece.Truncated && len(piece.Segments) > 0 && len(piece.Files) == 1 {
 			// Screen the whole file before allowing any part to leave.
-			if slices.ContainsFunc(piece.Segments, func(part changes.Diff) bool {
-				return part.Partial || part.Truncated || sensitive.MatchString(part.Context)
-			}) {
-				c.Excluded++
-				continue
+			for _, part := range piece.Segments {
+				if part.Partial || part.Truncated {
+					c.excludePiece(piece, "incomplete")
+					continue pieces
+				}
+				if sensitive.MatchString(part.Context) {
+					c.excludePiece(piece, "withheld")
+					continue pieces
+				}
 			}
 			priority := passPriority(piece.Files[0].Path)
-			groups[priority] = append(groups[priority], piece.Segments...)
+			// Only after screening all sections can context-only fragments
+			// be left out of the model work and the per-file coverage count.
+			before := len(groups[priority])
+			for _, part := range piece.Segments {
+				if !part.ContextOnly {
+					groups[priority] = append(groups[priority], part)
+				}
+			}
+			if len(groups[priority]) == before {
+				c.excludePiece(piece, "incomplete")
+			}
 			continue
 		}
-		if len(piece.Files) != 1 || piece.Partial || piece.Context == "" || restricted && (piece.Truncated || sensitive.MatchString(piece.Context)) {
-			c.Excluded++
+		if len(piece.Files) != 1 || piece.Partial || piece.Context == "" || restricted && piece.Truncated {
+			c.excludePiece(piece, "incomplete")
+			continue
+		}
+		if restricted && sensitive.MatchString(piece.Context) {
+			c.excludePiece(piece, "withheld")
 			continue
 		}
 		priority := passPriority(piece.Files[0].Path)
@@ -196,11 +281,13 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 	}
 	scoped, fixtures := modelScope(cfg, j, diff)
 	passes, c := planPasses(scoped, cfg.Restricted, pathBudget)
+	if fixtures > 0 {
+		// Scoping removes text pieces but retains the complete inventory.
+		c.recordBinaries(diff)
+	}
 	c.Fixtures = fixtures
 	c.Paths -= fixtures
-	// Publish immutable progress snapshots, never an in-place counter.
-	publish := func() { snapshot := c; out.Coverage = &snapshot }
-	publish()
+	c.publish(out)
 	if len(passes) == 0 {
 		return nil, nil
 	}
@@ -221,6 +308,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 	if cfg.nativeBatch() {
 		return rn.parallelPasses(ctx, src, base, out, passes, c, combined, remaining, diff.Partial, progress, harness.Batch)
 	}
+	defer c.finish(out, remaining, passes)
 	for i := range passes {
 		if i >= limit {
 			c.Stop = "Astra pass budget reached."
@@ -243,7 +331,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 			}
 		}
 		c.Started++
-		publish()
+		c.publish(out)
 		rn.startPass(passes[i])
 		progress(fmt.Sprintf("Reviewing pass %d of %d · %d of %d paths verified.", i+1, len(passes), c.Verified, c.Paths))
 		part := *out
@@ -284,7 +372,6 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 	if c.Verified != c.Paths || c.Stop != "" || diff.Partial {
 		combined.Phase = "partial"
 	}
-	publish()
 	return combined, nil
 }
 

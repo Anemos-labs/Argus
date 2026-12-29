@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"path"
 	"slices"
 	"strings"
 
@@ -48,6 +49,7 @@ func (rn *Runner) requirements(ctx context.Context, src, base string, j webhook.
 	out.SupplyReviewed, out.SupplyChecks = "", nil
 	out.SupplyChain = nil
 	out.Dependencies = nil
+	out.ScriptOnlyCount = 0
 	diff, err := changes.Read(ctx, src, base, out.Head)
 	if err != nil {
 		return false
@@ -63,9 +65,16 @@ func (rn *Runner) checkRequirements(ctx context.Context, src, base string, j web
 			evidence = append(evidence, f.Path)
 		}
 	}
-	out.SupplyChain = policy.SupplyChainWithGitlinks(paths, diff.Gitlinks())
+	gitlinks := diff.Gitlinks()
+	out.SupplyChain = policy.SupplyChainWithGitlinks(paths, gitlinks)
+	out.ScriptOnlyCount = 0
 	if len(out.SupplyChain) != 0 && slices.ContainsFunc(paths, supply.Supported) {
-		out.Dependencies = dependencyChanges(ctx, src, base, out.Head)
+		var scriptOnly map[string]bool
+		out.Dependencies, scriptOnly = dependencyEvidence(ctx, src, base, out.Head)
+		if len(scriptOnly) != 0 {
+			out.SupplyChain = policy.SupplyChainWithScripts(paths, gitlinks, scriptOnly)
+			out.ScriptOnlyCount = len(scriptOnly)
+		}
 	}
 	out.PolicyFailures = policy.EvaluateWithEvidence(rn.Cfg.Rules, paths, evidence)
 	if !diff.InventoryComplete || len(paths) == 0 {
@@ -103,7 +112,10 @@ func (o Outcome) supplyPending() bool {
 // Apply only to the current run or a progress copy. Historical catalog
 // entries without structured checks remain readable as originally recorded.
 func (o *Outcome) retainCompletedSupply() {
-	if o.Status != "completed" || !o.validSupplyEvidence(o.SupplyReviewed, o.SupplyChecks) {
+	if o.Status != "completed" && o.Status != "partial" {
+		o.SupplyInventory = false
+	}
+	if (o.Status != "completed" && !o.SupplyInventory) || !o.validSupplyEvidence(o.SupplyReviewed, o.SupplyChecks) {
 		o.SupplyReviewed, o.SupplyChecks = "", nil
 	}
 }
@@ -111,18 +123,31 @@ func (o *Outcome) retainCompletedSupply() {
 // This is an aid for the operator. Even a fully parsed change is never
 // evidence of origin, a reason to skip a check or permission to install.
 func dependencyChanges(ctx context.Context, src, base, head string) *supply.Summary {
+	summary, _ := dependencyEvidence(ctx, src, base, head)
+	return summary
+}
+
+// Derive both results from the same immutable blob pairs. A zero-row version
+// summary alone cannot establish that only scripts changed.
+func dependencyEvidence(ctx context.Context, src, base, head string) (*supply.Summary, map[string]bool) {
 	inputs, partial, err := changes.Snapshots(ctx, src, base, head, supply.Supported)
 	result := &supply.Summary{Changes: []supply.Delta{}, Partial: partial || err != nil || len(inputs) == 0}
+	scriptOnly := make(map[string]bool)
 	for _, input := range inputs {
 		if ctx.Err() != nil {
 			result.Partial = true
 			break
 		}
 		s := supply.Compare(input.Path, input.Before, input.After)
+		// An unchanged workspace spec can make the display partial.
+		// ScriptOnly independently compares every other manifest field.
+		if path.Base(input.Path) == "package.json" && s.Total == 0 && supply.ScriptOnly(input.Before, input.After) {
+			scriptOnly[input.Path] = true
+		}
 		result.Total += s.Total
 		result.Partial = result.Partial || s.Partial || result.Total > supply.MaxChanges
 		room := supply.MaxChanges - len(result.Changes)
 		result.Changes = append(result.Changes, s.Changes[:min(room, len(s.Changes))]...)
 	}
-	return result
+	return result, scriptOnly
 }

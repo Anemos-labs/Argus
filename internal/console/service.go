@@ -40,31 +40,33 @@ type Config struct {
 // Service locks catalog mutations and queue admission together. No GitHub API
 // calls, indexing, or model operations execute while the lock is held.
 type Service struct {
-	activity      map[string]*runActivity
-	maintenance   *mapMaintenance
-	watcher       *reviewWatch
-	approvals     map[string]permit
-	reportPermits map[string]reportPermit
-	approvedJobs  map[*webhook.Approval]permit
-	models        func(context.Context) (modelcatalog.Snapshot, error)
-	heimdallm     bool
-	cfg           Config
-	q             *queue.Queue
-	mem           *memory.Store
-	eval          *Evaluator
-	engine        bool
-	engineStatus  string
-	checks        engineChecks
-	refresh       *engineRefresh
-	providers     providerControls
-	closing       bool
-	pauseUnsaved  bool
-	mu            sync.Mutex
-	db            catalog
-	app           *github.App
-	hook          *webhook.Handler
-	replay        *webhook.ReplayStore
-	appName       string
+	activity       map[string]*runActivity
+	maintenance    *mapMaintenance
+	watcher        *reviewWatch
+	approvals      map[string]permit
+	reportPermits  map[string]reportPermit
+	postingReports map[string]int
+	pullStatuses   pullStatusCache
+	approvedJobs   map[*webhook.Approval]permit
+	models         func(context.Context) (modelcatalog.Snapshot, error)
+	heimdallm      bool
+	cfg            Config
+	q              *queue.Queue
+	mem            *memory.Store
+	eval           *Evaluator
+	engine         bool
+	engineStatus   string
+	checks         engineChecks
+	refresh        *engineRefresh
+	providers      providerControls
+	closing        bool
+	pauseUnsaved   bool
+	mu             sync.Mutex
+	db             catalog
+	app            *github.App
+	hook           *webhook.Handler
+	replay         *webhook.ReplayStore
+	appName        string
 	// Tests replace execute before admitting work.
 	execute func(context.Context, *review.Runner, webhook.Job) review.Outcome
 }
@@ -577,6 +579,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 func withholdUnverifiedResults(o *review.Outcome) {
 	o.Findings = nil
 	o.UnsavedFindings = 0
+	o.SupplyInventory = false
 	o.Unresolved, o.UnresolvedHigh = 0, 0
 	o.SummaryComplete = false
 	o.SupplyReviewed, o.SupplyChecks = "", nil

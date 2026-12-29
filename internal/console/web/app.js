@@ -38,6 +38,58 @@ let updating = false;
 let pending = false;
 let drawer;
 let runtimeCheck;
+// This short-lived view is for triage only. Every approval and publication
+// still verifies its own head, base and GitHub permissions on the server.
+const pullViews = new Map();
+function pullState(run) {
+  if (!run.number || run.pullState) return run;
+  const item=pullViews.get(run.projectId);
+  const pr=item?.repo===run.repo && item.pulls?.get(run.number);
+  const stale=pr?.state==='open' && ((run.head && run.head!==pr.head) ||
+    (run.base && run.base!==pr.base) || (run.baseRef && run.baseRef!==pr.baseRef));
+  return {...run,pullState:stale?'outdated':pr?.state||'unknown'};
+}
+
+function syncPullStates() {
+  if (!snapshot?.system?.pullStatus || failure || demo || document.hidden) return;
+  const current=location.hash.split('?')[0].split('/')[1] || 'overview';
+  if (current!=='overview' && current!=='reviews') return;
+  const requested=new Map();
+  for(const run of snapshot.runs){
+    if(run.number && !run.pullState && !requested.has(run.projectId)) requested.set(run.projectId,run.id);
+  }
+  for(const id of pullViews.keys()) if(!requested.has(id)) pullViews.delete(id);
+  for(const p of snapshot.projects) {
+    const newest=requested.get(p.id);
+    if(!newest || !p.enabled || (scope && owner(p.repo)!==scope)) continue;
+    const prior=pullViews.get(p.id);
+    const revision=p.policyRevision;
+    const same=prior && prior.repo===p.repo && prior.revision===revision && prior.newest===newest;
+    if(same && (prior.pending || Date.now()<prior.refreshAt)) continue;
+    const record={repo:p.repo,revision,newest,pending:true,pulls:same?prior.pulls:undefined};
+    pullViews.set(p.id,record);
+    const epoch=sessionEpoch;
+    request('projects/'+encodeURIComponent(p.id)+'/pull-status').then(data=>{
+      if(!Array.isArray(data?.pulls)) return [];
+      return data.pulls.filter(pr=>Number.isSafeInteger(pr?.number) && pr.number>0 &&
+        ['open','merged','closed'].includes(pr.state) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(pr.head) &&
+        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(pr.base) && typeof pr.baseRef==='string');
+    }).catch(()=>[]).then(rows=>{
+      if(epoch!==sessionEpoch || pullViews.get(p.id)!==record) return;
+      const key=JSON.stringify(rows);
+      record.pending=false;
+      record.refreshAt=Date.now()+20000;
+      record.pulls=new Map(rows.map(row=>[row.number,row]));
+      record.key=key;
+      if(demo || !snapshot || (same && prior.key===key)) return;
+      if(document.hidden || document.querySelector('dialog[open]') ||
+          document.activeElement.matches('input, textarea, select:not(.orbit select)')) pending=true;
+      else render();
+    });
+  }
+}
+
+
 
 const logo = () => h('div', 'brand', h('img', {src: './icon.svg', width: 29, height: 29, alt: ''}), 'Argus');
 const owner = repo => repo.split('/')[0];
@@ -77,6 +129,7 @@ async function request(path, data, tag = '') {
 // request. Neither the credential nor any review data goes to browser storage.
 function signIn(message = '') {
   sessionEpoch++;
+  pullViews.clear();
   sequence++;
   snapshot = demo = runtimeCheck = undefined;
   fetched = failure = scope = activityTag = stateTag = '';
@@ -216,6 +269,7 @@ async function refresh(manual = false) {
       } else render();
     }
     tick();
+    syncPullStates();
     const stamp = document.querySelector('#last-sync');
     if (stamp) stamp.textContent = 'Synced ' + fetched;
   } catch (err) {
@@ -321,7 +375,7 @@ function context() {
   if (scope && !orgs.includes(scope)) scope = '';
   const inScope = item => !scope || scope === owner(item.repo);
   const projects = data.projects.filter(inScope);
-  const runs = data.runs.filter(inScope).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const runs = data.runs.filter(inScope).map(run=>data.system.pullStatus && !demo ? pullState(run) : run).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   return {scope, orgs, projects, runs, data, system: data.system, demo: Boolean(demo), view, go, get: path => access(path), post: access, change,
     chooseScope, toggleDemo, runtimeCheck, recheckRuntime, failure, sessionEpoch,
     refreshState: () => epoch === sessionEpoch && refresh(true),
@@ -421,6 +475,7 @@ function palette() {
 }
 
 function render(navigated = false) {
+  syncPullStates();
   const ctx = context();
   if (!ctx) return;
   pending = false;

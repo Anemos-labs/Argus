@@ -145,3 +145,36 @@ func TestSupplyEvidenceHistoricalDisplayIsNotAuthorization(t *testing.T) {
 		t.Fatal("an unbound checklist authorized the review")
 	}
 }
+
+func TestInventoryAttestationNeverCertifiesModelCoverage(t *testing.T) {
+	for _, status := range []string{"partial", "running", "failed", "skipped", "canceled"} {
+		j, o := supplyEvidenceExample(true)
+		o.Status = "running"
+		o.SupplyInventory = true
+		o.Coverage = &ReviewCoverage{Paths: 6, Verified: 4, Binary: 1, Excluded: 1}
+		o.applySupplyApproval(j)
+		o.Status = status
+		o.retainCompletedSupply()
+		if status != "partial" {
+			if o.SupplyInventory || o.SupplyReviewed != "" || !o.supplyPending() {
+				t.Fatal("aborted review retained supply evidence", status)
+			}
+			continue
+		}
+		if !o.SupplyInventory || o.SupplyReviewed != "earlier" || o.supplyPending() {
+			t.Fatal("operator's independent decision lost")
+		}
+		if got, _ := gateResult("all", o); got != "action_required" {
+			t.Fatal("partial coverage accepted after supply approval")
+		}
+		body, _, _, err := GitHubReportBody("o/r", 4, o, "summary")
+		if err != nil || !strings.Contains(body, "Partial review") || !strings.Contains(body, "Operator verification recorded") || strings.Contains(body, "Pending dependency") {
+			t.Fatal("model coverage conflated with operator verification")
+		}
+		o.SupplyInventory = false
+		o.retainCompletedSupply()
+		if o.SupplyReviewed != "" || !o.supplyPending() {
+			t.Fatal("legacy partial was promoted")
+		}
+	}
+}

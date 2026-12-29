@@ -177,6 +177,21 @@ func (s *Service) postReport(w http.ResponseWriter, r *http.Request) {
 	a, found := s.reportPermits[key]
 	delete(s.reportPermits, key)
 	b, out, ok := s.savedReport(r.PathValue("id"), req.Mode)
+	if found && ok && a.matches(b) {
+		// A report cannot be erased locally while GitHub is accepting it.
+		if s.postingReports == nil {
+			s.postingReports = make(map[string]int)
+		}
+		s.postingReports[a.runID]++
+		defer func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.postingReports[a.runID]--
+			if s.postingReports[a.runID] == 0 {
+				delete(s.postingReports, a.runID)
+			}
+		}()
+	}
 	s.mu.Unlock()
 	if !found || !ok || !a.matches(b) || !a.currentRevision(r.Context()) {
 		reject(w, 409, reportChanged)

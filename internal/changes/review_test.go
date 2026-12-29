@@ -104,7 +104,15 @@ func TestReviewLongFileSegmentsKeepOnlySuppliedQuotes(t *testing.T) {
 		if s.Truncated || len(s.Context) > maxPrompt || !strings.Contains(s.Context, "+++ b/long.go") {
 			t.Fatal("unsafe section")
 		}
+		if s.ContextOnly || len(s.Files[0].Lines) != 1 {
+			t.Fatal("unexpected segment range")
+		}
+		bounds := s.Files[0].Lines[0]
 		for i := 1; i <= 91; i++ {
+			_, supplied := s.Quote("long.go", i)
+			if supplied != (i >= bounds[0] && i <= bounds[1]) {
+				t.Fatal("segment claimed lines outside its own evidence")
+			}
 			if line, ok := s.Quote("long.go", i); ok {
 				if !strings.Contains(s.Context, "+"+strconv.Itoa(i)+"|"+line+"\n") {
 					t.Fatal("anchor outside evidence")
@@ -116,6 +124,35 @@ func TestReviewLongFileSegmentsKeepOnlySuppliedQuotes(t *testing.T) {
 	for i := 1; i <= 91; i++ {
 		if seen[i] != 1 {
 			t.Fatal("missing or repeated changed line")
+		}
+	}
+}
+
+func TestSplitIdentifiesOnlyUnchangedContext(t *testing.T) {
+	r := fixture(t)
+	line := strings.Repeat("x", 100) + "\n"
+	r.put(t, "x", strings.Repeat("b"+line[1:], 2))
+	base := r.commit(t)
+	r.put(t, "x", strings.Repeat(line, 226)+strings.Repeat("b"+line[1:], 2))
+	d, err := ReadReview(t.Context(), string(r), base, r.commit(t))
+	if err != nil || len(d.Pieces) != 1 || len(d.Pieces[0].Segments) != 2 {
+		t.Fatal("expected a trailing unchanged section")
+	}
+	sections := d.Pieces[0].Segments
+	if sections[0].ContextOnly || !sections[1].ContextOnly || len(sections[1].Files[0].Lines) > 0 || !strings.Contains(sections[1].Context, " 228|") {
+		t.Fatal("lost trailing context or classified it as changed")
+	}
+	for _, test := range []struct {
+		body string
+		want bool
+	}{
+		{"@@ -1,1 +1,0 @@\n-1|deleted\n", false},
+		{" 1|surviving deletion anchor\n", false},
+		{"@@ -2,1 +2,1 @@\n 2|context\n", true},
+	} {
+		parts := splitEvidence("", test.body, File{Path: "x"}, map[int]string{1: "surviving deletion anchor"})
+		if len(parts) != 1 || parts[0].ContextOnly != test.want {
+			t.Fatal("lost a deletion or anchor")
 		}
 	}
 }

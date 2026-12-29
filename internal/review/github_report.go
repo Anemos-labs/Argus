@@ -133,6 +133,11 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 	out.retainCompletedSupply()
 	if out.supplyPending() {
 		write("- Pending dependency or build checks · **%d**\n", len(out.SupplyChain))
+		if out.Status == "partial" {
+			write("- These checks are separate from model coverage. Completing them cannot clear missing file coverage.\n")
+		}
+	} else if len(out.SupplyChain) > 0 && out.SupplyReviewed != "" {
+		write("- Operator verification recorded for the reviewed commits.\n")
 	}
 	if n := len(out.PolicyFailures); n > 0 {
 		write("- Project rules requiring attention · **%d**\n", n)

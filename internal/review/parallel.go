@@ -287,8 +287,8 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 		cfg.RelatedPaths = out.Map.ImpactedPaths
 	}
 	c.Parallel = true
-	publish := func() { v := c; out.Coverage = &v }
-	publish()
+	defer c.finish(out, remaining, passes)
+	c.publish(out)
 	// Keep a backlog so each completed worker can free a slot immediately.
 	width := min(512, cfg.Team*4) / max(len(cfg.Models), quorum(cfg.Depth)+1)
 	var totals ballotCounts
@@ -332,7 +332,7 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 		}
 		c.Batch = len(work)
 		c.Started += c.Batch
-		publish()
+		c.publish(out)
 		reports, err := rn.evaluateBatch(ctx, input, base, work, out, progress, launch)
 		if err != nil {
 			if c.Verified == 0 {
@@ -370,12 +370,11 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 		}
 		snapshot := totals
 		c.Ballots = &snapshot
-		publish()
+		c.publish(out)
 		progress(fmt.Sprintf("Verified %d of %d changed paths.", c.Verified, c.Paths))
 	}
 	if c.Verified != c.Paths || c.Stop != "" || partial {
 		combined.Phase = "partial"
 	}
-	publish()
 	return combined, nil
 }

@@ -351,3 +351,41 @@ test('latest interruption leads to the exact run and keeps provider output separ
   assert.equal(await lead.count(),0);
   assert.deepEqual(calls,[]);
 });
+
+test('recent runs show one current review per PR and maps while metrics cover all history',async t=>{
+  const state=fixture(), [p]=state.projects;
+  state.system.pullStatus=true;
+  const run=(id,number,mins,pullState,status='completed')=>{
+    const createdAt=new Date(Date.now()-mins*60000).toISOString();
+    return {id,number,projectId:p.id,repo:p.repo,createdAt,finishedAt:createdAt,status,pullState,depth:'standard',findings:[]};
+  };
+  state.runs=[
+    run('old',32,7,'open'),run('closed',33,2,'closed','failed'),run('current',32,6,'open'),
+    run('merged',31,1,'merged','failed'),run('outdated',34,3,'outdated','failed'),run('map',0,5),
+    run('unknown',35,4,'unknown','partial')
+  ];
+  const {page,calls}=await session(t,{state,width:320});
+  const rows=page.locator('main .runs-table tbody');
+  const ids=()=>rows.locator('a.row-link').evaluateAll(links=>links.map(a=>a.hash.split('/').at(-1)));
+  assert.deepEqual(await ids(),['unknown','map','current']);
+  await rows.getByText('PR status unknown').waitFor();
+  const lead=page.getByRole('region',{name:'Latest PR review'});
+  await lead.getByText('PR status unknown').waitFor();
+  assert.equal(await link(lead,'Inspect coverage').getAttribute('href'),'#/reviews/unknown');
+  assert.equal(await link(page,'View all history').getAttribute('href'),'#/reviews?scope=all');
+  const metrics=page.getByRole('region',{name:'Review metrics'});
+  const total=metrics.getByRole('link').filter({hasText:'PR reviews'});
+  assert.equal(await total.locator('strong').textContent(),'6');
+  assert.equal(new URLSearchParams((await total.getAttribute('href')).split('?')[1]).get('scope'),'all');
+  state.runs=state.runs.filter(r=>['merged','outdated','closed'].includes(r.pullState));
+  await refresh(page);
+  assert.equal(await lead.count(),0);
+  await page.getByText('No current PR reviews or code maps to show.').waitFor();
+  assert.equal(await total.locator('strong').textContent(),'3');
+  assert.deepEqual(await ids(),[]);
+  state.system.pullStatus=false;
+  await refresh(page);
+  assert.deepEqual(await ids(),['merged','closed','outdated']);
+  assert.equal(await link(lead,'Inspect failure').getAttribute('href'),'#/reviews/merged');
+  assert.deepEqual(calls,[]);
+});

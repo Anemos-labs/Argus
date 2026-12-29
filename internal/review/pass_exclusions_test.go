@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/anemos-labs/argus/internal/changes"
@@ -77,5 +78,23 @@ func TestParallelPassExclusionsCountPaths(t *testing.T) {
 	}
 	if c := out.Coverage; !c.Parallel || c.Paths != 2 || c.Excluded != 2 || c.Verified != 0 || c.Started != 0 {
 		t.Fatalf("batch exclusions %+v", c)
+	}
+}
+
+func TestContextAloneCostsNoPassButIsStillScreened(t *testing.T) {
+	d := passFixture(1, 18000)
+	section := d.Pieces[0]
+	tail := section
+	tail.ContextOnly = true
+	tail.Context = strings.Repeat("c", 9000)
+	d.Pieces[0].Truncated = true
+	d.Pieces[0].Segments = []changes.Diff{section, tail}
+	passes, c := planPasses(d, true, batchPathBytes)
+	if len(passes) != 1 || c.Excluded != 0 || len(passes[0].Context) != len(section.Context) {
+		t.Fatal("unchanged fragment consumed an assignment")
+	}
+	d.Pieces[0].Segments[1].Context = "token = example"
+	if passes, c := planPasses(d, true, batchPathBytes); len(passes) > 0 || c.Excluded != 1 {
+		t.Fatal("skipping context disabled whole-file screening")
 	}
 }

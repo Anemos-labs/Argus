@@ -641,3 +641,26 @@ func TestApprovalChecklistBoundWhileQueued(t *testing.T) {
 		})
 	}
 }
+
+func TestPartialChecklistRequiresARevalidatedInventory(t *testing.T) {
+	f := trustConsole(t, true, false)
+	f.register(71, "Atlas/Library", 200)
+	f.manual(libraryAPI, 4)
+	job := f.next()
+	job.result <- review.Outcome{Status: "partial", Restricted: true, Head: job.job.Approval.Head, Base: job.job.Approval.Base, BaseRef: job.job.Approval.BaseRef,
+		SupplyInventory: true, SupplyChain: policy.SupplyChain([]string{"package.json"}), Coverage: &review.ReviewCoverage{Paths: 2, Verified: 1, Binary: 1}}
+	run := f.idle().Runs[0]
+	v := f.preview(libraryAPI, 4)
+	if v.SupplyRun != run.ID || len(v.SupplyChecks) < 2 {
+		t.Fatal("verified inventory missing from preview")
+	}
+	f.s.mu.Lock()
+	f.s.db.run(run.ID).SupplyInventory = false
+	f.s.mu.Unlock()
+	request := approvedRun(v)
+	request["supplyRun"], request["supplyChecks"] = v.SupplyRun, v.SupplyChecks
+	f.call(libraryAPI+"run", request, 409)
+	if fresh := f.preview(libraryAPI, 4); fresh.SupplyRun != "" || len(fresh.SupplyChecks) != 0 {
+		t.Fatal("missing inventory proof still offered")
+	}
+}

@@ -79,6 +79,7 @@ type PullRequest struct {
 	Title             string `json:"title"`
 	Body              string `json:"body"`
 	State             string `json:"state"`
+	Merged            *bool  `json:"merged,omitempty"`
 	Draft             bool   `json:"draft"`
 	Head              Ref    `json:"head"`
 	Base              Ref    `json:"base"`

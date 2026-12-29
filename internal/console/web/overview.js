@@ -4,7 +4,8 @@ import {automaticUsage, automaticQuotaLabel} from './automation.js';
 import {registrationButton} from './registration.js';
 import {serviceStatus} from './readiness.js';
 import {reviewTable, reviewRanges, reviewPeriod, reviewsPath, measuredTokens, reportedCost} from './reviews.js';
-import {safeguardsOverview} from './triage.js';
+import {latestReviews, safeguardsOverview} from './triage.js';
+import {finishedWithGaps} from './revision.js';
 import {liveActivity} from './live.js';
 
 const localDay = ms => new Date(ms).toLocaleDateString(undefined,{month:'short',day:'numeric'});
@@ -207,10 +208,10 @@ function usage(reviews, pending) {
 
 // Only the newest request for a visible PR can lead the dashboard. Keep
 // raw model messages, filenames and the finding text in the report.
-function interruptedReview(ctx) {
+function interruptedReview(ctx,runs) {
   const projects = new Map(ctx.projects.map(p=>[p.id,p.repo]));
   let latest;
-  for (const run of ctx.runs) {
+  for (const run of runs) {
     if (!run.number || !run.id || projects.get(run.projectId)!==run.repo ||
         !Number.isFinite(Date.parse(run.createdAt))) continue;
     if (!latest || Date.parse(run.createdAt)>Date.parse(latest.createdAt)) latest = run;
@@ -227,8 +228,9 @@ function interruptedReview(ctx) {
   const fact = (label,value) => h('div','',h('dt','',label),h('dd','',value));
   return h('section',{class:'latest-interruption'+(failed?' failed':''),'aria-label':'Latest PR review'},
     h('div','interruption-identity',
-      h('div','inline',icon('warning',15),failed ? 'Latest review failed' : 'Latest review incomplete',
-        relative(latest.finishedAt || latest.createdAt)),
+      h('div','inline',icon('warning',15),failed ? 'Latest review failed' : finishedWithGaps(latest) ? 'All passes finished · Partial coverage' : 'Latest review incomplete',
+        relative(latest.finishedAt || latest.createdAt),
+        ctx.system.pullStatus === true && latest.pullState!=='open' && badge('PR status unknown','neutral',false)),
       h('h2','',h('bdi','',latest.repo),' #'+latest.number)),
     (verified || requested>0) && h('dl','interruption-counts',
       verified && fact('Paths verified',fmt(coverage.verified)+' of '+fmt(coverage.paths)),
@@ -237,8 +239,8 @@ function interruptedReview(ctx) {
     anchor('reviews/'+encodeURIComponent(latest.id), [failed ? 'Inspect failure' : 'Inspect coverage',icon('arrow',15)],'button primary'));
 }
 
-function workQueue(ctx) {
-  const queue = safeguardsOverview(ctx);
+function workQueue(ctx,latest) {
+  const queue = safeguardsOverview(ctx,latest);
   const projects = h('div','overview-projects',delivery(ctx),memoryAttention(ctx));
   if (queue) return h('div','work-queue',queue,projects);
   return projects;
@@ -249,8 +251,13 @@ export function overview(ctx) {
   const days = ctx.view.days || '14';
   const period = reviewPeriod(days);
   ctx.view.revalidateAt = period.until;
+  const latest = latestReviews(ctx);
+  const current = ctx.system.pullStatus === true && new Set(latest.map(item=>item.run));
+  // The snapshot is newest first. Keep maps and a single review per current
+  // PR here, but count every review in the selected activity period.
+  const recent = current ? ctx.runs.filter(run=>!run.number || current.has(run)) : ctx.runs;
   const reviews = ctx.runs.filter(run=>run.number && period.includes(run));
-  const reports = filters => reviewsPath({type:'review',days,...filters});
+  const reports = filters => reviewsPath({type:'review',days,scope:current?'all':'',...filters});
   const done = reviews.filter(run=>run.status==='completed');
   const findings = reviews.flatMap(run=>run.findings||[]);
   const urgent = findings.filter(f=>f.severity==='critical' || f.severity==='high').length;
@@ -267,7 +274,7 @@ export function overview(ctx) {
     h('div','inline',name,icon('right',13)),h('strong','',value),h('small','',sub)
   ],'pipeline-stat');
   const live = liveActivity(ctx);
-  const stopped = !live && interruptedReview(ctx);
+  const stopped = !live && interruptedReview(ctx,recent);
   const range = select('Date range',reviewRanges,days,event=>{
     const days = event.target.value;
     history.replaceState(null,'','#/overview?days='+days);
@@ -278,9 +285,10 @@ export function overview(ctx) {
       runControl(ctx,undefined,false,stopped || live ? 'outline' : 'primary')),
     reviewNotice(ctx),
     live || stopped,
-    workQueue(ctx),
+    workQueue(ctx,latest),
     h('section',{class:'panel review-activity','aria-label':'Review activity'},
-      h('div','panel-top',h('h2','','Review activity'),h('div','actions',
+      h('div','panel-top',h('div','stack',h('h2','','Review activity'),
+        current && h('small','','Includes closed PRs and earlier revisions.')),h('div','actions',
         anchor('operations','View performance','text-link','operations'),range)),
       h('section',{class:'pipeline','aria-label':'Review metrics'},
         metric('PR reviews',fmt(reviews.length),!done.length && pending ? fmt(pending)+' in progress' : fmt(done.length)+' completed',reports()),
@@ -291,6 +299,9 @@ export function overview(ctx) {
         metric('Live jobs',fmt(active+waiting),jobCounts.join(' · ') || 'No active jobs',reviewsPath({status:'active'}))),
       reviews.length ? historyChart(reviews,Number(days)) :
         h('p','panel-copy','No PR reviews in this period.')),
-    ctx.runs.length!==0 && panel('Recent runs',anchor('reviews','View all','text-link'),reviewTable(ctx.runs.slice(0,6)))
+    ctx.runs.length!==0 && panel('Recent runs',
+      anchor(current?'reviews?scope=all':'reviews',current?'View all history':'View all','text-link'),
+      recent.length ? reviewTable(recent.slice(0,6),ctx,current) :
+        h('p','panel-copy','No current PR reviews or code maps to show.'))
   ];
 }

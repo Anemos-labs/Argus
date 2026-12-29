@@ -2,6 +2,7 @@ package policy
 
 import (
 	"io/fs"
+	"maps"
 	"path"
 	"strings"
 	"unicode"
@@ -52,6 +53,20 @@ func SupplyChain(paths []string) []Failure {
 // An empty entry indicates an undisplayable pointer in a partial diff.
 // A custom location needs the same manual check as a conventional one.
 func SupplyChainWithGitlinks(paths, gitlinks []string) []Failure {
+	return SupplyChainWithScripts(paths, gitlinks, nil)
+}
+
+// SupplyChainWithScripts accepts exact paths proven to change only npm
+// scripts by comparing both complete Git blobs. These files still require
+// manual automation review. Keep all independent directory and mode checks.
+func SupplyChainWithScripts(paths, gitlinks []string, scriptOnly map[string]bool) []Failure {
+	if len(scriptOnly) != 0 && len(gitlinks) != 0 {
+		// A submodule pointer cannot have two regular manifest blobs.
+		scriptOnly = maps.Clone(scriptOnly)
+		for _, name := range gitlinks {
+			delete(scriptOnly, name)
+		}
+	}
 	var first [supplyKinds]string
 	invalid := false
 	for _, name := range paths {
@@ -59,6 +74,10 @@ func SupplyChainWithGitlinks(paths, gitlinks []string) []Failure {
 		if !ok {
 			invalid = true
 			continue
+		}
+		if hits[supplyDependencies] && scriptOnly[name] && path.Base(name) == "package.json" {
+			hits[supplyDependencies] = false
+			hits[supplyAutomation] = true
 		}
 		for i, hit := range hits {
 			if hit && (first[i] == "" || name < first[i]) {

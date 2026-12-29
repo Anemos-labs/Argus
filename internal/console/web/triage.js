@@ -1,5 +1,5 @@
 import {h, icon, iconButton, anchor, badge, select, relative} from './ui.js';
-import {pendingSupply} from './revision.js';
+import {pendingSupply, finishedWithGaps} from './revision.js';
 
 const baseFilters = [
   ['all','All'], ['supply','Verification'], ['rules','Rules'], ['checks','Merge checks'],
@@ -14,24 +14,31 @@ const statuses = new Map([['failed','Review failed'],['partial','Partial review'
 
 // Keep one row per PR. A clean or counts-only rerun cannot establish that
 // GitHub conversations from an earlier review have been resolved.
-function latestReviews(ctx) {
+export function latestReviews(ctx) {
+  const tracked = ctx.system?.pullStatus === true;
   const visible = new Map(ctx.projects.map(project => [project.id,project.repo]));
   const latest = new Map();
   const discussions = new Map();
   for (const run of ctx.runs) {
     if (!Number.isSafeInteger(run.number) || run.number < 1 || !visible.has(run.projectId) ||
         visible.get(run.projectId) !== run.repo) continue;
+    if (tracked && (run.pullState === 'merged' || run.pullState === 'closed')) continue;
     const key = run.projectId + '#' + run.number;
     const requested = Date.parse(run.createdAt);
     const newer = prior => !prior || Number.isFinite(requested) && (!Number.isFinite(prior.requested) || requested > prior.requested);
-    if (newer(latest.get(key))) latest.set(key,{run,requested});
+    if ((!tracked || run.pullState !== 'outdated') && newer(latest.get(key))) {
+      latest.set(key,{run,requested,unknown:tracked && run.pullState !== 'open'});
+    }
+    // An older revision can still have open discussions on the current PR.
     const threads = run.githubReport?.threads;
     if (Array.isArray(threads) && threads.length && newer(discussions.get(key))) discussions.set(key,{run,requested});
   }
   for (const [key,item] of latest) {
     const {run} = item;
-    const prior = discussions.get(key)?.run;
-    if (!prior || prior.id === run.id || run.githubReport?.threads?.length) continue;
+    const discussion = discussions.get(key);
+    if (!discussion || discussion.requested > item.requested || run.githubReport?.threads?.length) continue;
+    const prior = discussion.run;
+    if (prior.id === run.id) continue;
     const report = prior.githubReport;
     const pending = !Number.isFinite(Date.parse(report.syncedAt)) || report.threads.some(thread => !thread?.resolved);
     if (pending || run.status !== 'completed' || run.githubReport?.failed || run.githubReport?.threadFailure) {
@@ -66,7 +73,7 @@ function discussionReasons(report) {
 
 // Only fixed labels and counts enter the queue. Details such as filenames,
 // provider messages and review text belong in the individual report.
-function classify({run,requested,previous}) {
+function classify({run,requested,previous,unknown}) {
   const reasons = [];
   const add = (key,label,tone,action) => reasons.push({key,label,tone,action});
   const active = run.status === 'running' || run.status === 'queued';
@@ -85,13 +92,18 @@ function classify({run,requested,previous}) {
   const high = run.findings?.filter(f => f.severity === 'high').length || 0;
   if (critical || high) add('high',[critical && fmt(critical) + ' critical',high && fmt(high) + ' high'].filter(Boolean).join(' · '),
     critical ? 'red' : 'orange','Inspect the findings against the reviewed revision.');
-  if (!active && run.status !== 'completed') add('incomplete',statuses.get(run.status) || 'Status unavailable','amber',
+  if (finishedWithGaps(run)) {
+    const missing=run.coverage.paths-run.coverage.verified;
+    add('incomplete',fmt(missing)+(missing===1?' path unverified':' paths unverified'),'amber',
+      'All passes finished. Inspect the omitted files in the coverage report.');
+  } else if (!active && run.status !== 'completed') add('incomplete',statuses.get(run.status) || 'Status unavailable','amber',
     'Read the run details before deciding whether to retry.');
   if (run.gateConclusion === 'cancelled') add('incomplete','Check canceled','amber',
     'Confirm whether the revision needs another check.');
   if (active) add('active',run.status === 'running' ? 'Running' : 'Queued','blue',
     'Wait for this run to finish before acting on its results.');
   reasons.push(...discussionReasons(run.githubReport));
+  if (unknown) add('unknown','PR status unknown','neutral','Check the PR status and latest commit on GitHub.');
   if (previous && !reasons.length) add('latest','Latest review completed','neutral',
     'This review recorded no inline discussions. Check the earlier review below.');
   const priority = active ? 4 : critical ? 0 : attention ? 1 : high ? 2 : 3;
@@ -111,17 +123,20 @@ function reportLink({run,reasons,priority},filter,previous=false) {
   ],'triage-report');
 }
 
-export function safeguardsOverview(ctx) {
-  if (!ctx.projects.length) return null;
-  const latest = latestReviews(ctx);
-  if (!latest.length) return null;
+export function safeguardsOverview(ctx,latest = latestReviews(ctx)) {
+  const tracked = ctx.system?.pullStatus === true;
+  if (!ctx.projects.length || (!latest.length && (!tracked || !ctx.runs.some(run => run.number > 0)))) return null;
   const rows = latest.map(classify).filter(item => item.reasons.length);
   const section = h('section',{class:'panel triage','aria-labelledby':'triage-title'});
   const title = h('h2',{id:'triage-title'},'Review queue');
   const count = fmt(latest.length) + (latest.length === 1 ? ' PR' : ' PRs');
   if (!rows.length) {
-    section.append(h('div','panel-top',title,h('small','','No queue entries · ' + count + ' in retained history')),
-      h('p','panel-copy','Only the latest retained run per PR is considered. Confirm current status and branch rules on GitHub.'));
+    const summary = latest.length ? 'No queue entries · ' + count : 'No current PR reviews';
+    const detail = !latest.length ? ['Open ',anchor('reviews?scope=all','review history','text-link'),
+      ' for merged or closed PRs and earlier revisions.'] :
+      tracked ? 'No items to review on the current revisions. Check branch rules on GitHub before merging.' :
+        'Only the most recent run per PR is considered. Confirm current status and branch rules on GitHub.';
+    section.append(h('div','panel-top',title,h('small','',summary)),h('p','panel-copy',detail));
     return section;
   }
   const view = ctx.view.triage ||= {filter:'all',order:'priority',page:0};
@@ -140,7 +155,7 @@ export function safeguardsOverview(ctx) {
     type:'button',id:'triage-' + key,onclick:() => { view.filter = key; draw(0); }
   },label,h('span','',fmt(byFilter.get(key).length))));
   const list = h('ul',{'aria-label':'Matching PR reports',class:'triage-list'});
-  const empty = h('p','panel-copy','This filter matches no retained PRs. Choose another category or select All.');
+  const empty = h('p','panel-copy','This filter matches no PRs. Choose another category or select All.');
   const info = h('span',{role:'status','aria-atomic':'true'});
   const previous = iconButton('left','Previous queue page',() => draw(view.page-1));
   const next = iconButton('right','Next queue page',() => draw(view.page+1));
@@ -149,7 +164,9 @@ export function safeguardsOverview(ctx) {
     (attention === 1 ? ' PR needs' : ' PRs need') + ' a merge check or safeguard review','text-link');
   section.append(
     h('div','panel-top',h('div','inline',title,h('small','',fmt(rows.length) + ' of ' + count)),sort),
-    h('p','triage-scope','Latest retained run per PR across all dates. Categories can overlap. Check GitHub for current PR status and branch rules.',
+    h('p','triage-scope',tracked ? 'One review per PR. History includes merged and closed PRs and earlier revisions.' :
+      'Most recent run per PR across all dates. Categories can overlap. Check GitHub for current PR status and branch rules.',
+      latest.some(item => item.unknown) && ' Unknown means Argus could not confirm the PR status or latest commit on GitHub.',
       showDiscussions && ' GitHub discussion status reflects the last sync. Merge checks and private ratings are separate.'),
     h('div',{role:'group','aria-label':'Filter review queue',class:'triage-filters'},controls),
     list,empty,h('div','triage-footer',link,h('div','triage-pager',info,previous,next)));

@@ -149,6 +149,9 @@ test('previous reports must be unique, finished and match every requested catego
   state.runs = [
     {supplyChain:[rows[0],rows[0]]},{supplyChain:[{...rows[0],name:'Unrecognized'}]},
     {supplyChain:[]},{supplyChain:[rows[1]]},{head:'c'.repeat(40)},{status:'partial'},
+    {status:'partial',supplyInventory:false},{status:'partial',supplyInventory:'true'},
+    {status:'partial',supplyInventory:true,base:'c'.repeat(40)},{status:'failed',supplyInventory:true},
+    {pullState:'closed'},{pullState:'merged'},{pullState:'outdated'},
     {finishedAt:null},{finishedAt:1},{projectId:'p2'},{repo:'Lyra/other'},{number:84},{supplyReviewed:'older'},
     {restricted:'false'},{supplyChecks:dependencyChecks},{supplyChain:[{...rows[0],path:17}]},
     {id:'duplicate'},{id:'duplicate'}
@@ -162,6 +165,81 @@ test('previous reports must be unique, finished and match every requested catego
     await role(dialog,'Cancel').click();
   }
   assert.deepEqual(calls.map(c=>c.target),state.runs.flatMap(()=>['/api/projects/p1/pulls','/api/projects/p1/preview']));
+});
+
+test('a partial run with a confirmed inventory offers the exact build checks on a fresh preview',async t=>{
+  const {state,previous,preview}=supply([{...rows[2],path:'package.json'}]);
+  Object.assign(previous,{status:'partial',supplyInventory:true,scriptOnlyCount:2,
+    dependencies:{total:0,changes:[],partial:false}});
+  const {page,calls}=await session(t,{state,width:320,respond:call=>call.target.endsWith('/preview') ? {json:preview} : undefined});
+  await navigate(page,'reviews/prior');
+  const panel=page.locator('section.panel').filter({has:heading(page,'Review safeguards')});
+  await panel.getByText(/Run again.*fresh preview.*coverage remains partial/).waitFor();
+  const scripts=/Only npm scripts changed in 2 package.json files.*build automation.*No dependency version changes were parsed/;
+  await panel.getByText(scripts).waitFor();
+  assert.equal(await panel.getByText(/0 parsed|Dependency changes/).count(),0);
+  await navigate(page,'reviews');
+  const dialog=await openPreview(page);
+  await dialog.getByText(/inventory is complete.*Coverage remains partial.*Other checks still apply/).waitFor();
+  await dialog.getByText(scripts).waitFor();
+  assert.equal(await dialog.locator(':checked').count(),0);
+  assert.deepEqual(await checks(dialog).evaluateAll(nodes=>nodes.map(el=>el.value)),['full_diff','build_sources']);
+  await selectChecks(dialog);
+  await approve(dialog).check();
+  await start(dialog).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(last(calls).data,{number:83,permit:preview.permit,supplyRun:'prior',supplyChecks:['full_diff','build_sources']});
+});
+
+test('coverage gaps stay separate from supply checks and only screened labels and fixed reasons appear',async t=>{
+  const {state,previous}=supply([rows[0]]);
+  const omissions=[
+    {path:'assets/font.woff2',reason:'binary'},
+    {path:'config/local.txt',reason:'withheld',detail:'private detail'},
+    {path:'docs/'+ 'long'.repeat(25)+'.md',reason:'incomplete'},
+    {path:'app/index.js',reason:'unverified'},
+    {path:'internal.txt',reason:'private diagnostic'},
+    {path:'https://example.invalid/private',reason:'withheld'}
+  ];
+  Object.assign(previous,{status:'partial',coverage:{paths:9,verified:3,omissions}});
+  state.runs.push({...previous,id:'plain',supplyChain:[]});
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/prior');
+  await page.getByText(/partial review has no confirmed file inventory/).waitFor();
+  const summary=page.getByText('Paths without verified coverage · 4 of 6 shown',{exact:true});
+  const list=page.getByRole('list',{name:'Paths without verified coverage'});
+  await summary.waitFor();
+  assert.equal(await list.count(),0);
+  await summary.click();
+  await page.getByText(/Supply-chain verification cannot fill these coverage gaps/).waitFor();
+  assert.deepEqual(await list.locator('code').allTextContents(),omissions.slice(0,4).map(row=>row.path));
+  assert.deepEqual(await list.locator('span').allTextContents(),['Binary or non-UTF-8 file','Content withheld from the model',
+    'Incomplete change evidence','Review did not verify this path']);
+  assert.doesNotMatch(await page.content(),/private detail|private diagnostic|example\.invalid\/private/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await navigate(page,'reviews/plain');
+  await summary.waitFor();
+  assert.equal(await heading(page,'Review safeguards').count(),0);
+  assert.equal(await page.getByText(/Supply-chain verification cannot fill/).count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('closed, merged and superseded revisions keep historical categories without a verification prompt',async t=>{
+  const {state,previous}=supply([rows[2]]);
+  const labels={merged:'PR merged',closed:'PR closed',outdated:'Earlier revision'};
+  state.runs=Object.keys(labels).map(pullState=>({...previous,id:pullState,pullState}));
+  const {page,calls}=await session(t,{state});
+  const panel=page.locator('section.panel').filter({has:heading(page,'Review safeguards')});
+  for (const [id,label] of Object.entries(labels)) {
+    await navigate(page,'reviews/'+id);
+    await panel.getByText('Historical · '+label).waitFor();
+    assert.equal(await panel.getByText(/Manual verification|Run again|Verify 1 supply/).count(),0);
+    assert.equal(await link(panel,'Compare commits').count(),0);
+    await panel.getByText('Original categories and examples').click();
+    await panel.getByText('Build and release automation').waitFor();
+  }
+  assert.deepEqual(calls,[]);
 });
 
 test('failure and stale preview replacement retire every selection before an ordinary retry', async t => {

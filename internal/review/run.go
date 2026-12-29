@@ -76,17 +76,19 @@ type GitHubReport struct {
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
 // traces, command output and credentials never go into the job history.
 type Outcome struct {
-	GitHubReport   *GitHubReport    `json:"githubReport,omitempty"`
-	Coverage       *ReviewCoverage  `json:"coverage,omitempty"`
-	Dependencies   *supply.Summary  `json:"dependencies,omitempty"`
-	Restricted     bool             `json:"restricted,omitempty"`
-	SupplyChain    []policy.Failure `json:"supplyChain,omitempty"`
-	SupplyReviewed string           `json:"supplyReviewed,omitempty"`
-	SupplyChecks   []string         `json:"supplyChecks,omitempty"`
-	BaseRef        string           `json:"baseRef,omitempty"`
-	CostUSD        float64          `json:"costUsd"`
-	GateConclusion string           `json:"gateConclusion,omitempty"`
-	PolicyFailures []policy.Failure `json:"policyFailures"`
+	GitHubReport    *GitHubReport    `json:"githubReport,omitempty"`
+	Coverage        *ReviewCoverage  `json:"coverage,omitempty"`
+	Dependencies    *supply.Summary  `json:"dependencies,omitempty"`
+	Restricted      bool             `json:"restricted,omitempty"`
+	SupplyInventory bool             `json:"supplyInventory,omitempty"`
+	ScriptOnlyCount int              `json:"scriptOnlyCount,omitempty"`
+	SupplyChain     []policy.Failure `json:"supplyChain,omitempty"`
+	SupplyReviewed  string           `json:"supplyReviewed,omitempty"`
+	SupplyChecks    []string         `json:"supplyChecks,omitempty"`
+	BaseRef         string           `json:"baseRef,omitempty"`
+	CostUSD         float64          `json:"costUsd"`
+	GateConclusion  string           `json:"gateConclusion,omitempty"`
+	PolicyFailures  []policy.Failure `json:"policyFailures"`
 
 	Status  string          `json:"status"`
 	Message string          `json:"message"`
@@ -161,8 +163,8 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	defaultBranch := rn.MaintenanceBranch
 	out = Outcome{Status: "running", Head: j.Head, Findings: []Summary{}}
 	defer func() { out.Memory = out.Memory.Summary() }()
-	// Run after cancellation and check finalization. Even a late publication
-	// failure must leave no verification on an incomplete review.
+	// Run after cancellation and check finalization. A failed check cannot
+	// retain verification, even after the inventory was revalidated.
 	defer out.retainCompletedSupply()
 	progress := func(msg string) {
 		out.Message = msg
@@ -203,6 +205,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 			out.Map, out.Memory, out.MemoryVerified = nil, memory.Result{}, false
 		}
 		if interrupted && (maintenance || out.Status != "completed") {
+			out.SupplyInventory = false
 			if parent.Err() != nil {
 				out.Findings = nil
 				out.UnsavedFindings = 0
@@ -439,6 +442,13 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		if f.Severity == "high" || f.Severity == "critical" {
 			out.UnresolvedHigh++
 		}
+	}
+	// An operator can verify the full GitHub diff even when some
+	// inventoried paths (fonts, for example) cannot go to a model.
+	// Only expose that checklist after all revision and policy checks.
+	if len(out.SupplyChain) > 0 && diff.InventoryComplete && out.Coverage != nil && out.Coverage.Verified > 0 {
+		out.SupplyInventory = true
+		out.applySupplyApproval(j)
 	}
 	out.recordSummaries(j, items, withheld)
 	if !complete(report) {

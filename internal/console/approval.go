@@ -143,13 +143,13 @@ func (s *Service) pruneApprovals(next catalog) {
 	}
 }
 
-// Only complete evidence for the exact reviewed commits is eligible. The
+// Only a verified inventory for the exact reviewed commits is eligible. The
 // operator must separately opt into using it when submitting the permit.
 func (a permit) matchesSupply(run *Run) bool {
 	return run != nil && run.ID != "" && len(run.ID) <= 128 && run.ProjectID == a.project.ID &&
 		run.Repo == a.project.Repo && run.Number == a.number && run.Restricted == a.approval.Restricted &&
 		run.Head == a.approval.Head && run.Base == a.approval.Base && run.BaseRef == a.approval.BaseRef &&
-		run.FinishedAt != nil && run.Status == "completed" && len(run.SupplyChain) > 0 && run.SupplyReviewed == "" && len(run.SupplyChecks) == 0
+		run.FinishedAt != nil && (run.Status == "completed" || run.Status == "partial" && run.SupplyInventory) && len(run.SupplyChain) > 0 && run.SupplyReviewed == "" && len(run.SupplyChecks) == 0
 }
 
 // A checklist is optional as a whole. Validate both the answers the operator
