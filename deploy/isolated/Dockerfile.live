@@ -19,7 +19,19 @@ FROM base AS harness
 # Pin the release and its module contents. Go verifies the transitive checksums.
 RUN go mod download -json github.com/anemos-labs/sleipnir@v1.22.2 > /tmp/module.json \
     && grep -Fq '"Sum": "h1:gLeTZDlJ6QH1Dmt61y9rYwJz7iLG8n6EJr+mT6VQOuk="' /tmp/module.json \
+    && mkdir -p /out \
+    && cp "$(go env GOMODCACHE)/github.com/anemos-labs/sleipnir@v1.22.2/LICENSE" /out/SLEIPNIR-LICENSE \
     && GOBIN=/out go install -trimpath -ldflags='-s -w -buildid=' github.com/anemos-labs/sleipnir/cmd/sleipnir@v1.22.2
+
+FROM base AS confined
+COPY deploy/fileonly ./deploy/fileonly
+RUN go mod download -json github.com/anemos-labs/sleipnir@v1.22.2 > /tmp/module.json \
+    && go run ./deploy/fileonly/compat "$(go env GOMODCACHE)/github.com/anemos-labs/sleipnir@v1.22.2" /tmp/argus-sleipnir /out \
+    && go build -C /tmp/argus-sleipnir -mod=readonly -trimpath -buildvcs=false \
+       -ldflags='-s -w -buildid= -X main.version=v1.22.2' -o /out/sleipnir ./cmd/sleipnir
+RUN --network=none go build -trimpath -buildvcs=false \
+    -ldflags="-s -w -buildid= -X main.sleipnirSHA256=$(sha256sum /out/sleipnir | cut -d' ' -f1)" \
+    -o /out/argus-fileonly ./deploy/fileonly
 
 FROM base AS binaries
 ARG ARGUS_VERSION
@@ -30,15 +42,29 @@ RUN --network=none go build -trimpath -buildvcs=false -ldflags="-s -w -buildid= 
     -o /out/reviewer ./cmd/reviewer \
     && go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o /out/docker ./deploy/sandbox
 
-FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS live
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS runtime
 ARG ARGUS_VERSION
 LABEL org.opencontainers.image.revision="${ARGUS_VERSION}"
-RUN apk add --no-cache git bash ca-certificates
-# "docker" is a narrowly scoped sandbox RPC client. The Docker CLI and engine
-# socket are both absent. Never replace it with a general Docker client.
-COPY --from=binaries --chmod=0555 /out/reviewer /out/docker /usr/local/bin/
-COPY --from=harness --chmod=0555 /out/sleipnir /usr/local/bin/
+RUN apk add --no-cache git ca-certificates && mkdir -p /usr/local/share/licenses/sleipnir
+COPY --from=binaries --chmod=0555 /out/reviewer /usr/local/bin/
 COPY benchmarks/fixtures /usr/share/argus/fixtures
 ENV HOME=/tmp SLEIPNIR_BIN=/usr/local/bin/sleipnir REVIEWER_BENCH_CORPUS=/usr/share/argus/fixtures
-USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/reviewer"]
+
+# The file-only variant contains no sandbox gateway client. The worker helper
+# checks the executable identity and establishes kernel restrictions per run.
+FROM runtime AS fileonly
+COPY --from=confined --chmod=0555 /out/sleipnir /out/argus-fileonly /usr/local/bin/
+COPY --from=confined --chmod=0444 /out/SLEIPNIR-LICENSE /usr/local/share/licenses/sleipnir/LICENSE
+COPY --from=confined --chmod=0444 /out/SLEIPNIR-PROVENANCE /usr/local/share/licenses/sleipnir/PROVENANCE
+ENV ARGUS_WORKER_MODE=file-only
+USER 65532:65532
+
+FROM runtime AS live
+RUN apk add --no-cache bash
+# "docker" is a narrowly scoped sandbox RPC client. The Docker CLI and engine
+# socket are both absent. Never replace it with a general Docker client.
+COPY --from=binaries --chmod=0555 /out/docker /usr/local/bin/
+COPY --from=harness --chmod=0555 /out/sleipnir /usr/local/bin/
+COPY --from=harness --chmod=0444 /out/SLEIPNIR-LICENSE /usr/local/share/licenses/sleipnir/LICENSE
+USER 65532:65532

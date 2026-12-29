@@ -1,0 +1,36 @@
+# Use with kernel.sh up-fileonly. The base file is interpolated first, then
+# this overlay removes the gateway, including its image setting and socket.
+services:
+  reviewer:
+    image: argus-fileonly:local
+    build:
+      target: fileonly
+    environment:
+      ARGUS_WORKER_MODE: file-only
+      REVIEWER_SANDBOX_IMAGE: !reset null
+    volumes: !override
+      - type: bind
+        source: ${ARGUS_HOME}/run
+        target: /var/lib/argus/run
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARGUS_HOME}/webhook
+        target: /var/lib/argus/webhook
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARGUS_HOME}/state
+        target: /var/lib/argus/state
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARGUS_HOME}/admin.token
+        target: /run/secrets/argus-admin
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARGUS_HOME}/work
+        target: ${ARGUS_HOME}/work
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARGUS_HOME}/auth
+        target: /run/argus-auth
+        bind: {create_host_path: false}

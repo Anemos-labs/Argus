@@ -82,13 +82,27 @@ func Open(ctx context.Context, c Config) (*Service, error) {
 			return nil, err
 		}
 		s.engineStatus = "Configure the isolated Sleipnir login and sandbox."
+		if c.Review.FileOnly {
+			if c.Review.Sleipnir != harness.FileOnlyBinary || c.Review.Image != "" {
+				return nil, errors.New("file-only workers require the packaged runtime")
+			}
+			if err := harness.CheckFileOnly(ctx); err != nil {
+				return nil, err
+			}
+			s.engineStatus = "File-only isolation verified. Configure the dedicated Sleipnir login to enable Astra."
+		}
 		if cap, e := harness.Preflight(ctx, c.Review.Sleipnir); e == nil {
 			s.cfg.Review.Sleipnir = cap.Binary
 			s.heimdallm = harness.CheckHeimdallmKey(c.Review.HeimdallmKey) == nil
 			if harness.CheckAuth(c.Review.ChatGPTFile) == nil {
 				s.engine = true
 				s.engineStatus = "Sleipnir " + cap.Version + " configured. Each run checks for active workers."
+				if c.Review.FileOnly {
+					s.engineStatus = "File-only isolation verified. Each review checks the configured Sleipnir login and worker responses."
+				}
 			}
+		} else if c.Review.FileOnly {
+			return nil, errors.New("the packaged file-only runtime failed Sleipnir preflight")
 		} else {
 			s.engineStatus = "Sleipnir failed preflight. Install " + harness.Version + "."
 		}

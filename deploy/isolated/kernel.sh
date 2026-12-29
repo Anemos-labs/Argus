@@ -65,11 +65,11 @@ read_pins() {
 }
 
 build_images() {
-    local root
+    local root target=$1
     root=$(cd -- "$here/../.." && pwd -P)
     docker build -f "$here/Dockerfile.live" --target egress -t "$egress_image" "$root"
     docker build -f "$here/Dockerfile.kernel" -t "$policy_image" "$root"
-    docker build -f "$here/Dockerfile.live" --target live --build-arg "ARGUS_VERSION=${ARGUS_VERSION:-dev}" -t argus-live:local "$root"
+    docker build -f "$here/Dockerfile.live" --target "$target" --build-arg "ARGUS_VERSION=${ARGUS_VERSION:-dev}" -t "argus-$target:local" "$root"
 }
 
 # A repeatable check with no bridge and no outside traffic. Use disposable
@@ -115,60 +115,79 @@ check_kernel() {
 }
 
 case "${1:-}" in
-    build) build_images; exit ;;
+    build) build_images live; exit ;;
+    build-fileonly) build_images fileonly; exit ;;
     check) check_kernel ;;
-    up)
-        [[ $# == 2 || ( $# == 3 && "$3" == --heimdallm ) ]] || fail 'usage: kernel.sh up PINS [--heimdallm]'
+    up|up-fileonly)
+        [[ $# == 2 || ( $# == 3 && "$3" == --heimdallm ) ]] || fail "usage: kernel.sh $1 PINS [--heimdallm]"
         if [[ "${3:-}" == --heimdallm ]]; then
             export ARGUS_GUARD_PROVIDER=heimdallm
         fi
         read_pins "$2"
-        [[ "${ARGUS_SANDBOX_IMAGE:-}" =~ ^([a-z0-9][a-z0-9._:/-]*@)?sha256:[0-9a-f]{64}$ ]] ||
+        if [[ "$1" == up-fileonly ]]; then
+            # Compose interpolates live.yml before the overlay removes this key.
+            export ARGUS_SANDBOX_IMAGE=unused-file-only
+        elif [[ ! "${ARGUS_SANDBOX_IMAGE:-}" =~ ^([a-z0-9][a-z0-9._:/-]*@)?sha256:[0-9a-f]{64}$ ]]; then
             fail 'set ARGUS_SANDBOX_IMAGE to the approved worker image digest'
+        fi
         ;;
     down)
-        # Only resolve the Compose model for shutdown. No images are started.
+        # Every profile uses the same project and services. No overlay, pin
+        # file, worker digest or provider key is needed to stop the stack.
         export ARGUS_GITHUB_IPV4=disabled ARGUS_API_IPV4=disabled ARGUS_CHATGPT_IPV4=disabled
         export ARGUS_AUTH_IPV4=disabled ARGUS_SANDBOX_IMAGE=disabled
         ;;
-    *) fail 'usage: kernel.sh build | check | up PINS [--heimdallm] | down' ;;
+    *) fail 'usage: kernel.sh build | build-fileonly | check | up PINS [--heimdallm] | up-fileonly PINS [--heimdallm] | down' ;;
 esac
 
 # Compose interpolates the base file before applying !reset. The external
 # network is removed by the overlay and never connected.
 export ARGUS_EGRESS_NETWORK=unused-guarded-network
 compose=(docker compose --env-file /dev/null -p argus-guarded -f "$here/live.yml")
+if [[ "$1" == up-fileonly ]]; then compose+=(-f "$here/fileonly.yml"); fi
 if [[ "$ARGUS_GUARD_PROVIDER" == heimdallm ]]; then compose+=(-f "$here/heimdallm.yml"); fi
 compose+=(-f "$here/kernel.yml")
 "${compose[@]}" config --quiet
 [[ -d "$ARGUS_HOME" ]] || fail 'prepare the private service directory first'
 exec 9< "$ARGUS_HOME"
 flock -n 9 || fail 'another deployment is in progress'
-existing=$("${compose[@]}" ps --all --quiet)
-if [[ "$1" == down ]]; then
-    [[ -n "$existing" ]] || exit 0
-    for id in $existing; do
+
+stop_owned() {
+    local ids=$1 id
+    [[ -n "$ids" ]] || return 0
+    for id in $ids; do
         [[ "$(docker container inspect --format '{{index .Config.Labels "io.anemos.argus.home"}}' "$id")" == "$ARGUS_HOME" ]] ||
             fail 'refusing to stop a different service'
     done
     "${compose[@]}" down
+}
+existing=$("${compose[@]}" ps --all --quiet)
+if [[ "$1" == down ]]; then
+    stop_owned "$existing"
     exit
 fi
 [[ -z "$existing" ]] || fail 'stop the previous guarded deployment before starting a fresh one'
 command -v curl >/dev/null || fail 'curl is required for local verification'
+private_dir "$ARGUS_HOME"
 check_token
 admin_socket_path=$ARGUS_HOME/run/admin.sock
-for path in run state work auth engine egress webhook; do private_dir "$ARGUS_HOME/$path"; done
+for path in run state work auth egress webhook; do private_dir "$ARGUS_HOME/$path"; done
+if [[ "$1" == up-fileonly ]]; then
+    private_dir "$ARGUS_HOME/auth/locks"
+else
+    private_dir "$ARGUS_HOME/engine"
+fi
 if curl -q --silent --fail --noproxy '*' --max-time 2 --unix-socket "$admin_socket_path" -o /dev/null http://127.0.0.1/healthz; then
     fail 'stop the running admin service before reusing its state'
 fi
 # The launcher registers this function with the EXIT trap.
 # shellcheck disable=SC2329
 rollback_guard() {
-    local current
+    local current ids
     current=$("${compose[@]}" ps --all --quiet broker)
     if [[ -n "$current" && "$(docker container inspect --format '{{index .Config.Labels "io.anemos.argus.guard"}}' "$current")" == "$ARGUS_GUARD_ID" ]]; then
-        "${compose[@]}" down
+        ids=$("${compose[@]}" ps --all --quiet)
+        stop_owned "$ids"
     fi
 }
 trap 'rollback_guard' EXIT
@@ -180,13 +199,18 @@ install_policy "$broker_id"
 printf 'Fresh broker namespace verified. Enabling the private bridge.\n'
 "${start[@]}" --wait --wait-timeout 45 bridge
 "${start[@]}" reviewer
-for _ in {1..30}; do
+reviewer_id=$("${compose[@]}" ps --all --quiet reviewer)
+# Allow time for the file-only startup check before the sockets are created.
+for _ in {1..45}; do
+    [[ "$(docker container inspect --format '{{.State.Running}}' "$reviewer_id")" == true ]] ||
+        fail 'reviewer exited during startup'
     if [[ -S "$ARGUS_HOME/webhook/github.sock" ]] &&
-        curl -q --silent --fail --noproxy '*' --max-time 2 --unix-socket "$admin_socket_path" -o /dev/null http://127.0.0.1/healthz; then
+        status=$(curl -q --silent --fail --noproxy '*' --max-time 2 --unix-socket "$admin_socket_path" \
+            -o /dev/null --write-out '%{http_code}' http://127.0.0.1/healthz) && [[ "$status" == 200 ]]; then
         trap - EXIT
         printf 'Argus is serving on its private sockets. Check operator and worker readiness in the UI.\n'
         exit 0
     fi
-    sleep 0.5
+    sleep 1
 done
 fail 'the reviewer did not become healthy'

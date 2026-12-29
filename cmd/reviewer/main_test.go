@@ -36,6 +36,24 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+func TestFileOnlyConfiguration(t *testing.T) {
+	env := map[string]string{"ARGUS_WORKER_MODE": "file-only", "REVIEWER_LIVE": "true"}
+	read := func(k string) string { return env[k] }
+	c, err := load(read)
+	r := c.service.Review
+	if err != nil || !r.FileOnly || r.Image != "" || r.Sleipnir != "/usr/local/bin/sleipnir" || !r.Harness().FileOnly {
+		t.Fatalf("file-only mode was not selected correctly: %v", err)
+	}
+	for k, v := range map[string]string{"ARGUS_WORKER_MODE": "unknown", "REVIEWER_LIVE": "false", "SLEIPNIR_BIN": "/tmp/sleipnir", "REVIEWER_SANDBOX_IMAGE": "golang:latest"} {
+		prior := env[k]
+		env[k] = v
+		if _, err := load(read); err == nil {
+			t.Errorf("accepted incompatible %s", k)
+		}
+		env[k] = prior
+	}
+}
+
 func TestListenUnix(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
@@ -80,7 +98,7 @@ func TestOfflineStartStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	socket := filepath.Join(dir, "s")
-	for _, k := range []string{"REVIEWER_ADMIN_TOKEN_FILE", "REVIEWER_BENCH_CORPUS", "REVIEWER_MODEL", "REVIEWER_ROLE_MODELS", "REVIEWER_WORK", "REVIEWER_LIVE", "REVIEWER_SANDBOX_NETWORK", "GITHUB_APP_ID"} {
+	for _, k := range []string{"REVIEWER_ADMIN_TOKEN_FILE", "REVIEWER_BENCH_CORPUS", "REVIEWER_MODEL", "REVIEWER_ROLE_MODELS", "REVIEWER_WORK", "REVIEWER_LIVE", "REVIEWER_SANDBOX_NETWORK", "GITHUB_APP_ID", "ARGUS_WORKER_MODE"} {
 		t.Setenv(k, "")
 	}
 	t.Setenv("REVIEWER_ADMIN_TOKEN", strings.Repeat("a", 48))

@@ -25,6 +25,7 @@ const (
 // delegated model or network option cannot come from the PR or trial config.
 type Config struct {
 	FileOnly bool
+	NoRecon  bool
 	Team     int
 	Depth    string
 	Image    string
@@ -43,6 +44,9 @@ func (c Config) Validate() error {
 	case "survey", "standard", "deep":
 	default:
 		return errors.New("harness depth must be survey, standard or deep")
+	}
+	if c.FileOnly && c.Image != "" {
+		return errors.New("file-only workers do not use a sandbox image")
 	}
 	if c.Image != "" && (len(c.Image) > 255 || !imageRef.MatchString(c.Image)) {
 		return errors.New("harness requires a Docker image with a tag or digest")
@@ -86,6 +90,9 @@ func (c Config) runArgs(goal, model, effort string) []string {
 		"--review", "any", "--git", "local", "--sandbox", "docker="+image,
 		"--no-mcp", "--no-web", "--no-memory", "--mode", "plan",
 	)
+	if c.NoRecon {
+		args = append(args, "--no-recon")
+	}
 	if c.Budget > 0 {
 		args = append(args, "--budget-usd", strconv.FormatFloat(c.Budget, 'g', -1, 64))
 	}

@@ -203,6 +203,16 @@ func load(get func(string) string) (config, error) {
 		return c, errors.New("REVIEWER_WORKERS must be 1 to 16")
 	}
 	r := review.Config{Work: def("REVIEWER_WORK", filepath.Join(s.State, "work")), Sleipnir: def("SLEIPNIR_BIN", "sleipnir"), ChatGPTFile: def("REVIEWER_CHATGPT_FILE", ""), HeimdallmKey: def("HEIMDALLM_API_KEY_FILE", ""), Bot: def("REVIEWER_BOT", "argus"), Image: def("REVIEWER_SANDBOX_IMAGE", harness.DefaultImage), Depth: def("REVIEWER_DEPTH", "standard")}
+	switch def("ARGUS_WORKER_MODE", "docker") {
+	case "docker":
+	case "file-only":
+		if !s.Live || def("SLEIPNIR_BIN", harness.FileOnlyBinary) != harness.FileOnlyBinary || def("REVIEWER_SANDBOX_IMAGE", "") != "" {
+			return c, errors.New("file-only workers require live mode, packaged Sleipnir and no sandbox image")
+		}
+		r.FileOnly, r.Sleipnir, r.Image = true, harness.FileOnlyBinary, ""
+	default:
+		return c, errors.New("ARGUS_WORKER_MODE must be docker or file-only")
+	}
 	if !regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$").MatchString(r.Bot) {
 		return c, errors.New("invalid bot name")
 	}

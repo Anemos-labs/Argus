@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -30,6 +31,7 @@ var assets embed.FS
 func (s *Service) Admin(token string) (http.Handler, error) {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/state", s.state)
+	api.HandleFunc("GET /api/licenses/sleipnir", s.sleipnirLicense)
 	api.HandleFunc("GET /api/models/heimdallm", s.heimdallmModels)
 	api.HandleFunc("POST /api/setup", s.setup)
 	api.HandleFunc("POST /api/discover", s.discover)
@@ -93,11 +95,42 @@ func body[T any](w http.ResponseWriter, r *http.Request, value *T) bool {
 	return true
 }
 
+func (s *Service) sleipnirLicense(w http.ResponseWriter, r *http.Request) {
+	if !s.cfg.Live {
+		http.NotFound(w, r)
+		return
+	}
+	const file = "/usr/local/share/licenses/sleipnir/LICENSE"
+	st, err := os.Lstat(file)
+	if err != nil || !st.Mode().IsRegular() || st.Size() <= 0 || st.Size() > 128<<10 {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := os.ReadFile(file)
+	if err != nil || int64(len(data)) != st.Size() {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(data)
+}
+
+func (s *Service) runtime() string {
+	if !s.cfg.Live {
+		return "offline"
+	}
+	if s.cfg.Review.FileOnly {
+		return "file-only"
+	}
+	return "docker"
+}
+
 func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	db := s.db.clone()
 	waiting, active := s.q.Snapshot()
-	system := map[string]any{"version": s.cfg.Version, "model": harness.Model, "effort": harness.Effort, "workers": s.cfg.Workers,
+	system := map[string]any{"runtime": s.runtime(), "version": s.cfg.Version, "model": harness.Model, "effort": harness.Effort, "workers": s.cfg.Workers,
 		"active": len(active), "waiting": len(waiting), "github": s.app != nil, "engine": s.engine, "engineStatus": s.engineStatus,
 		"appName": s.appName, "bot": s.cfg.Review.Bot, "webhook": s.cfg.Live && s.hook != nil, "offline": !s.cfg.Live, "setupLocked": s.cfg.Credentials != nil, "heimdallm": s.heimdallm}
 	s.mu.Unlock()

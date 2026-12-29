@@ -8,7 +8,7 @@
 | GitHub deliveries | Disabled | Separate webhook socket behind a TLS reverse proxy |
 | Reviewer network | Docker `none` | Shares a `none` namespace with the loopback proxy bridge |
 | Outbound service access | None | Four pinned HTTPS destinations on a filtered network, with one optional provider |
-| Execution | Static Go program | Sleipnir and a restricted sandbox client with a separate isolated worker |
+| Execution | Static Go program | Sleipnir with a separate sandbox gateway or a kernel-confined file-only worker |
 | Credentials | Private admin token and any saved app configuration | Also a dedicated Sleipnir login |
 
 All long-running containers run as a non-root UID with all capabilities dropped, a read-only root filesystem, bounded memory, CPU and processes, no new privileges and no Docker engine socket. The host administrator and Docker daemon remain trusted. Keep the service data on a private encrypted filesystem. GitHub App settings can include a private key and webhook secret protected by filesystem permissions. Keep the state, work directories, login, backups and tokens out of source control and build contexts.
@@ -61,14 +61,14 @@ The source build can fetch its digest-pinned Go image. The offline packaging pat
 
 ## Live review
 
-Choose either [Linux namespace filtering](#linux-namespace-filtering) or an [externally filtered network](#externally-filtered-network) for outbound access. Both require the sandbox worker. The offline deployment never changes modes automatically. Stop the offline service before reusing its state or socket directories.
+Choose either [Linux namespace filtering](#linux-namespace-filtering) or an [externally filtered network](#externally-filtered-network) for outbound access. The default live profile requires the separate sandbox gateway. For reviews limited to reading project files, the Linux launcher also supports [file-only workers](#file-only-workers). The offline deployment never changes modes automatically. Stop the offline service before reusing its state or socket directories.
 
 ```text
 browser ── SSH ── admin.sock ───────────────┐
 GitHub ── TLS ingress ── github.sock ───────┤
                                             ▼
                                   Argus and Sleipnir
-                                  ├── review.sock ── isolated sandbox gateway
+                                  ├── review.sock ── sandbox gateway profile only
                                   └── loopback proxy bridge
                                                │ Unix socket
                                                ▼
@@ -77,8 +77,8 @@ GitHub ── TLS ingress ── github.sock ───────┤
 
 ### Provision the boundary
 
-1. Use `deploy/isolated/prepare-live.sh` on the destination to create private directories. Select an absolute data root and the UID and GID of the dedicated service account.
-2. Follow the [sandbox gateway instructions](sandbox.md). The live image installs the restricted RPC program as `/usr/local/bin/docker`. It expects only the gateway socket at `$ARGUS_HOME/engine/review.sock`. Configure the same absolute `$ARGUS_HOME/work` path, service identity and immutable sandbox image digest on both sides. Run the gateway with a dedicated rootless engine in a disposable networkless worker environment with cgroup limits. The engine and work directories must both be owned by the service identity with mode 0700. Never substitute a Docker daemon socket.
+1. Set `ARGUS_HOME` to an absolute data root. Run `deploy/isolated/prepare-live.sh` as the dedicated service account on the destination. For file-only workers use `deploy/isolated/prepare-live.sh --file-only` and skip step 2.
+2. For the gateway profile, follow the [sandbox gateway instructions](sandbox.md). The live image installs the restricted RPC program as `/usr/local/bin/docker`. It expects only the gateway socket at `$ARGUS_HOME/engine/review.sock`. Configure the same absolute `$ARGUS_HOME/work` path, service identity and immutable sandbox image digest on both sides. Run the gateway with a dedicated rootless engine in a disposable networkless worker environment with cgroup limits. The engine and work directories must both be owned by the service identity with mode 0700. Never substitute a Docker daemon socket.
 3. Provision the dedicated Sleipnir login as `$ARGUS_HOME/auth/chatgpt.json` with mode 0600. The folder must be 0700 and dedicated to this login. Leave `config.json` absent or use an empty JSON object. The reviewer needs directory write access for native refresh locks and atomic token rotation. The sandbox never receives this directory. Use the account authorized for Argus and keep personal Sleipnir state separate.
 4. On a trusted operator machine with Go, resolve the four default service names. Inspect the IPv4 destinations before deploying and refresh the pins if their DNS records change.
 
@@ -90,7 +90,29 @@ go run ./deploy/isolated/egress resolve > "$PINS"
 5. Keep approved pins outside the repository. Exclude addresses belonging to the host, LAN or internal services, including publicly routed ranges used locally. The kernel enforces destination IPs. The trusted host controls routing and NAT. A public IPv4 address alone cannot prove where the host routes a packet.
 6. Route only the GitHub webhook endpoint through a TLS reverse proxy to `$ARGUS_HOME/webhook/github.sock`. The ingress must preserve the original request body and GitHub signature headers. It must never receive access to the admin socket, login directory or state.
 
-Build on a trusted build machine. The optional [live image](../deploy/isolated/Dockerfile.live) fetches the pinned Sleipnir v1.22.2 module and verifies its content digest. It includes Git, the RPC shim, and the synthetic evaluation corpus. The proxy uses a separate scratch image. Neither image contains account credentials. For a disconnected host, transfer these images through the same trusted release channel using Docker image save and load.
+Build on a trusted build machine. Both [live images](../deploy/isolated/Dockerfile.live) fetch the pinned Sleipnir v1.22.2 module and verify its content digest. They include Git for the reviewer and the synthetic evaluation corpus. Only the gateway image includes the RPC shim. The proxy uses a separate scratch image. The images contain no account credentials. For a disconnected host, transfer these images through the same trusted release channel using Docker image save and load.
+
+### File-only workers
+
+Use this profile for read-only reviews on Linux/amd64. It requires the [Linux namespace filter](#linux-namespace-filtering), Docker Compose 2.24.4 or newer with [`!override` support](https://docs.docker.com/reference/compose-file/merge/#replace-value), Landlock ABI 4 or newer, and seccomp. The container policy must permit installing the worker's additional restrictions. Keep the Docker seccomp profile enabled. Startup checks the pinned executable and kernel controls with a synthetic job and no provider login. If the check fails, the service refuses file-only startup.
+
+Run the build on a trusted Linux/amd64 machine. Transfer `argus-egress:local`, `argus-kernel:local` and `argus-fileonly:local` to the target if needed. The [file-only build](../deploy/fileonly/compat/main.go) modifies a verified copy of Sleipnir to support the confined runtime. Review the included license and provenance under `/usr/local/share/licenses/sleipnir/` before use.
+
+```sh
+deploy/isolated/kernel.sh build-fileonly
+```
+
+On the target, complete the [shared provisioning](#provision-the-boundary) for file-only workers, including the dedicated login and reviewed `PINS` file. Then run the following commands.
+
+```sh
+export ARGUS_HOME
+deploy/isolated/kernel.sh check
+deploy/isolated/kernel.sh up-fileonly "$PINS"
+```
+
+The [overlay](../deploy/isolated/fileonly.yml) sets `ARGUS_WORKER_MODE=file-only`. It removes the sandbox image setting and the entire engine mount. This profile requires no gateway, Docker socket or worker image digest. The reviewer retains its private state, work directory, admin token, socket directories and dedicated login at `$ARGUS_HOME/auth`. Preparation also creates `auth/locks` with mode 0700 for login renewal. Keep unrelated files out of both directories.
+
+The [worker launcher](../deploy/fileonly/main_linux_amd64.go) grants read-only access to the current job's source files, write access to a private session directory, and only the selected provider's authentication. It allows the pinned static executable and CA bundle. Network requests use the same private loopback proxy. The worker cannot run a shell or project tests. Its findings can cite inspected files, with no claim of execution. The trusted executable shares the reviewer's container and may still observe some filesystem metadata.
 
 ### Linux namespace filtering
 
@@ -117,7 +139,7 @@ The launcher enforces startup order.
 3. The helper creates one [nftables](https://netfilter.org/projects/nftables/manpage.html) `inet` table in a single transaction. Input, output and forwarding default to drop. Only pinned IPv4 TCP destinations on port 443 and established replies from those addresses and port are accepted. DNS, IPv6 and all other IP traffic are blocked. An existing table, unsupported kernel, extra capabilities, stale proof or unexpected readback prevents activation. The helper never flushes rules or replaces a table.
 4. The broker opens its private socket only after the helper verifies the installed table. The launcher waits for the helper to exit and checks the bridge before starting the reviewer. No privileged process stays running. The broker still enforces hostname and TLS checks independently.
 
-To stop or replace the deployment, run `deploy/isolated/kernel.sh down`. State and keys remain on the host. Restart with `up` after a reboot, service failure or pin change. Automatic container restarts are disabled for this profile. A new broker always needs fresh verification. This configuration provides no evidence of a working provider login, GitHub App installation or running sandbox. Verify these separately before enabling production repositories.
+The launcher checks the webhook socket and requires an HTTP 200 from the admin socket's `/healthz` endpoint. On startup failure it attempts to stop the stack it created. To stop, recover after an interruption, change pins, or switch worker modes, run `deploy/isolated/kernel.sh down` with the same `ARGUS_HOME`. This works for both worker modes, including the optional provider, without the old pins or digest. It preserves state and keys. After shutdown, use `up` or `up-fileonly` with the reviewed pins. Automatic restarts are disabled. A fresh broker must complete verification after each reboot or failure. Verify the provider login, GitHub App installation and selected worker separately before enabling production repositories.
 
 ### Externally filtered network
 
@@ -148,7 +170,7 @@ PINS=$(mktemp)
 go run ./deploy/isolated/egress resolve-heimdallm > "$PINS"
 ```
 
-For the Linux namespace profile, start a fresh deployment with `deploy/isolated/kernel.sh up "$PINS" --heimdallm`. The launcher rejects additional provider pins without this flag. For the external network profile, update the external firewall and use the same overlay for each Compose command.
+For the Linux namespace profile, start a fresh deployment with `deploy/isolated/kernel.sh up "$PINS" --heimdallm` or `deploy/isolated/kernel.sh up-fileonly "$PINS" --heimdallm`. The launcher rejects additional provider pins without this flag. For the external network profile, update the external firewall and use the same overlay for each Compose command.
 
 ```sh
 docker compose -f deploy/isolated/live.yml -f deploy/isolated/heimdallm.yml --env-file "$PINS" config --quiet

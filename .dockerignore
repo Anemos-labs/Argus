@@ -12,6 +12,9 @@
 !internal/console/web/*.woff2
 !internal/console/web/*-LICENSE.txt
 !deploy/isolated/egress/*.go
+!deploy/fileonly/*.go
+!deploy/fileonly/compat/*.go
+!deploy/fileonly/compat/guard/*.go
 !deploy/sandbox/**/*.go
 **/*_test.go
 !benchmarks/fixtures/**
