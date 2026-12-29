@@ -209,6 +209,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		reject(w, 409, "Project access changed. Preview this pull request again.")
 		return
 	}
+	out.Allowed = out.Allowed && s.canStart(project, req.number)
 	if out.Allowed {
 		a.approval = webhook.Approval{Head: out.Head, Base: out.Base, BaseRef: out.BaseRef, Restricted: restricted}
 		for i := range s.db.Runs {

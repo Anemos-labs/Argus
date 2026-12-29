@@ -25,17 +25,28 @@ var (
 type Evaluator struct {
 	dir      string
 	defaults bench.Options
-	bundles  []evaluationBundle
 	run      func(context.Context, bench.Options) (bench.Summary, error)
 
-	mu        sync.Mutex
-	available bool
-	active    *evaluation
-	message   string
+	mu sync.Mutex
+	evaluationReadiness
+	closed  bool
+	active  *evaluation
+	message string
 	// Dashboard reads and archive rotation share a separate lock so they
 	// cannot delay cancellation of a running model.
 	historyMu    sync.Mutex
 	historyCache [historyLimit]*historyEntry
+}
+
+type evaluationReadiness struct {
+	available bool
+	bundles   []evaluationBundle
+}
+
+type evaluationSnapshot struct {
+	evaluationReadiness
+	running, preparing bool
+	message            string
 }
 
 type evaluation struct {
@@ -70,20 +81,49 @@ func NewEvaluator(stateDir, corpus string, cfg review.Config, available bool) *E
 		dir = filepath.Join(stateDir, "bench")
 		o.Out = filepath.Join(dir, "console")
 	}
-	available = available && dir != "" && strings.TrimSpace(corpus) != ""
-	var bundles []evaluationBundle
-	if available {
-		info, err := os.Stat(corpus)
-		available = err == nil && info.IsDir()
-		if available {
-			bundles = evaluationBundles(corpus, "/usr/share/argus")
-		}
-	}
-	return &Evaluator{
-		dir: dir, defaults: o, available: available, bundles: bundles,
+	e := &Evaluator{
+		dir: dir, defaults: o,
 		run: func(ctx context.Context, opts bench.Options) (bench.Summary, error) {
 			return bench.Run(ctx, opts, nil)
 		},
+	}
+	e.evaluationReadiness = e.checkReadiness(available)
+	return e
+}
+
+// Inspect configured fixtures outside the service and evaluator locks.
+// A login installed after startup can enable the same packaged corpora.
+func (e *Evaluator) checkReadiness(ready bool) evaluationReadiness {
+	corpus := e.defaults.Corpus
+	if !ready || e.dir == "" || strings.TrimSpace(corpus) == "" {
+		return evaluationReadiness{}
+	}
+	if info, err := os.Stat(corpus); err != nil || !info.IsDir() {
+		return evaluationReadiness{}
+	}
+	return evaluationReadiness{available: true, bundles: evaluationBundles(corpus, "/usr/share/argus")}
+}
+
+func (e *Evaluator) applyReadiness(ready evaluationReadiness) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return
+	}
+	e.evaluationReadiness = ready
+	if !e.available {
+		e.cancelLocked()
+	}
+}
+
+// The provider and evaluator flags are captured together under Service.mu.
+// Disk reads for history and reports happen after releasing both locks.
+func (e *Evaluator) snapshot() evaluationSnapshot {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return evaluationSnapshot{
+		evaluationReadiness: e.evaluationReadiness, running: e.active != nil,
+		preparing: e.active != nil && !e.active.prepared, message: e.message,
 	}
 }
 
@@ -101,11 +141,12 @@ func evaluationDirectory(path string) error {
 // Status returns only validated reports. Each poll reads the latest atomic
 // snapshot, so no progress goroutine or copy of a model response is needed.
 func (e *Evaluator) Status() (available, running bool, message string, summary *bench.Summary) {
-	e.mu.Lock()
-	available, running, message = e.available, e.active != nil, e.message
-	preparing := running && !e.active.prepared
-	e.mu.Unlock()
-	if preparing || e.dir == "" {
+	return e.status(e.snapshot())
+}
+
+func (e *Evaluator) status(v evaluationSnapshot) (available, running bool, message string, summary *bench.Summary) {
+	available, running, message = v.available, v.running, v.message
+	if v.preparing || e.dir == "" {
 		return
 	}
 
@@ -171,11 +212,15 @@ func (e *Evaluator) StartMatrix(configs, split string, limit int, corpus string,
 	}
 	o := e.defaults
 	o.Configs, o.Split, o.Limit = strings.Join(ids, ","), split, limit
-	o.Corpus, o.Restricted = e.corpusPath(corpus), restricted
+	o.Restricted = restricted
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.available || o.Corpus == "" {
+	if !e.available {
+		return ErrEvaluationDisabled
+	}
+	o.Corpus = e.corpusPath(corpus)
+	if o.Corpus == "" {
 		return ErrEvaluationDisabled
 	}
 	if e.active != nil {
@@ -341,6 +386,10 @@ func resumeEvaluation(previous bench.Summary, plan string, checkpoint bool) bool
 func (e *Evaluator) Cancel() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.cancelLocked()
+}
+
+func (e *Evaluator) cancelLocked() bool {
 	if e.active == nil || e.active.stopping {
 		return false
 	}
@@ -353,6 +402,7 @@ func (e *Evaluator) Cancel() bool {
 // Close prevents new work, cancels any active job and waits for cleanup.
 func (e *Evaluator) Close() {
 	e.mu.Lock()
+	e.closed = true
 	e.available = false
 	job := e.active
 	e.mu.Unlock()

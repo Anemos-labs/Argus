@@ -30,6 +30,7 @@ var assets embed.FS
 func (s *Service) Admin(token string) (http.Handler, error) {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/state", s.state)
+	api.HandleFunc("POST /api/engine/refresh", s.refreshEngine)
 	api.HandleFunc("GET /api/licenses/sleipnir", s.sleipnirLicense)
 	api.HandleFunc("GET /api/models/heimdallm", s.heimdallmModels)
 	api.HandleFunc("POST /api/setup", s.setup)
@@ -133,9 +134,10 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	system := map[string]any{"runtime": s.runtime(), "version": s.cfg.Version, "model": harness.Model, "effort": harness.Effort, "workers": s.cfg.Workers,
 		"active": len(active), "waiting": len(waiting), "github": s.app != nil, "engine": s.engine, "engineStatus": s.engineStatus,
 		"appName": s.appName, "bot": s.cfg.Review.Bot, "webhook": s.cfg.Live && s.hook != nil, "offline": !s.cfg.Live, "setupLocked": s.cfg.Credentials != nil, "heimdallm": s.heimdallm}
+	evaluation := s.eval.snapshot()
 	s.mu.Unlock()
-	available, running, status, summary := s.eval.Status()
-	system["corpora"] = s.eval.Corpora()
+	available, running, status, summary := s.eval.status(evaluation)
+	system["corpora"] = evaluation.corpora()
 	system["benchmark"], system["benchmarkRunning"], system["benchmarkStatus"] = available, running, status
 	type view struct {
 		Project

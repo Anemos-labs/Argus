@@ -46,6 +46,9 @@ type Service struct {
 	eval         *Evaluator
 	engine       bool
 	engineStatus string
+	checks       engineChecks
+	refresh      *engineRefresh
+	closing      bool
 	mu           sync.Mutex
 	db           catalog
 	app          *github.App
@@ -57,6 +60,10 @@ type Service struct {
 }
 
 func Open(ctx context.Context, c Config) (*Service, error) {
+	return openWithChecks(ctx, c, engineChecks{preflight: harness.Preflight, isolation: harness.CheckFileOnly})
+}
+
+func openWithChecks(ctx context.Context, c Config, checks engineChecks) (*Service, error) {
 	if c.Workers < 1 || c.Workers > 16 || c.State == "" || c.Review.Work == "" {
 		return nil, errors.New("invalid service configuration")
 	}
@@ -75,7 +82,7 @@ func Open(ctx context.Context, c Config) (*Service, error) {
 		return nil, err
 	}
 	c.Review.CacheDir = filepath.Join(c.State, "maps")
-	s := &Service{cfg: c, mem: mem, db: db,
+	s := &Service{cfg: c, mem: mem, db: db, checks: checks,
 		approvals: make(map[string]permit), approvedJobs: make(map[*webhook.Approval]permit), execute: func(ctx context.Context, r *review.Runner, j webhook.Job) review.Outcome { return r.Run(ctx, j) }}
 	s.engineStatus = "Offline deployment. Review execution and GitHub access are disabled."
 	if c.Live {
@@ -84,31 +91,14 @@ func Open(ctx context.Context, c Config) (*Service, error) {
 		if err != nil {
 			return nil, err
 		}
-		s.engineStatus = "Configure the isolated Sleipnir login and sandbox."
-		if c.Review.FileOnly {
-			if c.Review.Sleipnir != harness.FileOnlyBinary || c.Review.Image != "" {
-				return nil, errors.New("file-only workers require the packaged runtime")
-			}
-			if err := harness.CheckFileOnly(ctx); err != nil {
-				return nil, err
-			}
-			s.engineStatus = "File-only isolation verified. Configure the dedicated Sleipnir login to enable Astra."
+		ready := checks.inspect(ctx, c.Review, true)
+		if !ready.runtimeOK && c.Review.FileOnly {
+			return nil, errors.New(ready.status)
 		}
-		if cap, e := harness.Preflight(ctx, c.Review.Sleipnir); e == nil {
-			s.cfg.Review.Sleipnir = cap.Binary
-			s.heimdallm = harness.CheckHeimdallmKey(c.Review.HeimdallmKey) == nil
-			if harness.CheckAuth(c.Review.ChatGPTFile) == nil {
-				s.engine = true
-				s.engineStatus = "Sleipnir " + cap.Version + " configured. Each run checks for active workers."
-				if c.Review.FileOnly {
-					s.engineStatus = "File-only isolation verified. Each review checks the configured Sleipnir login and worker responses."
-				}
-			}
-		} else if c.Review.FileOnly {
-			return nil, errors.New("the packaged file-only runtime failed Sleipnir preflight")
-		} else {
-			s.engineStatus = "Sleipnir failed preflight. Install " + harness.Version + "."
+		if ready.runtimeOK {
+			s.cfg.Review.Sleipnir = ready.binary
 		}
+		s.engine, s.heimdallm, s.engineStatus = ready.astra, ready.heimdallm, ready.status
 	}
 	credentials := c.Credentials
 	if credentials == nil {
@@ -148,6 +138,16 @@ func (s *Service) configure(app *github.App, secret, name string) {
 }
 
 func (s *Service) Close() {
+	s.mu.Lock()
+	s.closing = true
+	s.engine, s.heimdallm, s.engineStatus = false, false, "Service is shutting down."
+	s.eval.applyReadiness(evaluationReadiness{})
+	refresh := s.refresh
+	s.mu.Unlock()
+	if refresh != nil {
+		refresh.cancel()
+		<-refresh.done
+	}
 	s.eval.Close()
 	s.q.Close()
 	s.mu.Lock()
@@ -215,7 +215,7 @@ func (s *Service) admit(j webhook.Job) bool {
 // Recheck the selected provider at dispatch. A queued automatic request may
 // have switched profiles since admission. Map jobs need no review engine.
 func (s *Service) canStart(p Project, number int) bool {
-	if s.app == nil || !s.cfg.Live || !p.Enabled || number < 0 {
+	if s.closing || s.app == nil || !s.cfg.Live || !p.Enabled || number < 0 {
 		return false
 	}
 	if number == 0 {
@@ -224,10 +224,7 @@ func (s *Service) canStart(p Project, number int) bool {
 	if p.Panel && !panelAllowed(p.Depth, p.Models) {
 		return false
 	}
-	if len(p.Models) == 0 {
-		return s.engine
-	}
-	return s.heimdallm
+	return s.providerReady(p.Models)
 }
 
 func (s *Service) enqueue(p Project, j webhook.Job) bool {
@@ -308,7 +305,8 @@ func (s *Service) currentPolicy(p Project, job string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	live, run := s.db.project(p.ID), s.db.run(job)
-	if live == nil || !live.Enabled || live.Private != p.Private || live.scope() != p.scope() || live.Branch != p.Branch || run == nil || run.ProjectID != p.ID || run.FinishedAt != nil {
+	if live == nil || !live.Enabled || live.Private != p.Private || live.scope() != p.scope() || live.Branch != p.Branch ||
+		run == nil || run.ProjectID != p.ID || run.FinishedAt != nil || run.Number > 0 && !s.providerReady(p.Models) {
 		return false
 	}
 	return live.Gate == p.Gate && live.Depth == p.Depth && live.Team == p.Team && live.Panel == p.Panel &&

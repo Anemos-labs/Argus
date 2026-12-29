@@ -93,6 +93,7 @@ func evaluationBundles(fixtures, root string) []evaluationBundle {
 	return found
 }
 
+// corpusPath runs under the evaluator lock.
 func (e *Evaluator) corpusPath(id string) string {
 	if id == "fixtures" {
 		return e.defaults.Corpus
@@ -108,11 +109,12 @@ func (e *Evaluator) corpusPath(id string) string {
 // Corpora returns a fresh list of IDs for the authenticated console. Offline
 // deployments can view archives but never advertise runnable selections.
 func (e *Evaluator) Corpora() []string {
-	e.mu.Lock()
-	ready := e.available
-	e.mu.Unlock()
+	return e.snapshot().corpora()
+}
+
+func (e evaluationSnapshot) corpora() []string {
 	ids := []string{}
-	if !ready {
+	if !e.available {
 		return ids
 	}
 	ids = append(ids, "fixtures")
