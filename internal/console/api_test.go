@@ -88,3 +88,37 @@ func TestDashboardConditionalRequests(t *testing.T) {
 		t.Error("invalid view was cached")
 	}
 }
+
+func TestChangedPolicyWithholdsInflightResults(t *testing.T) {
+	p := Project{ID: "13-42", Installation: 13, RepositoryID: 42, Repo: "atlas/maps", Branch: "main", Policy: Policy{Enabled: true, Gate: "high", Depth: "standard", Team: 8, Budget: 4, TimeoutMinutes: 10}}
+	s := Service{db: catalog{Projects: []Project{p}, Runs: []Run{{ID: "run", ProjectID: p.ID}}}}
+	if !s.currentPolicy(p, "run") || s.currentPolicy(p, "other") {
+		t.Fatal("did not bind job identity")
+	}
+	for _, edit := range []func(*Project){
+		func(c *Project) { c.Enabled = false },
+		func(c *Project) { c.Installation++ },
+		func(c *Project) { c.Branch = "release" },
+		func(c *Project) { c.Team++ },
+		func(c *Project) { c.Gate = "all" },
+		func(c *Project) { c.Depth = "deep" },
+		func(c *Project) { c.Budget = 5 },
+		func(c *Project) { c.TimeoutMinutes++ },
+		func(c *Project) { c.Models = []string{"heimdallm/example/test"} },
+	} {
+		s.db.Projects[0] = p
+		edit(&s.db.Projects[0])
+		if s.currentPolicy(p, "run") {
+			t.Fatal("in-flight result survived a policy change")
+		}
+	}
+	s.db.Projects[0] = p
+	s.db.Projects[0].MemoryDays = 14
+	if !s.currentPolicy(p, "run") {
+		t.Error("a default for future notes invalidated current evidence")
+	}
+	s.db.finish("run", "canceled", "stopped")
+	if s.currentPolicy(p, "run") {
+		t.Error("finished job can publish again")
+	}
+}

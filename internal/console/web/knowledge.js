@@ -9,7 +9,17 @@ const memoryPath = project => 'projects/' + encodeURIComponent(project.id) + '/m
 const numBytes = text => new TextEncoder().encode(text).length;
 const statuses = {active:'green', pending:'blue', stale:'amber', expired:'red'};
 
-function addMemory(ctx, project, path = '') {
+const validEvidence = path => typeof path === 'string' && numBytes(path) <= 256 && !/[\\\u0000-\u001f\u007f]/.test(path) &&
+  path.split('/').every(part => part && part !== '.' && part !== '..');
+
+// Deliberately accept only a path. An operator must write a fresh note,
+// verify the file on the default branch and save it for this project.
+export function projectNoteButton(ctx, project, path) {
+  if (ctx.demo || !project || !validEvidence(path)) return null;
+  return button('Write project memory', () => addMemory(ctx,project,path,true),'memory','small quiet');
+}
+
+function addMemory(ctx, project, path = '', projectOnly = false) {
   const owner = project.repo.split('/')[0];
   const text = h('textarea', {name:'text', rows:4, maxlength:1024, required:true, autofocus:true,
     placeholder:'State one review convention and when it applies.'});
@@ -26,16 +36,20 @@ function addMemory(ctx, project, path = '') {
   prompt.hidden = true;
   const bytes = h('small', '', '0 / 1,024 bytes');
   text.addEventListener('input', () => bytes.textContent = fmt(numBytes(text.value)) + ' / 1,024 bytes');
-  formDialog('Add memory', [field('Scope', scope), prompt, explain,
+  formDialog('Add memory', [
+    projectOnly ? h('div','stack',h('strong','inline',icon('projects'),project.repo),
+      h('small','','Only the file path was copied. Check the default branch and write a project note in your own words.')) :
+      field('Scope', scope),
+    !projectOnly && prompt, explain,
     field('Review note', text, bytes), evidence,
     field('Expires after (days)', h('input', {type:'number', name:'ttlDays', min:1, max:90, required:true, value:project.memoryDays}))],
     'Save memory', async data => {
-      const org = data.get('scope') === 'org';
+      const org = !projectOnly && data.get('scope') === 'org';
       const text = data.get('text').trim();
       if (!text || numBytes(text) > 1024) throw new Error('Enter 1–1,024 UTF-8 bytes of text.');
       const paths = org ? [] : data.get('paths').split(/\r?\n/).filter(line => line.length);
       if (!org && (!paths.length || paths.length > 8 || new Set(paths).size !== paths.length ||
-          paths.some(value => numBytes(value) > 256 || value.includes('\\') || value.split('/').some(p => !p || p === '.' || p === '..')))) {
+          !paths.every(validEvidence))) {
         throw new Error('Enter 1–8 distinct, repository-relative file paths of at most 256 bytes each.');
       }
       await ctx.change(memoryPath(project), {text, org, paths, ttlDays:Number(data.get('ttlDays'))}, 'Memory saved');

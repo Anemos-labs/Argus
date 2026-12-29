@@ -68,17 +68,18 @@ func (p Project) scope() memory.Scope {
 func projectID(installation, id int64) string { return fmt.Sprintf("%d-%d", installation, id) }
 
 type Run struct {
-	Models     []string   `json:"models"`
-	ID         string     `json:"id"`
-	ProjectID  string     `json:"projectId"`
-	Repo       string     `json:"repo"`
-	Number     int        `json:"number"`
-	Reason     string     `json:"reason"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	StartedAt  *time.Time `json:"startedAt"`
-	FinishedAt *time.Time `json:"finishedAt"`
-	Depth      string     `json:"depth"`
-	Team       int        `json:"team"`
+	Feedback   []FindingFeedback `json:"feedback,omitempty"`
+	Models     []string          `json:"models"`
+	ID         string            `json:"id"`
+	ProjectID  string            `json:"projectId"`
+	Repo       string            `json:"repo"`
+	Number     int               `json:"number"`
+	Reason     string            `json:"reason"`
+	CreatedAt  time.Time         `json:"createdAt"`
+	StartedAt  *time.Time        `json:"startedAt"`
+	FinishedAt *time.Time        `json:"finishedAt"`
+	Depth      string            `json:"depth"`
+	Team       int               `json:"team"`
 	review.Outcome
 }
 
@@ -167,7 +168,7 @@ func load(dir string) (catalog, error) {
 	}
 	for i := range db.Runs {
 		r := &db.Runs[i]
-		if !ids[r.ProjectID] || r.ID == "" || ids[r.ID] {
+		if !ids[r.ProjectID] || r.ID == "" || ids[r.ID] || !validFeedback(*r) {
 			return catalog{}, errors.New("invalid review history")
 		}
 		ids[r.ID] = true

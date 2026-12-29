@@ -1,7 +1,7 @@
 // Exercise the actual Go embed, security headers and auth middleware on a
 // throwaway loopback listener with a synthetic token and a fresh test App key.
 const assert = require('node:assert/strict');
-const {test} = require('node:test');
+const {test,before,after} = require('node:test');
 const {spawn, execFileSync} = require('node:child_process');
 const {randomBytes,generateKeyPairSync} = require('node:crypto');
 const {once} = require('node:events');
@@ -12,12 +12,25 @@ const {createInterface} = require('node:readline');
 const {chromium,firefox,webkit} = require('playwright');
 const engine = {chromium,firefox,webkit}[process.env.ARGUS_UI_BROWSER || 'chromium'];
 
+// Reuse one immutable binary and browser per suite. Each test still gets
+// a fresh server, admin token, state directory and isolated browser context.
+let browser, buildDir, bin;
+before(async () => {
+  buildDir = mkdtempSync(join(tmpdir(), 'argus-console-build-'));
+  bin = join(buildDir,'reviewer');
+  execFileSync('go', ['build','-o',bin,'./cmd/reviewer'], {cwd:resolve(__dirname,'../..')});
+  browser = await engine.launch();
+});
+after(async () => {
+  await browser?.close();
+  if (buildDir) rmSync(buildDir,{recursive:true,force:true});
+});
+
 async function openService(t, catalog) {
   const dir = mkdtempSync(join(tmpdir(), 'argus-console-test-'));
-  const bin = join(dir,'reviewer');
-  let service, browser;
+  let service, page;
   t.after(async () => {
-    await browser?.close();
+    await page?.close();
     if (service && service.exitCode == null && service.signalCode == null) {
       const exited = once(service,'exit');
       service.kill('SIGTERM');
@@ -29,7 +42,6 @@ async function openService(t, catalog) {
     mkdirSync(join(dir,'state'), {mode:0o700});
     writeFileSync(join(dir,'state','catalog.json'), JSON.stringify(catalog), {mode:0o600});
   }
-  execFileSync('go', ['build','-o',bin,'./cmd/reviewer'], {cwd:resolve(__dirname,'../..')});
   const token = randomBytes(32).toString('hex');
   service = spawn(bin, [], {cwd:dir,env:{REVIEWER_ADMIN_TOKEN:token,
     REVIEWER_STATE:join(dir,'state'),REVIEWER_LIVE:'false',REVIEWER_ADMIN_ADDR:'127.0.0.1:0'}});
@@ -39,8 +51,7 @@ async function openService(t, catalog) {
   assert.equal(ready.live,false);
   assert.match(ready.admin,/^127\.0\.0\.1:\d+$/);
   const origin = 'http://' + ready.admin;
-  browser = await engine.launch();
-  const page = await browser.newPage();
+  page = await browser.newPage();
   page.setDefaultTimeout(10000);
   const problems = [];
   await page.route('**/*', route => {
@@ -190,5 +201,46 @@ test('real offline API persists rules and scoped memory, then removes only the s
   assert.equal(await page.getByText('Lyra/Orbit').count(),0);
   await page.getByRole('link',{name:'Memory',exact:true}).click();
   await page.getByText('Test new features').waitFor();
+  assert.deepEqual(problems,[]);
+});
+
+test('the offline console keeps a private rating on its original finding and never creates a memory from it', {timeout:90000}, async t => {
+  const project = {id:'44-101', installation:44,repositoryId:101,repo:'Lyra/Orbit',private:true,
+    branch:'main',enabled:true,automatic:false,depth:'standard',team:8,budget:4,timeoutMinutes:90,
+    memoryDays:30,gate:'off',rules:[],models:[]};
+  const when = new Date(Date.now()-180000).toISOString();
+  const run = {id:'prior',projectId:project.id,repo:project.repo,head:'a'.repeat(40),number:23,status:'completed',
+    createdAt:when,startedAt:when,finishedAt:when,depth:'standard',team:8,reason:'manual',
+    findings:[{severity:'low',path:'views/main.go',line:10,title:'Missing label',confirms:2},
+      {severity:'high',path:'src/payments.go',line:11,title:'Missing total',confirms:2}]};
+  const {page,problems} = await openService(t,{version:1,projects:[project],runs:[run]});
+  const button = (name,scope=page) => scope.getByRole('button',{name,exact:true});
+  const dialog = page.getByRole('dialog');
+  const first = page.locator('.findings li').first();
+  const save = async outcome => {
+    await dialog.getByLabel('Rating').selectOption(outcome);
+    await button('Save feedback',dialog).click();
+    await dialog.waitFor({state:'hidden'});
+  };
+  await page.getByRole('link',{name:'Lyra/Orbit #23',exact:true}).click();
+  await button('Rate finding',first).click();
+  await save('follow_up');
+  await page.reload();
+  await first.getByText('Follow-up').waitFor();
+  assert.equal(await page.locator('.findings li').last().getByText('Follow-up').count(),0);
+  await page.getByRole('link',{name:'Projects',exact:true}).click();
+  await page.getByRole('link',{name:'Lyra/Orbit',exact:true}).click();
+  await page.getByText('1 of 2 eligible findings rated').waitFor();
+  await page.getByText('Reviews marked for follow-up').click();
+  await page.getByRole('link',{name:'PR #23',exact:true}).click();
+  await button('Edit feedback',first).click();
+  await save('incorrect');
+  await first.getByText('Incorrect').waitFor();
+  await button('Edit feedback',first).click();
+  await save('clear');
+  await page.reload();
+  await button('Rate finding',first).waitFor();
+  await page.getByRole('link',{name:'View memory'}).click();
+  await page.getByText('No memories yet').waitFor();
   assert.deepEqual(problems,[]);
 });

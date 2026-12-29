@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -240,6 +241,20 @@ func (s *Service) stop(id string) bool {
 	return true
 }
 
+// A queued job picks up the latest policy at dispatch. An in-flight
+// job must not publish as if the operator's new policy had been used.
+func (s *Service) currentPolicy(p Project, job string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	live, run := s.db.project(p.ID), s.db.run(job)
+	if live == nil || !live.Enabled || live.scope() != p.scope() || live.Branch != p.Branch || run == nil || run.ProjectID != p.ID || run.FinishedAt != nil {
+		return false
+	}
+	return live.Gate == p.Gate && live.Depth == p.Depth && live.Team == p.Team &&
+		live.Budget == p.Budget && live.TimeoutMinutes == p.TimeoutMinutes &&
+		slices.Equal(live.Models, p.Models) && slices.Equal(live.Rules, p.Rules)
+}
+
 func (s *Service) work(ctx context.Context, j webhook.Job) {
 	s.mu.Lock()
 	id := projectID(j.Installation, j.RepositoryID)
@@ -268,6 +283,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 			r.Outcome = o
 		}
 	}}
+	runner.PolicyCurrent = func() bool { return s.currentPolicy(p, j.ID) }
 	s.mu.Unlock()
 	outcome := s.execute(ctx, runner, j)
 	s.mu.Lock()

@@ -1,5 +1,6 @@
 import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, field, select, table,
   muted, hash, capitalize, date, relative, fmt, formDialog, modal} from './ui.js';
+import {feedbackSummary} from './feedback.js';
 
 const projectPath = project => 'projects/' + encodeURIComponent(project.id);
 const setting = (label, value) => h('div', 'setting', h('dt', '', label), h('dd', '', value));
@@ -535,6 +536,7 @@ function projectDetail(ctx, p) {
       p.rules?.length ? table(['Name', 'When this changes', 'Requirement'], p.rules.map(rule => [
         rule.name, h('code', '', rule.when), rule.require ? h('code', '', rule.require) : 'Manual review'
       ])) : h('p', 'panel-copy', 'No path rules configured. Use review settings to require companion changes.')),
+    feedbackSummary(p,runs),
     panel('GitHub installation', null, h('dl', 'settings-list',
       setting('Installation ID', String(p.installation)), setting('Repository ID', String(p.repositoryId)))),
     !ctx.demo && h('section', 'memory-info',

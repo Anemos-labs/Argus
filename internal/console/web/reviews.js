@@ -1,6 +1,8 @@
 import {h, svg, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table, eyebrow,
   muted, hash, capitalize, date, relative, fmt, duration, formDialog} from './ui.js';
 import {connectButton, runControl, runDialog, reviewerAvailable, modelList} from './projects.js';
+import {findingActions} from './feedback.js';
+import {projectNoteButton} from './knowledge.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
   critical:'red', high:'orange', medium:'amber', low:'blue'};
@@ -306,7 +308,9 @@ export function reviewDetail(ctx, id) {
   const canRerun = !ctx.demo && ctx.system.github && !ctx.system.offline && project?.enabled && (!run.number || reviewerAvailable(ctx.system,project));
   const gitLink = run.number > 0 && /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(run.repo) &&
     h('a', {href:'https://github.com/' + run.repo + '/pull/' + run.number, target:'_blank', rel:'noopener noreferrer', class:'button'}, 'GitHub', icon('external'));
-  const findings = [...(run.findings || [])].sort((a,b) => severity.indexOf(findingLevel(a)) - severity.indexOf(findingLevel(b)));
+  // Feedback addresses the stored finding index, even when display order differs.
+  const findings = (run.findings || []).map((finding,index) => ({finding,index}))
+    .sort((a,b) => severity.indexOf(findingLevel(a.finding)) - severity.indexOf(findingLevel(b.finding)));
   const item = (name, value) => h('div', 'setting', h('dt', '', name), h('dd', '', value));
   return [
     back,
@@ -339,10 +343,10 @@ export function reviewDetail(ctx, id) {
           item('Pending', fmt(run.memory?.pending)), item('Stale or expired', run.memory ? fmt(run.memory.stale + run.memory.expired) : '—')))),
     run.number > 0 && teams(run),
     run.number > 0 && panel('Findings', muted(fmt(findings.length)),
-      findings.length ? h('ol', 'findings', findings.map(f =>
+      findings.length ? h('ol', 'findings', findings.map(({finding:f,index}) =>
         h('li', '', state(findingLevel(f)), h('div', 'stack', h('strong', '', f.title || f.category || 'Finding'),
           h('small', '', f.category && f.category + ' · ', f.path && h('code', '', f.path + (f.line ? ':' + f.line : ''))),
-          findingEvidence(f))))) :
+          findingEvidence(f),findingActions(ctx,project,run,index,projectNoteButton(ctx,project,f.path)))))) :
         empty('shield', 'No findings recorded', run.status === 'completed' ? 'This run returned no findings.' :
           'An unfinished review cannot establish that a pull request is clear.'))
   ];

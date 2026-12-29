@@ -874,6 +874,89 @@ test('team participation and corroboration are distinct from coordinated suggest
   assert.match(await page.locator('.evidence-badges').innerText(),/example\/second/);
 });
 
+function feedbackFixture() {
+  const state = fixture();
+  const when = new Date().toISOString();
+  state.projects[0].feedbackSummary = {eligible:2,rated:0,helpful:0,incorrect:0,duplicate:0,followUp:0};
+  state.runs = [{id:'first',status:'partial',depth:'deep',team:8,projectId:'p1',repo:'Lyra/merchant',
+    number:48,head:'e'.repeat(64),createdAt:when,startedAt:when,finishedAt:when,findings:[
+      {severity:'low',title:'Total rounding',path:'src/total.go',line:42,confirms:3},
+      {severity:'high',title:'Missing <b data-plain>invoice</b>',path:'src/invoice.go',line:18,confirms:3},
+      {severity:'medium',title:'Insufficient confirmations',path:'src/rate.go',line:13,confirms:2}
+    ]}];
+  return state;
+}
+
+test('private feedback uses stored finding order, retains the selection on conflict and supports all outcomes', async t => {
+  const state = feedbackFixture();
+  const run = state.runs[0];
+  let conflict = true;
+  const {page,calls} = await session(t,{state,width:320,respond:call => {
+    if (conflict) {conflict = false;return {status:409,json:{error:'The reviewed revision does not match.'}};}
+    const {index,outcome} = call.data;
+    run.feedback = outcome === 'clear' ? [] : [{index,outcome,updatedAt:new Date().toISOString()}];
+  }});
+  await navigate(page,'reviews/first');
+  assert.equal(await role(page,'Rate finding').count(),2);
+  const first = page.locator('.findings li').first();
+  await role(first,'Rate finding').click();
+  const dialog = page.getByRole('dialog');
+  assert.equal(await dialog.locator('[data-plain]').count(),0);
+  assert.match(await dialog.innerText(),/Only Argus administrators/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await dialog.getByLabel('Rating').selectOption('helpful');
+  await role(dialog,'Save feedback').click();
+  await dialog.getByRole('alert').waitFor();
+  assert.equal(await dialog.getByLabel('Rating').inputValue(),'helpful');
+  await submit(page,'Save feedback');
+  assert.deepEqual(last(calls),{method:'POST',target:'/api/projects/p1/runs/first/feedback',
+    data:{index:1,head:run.head,outcome:'helpful'}});
+  assert.deepEqual(await auditLayout(page),[]);
+  for (const outcome of ['incorrect','duplicate','follow_up','clear']) {
+    await role(first,'Edit feedback').click();
+    await dialog.getByLabel('Rating').selectOption(outcome);
+    await submit(page,'Save feedback');
+    assert.deepEqual(last(calls).data,{index:1,head:run.head,outcome});
+  }
+  assert.equal(await role(first,'Rate finding').count(),1);
+  assert.equal(await page.locator('.findings li').count(),3);
+  assert.ok(calls.every(c=>c.target.endsWith('/feedback')));
+});
+
+test('project memory from a finding copies only one path and requires an explicit human note', async t => {
+  const state = feedbackFixture();
+  state.runs[0].findings[0].path = 'src/one.go\nsrc/other.go';
+  const {page,calls} = await session(t,{state});
+  await navigate(page,'reviews/first');
+  assert.equal(await role(page,'Write project memory').count(),1);
+  await role(page,'Write project memory').click();
+  const dialog = page.getByRole('dialog');
+  assert.equal(await dialog.getByLabel('Scope').count(),0);
+  assert.equal(await dialog.getByLabel(/Evidence files/).inputValue(),'src/invoice.go');
+  assert.equal(await dialog.getByLabel(/Review note/).inputValue(),'');
+  assert.doesNotMatch(await dialog.innerText(),/data-plain|Missing/);
+  await role(dialog,'Save memory').click();
+  assert.equal(calls.length,0);
+  await dialog.getByLabel(/Review note/).fill('Use the project invoice type.');
+  await submit(page,'Save memory');
+  assert.deepEqual(calls,[{target:'/api/projects/p1/memory',method:'POST',data:{
+    text:'Use the project invoice type.',org:false,paths:['src/invoice.go'],ttlDays:30}}]);
+});
+
+test('feedback controls require a finished retained PR with an exact head and sufficient confirmations', async t => {
+  const state = feedbackFixture();
+  state.runs = [{number:0},{head:'abcd'},{status:'running'},{status:'failed'},{finishedAt:null},
+    {findings:[{...state.runs[0].findings[0],line:0}]}].map((override,i)=>({...state.runs[0],...override,id:'run-'+i}));
+  const {page,calls} = await session(t,{state});
+  for (const run of state.runs) {
+    await navigate(page,'reviews/' + run.id);
+    assert.equal(await role(page,'Rate finding').count(),0);
+    assert.equal(await role(page,'Write project memory').count(),0);
+  }
+  assert.equal(calls.length,0);
+});
+
 test('memory health and ranked test paths link to inspectable context without running commands', async t => {
   const state = fixture();
   state.projects[0].memoryHealth = {verificationDue:1,expiringSoon:2,pending:0,shared:1,evidencePaths:3};

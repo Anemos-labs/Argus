@@ -22,6 +22,7 @@ export function sample() {
   const projects = ['Lyra-Works/orbit-api','Lyra-Works/ledger','Lyra-Works/identity','Atlas-Studio/relay'].map((repo,i) => ({
     id:'sample-' + i, repo, installation:i === 3 ? 200 : 100, repositoryId:1000 + i, branch:'main',
     private:true, enabled:true, automatic:i !== 1, gate:'high',
+    feedbackSummary:{eligible:0,rated:0,helpful:0,incorrect:0,duplicate:0,followUp:0},
     rules:[{name:'Require service tests',when:'src/orders/service.go',require:'src/orders/*_test.go'}], depth:['standard','survey','deep','standard'][i],
     team:i === 2 ? 12 : 8, budget:4, timeoutMinutes:90, memoryDays:30, mapAt:since(75 + i * 121), map,
     memories:i === 0 ? [memory('stale','Order totals are calculated before writing a receipt.',paths[7],'stale'),
@@ -43,12 +44,22 @@ export function sample() {
     const finding = entries[i%4];
     const number = i % 13 === 3 ? 0 : 832 - i;
     const findings = number && status === 'completed' && i%3 !== 0 ?
-      [{severity:finding[0], category:finding[1], title:finding[2],path:paths[i%6],line:20 + i,confirms:2,supportingModels:['Example model']}] : [];
+      [{severity:finding[0], category:finding[1], title:finding[2],path:paths[i%6],line:20 + i,confirms:p.depth === 'deep' ? 3 : 2,supportingModels:['Example model']}] : [];
+    const feedback = [];
+    if (findings.length) {
+      p.feedbackSummary.eligible++;
+      const outcome = ['helpful','duplicate','helpful','follow_up','incorrect',null][Math.floor(i/4)%6];
+      if (outcome) {
+        feedback.push({index:0,outcome,updatedAt:since(minutes-20)});
+        p.feedbackSummary.rated++;
+        p.feedbackSummary[outcome === 'follow_up' ? 'followUp' : outcome]++;
+      }
+    }
     const completed = status === 'completed';
     return {
       id:'run-' + i, projectId:p.id, repo:p.repo, number, reason:number ? 'synchronize' : 'push', status,
       createdAt:since(minutes), startedAt:status === 'queued' ? null : since(minutes-1),
-      finishedAt:i < 2 ? null : since(minutes-8-i%12), head:'c1f24ba3', base:map.base,
+      finishedAt:i < 2 ? null : since(minutes-8-i%12), head:'c1f24ba3'+String(i).padStart(32,'0'), base:map.base, feedback,
       depth:p.depth, team:p.team, findings, map:number ? snapshot : map, posted:findings.length,
       teams:completed && number ? [{model:'Example model',focus:'Code behavior',requested:p.team,responded:p.team,
         usable:p.team,nominated:findings.length,corroborated:findings.length,inputTokens:23211,outputTokens:4238}] : [],

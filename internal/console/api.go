@@ -38,6 +38,7 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	api.HandleFunc("POST /api/projects/{id}/remove", s.removeProject)
 	api.HandleFunc("POST /api/projects/{id}/run", s.start)
 	api.HandleFunc("POST /api/runs/{id}/cancel", s.cancel)
+	api.HandleFunc("POST /api/projects/{id}/runs/{run}/feedback", s.findingFeedback)
 	api.HandleFunc("GET /api/projects/{id}/map", s.neighborhood)
 	api.HandleFunc("GET /api/projects/{id}/pulls", s.pullRequests)
 	api.HandleFunc("POST /api/projects/{id}/memory", s.notes)
@@ -104,9 +105,11 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	system["benchmark"], system["benchmarkRunning"], system["benchmarkStatus"] = available, running, status
 	type view struct {
 		Project
-		Memories []memory.Entry       `json:"memories"`
-		Health   memory.HealthSummary `json:"memoryHealth"`
+		FeedbackSummary FeedbackSummary      `json:"feedbackSummary"`
+		Memories        []memory.Entry       `json:"memories"`
+		Health          memory.HealthSummary `json:"memoryHealth"`
 	}
+	ratings := feedbackTotals(db.Runs)
 	projects := make([]view, 0, len(db.Projects))
 	now := time.Now().UTC()
 	for _, p := range db.Projects {
@@ -118,7 +121,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		if entries == nil {
 			entries = []memory.Entry{}
 		}
-		projects = append(projects, view{p, entries, memory.Health(entries, now)})
+		projects = append(projects, view{Project: p, FeedbackSummary: ratings[p.ID], Memories: entries, Health: memory.Health(entries, now)})
 	}
 	snapshot(w, r, map[string]any{"system": system, "projects": projects, "runs": db.Runs, "evaluations": summary})
 }
