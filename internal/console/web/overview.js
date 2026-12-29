@@ -259,6 +259,7 @@ export function overview(ctx) {
   const reviews = ctx.runs.filter(run=>run.number && period.includes(run));
   const reports = filters => reviewsPath({type:'review',days,scope:current?'all':'',...filters});
   const done = reviews.filter(run=>run.status==='completed' || finishedWithGaps(run));
+  const pending = reviews.filter(run=>run.status==='running' || run.status==='queued').length;
   const gaps = done.filter(finishedWithGaps).length;
   const finished = gaps ? fmt(done.length)+' finished · '+fmt(gaps)+' partial' :
     !done.length && pending ? fmt(pending)+' in progress' : fmt(done.length)+' completed';
@@ -269,7 +270,6 @@ export function overview(ctx) {
   const median = times.length ? (times[Math.floor((times.length-1)/2)]+times[Math.floor(times.length/2)])/2 : NaN;
   const active = ctx.runs.filter(run=>run.status==='running').length;
   const waiting = ctx.runs.filter(run=>run.status==='queued').length;
-  const pending = reviews.filter(run=>run.status==='running' || run.status==='queued').length;
   const noResults = reviews.length>0 && !done.length && !findings.length;
   const jobCounts = [active > 0 && fmt(active)+' running',waiting > 0 && fmt(waiting)+' waiting'].filter(Boolean);
   const [tokens,cost] = usage(reviews,pending);
