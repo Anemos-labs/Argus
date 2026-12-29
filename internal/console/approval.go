@@ -175,6 +175,11 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		reject(w, 404, "Project not found.")
 		return
 	}
+	if s.db.ModelPause != "" {
+		s.mu.Unlock()
+		reject(w, 409, "Model work is paused for all organizations.")
+		return
+	}
 	if !s.cfg.Live || s.app == nil || !p.Enabled {
 		s.mu.Unlock()
 		reject(w, 409, "Enable this project on a connected deployment first.")

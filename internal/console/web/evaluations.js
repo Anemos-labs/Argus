@@ -15,7 +15,7 @@ const label = config => h('div', 'arm', h('strong', '', config.id),
     h('div', 'stack', capitalize(config.depth) + (config.impact ? ' + map' : ''), h('small', '', config.team + ' agents')));
 const panelDetails = restricted =>
   'Each panel uses standard depth and a 12 KiB impact map limit. Eight independent Astra 6.3 Medium workers run before a separate coordinator. ' +
-  (restricted ? 'D and E receive the same evidence. F, G and H keep the same source excerpts.' :
+  (restricted ? 'Panels can receive paired merge-base and HEAD excerpts within a shared 8 KiB limit.' :
     'Compared with D, panels can receive up to 4 KiB of extra source context, including affected callers.');
 const evidenceOnlyInfo = 'Workers receive supplied change evidence in an empty workspace, without a repository checkout or project notes. Clipped changes make the trial unavailable.';
 const corpora = [
@@ -23,6 +23,7 @@ const corpora = [
   {id:'challenge',label:'Challenge',max:12,focus:'Multi-file changes checked against written policies.'},
   {id:'selfreview',label:'Argus self-review',max:12,focus:'Synthetic Go changes to Argus itself.'},
   {id:'constraints',label:'Constraints',max:8,focus:'Supported input ranges and closely matched controls.'},
+  {id:'ledger',label:'Project administration',max:16,focus:'Inherited settings, reminders and retained history across projects. Some changes have two independent effects.'},
   {id:'continuity',label:'Project continuity',max:16,fullOnly:true,
     focus:'Identical patches appear in projects with opposite contracts. All four blocks run together. Expected labels are withheld from reviewers.'}
 ];
@@ -150,8 +151,13 @@ function runMatrix(ctx, available) {
     {name:'corpus',disabled:available.length === 1});
   let fixtureSplit = 'dev';
   const split = select('Split', [['dev','Development'],['holdout','Holdout']], fixtureSplit,
-    () => { fixtureSplit = split.value; }, {name:'split'});
+    () => { fixtureSplit = split.value; update(); }, {name:'split'});
   const limit = select('Cases per configuration', [], null, update, {name:'limit'});
+  const batch = select('Maximum new trials', [1,2,3,4,6,8,12,16,24,32,48,64,96,128].map(n =>
+    [n, n === 1 ? '1 trial' : n + ' trials']),1,update,{name:'maxNewTrials'});
+  const cost = h('strong', {role:'status'});
+  const acknowledge = h('input',{type:'checkbox',name:'confirmBatch',autocomplete:'off'});
+  const multiple = h('label','check-field',acknowledge,h('span','','I authorize multiple live trials for this batch.'));
   const holdout = h('small', '');
   function configureCorpus() {
     const item = available[corpus.selectedIndex];
@@ -176,6 +182,11 @@ function runMatrix(ctx, available) {
     extraCount.textContent = extras.length ? extras.join(', ') + ' selected' : 'None selected';
     extraCount.className = extras.length ? 'amber' : 'muted';
     const cases = Number(limit.value) || (corpus.value === 'fixtures' ? 0 : available[corpus.selectedIndex].max);
+    const attempts = Math.min(Number(batch.value), selected * (cases || (split.value === 'holdout' ? 8 : 16)));
+    cost.textContent = attempts ? 'Up to ' + attempts + (attempts === 1 ? ' new trial' : ' new trials') +
+      ' · ' + fmt(attempts * 8) + ' requested workers and ' + fmt(attempts) + (attempts === 1 ? ' coordinator' : ' coordinators') : '';
+    acknowledge.checked = false;
+    multiple.hidden = Number(batch.value) === 1;
     if (restricted) runtime.textContent = restricted.checked ? evidenceOnlyInfo :
       'File-only · ' + fileOnlyInfo + ' Select evidence-only to omit checkout and project notes.';
     panelInfo.hidden = !ids.some(id => panelVariants.has(id));
@@ -195,13 +206,17 @@ function runMatrix(ctx, available) {
         variants),
       panelInfo),
     restricted && h('label', 'check-field', restricted, h('span', '', h('strong', '', 'Evidence-only review'), runtime)),
-    h('div', 'stack trial-count', count, h('small', '', 'Each trial uses eight Astra 6.3 Medium workers. Matching incomplete evaluations resume. Repeating a completed evaluation starts a new run.')),
-    note('This uses live model capacity. Subscription usage has no effective dollar cap. Trials have a 20-minute limit and the entire evaluation stops after two hours.', 'amber')
+    h('div', 'stack trial-count', count, field('Maximum new trials',batch),cost,multiple,
+      h('small', '', 'Each trial uses eight Astra 6.3 Medium workers and a coordinator. Failed attempts count toward the limit. Submit the same selection to continue an unfinished plan. Repeating a completed plan starts over.')),
+    note('This uses live model capacity. The trial limit does not cap tokens or provider charges. Each trial has up to 20 minutes and the batch stops after two hours.', 'amber')
   ], 'Start evaluation', data => {
     if (!data.has('arm')) throw new Error('Choose at least one configuration.');
     // Disabled controls are absent from FormData. Read the locked values
     // directly and retain the original payload for default fixture runs.
-    const request = {configs:data.getAll('arm').join(','), split:split.value, limit:Number(limit.value)};
+    const maxNewTrials = Number(data.get('maxNewTrials'));
+    if (!Number.isInteger(maxNewTrials) || maxNewTrials < 1 || maxNewTrials > 128) throw new Error('Choose a batch limit.');
+    if (maxNewTrials > 1 && (!data.has('confirmBatch') || multiple.hidden)) throw new Error('Confirm this batch or select one trial.');
+    const request = {configs:data.getAll('arm').join(','), split:split.value, limit:Number(limit.value), maxNewTrials};
     if (corpus.value !== 'fixtures') request.corpus = corpus.value;
     if (data.has('restricted')) request.restricted = true;
     return ctx.change('evaluations/run', request, 'Evaluation requested');
@@ -221,7 +236,7 @@ export function evaluations(ctx, route) {
   const title = [heading('Evaluations', 'Compare review configurations on the same benchmark cases.',
     !ctx.demo && anchor('evaluations/history','History','button','clock'),
     !ctx.demo && (benchmarkRunning ? button('Cancel evaluation', () => stopMatrix(ctx), 'stop', 'danger') :
-      benchmark && available.length > 0 && button('Start evaluation', () => runMatrix(ctx,available), 'play', 'primary'))),
+      benchmark && !ctx.system.modelPause?.paused && available.length > 0 && button('Start evaluation', () => runMatrix(ctx,available), 'play', 'primary'))),
     !ctx.demo && benchmark && !benchmarkRunning && !available.length && note('No supported benchmark corpus is available.', 'amber'),
     !ctx.demo && benchmarkStatus && note(benchmarkStatus, benchmarkRunning ? 'blue' : 'neutral')];
   const configs = summary?.configs || [];

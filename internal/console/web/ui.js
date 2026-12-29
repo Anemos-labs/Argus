@@ -55,6 +55,7 @@ const paths = {
   calendar: 'M3 5h18v16H3z M7 3v4m10-4v4 M3 10h18',
   file: 'M5 2h9l5 5v15H5z M14 2v6h5 M9 13h6m-6 4h4',
   activity: 'M2 12h4l4-9 4 18 4-9h4',
+  operations: 'M3 17V5 M3 19H21 M7 15l4-5 4 2 5-7 M16 5h4v4',
   copy: 'M8 8h13v13H8z M3 16V3h13',
   download: 'M12 2v13m-5-5 5 5 5-5M3 16v5h18v-5',
   eye: 'M1 12Q12-4 23 12 12 28 1 12ZM8.5 12a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0',

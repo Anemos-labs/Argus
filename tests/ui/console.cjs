@@ -479,7 +479,7 @@ test('evaluation start defaults to A/B/C and a small development split; missing 
   assert.equal(await dialog.getByLabel('Corpus').isDisabled(),true);
   assert.equal(await dialog.getByLabel('Evidence-only review').count(),0);
   await submit(page,'Start evaluation');
-  assert.deepEqual(last(calls),{target:'/api/evaluations/run',method:'POST',data:{configs:'A,B,C',split:'dev',limit:2}});
+  assert.deepEqual(last(calls),{target:'/api/evaluations/run',method:'POST',data:{configs:'A,B,C',split:'dev',limit:2,maxNewTrials:1}});
   await role(page,'Cancel evaluation').click();
   await submit(page,'Cancel evaluation');
   assert.equal(last(calls).target,'/api/evaluations/cancel');
@@ -523,7 +523,7 @@ test('matrix choices lock held-out corpora and require explicit opt-in for evide
   await dialog.getByRole('checkbox',{name:/Independent panel/}).check();
   await dialog.getByText(/4 KiB of extra/).waitFor();
   await restricted.check();
-  await dialog.getByText(/D and E receive the same evidence/).waitFor();
+  await dialog.getByText(/Panels can receive paired merge-base and HEAD excerpts/).waitFor();
   await dialog.getByText(/Clipped changes make the trial unavailable/).waitFor();
   assert.equal(await dialog.getByText(/4 KiB of extra/).count(),0);
   await dialog.getByText('48 planned trials, one at a time.').waitFor();
@@ -532,14 +532,14 @@ test('matrix choices lock held-out corpora and require explicit opt-in for evide
   assert.equal(calls.length,0);
   await submit(page,'Start evaluation');
   assert.deepEqual(last(calls),{target:'/api/evaluations/run',method:'POST',
-    data:{configs:'A,B,C,E',split:'holdout',limit:0,corpus:'selfreview',restricted:true}});
+    data:{configs:'A,B,C,E',split:'holdout',limit:0,maxNewTrials:1,corpus:'selfreview',restricted:true}});
   await role(page,'Start evaluation').click();
   assert.equal(await restricted.isChecked(),false);
   assert.equal(await corpus.inputValue(),'fixtures');
   await corpus.selectOption('challenge');
   await limit.selectOption('12');
   await submit(page,'Start evaluation');
-  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'holdout',limit:12,corpus:'challenge'});
+  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'holdout',limit:12,maxNewTrials:1,corpus:'challenge'});
   await role(page,'Start evaluation').click();
   await corpus.selectOption('challenge');
   await limit.selectOption('12');
@@ -553,11 +553,11 @@ test('matrix choices lock held-out corpora and require explicit opt-in for evide
   await dialog.getByText('24 planned trials, one at a time.').waitFor();
   await restricted.check();
   await submit(page,'Start evaluation');
-  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'holdout',limit:0,corpus:'constraints',restricted:true});
+  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'holdout',limit:0,maxNewTrials:1,corpus:'constraints',restricted:true});
   await role(page,'Start evaluation').click();
   await restricted.check();
   await submit(page,'Start evaluation');
-  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'dev',limit:2,restricted:true});
+  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'dev',limit:2,maxNewTrials:1,restricted:true});
 });
 
 test('an unavailable corpus never falls back silently to a different benchmark', async t => {
@@ -573,7 +573,7 @@ test('an unavailable corpus never falls back silently to a different benchmark',
   assert.equal(await dialog.getByLabel('Evidence-only review').count(),0);
   state.system.corpora = [];
   await submit(page,'Start evaluation');
-  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'holdout',limit:2,corpus:'challenge'});
+  assert.deepEqual(last(calls).data,{configs:'A,B,C',split:'holdout',limit:2,maxNewTrials:1,corpus:'challenge'});
   await page.getByText('No supported benchmark corpus is available.').waitFor();
   assert.equal(await role(page,'Start evaluation').count(),0);
   assert.equal(calls.length,1);
@@ -605,7 +605,7 @@ test('experimental independent panels are explicit evaluation choices only and s
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
   await submit(page,'Start evaluation');
-  assert.deepEqual(last(calls),{target:'/api/evaluations/run',method:'POST',data:{configs:'E',split:'holdout',limit:0}});
+  assert.deepEqual(last(calls),{target:'/api/evaluations/run',method:'POST',data:{configs:'E',split:'holdout',limit:0,maxNewTrials:1}});
   await navigate(page,'reviews');
   await role(page,'Run review').click();
   assert.equal(await dialog.getByText(/Independent panel|Experimental/).count(),0);

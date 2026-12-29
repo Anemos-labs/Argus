@@ -49,6 +49,7 @@ type Service struct {
 	checks       engineChecks
 	refresh      *engineRefresh
 	closing      bool
+	pauseUnsaved bool
 	mu           sync.Mutex
 	db           catalog
 	app          *github.App
@@ -120,6 +121,7 @@ func openWithChecks(ctx context.Context, c Config, checks engineChecks) (*Servic
 		return nil, err
 	}
 	s.eval = NewEvaluator(c.State, c.Corpus, s.cfg.Review, s.engine)
+	s.eval.setPaused(db.ModelPause != "")
 	s.q = queue.New(c.Workers, s.work)
 	return s, nil
 }
@@ -196,6 +198,7 @@ func (s *Service) commit(next catalog) bool {
 		}
 	}
 	s.db = next
+	s.pauseUnsaved = false
 	return true
 }
 
@@ -206,7 +209,7 @@ func (s *Service) admit(j webhook.Job) bool {
 	if p == nil || !p.Enabled || !strings.EqualFold(p.Repo, j.Repo) {
 		return true
 	}
-	if j.Number > 0 && (!p.Private || !p.Automatic && j.Reason != "command") {
+	if j.Number > 0 && (s.db.ModelPause != "" || !p.Private || !p.Automatic && j.Reason != "command") {
 		return true
 	}
 	return s.enqueue(*p, j)
@@ -275,6 +278,8 @@ func (s *Service) persist() {
 	s.db.prune()
 	if s.db.save(s.cfg.State) != nil {
 		s.cfg.Log.Error("could not save job status")
+	} else {
+		s.pauseUnsaved = false
 	}
 }
 

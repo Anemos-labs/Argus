@@ -1,0 +1,54 @@
+# Review performance
+
+Open **Performance** to compare retained pull request reviews across projects and organizations. Check the number of observations beside each measurement. A project with few completed jobs can show a short completion time while most attempts fail or stop early.
+
+## Which reviews count
+
+Each finished attempt counts once. The service keeps up to 200 finished jobs across all projects in newest admission order. Default branch scans share that storage limit. The scorecards exclude scans, queued and running jobs, removed projects, and records whose repository no longer matches the registration. Removing a project or pruning history can change every affected total. The result describes a rolling sample with no fixed time window.
+
+The service groups reviews by registered project and by the owner in its configured repository name. It calculates organization and overall timings directly from the matching attempts. A busy project therefore contributes more observations than a quiet one.
+
+- **Completed** means the review reached completion. A completed review can still report a failing check.
+- **Partial** means the review ended with incomplete coverage or publication.
+- **Failed**, **canceled** and **skipped** remain separate. Cancellation can occur while a job is waiting for a worker.
+- **Unavailable** covers an unrecognized or missing final status.
+
+**Repeat attempts** count additional reviews of the same project, PR number, head commit, base commit and target branch. Three retained attempts on one revision contribute three revision samples and two repeats. The denominator excludes attempts with missing or invalid revision information. Changing a branch or either commit starts another group. The history cannot distinguish an operator rerun from an automatic retry or show retries inside a provider request.
+
+## Timings
+
+| Measurement | Service timestamps | Included attempts |
+|---|---|---|
+| Queue wait | Admission to worker dispatch | Finished attempts with a recorded dispatch |
+| Execution | Worker dispatch to finish | Completed reviews |
+| Completion | Admission to finish, including queue wait | Completed reviews |
+
+Execution includes repository access, analysis and publication. Each interval uses service timestamps and excludes missing, reversed or unrepresentable measurements. A missing dispatch still allows a valid end-to-end completion measurement. Completion and execution omit incomplete attempts, so read them alongside the outcome counts.
+
+The median is the average of the middle two durations for an even sample. The 95th percentile uses the nearest rank, rounding 95% of the sample size up to the next integer. With fewer than 20 observations, this is the slowest recorded duration. Adding the median queue wait and median execution time generally gives a different value from median completion.
+
+## Checks and provider usage
+
+**Checks** counts recorded GitHub conclusions. Failure and action required signal work that may prevent a merge. Branch protection and repository rules determine whether a merge is actually blocked. The service cannot infer an absent conclusion from a review status, a finding or a policy setting.
+
+**Provider usage** follows the route selected for each attempt at dispatch. Astra includes independent panels. Heimdallm includes validated model rosters. A worker may stop before contacting a provider. The started count can therefore exceed the number of usage samples.
+
+Token totals use recorded positive input and output pairs, including observations from incomplete runs. Input includes cache reads and writes. Each review contributes its top-level counters once, even if multiple teams report the same work. Charges use positive reported USD amounts. A zero charge counts only for a completed run with a recorded token pair because an interrupted run can leave an unset charge at zero. Usage and charge totals may have different sample sizes. They can be incomplete and exclude subscription fees. Consult provider billing records for reconciliation.
+
+Differences in project size, review depth, policy, traffic and availability can affect these measurements. They cannot establish model accuracy, savings or why a review succeeded. Use [matched benchmarks](benchmarks.md) to compare review configurations on labeled cases.
+
+## Admin API
+
+Authenticated `GET /api/operations` returns `all`, `organizations` keyed by configured owner, `projects` keyed by project ID and `sampleAt`. The timestamp is the latest recorded valid finish across included attempts in UTC, or `null` if none exists. Repeated reads do not advance it. Empty registered scopes still have a scorecard.
+
+The response includes an `ETag` and `Cache-Control: no-store`. A signed-in client can hold the current snapshot in memory and send its tag in `If-None-Match`. An unchanged snapshot returns HTTP 304 with no body. Discard the snapshot on sign-out.
+
+| Fields on each scorecard | Meaning |
+|---|---|
+| `attempts`, `completed`, `partial`, `failed`, `canceled`, `skipped`, `unavailable` | Finished attempts and their mutually exclusive outcomes |
+| `revisionSamples`, `repeatAttempts` | Attempts with a known revision and additional attempts within those groups |
+| `queue`, `execution`, `completion` | Each has `samples`, `medianMs` and `p95Ms` in milliseconds, including fractional values |
+| `checks` | `reported` is the sum of `success`, `failure`, `actionRequired` and `canceled` |
+| `providers.astra`, `providers.heimdallm` | Each has `started`, `usageSamples`, `inputTokens`, `outputTokens`, `costSamples` and `costUsd` |
+
+Counts are always integers. Duration and usage values are `null` when their own sample count is zero. A measured zero stays numeric. The service omits invalid and oversized usage observations to keep totals representable in the browser. Cards contain aggregate numbers only. They omit PR numbers, commit IDs, paths, messages and model names.

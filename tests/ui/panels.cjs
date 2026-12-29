@@ -42,7 +42,7 @@ test('additional panel experiments are optional and keep their selections visibl
   await dialog.getByText('16 planned trials, one at a time.').waitFor();
   await dialog.getByText(/12 KiB impact map.*4 KiB of extra source/).waitFor();
   await dialog.getByLabel('Evidence-only review').check();
-  await dialog.getByText(/D and E receive the same evidence/).waitFor();
+  await dialog.getByText(/Panels can receive paired merge-base and HEAD excerpts/).waitFor();
   assert.equal(await dialog.getByText(/4 KiB of extra/).count(),0);
   await dialog.getByLabel('Corpus').selectOption('continuity');
   await dialog.getByText('128 planned trials, one at a time.').waitFor();
@@ -57,7 +57,7 @@ test('additional panel experiments are optional and keep their selections visibl
   assert.equal(calls.length,0);
   await submit(page,'Start evaluation');
   assert.deepEqual(calls,[{target:'/api/evaluations/run',method:'POST',
-    data:{configs:'A,B,C,D,E,F,G,H',split:'holdout',limit:0,corpus:'continuity',restricted:true}}]);
+    data:{configs:'A,B,C,D,E,F,G,H',split:'holdout',limit:0,maxNewTrials:1,corpus:'continuity',restricted:true}}]);
 });
 
 test('each F–H experiment can run alone without implicitly adding E or changing later defaults', async t => {
@@ -75,7 +75,7 @@ test('each F–H experiment can run alone without implicitly adding E or changin
     await dialog.getByText('2 planned trials, one at a time.').waitFor();
     await dialog.getByText(/All nine sessions share/).waitFor();
     await submit(page,'Start evaluation');
-    assert.deepEqual(calls.at(-1).data,{configs:id,split:'dev',limit:2});
+    assert.deepEqual(calls.at(-1).data,{configs:id,split:'dev',limit:2,maxNewTrials:1});
   }
 });
 

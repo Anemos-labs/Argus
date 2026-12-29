@@ -2,6 +2,7 @@ import {h, icon, button, anchor, heading, panel, badge, eyebrow, note, muted, da
   capitalize, runtimeLabel, fileOnlyInfo} from './ui.js';
 import {connectButton, setup, reviewerAvailable} from './projects.js';
 import {registrationButton} from './registration.js';
+import {emergencyPause} from './pause.js';
 
 const setting = (name, value) => h('div', 'setting', h('dt', '', name), h('dd', '', value));
 const code = value => h('code', '', value);
@@ -138,6 +139,7 @@ function nextStep(ctx) {
   if (!provider(s)) return step('Host admin','Set up a review provider',
     'Provision the dedicated Astra login or an approved Heimdallm key. Run the local check again after setup.',
     guideLink('provider-guide','Login guide'));
+  if (s.modelPause?.paused) return null;
   const active = ctx.data.projects.filter(project => project.enabled);
   if (!active.some(project => reviewerAvailable(s,project))) return step('Console','Check project settings',
     'Enable a project whose selected provider passes local checks. Review the organization’s data-sharing policy before changing providers.',
@@ -174,7 +176,7 @@ export function settings(ctx) {
   const s = ctx.system;
   return [
     heading('Settings', 'Shared integrations and review infrastructure for all organizations.',checkControl(ctx)),
-    checkNotice(ctx), nextStep(ctx),
+    emergencyPause(ctx), checkNotice(ctx), nextStep(ctx),
     h('div','split setup-panels',application(ctx),providers(ctx),isolation(ctx),webhooks(ctx)),
     panel('Console', mode(s),
       h('dl','settings-list console-stats',setting('Version',s.version || '—'),setting('Review workers',fmt(s.workers)),

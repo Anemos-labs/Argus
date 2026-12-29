@@ -46,7 +46,7 @@ test('project continuity keeps all opposing-project blocks together across corpu
   assert.equal(calls.length, 0);
   await submit(page, 'Start evaluation');
   assert.deepEqual(calls, [{target:'/api/evaluations/run',method:'POST',
-    data:{configs:'A,B,C,D,E',corpus:'continuity',split:'holdout',limit:0,restricted:true}}]);
+    data:{configs:'A,B,C,D,E',corpus:'continuity',split:'holdout',limit:0,maxNewTrials:1,restricted:true}}]);
 });
 
 test('a continuity-only deployment starts with a complete holdout and no extra options', async t => {
@@ -59,5 +59,5 @@ test('a continuity-only deployment starts with a complete holdout and no extra o
   await dialog.getByText('48 planned trials, one at a time.').waitFor();
   await submit(page, 'Start evaluation');
   assert.deepEqual(calls, [{target:'/api/evaluations/run',method:'POST',
-    data:{configs:'A,B,C',corpus:'continuity',split:'holdout',limit:0}}]);
+    data:{configs:'A,B,C',corpus:'continuity',split:'holdout',limit:0,maxNewTrials:1}}]);
 });

@@ -31,6 +31,7 @@ type Evaluator struct {
 	mu sync.Mutex
 	evaluationReadiness
 	closed  bool
+	paused  bool
 	active  *evaluation
 	message string
 	// Dashboard reads and archive rotation share a separate lock so they
@@ -61,6 +62,9 @@ type evaluation struct {
 func NewEvaluator(stateDir, corpus string, cfg review.Config, available bool) *Evaluator {
 	o := bench.Defaults()
 	o.Live = true
+	// A comparison is a plan. Each submission authorizes a small part of
+	// that plan, even for a client that predates the batch selector.
+	o.MaxNewTrials = 1
 	o.Corpus, o.Work, o.ChatGPTFile, o.Image = corpus, cfg.Work, cfg.ChatGPTFile, cfg.Image
 	o.FileOnly = cfg.FileOnly
 	if o.FileOnly {
@@ -122,8 +126,10 @@ func (e *Evaluator) applyReadiness(ready evaluationReadiness) {
 func (e *Evaluator) snapshot() evaluationSnapshot {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	ready := e.evaluationReadiness
+	ready.available = ready.available && !e.paused
 	return evaluationSnapshot{
-		evaluationReadiness: e.evaluationReadiness, running: e.active != nil,
+		evaluationReadiness: ready, running: e.active != nil,
 		preparing: e.active != nil && !e.active.prepared, message: e.message,
 	}
 }
@@ -195,10 +201,14 @@ func (e *Evaluator) Start(configs, split string, limit int) error {
 // StartMatrix accepts stable corpus IDs only. Each invocation gets its own
 // options so an evidence-only request cannot change subsequent defaults.
 func (e *Evaluator) StartMatrix(configs, split string, limit int, corpus string, restricted bool) error {
+	return e.startBatch(configs, split, limit, corpus, restricted, e.defaults.MaxNewTrials)
+}
+
+func (e *Evaluator) startBatch(configs, split string, limit int, corpus string, restricted bool, maxNewTrials int) error {
 	if corpus == "" {
 		corpus = "fixtures"
 	}
-	if len(configs) > 32 || !validCorpusSelection(corpus, split, limit) || restricted && !e.defaults.FileOnly {
+	if maxNewTrials < 1 || maxNewTrials > 128 || len(configs) > 32 || !validCorpusSelection(corpus, split, limit) || restricted && !e.defaults.FileOnly {
 		return ErrEvaluationOptions
 	}
 	ids := strings.Split(configs, ",")
@@ -213,10 +223,11 @@ func (e *Evaluator) StartMatrix(configs, split string, limit int, corpus string,
 	o := e.defaults
 	o.Configs, o.Split, o.Limit = strings.Join(ids, ","), split, limit
 	o.Restricted = restricted
+	o.MaxNewTrials = maxNewTrials
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.available {
+	if !e.available || e.paused {
 		return ErrEvaluationDisabled
 	}
 	o.Corpus = e.corpusPath(corpus)
@@ -290,13 +301,17 @@ func (e *Evaluator) evaluate(ctx context.Context, job *evaluation, o bench.Optio
 		return
 	}
 	job.prepared = true
-	e.message = fmt.Sprintf("Running %d trials with %s on the %s split of %s.", preview.Planned, o.Configs, o.Split, job.label)
+	e.message = fmt.Sprintf("Running %s on the %s split of %s. New attempt limit %d · %d trials planned.",
+		o.Configs, o.Split, job.label, min(o.MaxNewTrials, preview.Planned), preview.Planned)
 	e.mu.Unlock()
 
 	s, err := e.run(ctx, o)
 	switch {
 	case s.Planned == 0 || s.PlanID != preview.PlanID:
 		message = "No new results. Check the reviewer runtime and credentials."
+	case errors.Is(err, bench.ErrBatchLimit):
+		message = fmt.Sprintf("Batch stopped at your limit. %d of %d trials completed, %d failed. Submit the same selection to continue.",
+			s.Completed, s.Planned, s.Failed)
 	case err != nil || s.Completed != s.Planned || s.Failed > 0:
 		message = fmt.Sprintf("Evaluation incomplete. %d of %d trials completed, %d failed.", s.Completed, s.Planned, s.Failed)
 	default:

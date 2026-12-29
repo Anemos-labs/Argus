@@ -93,9 +93,11 @@ type Run struct {
 }
 
 type catalog struct {
-	Version  int       `json:"version"`
-	Projects []Project `json:"projects"`
-	Runs     []Run     `json:"runs"`
+	Version int `json:"version"`
+	// An empty revision admits work under the normal project policy.
+	ModelPause string    `json:"modelPause,omitempty"`
+	Projects   []Project `json:"projects"`
+	Runs       []Run     `json:"runs"`
 }
 
 func (db *catalog) project(id string) *Project {

@@ -31,6 +31,9 @@ var assets embed.FS
 func (s *Service) Admin(token string) (http.Handler, error) {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/state", s.state)
+	api.HandleFunc("GET /api/operations", s.operations)
+	api.HandleFunc("POST /api/model/pause", s.pauseModel)
+	api.HandleFunc("POST /api/model/resume", s.resumeModel)
 	api.HandleFunc("POST /api/engine/refresh", s.refreshEngine)
 	api.HandleFunc("GET /api/licenses/sleipnir", s.sleipnirLicense)
 	api.HandleFunc("GET /api/models/heimdallm", s.heimdallmModels)
@@ -138,8 +141,12 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		"active": len(active), "waiting": len(waiting), "github": s.app != nil, "engine": s.engine, "engineStatus": s.engineStatus,
 		"appName": s.appName, "bot": s.cfg.Review.Bot, "webhook": s.cfg.Live && s.hook != nil, "offline": !s.cfg.Live, "setupLocked": s.cfg.Credentials != nil, "heimdallm": s.heimdallm}
 	evaluation := s.eval.snapshot()
+	system["modelPause"] = s.pauseStatus()
 	s.mu.Unlock()
 	available, running, status, summary := s.eval.status(evaluation)
+	if db.ModelPause != "" && !running {
+		status = "Live evaluations are paused across all organizations."
+	}
 	system["corpora"] = evaluation.corpora()
 	system["benchmark"], system["benchmarkRunning"], system["benchmarkStatus"] = available, running, status
 	type view struct {
@@ -177,6 +184,17 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	// still revalidate using the same entity tag.
 	w.Header().Set("X-Argus-Observed-At", now.Format(time.RFC3339Nano))
 	snapshot(w, r, map[string]any{"system": system, "projects": projects, "runs": db.Runs, "evaluations": summary})
+}
+
+func (s *Service) operations(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	db := s.db.clone()
+	s.mu.Unlock()
+	cards, last := operationScorecards(db.Projects, db.Runs)
+	snapshot(w, r, struct {
+		Operations
+		SampleAt *time.Time `json:"sampleAt"`
+	}{cards, last})
 }
 
 func (s *Service) compareRuns(w http.ResponseWriter, r *http.Request) {
@@ -542,11 +560,12 @@ func (s *Service) evaluate(w http.ResponseWriter, r *http.Request) {
 	switch r.PathValue("action") {
 	case "run":
 		var req struct {
-			Configs    string `json:"configs"`
-			Corpus     string `json:"corpus"`
-			Restricted bool   `json:"restricted"`
-			Split      string `json:"split"`
-			Limit      *int   `json:"limit"`
+			Configs      string `json:"configs"`
+			Corpus       string `json:"corpus"`
+			Restricted   bool   `json:"restricted"`
+			Split        string `json:"split"`
+			Limit        *int   `json:"limit"`
+			MaxNewTrials *int   `json:"maxNewTrials"`
 		}
 		if !body(w, r, &req) {
 			return
@@ -555,7 +574,15 @@ func (s *Service) evaluate(w http.ResponseWriter, r *http.Request) {
 			reject(w, 400, "Choose a number of cases.")
 			return
 		}
-		if err := s.eval.StartMatrix(req.Configs, req.Split, *req.Limit, req.Corpus, req.Restricted); err != nil {
+		batch := 1
+		if req.MaxNewTrials != nil {
+			batch = *req.MaxNewTrials
+		}
+		if batch < 1 || batch > 128 {
+			reject(w, 400, "Choose between 1 and 128 new trial attempts.")
+			return
+		}
+		if err := s.eval.startBatch(req.Configs, req.Split, *req.Limit, req.Corpus, req.Restricted, batch); err != nil {
 			if errors.Is(err, ErrEvaluationOptions) {
 				reject(w, 400, err.Error())
 			} else {

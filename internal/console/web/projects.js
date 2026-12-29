@@ -13,7 +13,7 @@ const numberField = (title, name, value, min, max, step = 1) =>
   field(title, h('input', {name, type:'number', value, min, max, step, required:true, inputmode: step < 1 ? 'decimal' : 'numeric'}));
 
 export function reviewerAvailable(system, p) {
-  return p.models?.length ? Boolean(system.heimdallm) : Boolean(system.engine);
+  return !system.modelPause?.paused && (p.models?.length ? Boolean(system.heimdallm) : Boolean(system.engine));
 }
 
 function workersAt(team, count, index) {
@@ -193,6 +193,7 @@ function readModels(ctx, data) {
 // Explain why an action is unavailable where the operator would take it.
 function blocked(ctx, action, project) {
   if (ctx.demo) return 'Leave sample data to make changes.';
+  if (action === 'review' && ctx.system.modelPause?.paused) return 'Model work is paused for all organizations. See Settings.';
   if (ctx.system.offline) return 'This server is offline. GitHub access must be enabled on the host.';
   if (!ctx.system.github) return 'Connect a GitHub App in Settings first.';
   if (action === 'review' && !(project ? reviewerAvailable(ctx.system, project) :

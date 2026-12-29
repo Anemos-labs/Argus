@@ -6,6 +6,7 @@ import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
 import {reviewSafety, pendingSupply} from './revision.js';
 import {serviceStatus} from './readiness.js';
+import {safeguardsOverview} from './triage.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
   critical:'red', high:'orange', medium:'amber', low:'blue'};
@@ -72,19 +73,16 @@ function reviewTable(runs) {
   return table(['Run', 'Status', 'Findings', 'Duration', 'Requested', ''], rows, 'runs-table');
 }
 
-function attention(ctx) {
+function memoryAttention(ctx) {
   const projects = ctx.projects.filter(p => p.memories?.some(m => ['stale','expired'].includes(m.status)));
   const due = ctx.projects.filter(p => p.memoryHealth?.verificationDue || p.memoryHealth?.expiringSoon);
-  const failed = latestFailures(ctx.runs).size;
-  if (!projects.length && !failed && !due.length) return null;
+  if (!projects.length && !due.length) return null;
   return note(h('div', 'attention',
-    failed > 0 && anchor('reviews?focus=attention', failed + (failed === 1 ? ' PR needs' : ' PRs need') +
-      ' a merge check or safeguard review', 'text-link'),
     projects.length > 0 && anchor('memory/' + encodeURIComponent(projects[0].id),
       projects.length + (projects.length === 1 ? ' project has' : ' projects have') + ' stale or expired memory', 'text-link'),
     !projects.length && due.length > 0 && anchor('memory/' + encodeURIComponent(due[0].id),
       due.length + (due.length === 1 ? ' project needs' : ' projects need') + ' a memory check', 'text-link')
-  ), failed ? 'red' : 'amber');
+  ), 'amber');
 }
 
 function teams(run) {
@@ -223,12 +221,13 @@ export function overview(ctx) {
       select('Date range', [[7,'Last 7 days'],[14,'Last 14 days'],[30,'Last 30 days']], range,
         event => ctx.update({days:Number(event.target.value)})), runControl(ctx)),
     (!(ctx.system.engine || ctx.system.heimdallm) || ctx.system.offline) && note(['Review engine unavailable. ', anchor('settings','View service status','text-link')], 'amber'),
-    attention(ctx),
+    memoryAttention(ctx),
     h('section', {class:'metrics', 'aria-label':'Review metrics'},
       metric('PR reviews', fmt(reviews.length), fmt(done.length) + ' completed', 'reviews'),
       metric('Findings', fmt(Object.values(counts).reduce((a,b) => a+b, 0)), (counts.critical + counts.high) + ' critical or high', 'shield'),
       metric('Median time', duration(median), 'Completed reviews', 'clock'),
       metric('Live queue', fmt(active + waiting), active + ' running · ' + waiting + ' waiting', 'activity')),
+    safeguardsOverview(ctx),
     h('div', 'overview-grid',
       panel('Review activity', muted('By request date'), historyChart(reviews, range)),
       panel('Finding severity', null, breakdown(counts))),

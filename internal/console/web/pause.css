@@ -1,0 +1,20 @@
+.model-pause {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:18px;
+  padding:17px var(--pad);
+}
+.model-pause .inline {gap:10px;margin-bottom:4px}
+.model-pause p,.model-pause .check-field {font-size:13px}
+.model-pause p,.model-pause small {max-width:86ch}
+.model-pause p.model-pause-warning {color:var(--gold);margin-top:6px}
+.model-pause .check-field {margin-top:9px;max-width:82ch}
+.model-pause .button[aria-busy] svg {animation:rotation 1s linear infinite}
+@media(max-width:750px) {
+  .model-pause {grid-template-columns:minmax(0,1fr);gap:13px}
+  .model-pause .button {justify-self:start;white-space:normal}
+}
+@media(max-width:480px) {
+  .model-pause .button {width:100%}
+}

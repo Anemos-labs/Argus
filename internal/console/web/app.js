@@ -4,12 +4,14 @@ import {projects} from './projects.js';
 import {settings} from './readiness.js';
 import {memory, codeMap} from './knowledge.js';
 import {evaluations} from './evaluations.js';
+import {operations} from './operations.js';
 import {sample} from './sample.js';
 
 const root = document.querySelector('#app');
 const pages = {
   overview: ['Overview', overview],
   reviews: ['Reviews', reviews],
+  operations: ['Performance', operations],
   projects: ['Projects', projects],
   map: ['Code map', codeMap],
   memory: ['Memory', memory],
@@ -261,6 +263,7 @@ function toggleDemo() {
 
 function context() {
   const data = demo || snapshot;
+  const epoch = sessionEpoch;
   if (!data) return;
   const orgs = organizations(data.projects);
   if (scope && !orgs.includes(scope)) scope = '';
@@ -268,7 +271,9 @@ function context() {
   const projects = data.projects.filter(inScope);
   const runs = data.runs.filter(inScope).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   return {scope, orgs, projects, runs, data, system: data.system, demo: Boolean(demo), view, go, get: path => access(path), post: access, change,
-    chooseScope, toggleDemo, runtimeCheck, recheckRuntime, failure,
+    chooseScope, toggleDemo, runtimeCheck, recheckRuntime, failure, sessionEpoch,
+    refreshState: () => epoch === sessionEpoch && refresh(true),
+    currentModelPause: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.system?.modelPause : null,
     update: patch => { Object.assign(view, patch); render(); }};
 }
 
@@ -286,7 +291,7 @@ function navigation(ctx, current) {
         h('option', {value: '', selected: !scope}, 'All organizations'),
         ctx.orgs.map(org => h('option', {value: org, selected: scope === org}, org)))),
     h('nav', {'aria-label': 'Main'},
-      eyebrow('Workspace'), link('overview'), link('reviews'), link('projects'),
+      eyebrow('Workspace'), link('overview'), link('reviews'), link('projects'), link('operations'),
       eyebrow('Intelligence'), link('map'), link('memory'), link('evaluations'),
       eyebrow('Administration'), link('settings')),
     h('div', 'rail-bottom',
@@ -375,6 +380,10 @@ function render(navigated = false) {
   root.replaceChildren(skip, h('aside', 'rail', navigation(ctx, current)),
     h('div', 'workspace', header(ctx, current),
       demo && h('div', 'banner sample', icon('eye'), 'Sample data · Read-only', button('Exit preview', toggleDemo, 'close', 'quiet')),
+      !demo && ctx.system.modelPause?.paused && h('div', {class:'banner disconnected', role:'status'}, icon('stop'),
+        ctx.system.modelPause.persisted ? 'Model work paused for all organizations.' :
+          'Model work paused in memory only. Retry saving before a restart.',
+        anchor('settings','Manage pause','text-link')),
       !demo && failure && h('div', {class:'banner disconnected', role:'alert'}, icon('warning'), failure,
         button('Retry', () => refresh(true), 'refresh', 'quiet')),
       main));

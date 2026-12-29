@@ -33,16 +33,18 @@ function dependencyChanges(result) {
   return h('section','dependency-delta',
     h('strong','inline',icon('branch'),'Dependency changes',badge(shown,'neutral',false)),
     h('p','panel-copy','Selected declarations include npm, Go and Python requirements, plus supported Dockerfile and Containerfile ',
-      h('code','','FROM'),' instructions. File labels are sanitized and may differ from actual filenames. Verify sources in the full diff.',
+      h('code','','FROM'),' instructions and literal GitHub Actions steps. File labels are sanitized and may differ from actual filenames. Verify sources in the full diff.',
+      rows.some(row => row.section === 'uses') && [' For action steps, ',h('code','','commit'),
+        ' denotes a full commit reference. A changed reference does not verify the publisher or the commit.'],
       rows.some(row => row.section === 'FROM') && [' Digest-only images show ',h('code','','sha256'),
         '. Registry and checksum flags indicate metadata changes. Check the original digest independently.']),
     result.partial && note('Partial list. Some declarations could not be displayed. Inspect the complete change independently.', 'amber'),
-    rows.length ? table(['Package or image','Before','After','File label and changes'],rows.map(change => [
+    rows.length ? table(['Dependency','Before','After','File label and changes'],rows.map(change => [
       h('div','stack',h('code','',change.package),h('small','',change.section)),
       change.before ? h('code','',change.before) : 'Added',
       change.after ? h('code','',change.after) : 'Removed',
       h('div','stack',h('code','',change.path),
-        change.checksumChanged && badge('Checksum changed','amber',false),
+        change.checksumChanged && badge(change.section === 'uses' ? 'Commit reference changed' : 'Checksum changed','amber',false),
         change.registryChanged && badge('Registry changed','amber',false),
         change.count > 1 && h('small','',fmt(change.count) + ' entries'))
     ]), 'delta-table') :

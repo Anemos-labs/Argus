@@ -136,6 +136,9 @@ func (s *Service) refreshEngine(w http.ResponseWriter, r *http.Request) {
 
 // Provider choice is project-scoped. An empty model list selects Astra.
 func (s *Service) providerReady(models []string) bool {
+	if s.db.ModelPause != "" {
+		return false
+	}
 	if len(models) == 0 {
 		return s.engine
 	}

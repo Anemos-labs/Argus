@@ -258,3 +258,20 @@ test('parsed Python requirements and image metadata never create extra policy ca
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
 });
+
+test('action reference changes are distinct from verified checksums and keep the build checklist', async t => {
+  const {state,preview,previous}=supply([{...rows[2],path:'.github/workflows/build.yml'}]);
+  previous.dependencies={total:1,partial:false,changes:[
+    {path:'workflow.yml',package:'example/prepare',section:'uses',before:'commit',after:'commit',
+      checksumChanged:true,count:1}]};
+  const {page}=await session(t,{state,width:320,respond:()=>({json:preview})});
+  const dialog=await openPreview(page);
+  await dialog.getByText(/does not verify the publisher/).waitFor();
+  await dialog.getByText('Commit reference changed').waitFor();
+  assert.equal(await dialog.getByText('Checksum changed').count(),0);
+  assert.equal(await dialog.locator('.delta-table').getByText('commit',{exact:true}).count(),2);
+  assert.deepEqual(await checks(dialog).evaluateAll(nodes=>nodes.map(el=>el.value)),['full_diff','build_sources']);
+  assert.equal(await group(dialog).locator(':checked').count(),0);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+});
