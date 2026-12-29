@@ -43,7 +43,7 @@ func (r StabilityReport) Markdown() string {
 	var out strings.Builder
 	write := func(format string, args ...any) { fmt.Fprintf(&out, format, args...) }
 	write("# Development review stability\n\n")
-	write("%d families · %d cases · %d rounds · %d variations · %s\n\n", r.Families, r.Cases, r.Rounds, len(r.Inputs)-1, r.Runtime)
+	write("Families %d · Cases %d · Rounds %d · Variations %d · %s\n\n", r.Families, r.Cases, r.Rounds, len(r.Inputs)-1, r.Runtime)
 	write("%s at %s effort · Sleipnir %s · %s · %s · $%g budget per review · %s timeout\n\n", r.Model, r.Effort, r.Version, r.Protocol, r.Assessment, r.BudgetUSD, r.Timeout)
 	if !r.ObservationsComplete {
 		write("**Incomplete reviews.** Missing family members appear under No observation. Drift counts apply only to matched case-rounds.\n\n")

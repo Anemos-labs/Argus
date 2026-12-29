@@ -42,7 +42,7 @@ func (r Report) Markdown() string {
 	write := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
 	c := r.Controls
 	write("# Cross-corpus review comparison\n\n")
-	write("%d studies · %d families · %s · %d rounds per case · %s\n\n", len(r.Corpora), r.Pooled.Families, c.Split, c.Repeat, c.Runtime)
+	write("%d studies · %d families · %s · rounds per case %d · %s\n\n", len(r.Corpora), r.Pooled.Families, c.Split, c.Repeat, c.Runtime)
 	if !r.Eligible {
 		write("**Descriptive counts only.** Inference and resource estimates withheld for %s.\n\n", strings.Join(r.Reasons, ", "))
 	}

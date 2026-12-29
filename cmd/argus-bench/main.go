@@ -49,6 +49,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	f.StringVar(&o.Configs, "configs", o.Configs, "A survey, B standard, C deep, D standard with impact map, E standard independent panel with map, F panel with calibrated wording, G panel with balanced map, H panel with both")
 	f.IntVar(&o.Repeat, "repeat", o.Repeat, "independent rounds on every case (1..20)")
 	f.IntVar(&o.Limit, "limit", o.Limit, "maximum cases, zero for all, use even counts to include both twins")
+	f.IntVar(&o.MaxNewTrials, "max-new-trials", o.MaxNewTrials, "maximum new review attempts this invocation, including retries (0 for no extra cap)")
 	f.IntVar(&o.Parallel, "parallel", o.Parallel, "concurrent review jobs (1..3), each with 8 workers and a coordinator")
 	f.IntVar(&o.StopAfterFailures, "stop-after-failures", o.StopAfterFailures, "stop starting jobs after this many consecutive failures")
 	f.DurationVar(&o.Timeout, "timeout", o.Timeout, "per-trial timeout")

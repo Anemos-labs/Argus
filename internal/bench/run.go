@@ -18,6 +18,17 @@ import (
 // ImpactContextBytes is the common checkout map budget for arms D through H.
 const ImpactContextBytes = 12288
 
+// ErrBatchLimit means all admitted attempts settled and eligible tasks were
+// deferred by MaxNewTrials. Resume the same matrix to continue.
+var ErrBatchLimit = errors.New("benchmark batch limit reached with eligible reviews remaining")
+
+func (o Options) batchSize(pending int) int {
+	if o.MaxNewTrials > 0 {
+		return min(pending, o.MaxNewTrials)
+	}
+	return pending
+}
+
 // Run validates synthetic fixtures by default. Live mode is the sole path
 // that starts an external reviewer. Report mode only needs saved counters.
 func Run(ctx context.Context, o Options, progress io.Writer) (Summary, error) {
@@ -91,7 +102,8 @@ func Run(ctx context.Context, o Options, progress io.Writer) (Summary, error) {
 				return Summary{}, err
 			}
 			o.Binary = cli.Binary
-			fmt.Fprintf(progress, "Starting up to %d reviews on %s at %s effort, %d in parallel.\n", len(pending), harness.Model, harness.Effort, o.Parallel)
+			n := o.batchSize(len(pending))
+			fmt.Fprintf(progress, "Starting up to %d reviews on %s at %s effort, %d in parallel.\n", n, harness.Model, harness.Effort, min(n, o.Parallel))
 			if err := a.schedule(ctx, root, pending, o, cases, progress, execute); err != nil {
 				return a.summarize(time.Now()), err
 			}
@@ -138,6 +150,11 @@ type trialFunc func(context.Context, Options, task, fixture) attempt
 func (a archive) schedule(ctx context.Context, root *os.Root, todo []task, o Options, cases map[string]fixture, progress io.Writer, run trialFunc) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// Freeze the eligible prefix before dispatch. Each task can get at most
+	// one attempt in this invocation, regardless of completion order.
+	batch := o.batchSize(len(todo))
+	deferred := len(todo) - batch
+	todo = todo[:batch]
 	type done struct {
 		t      task
 		result attempt
@@ -147,15 +164,22 @@ func (a archive) schedule(ctx context.Context, root *os.Root, todo []task, o Opt
 	consecutive := 0
 	var stop error
 	for len(todo) > 0 || len(active) > 0 {
-		if ctx.Err() != nil && stop == nil {
-			stop = ctx.Err()
-		}
 		for stop == nil && len(todo) > 0 && len(active) < o.Parallel {
+			if err := ctx.Err(); err != nil {
+				stop = err
+				break
+			}
 			t := todo[0]
 			todo = todo[1:]
 			key := t.key()
-			a.Trials[key] = append(a.Trials[key], attempt{StartedAt: time.Now().UTC(), Failure: "interrupted"})
+			prior := a.Trials[key]
+			a.Trials[key] = append(prior, attempt{StartedAt: time.Now().UTC(), Failure: "interrupted"})
 			if err := saveJSON(root, "results.json", a); err != nil {
+				if len(prior) == 0 {
+					delete(a.Trials, key)
+				} else {
+					a.Trials[key] = prior
+				}
 				stop = err
 				cancel()
 				break
@@ -168,6 +192,9 @@ func (a archive) schedule(ctx context.Context, root *os.Root, todo []task, o Opt
 			break
 		}
 		d := <-events
+		if stop == nil {
+			stop = ctx.Err()
+		}
 		delete(active, d.t.key())
 		rows := a.Trials[d.t.key()]
 		rows[len(rows)-1] = d.result
@@ -196,7 +223,17 @@ func (a archive) schedule(ctx context.Context, root *os.Root, todo []task, o Opt
 			cancel()
 		}
 	}
-	return stop
+	if stop != nil {
+		return stop
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deferred > 0 {
+		fmt.Fprintf(progress, "Batch limit reached after %d attempts. Deferred %d eligible reviews.\n", batch, deferred)
+		return ErrBatchLimit
+	}
+	return nil
 }
 
 func (a archive) settled(active map[string]bool) archive {

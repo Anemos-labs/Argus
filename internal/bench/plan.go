@@ -31,6 +31,7 @@ type Options struct {
 	Corpus, Out, Work, Binary, ChatGPTFile, Image   string
 	Split, Suite, Cases, Configs                    string
 	Repeat, Limit, Parallel, StopAfterFailures      int
+	MaxNewTrials                                    int // per invocation, includes retries, zero for no extra cap
 	Timeout, WallTimeout                            time.Duration
 	BudgetUSD                                       float64
 	Live, Report, RetryFailed, FileOnly, Restricted bool
@@ -182,6 +183,9 @@ func (o Options) validate() error {
 	if o.Parallel < 1 || o.Parallel > 3 || o.Repeat < 1 || o.Repeat > 20 || o.Limit < 0 || o.Limit > maxCases || o.StopAfterFailures < 1 {
 		return errors.New("expected parallel 1..3, repeat 1..20, limit 0..256, positive failure limit")
 	}
+	if o.MaxNewTrials < 0 {
+		return errors.New("max-new-trials must be nonnegative")
+	}
 	if o.Timeout < time.Second || o.Timeout > 6*time.Hour || o.WallTimeout < time.Second || o.WallTimeout > 24*time.Hour ||
 		!finite(o.BudgetUSD) || o.BudgetUSD <= 0 || o.BudgetUSD > 1000 {
 		return errors.New("expected per-trial timeout 1s..6h, wall timeout 1s..24h, finite budget in (0,1000]")
@@ -246,7 +250,7 @@ func (o Options) selectCases(all []fixture) ([]fixture, error) {
 
 // PlanID binds selections, labels, snapshots, harness version, review policy,
 // budget and timeout to the exact matrix. It neither writes files nor starts
-// a process. An operator may change concurrency or wall timeout on resume.
+// a process. Concurrency, wall timeout and MaxNewTrials can change on resume.
 func PlanID(o Options) (string, error) {
 	if err := o.validate(); err != nil {
 		return "", err
