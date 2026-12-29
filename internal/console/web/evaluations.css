@@ -1,0 +1,76 @@
+/* Reports share a single row of keyboard-navigable views. Let it wrap on
+   narrow screens so every section stays discoverable without a side scroll. */
+.evaluation-tabs,.evaluation-sections {
+  display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:14px;
+}
+.evaluation-tablist {
+  display:flex;align-items:stretch;flex-wrap:wrap;gap:3px 5px;
+  padding-bottom:5px;border-bottom:1px solid var(--border);
+}
+.evaluation-tablist button {
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;
+  padding:6px 11px;border-radius:6px;color:var(--muted);font-size:13px;font-weight:550;
+}
+.evaluation-tablist button:hover {color:var(--text);background:var(--hover)}
+.evaluation-tablist button[aria-selected=true] {color:var(--text);background:var(--raised)}
+.evaluation-tablist button span {font-size:12px;color:var(--muted)}
+#evaluation-results-tab-failures span {color:var(--gold)}
+.evaluation-pane,.evaluation-history-list {min-width:0}
+.evaluation-pane:focus-visible {outline-offset:4px;border-radius:var(--r)}
+.evaluation-sections .panel-top {padding-block:12px;min-height:50px}
+.evaluation-sections .panel-top h2,.evaluation-counts summary {font-size:15px}
+.evaluation-sections .panel-copy {padding-block:12px}
+.evaluation-sections .compare {gap:10px;padding-bottom:16px}
+.evaluation-sections .compare-row .arm {gap:10px}
+.evaluation-sections .compare-row .arm .stack {gap:1px;line-height:1.35}
+.evaluation-sections .compare-row .measure:not(:has(.unknown)) {height:7px}
+.evaluation-counts summary {
+  padding:13px var(--pad);cursor:pointer;font-weight:620;color:var(--soft);border-radius:var(--r);
+}
+.evaluation-counts summary:hover {color:var(--text)}
+.evaluation-run {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:8px;
+  padding:12px 0 0;border-top:1px solid var(--border);font-size:13px;
+}
+.evaluation-run-line,.evaluation-import {
+  display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;
+}
+.evaluation-run-line .inline {gap:6px 13px}
+.evaluation-run p {font-size:12.5px;color:var(--muted)}
+.evaluation-run p.amber {color:var(--gold)}
+.evaluation-identities {padding:0 var(--pad) 12px}
+.evaluation-identities>div {
+  display:grid;grid-template-columns:minmax(110px,20%) minmax(0,1fr);
+  gap:3px 15px;align-items:baseline;padding-block:9px;font-size:13px;
+}
+.evaluation-identities>div+div {border-top:1px solid var(--rule)}
+.evaluation-identities dt {color:var(--muted)}
+.evaluation-import,.evaluation-tradeoffs {
+  margin:0 var(--pad) 12px;padding:11px 14px;font-size:13px;
+  background:var(--canvas);border-radius:8px;border:1px solid var(--rule);
+}
+.evaluation-import .muted {font-size:12px}
+.evaluation-filters {padding-block:0 12px;gap:8px}
+.evaluation-filters select {min-height:34px;padding-block:6px}
+.evaluation-filters small {margin-left:auto}
+.evaluation-tradeoffs h3 {font-size:14px}
+.evaluation-tradeoffs ul {margin-top:7px;list-style:none;padding:0;display:grid;gap:5px}
+.evaluation-tradeoffs li {display:flex;align-items:baseline;gap:9px;color:var(--soft)}
+.evaluation-tradeoffs li strong {font-family:var(--mono);color:var(--text)}
+.evaluation-sections .history-choices .stack {gap:6px}
+.evaluation-sections .history-choices .inline {font-size:13px}
+@media(min-width:761px) {
+  .evaluation-sections td {padding-block:10px}
+  .evaluation-sections .comparison-table :is(th,td):not(:first-child,:last-child) {padding-inline:10px}
+}
+@media(max-width:640px) {
+  .evaluation-tablist {gap:4px}
+  .evaluation-tablist button {padding:6px 9px;min-height:40px}
+  .evaluation-sections .compare {gap:13px}
+  .evaluation-filters select {flex:1 1 125px;min-width:0;min-height:38px}
+  .evaluation-identities>div {grid-template-columns:minmax(0,1fr)}
+  .evaluation-import {align-items:start;padding:11px}
+  .evaluation-sections .history-choices {grid-template-columns:minmax(0,1fr)}
+  .evaluation-sections .history-choices .select-frame {min-width:0}
+  .evaluation-sections .compare-row .arm {font-size:13px}
+}

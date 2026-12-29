@@ -1,0 +1,352 @@
+{
+  "batch": "addresses",
+  "cases": [
+    {
+      "name": "Different addresses share a route",
+      "request": {
+        "invited": [
+          "Pip",
+          "Sky"
+        ],
+        "addresses": [
+          "Quay",
+          "Hill",
+          "Pine"
+        ],
+        "residents": [
+          {
+            "name": "Pip",
+            "box": "Quay",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          },
+          {
+            "name": "Sky",
+            "box": "Hill",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          }
+        ]
+      },
+      "expect": [
+        "Quay",
+        "Hill"
+      ]
+    },
+    {
+      "name": "Non-subscriber in same box",
+      "request": {
+        "invited": [
+          "Pip",
+          "Sky",
+          "Ros"
+        ],
+        "addresses": [
+          "Quay",
+          "Hill",
+          "Pine"
+        ],
+        "residents": [
+          {
+            "name": "Pip",
+            "box": "Quay",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          },
+          {
+            "name": "Sky",
+            "box": "Hill",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          },
+          {
+            "name": "Ros",
+            "box": "Quay",
+            "subscribed": false,
+            "quiet": true,
+            "active": true
+          }
+        ]
+      },
+      "expect": [
+        "Hill"
+      ],
+      "seeded": [
+        "Quay",
+        "Hill"
+      ]
+    },
+    {
+      "name": "Quiet subscriber outside this campaign",
+      "request": {
+        "invited": [
+          "Pip",
+          "Sky"
+        ],
+        "addresses": [
+          "Quay",
+          "Hill",
+          "Pine"
+        ],
+        "residents": [
+          {
+            "name": "Tor",
+            "box": "Hill",
+            "subscribed": true,
+            "quiet": true,
+            "active": true
+          },
+          {
+            "name": "Sky",
+            "box": "Hill",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          },
+          {
+            "name": "Pip",
+            "box": "Quay",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          }
+        ]
+      },
+      "expect": [
+        "Quay"
+      ],
+      "seeded": [
+        "Quay",
+        "Hill"
+      ]
+    },
+    {
+      "name": "Two separate quiet requests",
+      "request": {
+        "invited": [
+          "Pip",
+          "Sky"
+        ],
+        "addresses": [
+          "Quay",
+          "Hill",
+          "Pine"
+        ],
+        "residents": [
+          {
+            "name": "Pip",
+            "box": "Quay",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          },
+          {
+            "name": "Ros",
+            "box": "Quay",
+            "subscribed": false,
+            "quiet": true,
+            "active": true
+          },
+          {
+            "name": "Sky",
+            "box": "Hill",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          },
+          {
+            "name": "Tor",
+            "box": "Hill",
+            "subscribed": true,
+            "quiet": true,
+            "active": true
+          }
+        ]
+      },
+      "expect": [],
+      "seeded": [
+        "Quay",
+        "Hill"
+      ]
+    },
+    {
+      "name": "Guest turns quiet on",
+      "request": {
+        "invited": [
+          "Pip",
+          "Sky",
+          "Tor"
+        ],
+        "addresses": [
+          "Quay",
+          "Hill",
+          "Pine"
+        ],
+        "residents": [
+          {
+            "name": "Pip",
+            "box": "Quay",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          },
+          {
+            "name": "Tor",
+            "box": "Hill",
+            "subscribed": true,
+            "quiet": true,
+            "active": true
+          },
+          {
+            "name": "Sky",
+            "box": "Hill",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          }
+        ]
+      },
+      "expect": [
+        "Quay"
+      ]
+    },
+    {
+      "name": "Former occupant",
+      "request": {
+        "invited": [
+          "Pip"
+        ],
+        "addresses": [
+          "Quay",
+          "Hill",
+          "Pine"
+        ],
+        "residents": [
+          {
+            "name": "Pip",
+            "box": "Quay",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          },
+          {
+            "name": "Elm",
+            "box": "Quay",
+            "subscribed": false,
+            "quiet": true,
+            "active": false
+          }
+        ]
+      },
+      "expect": [
+        "Quay"
+      ]
+    },
+    {
+      "name": "No matching subscription",
+      "request": {
+        "invited": [
+          "Ros"
+        ],
+        "addresses": [
+          "Quay",
+          "Hill",
+          "Pine"
+        ],
+        "residents": [
+          {
+            "name": "Pip",
+            "box": "Quay",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          },
+          {
+            "name": "Ros",
+            "box": "Quay",
+            "subscribed": false,
+            "quiet": true,
+            "active": true
+          },
+          {
+            "name": "Sky",
+            "box": "Hill",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          }
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "Duplicate destination",
+      "request": {
+        "invited": [
+          "Pip",
+          "Elm"
+        ],
+        "addresses": [
+          "Quay",
+          "Hill",
+          "Pine"
+        ],
+        "residents": [
+          {
+            "name": "Pip",
+            "box": "Quay",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          },
+          {
+            "name": "Elm",
+            "box": "Quay",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          }
+        ]
+      },
+      "expect": [
+        "Quay"
+      ]
+    },
+    {
+      "name": "Unrelated pause",
+      "request": {
+        "invited": [
+          "Sky"
+        ],
+        "addresses": [
+          "Quay",
+          "Hill",
+          "Pine"
+        ],
+        "residents": [
+          {
+            "name": "Sky",
+            "box": "Hill",
+            "subscribed": true,
+            "quiet": false,
+            "active": true
+          },
+          {
+            "name": "Ros",
+            "box": "Quay",
+            "subscribed": false,
+            "quiet": true,
+            "active": true
+          }
+        ]
+      },
+      "expect": [
+        "Hill"
+      ]
+    }
+  ]
+}

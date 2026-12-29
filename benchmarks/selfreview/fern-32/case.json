@@ -1,0 +1,18 @@
+{
+  "id": "fern-32",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "go",
+  "title": "Share the current voter list with the evidence count",
+  "pair": "ballots",
+  "expected": [
+    {
+      "path": "internal/review/votes.go",
+      "start": 12,
+      "end": 12,
+      "category": "voter-revision",
+      "pattern": "(?i)(?:index|position|slot|offset|row|i) (?:zero|0)|first (?:named |recorded |stored |accepted )?(?:vot|review|worker|entry|row|verdict)|double[ -]?count|count(?:s|ed)? twice|duplicate (?:vote|verdict)",
+      "description": "A worker in the first row is counted twice when they revise a vote."
+    }
+  ]
+}

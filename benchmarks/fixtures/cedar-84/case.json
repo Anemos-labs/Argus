@@ -1,0 +1,18 @@
+{
+  "id": "cedar-84",
+  "suite": "policy",
+  "split": "dev",
+  "language": "go",
+  "title": "Use an early return for future kite slots",
+  "pair": "kite",
+  "expected": [
+    {
+      "path": "schedule.go",
+      "start": 8,
+      "end": 8,
+      "category": "expiry",
+      "pattern": "(?i)exclu(?:de|sive)|inclusiv|end (?:tick|time|bound)|expir|last (?:tick|slot)|off[ -]by[ -]one|overlap|boundary|adjacent",
+      "description": "The end tick becomes available to two teams when consecutive slots share a boundary."
+    }
+  ]
+}

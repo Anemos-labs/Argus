@@ -1,86 +1,110 @@
-# Reviewer
+# Argus
 
-A pull request review bot for GitHub, run by [Sleipnir](https://github.com/anemos-labs/sleipnir). For each pull request it runs
-a Sleipnir **review**: a team of agents maps the files the change wrote, hunts them for the holes the change brings in, and
-reports only what other agents verified (including the seams where the change meets code it did not touch, checked from both sides) and, from the depth's threshold up, a reproducer showed in a Docker sandbox. It is the
-deep scan (`sleipnir scan`, docs/SCAN.md in Sleipnir) on a diff.
+Argus is a self-hosted GitHub App for pull request review. It uses [Sleipnir](https://github.com/Anemos-labs/Sleipnir) to coordinate independent, read-only checks of changed behavior and project safeguards. The name comes from Argus, the many-eyed guardian of Greek mythology.
 
-What a pull request gets:
+The local console manages GitHub installations, review settings, path rules, model teams, jobs, repository maps, review memory and evaluations. A single console administrator can manage every connected organization. Repository data is scoped by installation and project. Do not share an administrator login with people who should see only one organization.
 
-- A **walkthrough** comment, kept up to date in place: what each part of the change does (the review's maps), what was
-  reviewed, what came of it, the findings that verifiers confirmed but nobody reproduced yet, and the run's details.
-- A **review** (`COMMENT`, never an approval or a block) whose inline comments are the confirmed findings, each on the line
-  where the change made it possible: severity and category, the claim, the trace the harness checked with links to the commit,
-  how it was checked (verdicts, the defender, the reproducer and its output), the suggested fix and a prompt for an agent.
-- A finding is posted once: a later push that leaves it in place does not post it again.
+Use **Overview** for setup progress, project status and recent activity. Once a project uses [outbound checks](docs/outbound-reviews.md) or signed events, reviews continue with the dashboard closed. Open [Performance](docs/operations.md) to compare wait times, outcomes and reported usage across projects. **Settings → Emergency pause** [stops new model work](docs/model-control.md) across every organization without disabling code maps.
 
-Comment `@reviewer review` (the name is `REVIEWER_BOT`) on a pull request to review it again. Only the repository's owners,
-members and collaborators can; a review costs model time.
+## Try the console
 
-## How it runs
+You can explore every page without an App key, model subscription or network access. Use the sample-data switch for a clearly marked, read-only preview. The real dashboard starts empty.
 
-```text
-GitHub ──webhook──▶ reviewer ──queue──▶ worker: clone the head ─▶ sleipnir scan --start --diff BASE
-                                                               ─▶ sleipnir swarm N --sandbox docker "<goal>"
-                                                               ─▶ findings.json ─▶ walkthrough + review
-```
-
-- One review per pull request at a time. A push stops the review running for an older commit; requests that wait for the same
-  pull request collapse into the newest.
-- The clone is made on the reviewer's side with git's hooks, fsmonitor and symbolic links off. The GitHub installation token
-  reaches git through its environment for the fetch only: it is never in a command line, in the clone's config, or in the
-  sleipnir process's environment (which gets only `PATH`, `HOME`, the Docker host and `REVIEWER_PASS_ENV`).
-- Every command the agents run (builds, tests, reproducers) runs in Sleipnir's per-session Docker sandbox: no network unless
-  `REVIEWER_SANDBOX_NETWORK=true`, every capability dropped, no host environment, only the clone mounted.
-
-## Setup
-
-1. Create a GitHub App with:
-   - Webhook URL `https://YOUR-HOST/webhook` and a webhook secret.
-   - Repository permissions: Pull requests (read and write), Issues (read and write), Contents (read), Metadata (read).
-   - Events: Pull request, Issue comment.
-2. Generate a private key for the app, and install the app on the repositories to review.
-3. On a machine with Docker that is dedicated to this service (the reviewer drives the host's Docker engine, which is root on
-   the host):
-   ```sh
-   cp .env.example .env              # fill GITHUB_APP_ID, HEIMDALLM_API_KEY and the review settings
-   cp ~/Downloads/app.private-key.pem secrets/github-app.pem
-   printf %s 'the webhook secret' > secrets/webhook-secret
-   sudo mkdir -p /srv/reviewer/work
-   docker compose up -d --build
-   ```
-   The work directory has the same path on the host and in the container, because the sandbox mounts the clone by its path.
-4. `GET /healthz` answers `ok` with the number of reviews waiting.
-
-The image builds Sleipnir from source (`SLEIPNIR_REF`, default `main`; reviews need `sleipnir scan --start --diff`) and turns
-its `scan` plugin on.
-
-## Configuration
-
-| Variable | Default | |
-|---|---|---|
-| `GITHUB_APP_ID` | | The app's numeric id |
-| `GITHUB_APP_PRIVATE_KEY` / `_FILE` | | The app's PEM key, or a file holding it |
-| `GITHUB_WEBHOOK_SECRET` / `_FILE` | | The webhook secret, or a file holding it |
-| `GITHUB_API_URL` | `https://api.github.com` | |
-| `REVIEWER_ADDR` | `:8080` | Where the webhook is served |
-| `REVIEWER_WORKERS` | `1` | Reviews that run at once |
-| `REVIEWER_TEAM` | `8` | Agents per review (8 to 32: a Sleipnir team has at least 8 workers) |
-| `REVIEWER_DEPTH` | `standard` | `survey`, `standard` or `deep` (Sleipnir's depths) |
-| `REVIEWER_MODEL` | Sleipnir's | The default model |
-| `REVIEWER_ROLE_MODELS` | | `role=model`, comma separated |
-| `REVIEWER_BUDGET_USD` | `4` | Model spend cap per review |
-| `REVIEWER_TIMEOUT` | `90m` | A review stopped at this length posts what was confirmed |
-| `REVIEWER_PASS_ENV` | `HEIMDALLM_API_KEY` | Variables passed to sleipnir (never `GITHUB_*`) |
-| `REVIEWER_SANDBOX_IMAGE` | Sleipnir's | The sandbox image |
-| `REVIEWER_SANDBOX_NETWORK` | `false` | Let reproducers use the network |
-| `REVIEWER_BOT` | `reviewer` | The name in `@reviewer review` |
-| `REVIEWER_WORK` | `/srv/reviewer/work` | Where pull requests are cloned |
-| `REVIEWER_KEEP` | `false` | Keep each clone and its `swarm.log` after the review |
-
-## Development
+On Linux with Go, Docker and Bash, run these commands from a trusted checkout as a non-root user with Docker access.
 
 ```sh
-go test ./...
-go run ./cmd/reviewer    # with the variables above
+release=$(mktemp -d)
+deploy/isolated/build.sh "$release/argus.tar"
+deploy/isolated/install.sh "$release/argus.tar"
+deploy/isolated/verify.sh
 ```
+
+The default container has a read-only root filesystem, no network beyond loopback, no published ports, no capabilities and no Docker socket. It accepts administration over a private Unix socket. On a separate client, open an SSH tunnel to the host.
+
+```sh
+deploy/isolated/tunnel.sh "$SSH_HOST" 7381
+```
+
+Visit [the console](http://127.0.0.1:7381/). The server's default token file is `~/.local/share/argus/admin.token`. Transfer the token through a private channel. If you have a private copy on this computer, use **Choose token file** and then **Sign in**. Selecting the file reads it locally. Only signing in submits the token. Keep it out of URLs, terminal recordings, issue reports and repository files. For a local development server without Docker, run the following and use the token file in the temporary directory.
+
+```sh
+umask 077
+state=$(mktemp -d)
+openssl rand -hex 32 > "$state/admin.token"
+REVIEWER_STATE="$state" REVIEWER_ADMIN_TOKEN_FILE="$state/admin.token" go run ./cmd/reviewer
+```
+
+**An offline console cannot review pull requests.** The [deployment guide](docs/isolation.md) covers an offline installation and a separate live profile. Live reviews need restricted outbound HTTPS, an authorized [model login](docs/harness.md) and either the [file-only worker](docs/file-only.md) or a [dedicated sandbox worker](docs/sandbox.md). Manual PR selection works without a public endpoint. Signed webhook deliveries require separate HTTPS ingress. Never expose the admin listener or mount a host Docker socket into Argus.
+
+On a managed installation, [connect ChatGPT through Sleipnir or add a Heimdallm key](docs/provider-setup.md) in **Settings → Review providers**. Saved credentials never appear in the dashboard. **Recheck runtime** checks local isolation and provider files without starting a model. See [verified upgrades](docs/guarded-upgrades.md) for existing guarded installations.
+
+## Connect GitHub
+
+1. Use [Settings → Register App](docs/github-registration.md) to create a private App, or use an existing App you administer. Leave webhooks off for manual reviews and automatic outbound checks.
+2. Grant **Metadata read**, **Contents read** and **Pull requests read and write**. Enable **Issues write** for optional command reactions. Enable **Checks write** if a project will publish a merge check. For webhook delivery subscribe to Pull request and Issue comment, plus Push for automatic default-branch map refresh.
+3. Install the App on the repositories you want to review. Open **Settings → Connect GitHub** and enter the App ID and RSA private key. With webhooks off, let Argus generate a private secret. For [signed deliveries](docs/webhooks.md), supply a matching 32–512 byte secret and forward only HTTPS `/webhook` to the separate webhook socket. UI-supplied credentials are stored in a private, unencrypted file. Protect the state volume. Supplying the App via deployment secrets locks credential changes in the UI.
+4. Open **Projects → Add project**. Argus checks each installation and verifies the selected repository again before registration. Projects start with automatic PR reviews off. Use **Build code map** and select a known test PR via [Browse open PRs](docs/github-inbox.md). Confirm the exact head, target branch and base. Check the walkthrough and reported coverage. Eligible private reviews can publish comments.
+5. Choose **Check GitHub automatically** or **Signed webhooks** per project when ready. Only verified, private, same-repository PRs from eligible human contributors qualify. Command reviews also require the separate **Allow @argus review commands** setting and signed comment delivery. Each project defaults to four unattended starts per UTC day. Adjust **Daily start limit** before enabling a high-volume project.
+6. For a private project, **Check the code map daily** keeps the default branch and [project memory evidence](docs/memory.md) under observation even when PRs go unreviewed. [Daily checks](docs/codemap.md#daily-checks) work in manual mode, use no model allowance and leave human renewal dates intact.
+
+### Untrusted pull requests
+
+**Public repositories, forks, bot authors and unverifiable origins require explicit review of each revision.** An operator confirms the current commits in the authenticated console. This permission expires in five minutes and works once. [Restricted reviews](docs/evidence.md) require the file-only worker. Their reviewers receive the checked diff and bounded source excerpts in an empty workspace, without a working tree or stored memories. Model text stays in Argus. A configured GitHub check can report a generic result. Insufficient evidence cannot pass.
+
+[Dependency, registry, build and workflow changes](docs/supply-chain.md) require a separate human check, including updates proposed by Dependabot. Verify the source, publisher, release and lockfile before completing the [checklist for that revision](docs/verification-checklist.md). Argus checks file names and Git submodule modes. A match cannot establish whether a package is trustworthy. Argus does not install changed dependencies. The [dependency comparison](docs/dependency-delta.md) shows selected npm, Go and Python changes, [base image declarations](docs/docker-declarations.md) and [literal action references](docs/action-declarations.md). See [review approval and merge checks](docs/review-trust.md) for GitHub permissions, operator steps and check conclusions.
+
+### Decide what blocks a merge
+
+**Off** is the initial setting. **High** fails on corroborated high or critical findings. **All** fails on any corroborated finding. Both enabled modes fail on unmet path rules and require action for pending supply-chain verification. Incomplete reviews and coordinator concerns at the selected severity that lack independent agreement require action. Configure [GitHub branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) to require **Argus / review** from this App. Plan for an operator to run restricted reviews manually. Without a required branch check, an Argus result cannot prevent merging. GitHub enforces the requirement. Argus never approves, merges or rewrites a PR.
+
+A [path rule](internal/policy/README.md) can require a separate changed file, such as a change to `tests/**` alongside `service/**`, or flag a change for human attention. A changed test path does not establish that the tests passed. Keep deterministic CI checks in place. A reviewer can miss a problem or misinterpret intent. Treat all proposed fixes as suggestions for human evaluation.
+
+## How a review works
+
+1. **Admit approved work.** The queue caps total and per-installation waiting work and schedules installations in turn. The service persists unattended starts before dispatch. [Outbound review records](docs/outbound-reviews.md) and [signed delivery receipts](docs/webhooks.md) survive restarts. Interrupted work is marked canceled in history and can be rerun manually.
+2. **Bind evidence to commits.** The worker resolves current GitHub identities, fetches with a separate read-only token and verifies the exact commits. The diff uses the merge base. It reads Git objects without trusting settings, executable hooks or a report in the proposed checkout.
+3. **Load context.** The [code map](docs/codemap.md) reuses unchanged Go, Python, Java, [C#](docs/codemap-dotnet.md), Rust and JS/TS records and reads changed objects for the PR overlay. Default-branch pushes refresh the trusted map even if individual PR reviews were skipped. Search the stored map for a path, follow callers and dependencies across several hops, and inspect the [context budget](docs/map-budget.md). Static analysis can miss dynamic dependencies.
+4. **Check memory on eligible reviews.** Project notes are pinned to regular files on the default branch. Content, deletion, mode changes or expiry can make a note ineligible. A human can reconfirm or revoke it. Explicit organization policies have a separate lifetime and stay inside the installation and owner. See [memory](docs/memory.md) for limitations. Unchanged bytes cannot establish that a statement still makes sense. Before posting, Argus rechecks the exact set of notes it used, the default branch name and the trusted revision.
+5. **Collect independent answers.** The default is eight workers plus a coordinator using Astra 6.3 at medium effort. At standard depth an Astra project can opt into eight independent sessions followed by a coordinator. A project can also opt into up to eight distinct Heimdallm models. Each model gets a coordinator, a share of the worker count and budget, and a different review focus. Review details show spending, usable responses, nominations and supporting models for each finding. The [harness guide](docs/harness.md) describes the credential and cost boundaries.
+6. **Verify before publishing.** The service checks responder counts, structured answers, coverage and changed-line quotes. It requires two corroborating workers for survey and standard, three for deep. Corroboration uses line identity and shared terms, a heuristic. It checks the current head and base again. For ordinary reviews, an authenticated walkthrough is updated in place. New findings use GitHub COMMENT reviews, with a body fallback for rejected inline positions. [Compare revisions](docs/finding-history.md) in the console to see which observations recur or need another look.
+
+The reviewer looks for functional regressions and failures of explicit protections such as consent, project isolation, access rules and retention. No exploit generation, project execution or automatic repair is part of the review protocol. Sending a review to a provider may disclose source and relevant notes. Choose models and projects according to your data handling requirements.
+
+## Measure the tradeoffs
+
+The [evaluation guide](docs/benchmarks.md) explains eight configurations at fixed model and effort. The default comparison uses A–C. D adds a code map. The optional E–H experiments vary the briefing, map and reviewer instructions. Track missed findings, clean controls, extra comments, citation accuracy, completion, latency and token use together.
+
+- The [fixture guide](benchmarks/README.md) covers executable reference checks and a context stress generator.
+- The [policy challenge](benchmarks/challenge/README.md) adds twelve held-out multi-file changes. [Self-review](benchmarks/selfreview/README.md) adds twelve cases for review services.
+- [Constraints](benchmarks/constraints/README.md) adds eight cases with explicit input domains. [Continuity](benchmarks/continuity/README.md) checks 16 transfers of identical changes across different project rules.
+- [Ledger](benchmarks/ledger/README.md) adds eight pairs of project administration changes, including three with two independent effects.
+
+Use the [evaluation archive](docs/evaluation-history.md) to compare aggregate reports and import summaries in an offline console. The [multi-corpus comparison](docs/multicorpus.md) pairs matching runs across suites. [Local validation](docs/validation.md), [map retrieval tests](docs/map-proof.md), [memory replay](tests/memoryproof/README.md) and [publication checks](tests/publishproof/README.md) measure skipped-commit recovery and scope isolation.
+
+The [first measured results](docs/experiments.md) include failed reviews, clean-control alarms and observed latency. A synthetic score cannot establish a ranking against other services. The [product comparison](docs/competitive-research.md) cites public descriptions and lists testable differences.
+
+```sh
+go vet ./...
+go test -race ./...
+go run ./cmd/argus-bench -split all -configs A,B,C,D,E,F,G,H
+python3 benchmarks/fixtures/verify.py
+```
+
+This plans the evaluation without calling a model. A console with packaged fixtures can also [preview its next batch](docs/batch-limits.md) while model access is unavailable or paused. A live launch defaults to **one new trial** per submission. An explicit CLI `-live` run needs `-max-new-trials` to apply a batch limit. Each trial can use eight workers plus a coordinator. Neither a batch limit nor a dollar setting caps plan tokens. Never include model event streams or private fixtures when sharing benchmark results.
+
+For browser tests on a trusted machine with Node.js 20+, install the lockfile dependencies and a Playwright browser.
+
+```sh
+cd tests/ui
+npm ci --ignore-scripts
+npx playwright install chromium
+npm test
+npm run test:embedded
+```
+
+## Upgrading from Reviewer
+
+- The old container mounted the host Docker socket. Start a new isolated deployment and retire that mount. The original Compose environment is incompatible.
+- `REVIEWER_LIVE` defaults to false. Use the UI for project policy, independent model selection and job management. Keep listeners, service secrets, deployment boundaries and the worker count in deployment configuration. See [the example environment](.env.example).
+- The default mention is `@argus review`. Set `REVIEWER_BOT=reviewer` to retain the previous command. Legacy arbitrary environment forwarding, network-enabled sandboxes, retained clones and role overrides are no longer used.
+- The harness uses Sleipnir v1.22.2's supported read-only `run` command. Each job uses an ephemeral home and checkout. The previous built-in scan and reproduction workflow has been replaced with independent policy and behavior checks.

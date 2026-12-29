@@ -1,0 +1,9 @@
+{
+  "id": "fern-58",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "go",
+  "title": "Share the current voter list with the evidence count",
+  "pair": "ballots",
+  "expected": []
+}

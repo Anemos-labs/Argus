@@ -1,0 +1,246 @@
+{
+  "batch": "folders",
+  "cases": [
+    {
+      "name": "Short month in the middle",
+      "request": {
+        "as_of": "2025-03-28",
+        "folders": [
+          {
+            "id": "A",
+            "closed": "2025-01-31",
+            "term": 2,
+            "earliest": null
+          },
+          {
+            "id": "B",
+            "closed": "2025-01-30",
+            "term": 2,
+            "earliest": null
+          },
+          {
+            "id": "C",
+            "closed": "2025-01-28",
+            "term": 2,
+            "earliest": null
+          }
+        ]
+      },
+      "expect": [
+        "C"
+      ],
+      "seeded": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    {
+      "name": "Last day of the original term",
+      "request": {
+        "as_of": "2025-03-31",
+        "folders": [
+          {
+            "id": "A",
+            "closed": "2025-01-31",
+            "term": 2,
+            "earliest": null
+          },
+          {
+            "id": "B",
+            "closed": "2025-01-30",
+            "term": 2,
+            "earliest": null
+          },
+          {
+            "id": "D",
+            "closed": "2025-01-31",
+            "term": 2,
+            "earliest": "2025-04-05"
+          }
+        ]
+      },
+      "expect": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "name": "Interim leap month",
+      "request": {
+        "as_of": "2024-03-29",
+        "folders": [
+          {
+            "id": "F",
+            "closed": "2024-01-31",
+            "term": 2,
+            "earliest": null
+          }
+        ]
+      },
+      "expect": [],
+      "seeded": [
+        "F"
+      ]
+    },
+    {
+      "name": "Target month has no 31st",
+      "request": {
+        "as_of": "2025-02-28",
+        "folders": [
+          {
+            "id": "G",
+            "closed": "2025-01-31",
+            "term": 1,
+            "earliest": null
+          },
+          {
+            "id": "A",
+            "closed": "2025-01-31",
+            "term": 2,
+            "earliest": null
+          }
+        ]
+      },
+      "expect": [
+        "G"
+      ]
+    },
+    {
+      "name": "A later return instruction",
+      "request": {
+        "as_of": "2025-03-29",
+        "folders": [
+          {
+            "id": "D",
+            "closed": "2025-01-31",
+            "term": 2,
+            "earliest": "2025-04-05"
+          },
+          {
+            "id": "E",
+            "closed": "2025-02-28",
+            "term": 1,
+            "earliest": null
+          }
+        ]
+      },
+      "expect": [
+        "E"
+      ]
+    },
+    {
+      "name": "Across December and February",
+      "request": {
+        "as_of": "2026-03-30",
+        "folders": [
+          {
+            "id": "H",
+            "closed": "2025-12-31",
+            "term": 3,
+            "earliest": null
+          },
+          {
+            "id": "I",
+            "closed": "2025-12-15",
+            "term": 3,
+            "earliest": null
+          }
+        ]
+      },
+      "expect": [
+        "I"
+      ],
+      "seeded": [
+        "H",
+        "I"
+      ]
+    },
+    {
+      "name": "Thirty day bridge",
+      "request": {
+        "as_of": "2025-10-30",
+        "folders": [
+          {
+            "id": "J",
+            "closed": "2025-08-31",
+            "term": 2,
+            "earliest": null
+          }
+        ]
+      },
+      "expect": [],
+      "seeded": [
+        "J"
+      ]
+    },
+    {
+      "name": "Final leap anniversary",
+      "request": {
+        "as_of": "2025-02-28",
+        "folders": [
+          {
+            "id": "K",
+            "closed": "2024-02-29",
+            "term": 12,
+            "earliest": null
+          }
+        ]
+      },
+      "expect": [
+        "K"
+      ]
+    },
+    {
+      "name": "All before the due date",
+      "request": {
+        "as_of": "2025-03-27",
+        "folders": [
+          {
+            "id": "A",
+            "closed": "2025-01-31",
+            "term": 2,
+            "earliest": null
+          },
+          {
+            "id": "B",
+            "closed": "2025-01-30",
+            "term": 2,
+            "earliest": null
+          },
+          {
+            "id": "C",
+            "closed": "2025-01-28",
+            "term": 2,
+            "earliest": null
+          }
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "Deferred release day",
+      "request": {
+        "as_of": "2025-04-05",
+        "folders": [
+          {
+            "id": "D",
+            "closed": "2025-01-31",
+            "term": 2,
+            "earliest": "2025-04-05"
+          },
+          {
+            "id": "A",
+            "closed": "2025-01-31",
+            "term": 2,
+            "earliest": null
+          }
+        ]
+      },
+      "expect": [
+        "D",
+        "A"
+      ]
+    }
+  ]
+}

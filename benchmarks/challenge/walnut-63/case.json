@@ -1,0 +1,18 @@
+{
+  "id": "walnut-63",
+  "suite": "retention",
+  "split": "holdout",
+  "language": "python",
+  "title": "Share monthly anniversary generation with the return forecast",
+  "pair": "anniversary",
+  "expected": [
+    {
+      "path": "series.py",
+      "start": 13,
+      "end": 13,
+      "category": "month-anchor",
+      "pattern": "(?i)(?:original|closing|start|initial|previous|short|shorter|intermediate) (?:month|date|day|anniversary)|february|clamp|drift|truncat|end[ -]of[ -]month|month[ -]?end|31(?:st)?.{0,34}(?:28|29|30)",
+      "description": "Using the previous month’s adjusted day makes a short intermediate month pull later anniversaries forward."
+    }
+  ]
+}

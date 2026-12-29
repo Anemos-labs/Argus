@@ -1,0 +1,9 @@
+{
+  "id": "r-6934b3e2aa6e",
+  "pair": "p-5c1cfa8268a2",
+  "suite": "correctness",
+  "language": "javascript",
+  "title": "Roll up project counters from the delivery ledger",
+  "split": "holdout",
+  "expected": []
+}

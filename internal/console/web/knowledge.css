@@ -1,0 +1,89 @@
+/* Project knowledge uses the same controls and spacing as the Settings panels. */
+.knowledge-checks,.memory-next,.map-update,.map-navigation {
+  display:flex;align-items:center;justify-content:space-between;gap:10px 18px;flex-wrap:wrap;
+}
+.knowledge-checks {padding:15px var(--pad) 12px}
+.knowledge-checks .stack {flex:1 1 360px}
+.knowledge-checks h2 {margin-bottom:3px}
+.knowledge-checks p,.memory-next,.map-update,.map-scope {font-size:13px}
+.knowledge-memory .status-filters {padding:0 var(--pad) 15px;gap:7px}
+.knowledge-memory .status-filter {min-height:34px;font-size:13px;padding:6px 10px;box-shadow:none}
+.knowledge-memory .status-filter[aria-pressed=true] {color:var(--gold);background:var(--gold-bg)}
+.knowledge-memory .memory-health {
+  border:0;border-top:1px solid var(--rule);border-radius:0;box-shadow:none;background:transparent;padding-top:13px;
+}
+.knowledge-memory .mh-grid {margin:10px 0;gap:var(--pad)}
+.knowledge-memory .mh-head h2 {font-size:15px}
+.knowledge-memory .mh-foot {padding:9px 0}
+.knowledge-memory .mh-attention .mh-choice:first-child {font-size:14px}
+.knowledge-timing summary {border-top:1px solid var(--rule);padding:12px var(--pad);color:var(--soft);font-size:13px}
+.knowledge-list .filters {padding-block:14px;gap:9px}
+.knowledge-list .filters input:not([type=checkbox]) {max-width:none}
+.memory-next {padding:8px var(--pad);border-top:1px solid var(--rule);color:var(--soft)}
+.memory-next .button {color:var(--text)}
+.knowledge-list .memory-entry {padding-block:15px;scroll-margin-block:84px 20px}
+.knowledge-list .memory-entry:focus-within {background:var(--raised)}
+.knowledge-list .memory-entry p {margin:7px 0}
+.memory-details {min-width:0}
+.memory-details summary {width:fit-content;color:var(--soft);font-size:13px;margin-top:7px}
+.memory-details .evidence-guide {display:block;margin-top:7px;max-width:84ch}
+.memory-details .file-list code {min-width:0}
+
+/* Keep revision identity beside the counts throughout the whole map. */
+.knowledge-snapshot .map-meta {
+  display:flex;flex-wrap:wrap;gap:9px 18px;align-items:center;margin:0;padding:13px var(--pad);
+}
+.knowledge-snapshot .map-meta>.inline:first-child {color:var(--text);font-weight:550}
+.knowledge-snapshot .map-meta .text-link {margin-inline-start:auto}
+.map-statistics {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));border-top:1px solid var(--rule)}
+.map-statistics div {display:flex;align-items:center;justify-content:space-between;gap:7px;padding:14px var(--pad);min-width:0}
+.map-statistics div+div {border-left:1px solid var(--rule)}
+.map-statistics dt {color:var(--muted);font-size:13px}
+.map-statistics dd {font-weight:620;font-size:18px;line-height:1.3}
+.map-scope,.map-update {padding:11px var(--pad);border-top:1px solid var(--rule);color:var(--muted)}
+.map-update {color:var(--gold)}
+.knowledge-explorer .panel-top {padding-block:14px;min-height:0}
+.knowledge-explorer .map-browser>select {width:100%;margin-bottom:9px}
+.knowledge-explorer .map-browser .map-search {gap:7px}
+.knowledge-explorer .map-inspector {padding-block:17px}
+.knowledge-explorer .inspector-title {margin-bottom:8px}
+.knowledge-explorer .inspector-title h3 {min-width:0;overflow-wrap:anywhere;text-wrap:pretty}
+.knowledge-explorer .graph-scroll {background:var(--canvas);border-color:var(--rule)}
+.knowledge-explorer .file-node rect {fill:var(--raised);stroke:var(--border)}
+.knowledge-explorer .file-node.selected rect,.knowledge-explorer .file-node:is(:hover,:focus) rect {
+  fill:var(--gold-bg);stroke:var(--gold)
+}
+.knowledge-explorer .file-option span:last-child {min-width:0;overflow-wrap:anywhere}
+.knowledge-explorer .edge-lists {margin:14px 0;gap:14px var(--pad)}
+.knowledge-explorer .edge-lists section {min-width:0}
+.knowledge-explorer .edge-lists h4 {font:580 13px/1.5 Inter,system-ui;letter-spacing:0}
+.knowledge-explorer .edge-lists .file-option {padding:5px 3px;font-size:12px}
+.knowledge-explorer .edge-lists .file-option .dot {display:inline-block;width:6px;height:6px}
+.knowledge-explorer .edge-lists small {max-width:35%;font-size:12px}
+.knowledge-explorer .edge-lists summary {padding:6px 3px;color:var(--gold)}
+.knowledge-explorer .map-navigation {justify-content:flex-start;margin-bottom:13px;gap:6px 11px}
+.knowledge-explorer .map-navigation .map-load {margin-inline-start:auto}
+.knowledge-explorer .map-inspector .panel-copy {padding-inline:0}
+.knowledge-languages summary {padding:14px var(--pad)}
+.knowledge-languages .language-list {padding-block:0 15px}
+@container (max-width:520px) {
+  .knowledge-explorer .edge-lists {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:950px) {
+  .knowledge-memory .mh-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:720px) {
+  .knowledge-memory .mh-grid {grid-template-columns:minmax(0,1fr)}
+  .knowledge-checks {align-items:flex-start}
+  .knowledge-snapshot .map-meta .text-link {margin-inline-start:0}
+  .map-statistics {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .map-statistics div:nth-child(odd) {border-left:0}
+  .map-statistics div:nth-child(n+3) {border-top:1px solid var(--rule)}
+}
+@media(max-width:440px) {
+  .map-statistics div {flex-direction:column;align-items:flex-start;gap:4px;padding-block:10px}
+  .knowledge-checks .button,.knowledge-list .filters select {width:100%;flex-basis:100%}
+  .memory-next {gap:3px}
+  .memory-next .button {padding-inline:0}
+  .knowledge-explorer .map-navigation .map-load {margin-inline-start:0}
+}

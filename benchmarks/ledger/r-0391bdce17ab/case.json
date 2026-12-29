@@ -1,0 +1,18 @@
+{
+  "id": "r-0391bdce17ab",
+  "pair": "p-8868c7c00231",
+  "suite": "correctness",
+  "language": "python",
+  "title": "Calculate the next project digest slot directly",
+  "split": "holdout",
+  "expected": [
+    {
+      "path": "periods.py",
+      "start": 7,
+      "end": 7,
+      "category": "overnight-calendar",
+      "description": "Using the current weekday after midnight loses quiet time from the previous day's window and can invent a quiet period on the next day.",
+      "pattern": "(?i)((midnight|overnight|next day|across days|previous day|prior day|cross.day|yesterday|after 00).*(weekday|day|quiet|window|block|send|allow|digest|delay|slot|start)|(weekday|day|quiet|window|block|send|allow|digest|delay|slot|start).*(midnight|overnight|next day|across days|previous day|prior day|cross.day|yesterday|after 00))"
+    }
+  ]
+}

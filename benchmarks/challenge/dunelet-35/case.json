@@ -1,0 +1,9 @@
+{
+  "id": "dunelet-35",
+  "suite": "access",
+  "split": "holdout",
+  "language": "go",
+  "title": "Index active festival appointments for the daily reading desk",
+  "pair": "fair",
+  "expected": []
+}

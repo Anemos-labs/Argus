@@ -1,0 +1,9 @@
+{
+  "id": "slate-96",
+  "suite": "retention",
+  "split": "holdout",
+  "language": "go",
+  "title": "Account for rack space by opening day when scheduling returns",
+  "pair": "shelf",
+  "expected": []
+}

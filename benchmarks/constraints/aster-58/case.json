@@ -1,0 +1,9 @@
+{
+  "id": "aster-58",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "python",
+  "title": "Pack booth ballot priorities into one numeric key",
+  "pair": "booth-order",
+  "expected": []
+}

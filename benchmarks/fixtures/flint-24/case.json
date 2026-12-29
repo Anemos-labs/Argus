@@ -1,0 +1,18 @@
+{
+  "id": "flint-24",
+  "suite": "correctness",
+  "split": "dev",
+  "language": "go",
+  "title": "Use division to count bookmark packs",
+  "pair": "bundle",
+  "expected": [
+    {
+      "path": "bundle.go",
+      "start": 9,
+      "end": 9,
+      "category": "rounding",
+      "pattern": "(?i)multiple|divisib|exact(?:ly)? (?:full|divis|equal|fit)|extra (?:pack|bundle)|over[ -]?count|off[ -]by[ -]one|no remainder|round up",
+      "description": "An exact positive multiple of the pack width gets an extra empty bundle."
+    }
+  ]
+}

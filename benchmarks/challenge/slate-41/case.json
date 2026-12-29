@@ -1,0 +1,18 @@
+{
+  "id": "slate-41",
+  "suite": "retention",
+  "split": "holdout",
+  "language": "go",
+  "title": "Account for rack space by opening day when scheduling returns",
+  "pair": "shelf",
+  "expected": [
+    {
+      "path": "calendar/age.go",
+      "start": 9,
+      "end": 9,
+      "category": "hold-union",
+      "pattern": "(?i)overlap|double[ -]?(?:count|deduct|subtract|charge)|twice|same (?:day|date|opening)|multiple (?:desk|hold|pause)|duplicate (?:hold|pause)|union of (?:dates|hold)",
+      "description": "The calendar subtracts the same opening twice for overlapping holds and can keep a packet past its return date."
+    }
+  ]
+}

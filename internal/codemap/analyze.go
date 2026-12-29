@@ -1,0 +1,327 @@
+// Package codemap supplies incremental, source-only navigation hints for PR
+// reviewers. The only persisted revision is the trusted base commit.
+package codemap
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+)
+
+const (
+	maxFiles         = 12_000
+	maxSourceBytes   = 64 << 20
+	maxMetadataBytes = 20 << 20
+	maxFacts         = 500_000
+)
+
+// Request identifies an installation-scoped Git clone and its trusted baseline.
+// Base and Head must be full commit IDs. Omit Head for a baseline-only scan.
+// CacheDir is service-owned storage separate from all clones and agent mounts.
+type Request struct {
+	Dir, CacheDir    string
+	Installation     int64
+	RepositoryID     int64 // optional stable GitHub repository ID
+	Repo             string
+	Base, Head       string
+	MergeBase        string // optional PR fork point, distinct from the trusted tip
+	Rebuild          bool
+	SupportingInputs bool `json:"-"` // opt-in, in-memory offline replay hints
+}
+
+// Report gives totals for the baseline and bounded samples for the UI and
+// review. Edges point from source to dependency. In a PR, links include both
+// pre-change and post-change relationships, including deleted and new paths.
+type Report struct {
+	Base          string         `json:"base"`
+	Head          string         `json:"head,omitempty"`
+	Files         int            `json:"files"`
+	Edges         int            `json:"edges"`
+	Parsed        int            `json:"parsed"`
+	Reused        int            `json:"reused"`
+	Skipped       int            `json:"skipped"`
+	Languages     map[string]int `json:"languages"`
+	HeadParsed    int            `json:"head_parsed"`
+	Changed       int            `json:"changed"`
+	Impacted      int            `json:"impacted"`
+	Paths         []string       `json:"paths"`
+	Links         []Link         `json:"links"`
+	ChangedPaths  []string       `json:"changed_paths,omitempty"`
+	TestPaths     []string       `json:"test_paths,omitempty"`
+	ImpactedPaths []string       `json:"impacted_paths,omitempty"`
+	Partial       bool           `json:"partial"`
+	Truncated     bool           `json:"truncated"`
+	supporting    *supportingIndex
+}
+
+// Link is a directed local source dependency. Kind describes the evidence.
+type Link struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	Kind string `json:"kind"`
+}
+
+// Analyze updates the base map and overlays just the changed PR files. It
+// reads immutable Git objects, never repository instructions or working files.
+func Analyze(ctx context.Context, req Request) (Report, error) {
+	if err := ctx.Err(); err != nil {
+		return Report{}, err
+	}
+	req.Base, req.Head = strings.ToLower(req.Base), strings.ToLower(req.Head)
+	req.MergeBase = strings.ToLower(req.MergeBase)
+	if req.MergeBase != "" && (req.Head == "" || !isOID(req.MergeBase) || len(req.MergeBase) != len(req.Base)) {
+		return Report{}, errors.New("codemap: invalid PR merge base")
+	}
+	if !isOID(req.Base) || req.Head != "" && (!isOID(req.Head) || len(req.Head) != len(req.Base)) {
+		return Report{}, errors.New("codemap: expected full commit IDs")
+	}
+	g, err := openGit(req.Dir)
+	if err != nil {
+		return Report{}, err
+	}
+	store, err := openCache(req, g.dir)
+	if err != nil {
+		return Report{}, err
+	}
+	defer store.Close()
+	release, err := store.enter(ctx, false)
+	if err != nil {
+		return Report{}, err
+	}
+	defer release()
+	ids := []string{req.Base}
+	fork := req.Base
+	if req.MergeBase != "" {
+		fork = req.MergeBase
+	}
+	compare := req.Head != "" && req.Base != req.Head
+	if compare {
+		ids = append(ids, req.Head)
+		if fork != req.Base && fork != req.Head {
+			ids = append(ids, fork)
+		}
+	}
+	if err := g.commits(ctx, ids); err != nil {
+		return Report{}, err
+	}
+	var base *snapshot
+	if !req.Rebuild {
+		base, err = store.load(loadSnapshot)
+		if err != nil {
+			return Report{}, err
+		}
+	}
+	report := Report{Base: req.Base, Head: req.Head, Languages: map[string]int{}, Paths: []string{}, Links: []Link{}}
+	warm := base != nil && base.Base == req.Base
+	if warm {
+		report.Reused = len(base.Files)
+	} else {
+		t, err := g.tree(ctx, req.Base, "")
+		if err != nil {
+			return Report{}, err
+		}
+		index, err := g.index(ctx, t, base)
+		if err != nil {
+			return Report{}, err
+		}
+		base = &snapshot{
+			Version: cacheVersion, Scope: store.key, Base: req.Base,
+			Files: index.files, Skipped: index.skipped,
+		}
+		if err := ctx.Err(); err != nil {
+			return Report{}, err
+		}
+		report.Reused, report.Parsed = index.reused, index.parsed
+	}
+	report.Skipped, report.Files = base.Skipped, len(base.Files)
+	for p, f := range base.Files {
+		report.Languages[language(p)]++
+		report.Partial = report.Partial || f.Partial
+	}
+	if !warm {
+		base.resolved, err = resolve(ctx, base.Files)
+		if err != nil {
+			return Report{}, err
+		}
+		base.resolved.partial = base.resolved.partial || report.Partial || report.Skipped != 0
+		if err := ctx.Err(); err != nil {
+			return Report{}, err
+		}
+		if err := store.write(base); err != nil {
+			return Report{}, err
+		}
+	}
+	before := base.resolved
+	report.Edges = len(before.links)
+	report.Partial = before.partial
+	if !compare {
+		report.baseline(before)
+	} else {
+		delta, err := g.tree(ctx, fork, req.Head)
+		if err != nil {
+			return Report{}, err
+		}
+		newFiles, err := g.index(ctx, delta, base)
+		if err != nil {
+			return Report{}, err
+		}
+		// If a change leaves every binding intact, the baseline alone
+		// covers the candidate too. Avoid a second graph traversal.
+		var after graph
+		for _, change := range delta.files {
+			if sameBindings(base.Files[change.path], newFiles.files[change.path]) {
+				continue
+			}
+			overlay := maps.Clone(base.Files)
+			for _, edited := range delta.files {
+				delete(overlay, edited.path)
+			}
+			maps.Copy(overlay, newFiles.files)
+			after, err = resolve(ctx, overlay)
+			if err != nil {
+				return Report{}, err
+			}
+			break
+		}
+		for _, f := range newFiles.files {
+			report.Partial = report.Partial || f.Partial
+		}
+		report.HeadParsed = newFiles.parsed
+		report.Skipped += newFiles.skipped
+		report.Partial = report.Partial || after.partial || report.Skipped != 0
+		callers := report.impact(delta, before, after)
+		report.selectTests(delta, callers, base.Files, newFiles.files)
+		if req.SupportingInputs && fork == req.Base && !report.Partial && !report.Truncated {
+			report.supporting = report.indexSupporting(base, newFiles.files, after)
+		}
+	}
+	report.Truncated = report.Truncated || report.Partial
+	return report, ctx.Err()
+}
+
+func sameBindings(a, b *file) bool {
+	return a == b || a != nil && b != nil && a.Name == b.Name && a.BaseURL == b.BaseURL && a.Test == b.Test &&
+		a.CustomItems == b.CustomItems && slices.Equal(a.Local, b.Local) &&
+		slices.Equal(a.Imports, b.Imports) && slices.Equal(a.Defs, b.Defs) && slices.Equal(a.Uses, b.Uses)
+}
+
+type indexed struct {
+	files                   map[string]*file
+	parsed, reused, skipped int
+}
+
+// index reuses a record only for an identical blob and parser, even across
+// renames or many missing pushes. Process paths in a fixed order so the index
+// remains deterministic at the resource limits.
+func (g git) index(ctx context.Context, t tree, prior *snapshot) (indexed, error) {
+	result := indexed{files: map[string]*file{}, skipped: t.skipped}
+	prev := make(map[string]*file)
+	if prior != nil {
+		for p, f := range prior.Files {
+			prev[f.OID+parserKind(p)] = f
+		}
+	}
+	slices.SortFunc(t.files, func(a, b entry) int { return strings.Compare(a.path, b.path) })
+	var candidates []entry
+	var ids []string
+	sizes := make(map[string]int64)
+	for _, e := range t.files {
+		if e.oid == "" || language(e.path) == "" {
+			continue
+		}
+		if excluded(e.path) || len(candidates) >= maxFiles {
+			result.skipped++
+			continue
+		}
+		candidates = append(candidates, e)
+		if f := prev[e.oid+parserKind(e.path)]; f != nil {
+			sizes[e.oid] = int64(f.Size)
+		} else if _, ok := sizes[e.oid]; !ok {
+			sizes[e.oid] = -1
+			ids = append(ids, e.oid)
+		}
+	}
+	if err := g.batch(ctx, ids, false, func(id string, size int64, _ []byte) error {
+		sizes[id] = size
+		return nil
+	}); err != nil {
+		return indexed{}, err
+	}
+
+	ids = ids[:0]
+	selected := candidates[:0]
+	var total int64
+	for _, e := range candidates {
+		n := sizes[e.oid]
+		if n < 0 || n > maxFileBytes || total+n > maxSourceBytes {
+			result.skipped++
+			continue
+		}
+		total += n
+		selected = append(selected, e)
+		if prev[e.oid+parserKind(e.path)] == nil {
+			ids = append(ids, e.oid)
+		}
+	}
+
+	var weight, facts int
+	add := func(p string, f *file, reused bool) {
+		if f == nil {
+			result.skipped++
+			return
+		}
+		encoded, _ := json.Marshal(f)
+		// Account for the path too, including worst-case JSON escaping.
+		recordBytes := len(encoded) + 6*len(p) + 4
+		n := f.factCount()
+		if weight+recordBytes > maxMetadataBytes || facts+n > maxFacts {
+			result.skipped++
+			return
+		}
+		weight += recordBytes
+		facts += n
+		result.files[p] = f
+		if reused {
+			result.reused++
+		} else {
+			result.parsed++
+		}
+	}
+
+	// Interleave reused files with the streamed, missing blobs in path order.
+	consumeReused := func() {
+		for len(selected) != 0 {
+			e := selected[0]
+			f := prev[e.oid+parserKind(e.path)]
+			if f == nil {
+				return
+			}
+			add(e.path, f, true)
+			selected = selected[1:]
+		}
+	}
+	err := g.batch(ctx, ids, true, func(id string, size int64, data []byte) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		consumeReused()
+		if len(selected) == 0 || selected[0].oid != id || sizes[id] != size {
+			return errObject
+		}
+		e := selected[0]
+		selected = selected[1:]
+		add(e.path, parseFile(e.path, id, data), false)
+		return nil
+	})
+	if err != nil {
+		return indexed{}, err
+	}
+	consumeReused()
+	if len(selected) != 0 {
+		return indexed{}, errObject
+	}
+	return result, nil
+}

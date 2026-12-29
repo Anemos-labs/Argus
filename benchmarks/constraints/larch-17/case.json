@@ -1,0 +1,9 @@
+{
+  "id": "larch-17",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "javascript",
+  "title": "Generate numbered pick tags from a compact bin tally",
+  "pair": "tag-sequence",
+  "expected": []
+}

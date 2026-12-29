@@ -5,19 +5,82 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
-      - run: go test -race ./...
+      - run: go test -race -shuffle=on ./...
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: python3 -I -S -B deploy/isolated/releasecheck/test_release.py
+      - run: python3 -I -S -B deploy/isolated/releasecheck/test_profiles.py
+      - run: python3 benchmarks/fixtures/verify.py
+      - run: python3 benchmarks/challenge/verify.py
+      - run: python3 benchmarks/selfreview/verify.py
+      - run: python3 benchmarks/constraints/verify.py
+      - run: python3 -B -S benchmarks/continuity/verify.py
+      - run: python3 -I -B -S benchmarks/ledger/verify.py
+      - run: python3 -I -B -S benchmarks/variation/test_variation.py
+      - name: Validate review matrices without model access
+        run: |
+          go run ./cmd/argus-bench -split all -configs A,B,C,D,E,F,G,H
+          go run ./cmd/argus-bench -corpus benchmarks/challenge -split holdout -configs A,B,C,D,E,F,G,H
+          go run ./cmd/argus-bench -corpus benchmarks/selfreview -split holdout -configs A,B,C,D,E,F,G,H
+          go run ./cmd/argus-bench -corpus benchmarks/constraints -split holdout -configs A,B,C,D,E,F,G,H
+          go run ./cmd/argus-bench -corpus benchmarks/continuity -split holdout -configs A,B,C,D,E,F,G,H
+          go run ./cmd/argus-bench -corpus benchmarks/ledger -split holdout -configs A,B,C,D,E,F,G,H
+  browser:
+    # This Playwright release packages Chromium for Ubuntu 24.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tests/ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npx --no-install playwright install --with-deps chromium --only-shell
+      - run: npm test
+      - run: npm run test:embedded
   image:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: docker build -t reviewer .

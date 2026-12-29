@@ -1,0 +1,18 @@
+{
+  "id": "r-dbb96ec1fb96",
+  "pair": "p-5c1cfa8268a2",
+  "suite": "correctness",
+  "language": "javascript",
+  "title": "Roll up project counters from the delivery ledger",
+  "split": "holdout",
+  "expected": [
+    {
+      "path": "packets.js",
+      "start": 8,
+      "end": 8,
+      "category": "counter-identity",
+      "description": "Using only the repository as the line key makes the last counter in a packet overwrite the other counter for that repository.",
+      "pattern": "(?i)((counter|opened|finished|metric|measure).*(overwrit|dedup|merge|colli|clobber|key|lose|lost|drop|same packet|last|replace|conflat|omit|missing|underreport|undercount)|(overwrit|dedup|merge|colli|clobber|key|lose|lost|drop|same packet|last|replace|conflat|omit|missing|underreport|undercount).*(counter|opened|finished|metric|measure))"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "id": "moss-28",
+  "suite": "context",
+  "split": "dev",
+  "language": "go",
+  "title": "Simplify how proofs are sent to the wall layout",
+  "pair": "ink",
+  "expected": []
+}

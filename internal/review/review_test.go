@@ -18,25 +18,24 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/github"
+	"github.com/anemos-labs/argus/internal/github"
 )
 
-const findingsJSON = `{"scan":"review-20261028-0500-abcdef1","commit":"abcdef1234567","base":"0123456789","depth":"standard","phase":"done",
-"counts":{"files":1,"funcs":2,"lines":30,"shards":1,"points":3,"leads":3,"confirmed":1,"unproven":1,"rejected":1,"reproduced":1},
+const findingsJSON = `{"scan":"review-abcdef1","commit":"abcdef1234567","base":"0123456789","depth":"standard","phase":"done",
+"counts":{"files":1,"funcs":2,"lines":30,"shards":1,"mapped":1,"hunted":1,"points":3,"leads":3,"confirmed":1,"unproven":1,"rejected":1},
 "findings":[
-{"id":"L1","title":"Command injection in Ping","category":"command-injection","severity":"critical","status":"confirmed","impact":"critical","reach":"external","exploit":"trivial",
- "claim":"Anyone can run shell commands by sending host=x;id to /ping.","by":"hunter","fix":"Pass host as its own argument.",
- "trace":[{"file":"server/h.go","line":9,"quote":"host := q.Get(\"host\")","note":"from the query"},{"file":"server/h.go","line":10,"quote":"exec.Command(\"sh\", \"-c\", \"ping \"+host)","note":"into a shell"}],
- "verdicts":[{"by":"v1","role":"verifier","confirm":true,"note":"ok"},{"by":"v2","role":"defender","confirm":true,"note":"no guard"}],
- "proofs":[{"by":"tester","script":"curl ...","outcome":"reproduced","output":"SLEIPNIR-REPRODUCED uid=1000"}],
- "anchor":{"file":"server/h.go","line":10,"quote":"exec.Command(\"sh\", \"-c\", \"ping \"+host)"}},
-{"id":"L2","title":"Path traversal","category":"path-traversal","severity":"high","status":"unproven","claim":"Reads any file.","trace":[{"file":"server/h.go","line":20,"quote":"open(p)","note":"sink"}],"anchor":{"file":"server/h.go","line":20,"quote":"open(p)"}},
-{"id":"L3","title":"Not real","category":"injection","severity":"low","status":"rejected","claim":"x","trace":[{"file":"a","line":1,"quote":"x","note":"x"}]}
+{"id":"L1","title":"Offer remains active at expiry","category":"expiry-policy","severity":"high","status":"confirmed","impact":"Displays an expired offer.",
+ "claim":"The catalog ends an offer at the expiry minute, but the new comparison still includes that minute.","by":"reader","fix":"Use a strict upper bound.",
+ "trace":[{"file":"catalog/offers.go","line":9,"quote":"end := offer.End","note":"The end minute is exclusive."},{"file":"catalog/offers.go","line":10,"quote":"return now <= end","note":"Equality keeps the offer active."}],
+ "verdicts":[{"by":"v1","role":"reviewer","confirm":true,"note":"The end is exclusive."},{"by":"v2","role":"reviewer","confirm":true,"note":"Equality is included."}],
+ "anchor":{"file":"catalog/offers.go","line":10,"quote":"return now <= end"}},
+{"id":"L2","title":"Locale selection","category":"display","severity":"low","status":"unproven","claim":"A locale might be missing."},
+{"id":"L3","title":"Duplicate label","category":"display","severity":"low","status":"rejected","claim":"Possible duplicate."}
 ],
-"seams":[{"id":"X1","a":"S1","b":"lib/","edges":["E1"],"checked":"Ping hands host to lib.Run, which assumes it was validated","contract":[{"file":"server/h.go","line":10,"quote":"x"}]},
+"seams":[{"id":"X1","a":"S1","b":"clock/","edges":["E1"],"checked":"The catalog and clock both count whole minutes","contract":[{"file":"catalog/offers.go","line":10,"quote":"return now <= end"}]},
 {"id":"X2","a":"S1","b":"web/","edges":["E2"]}]}`
 
-const mapJSON = `{"nodes":[{"id":"S1","label":"server/h.go","kind":"shard","summary":"The ping handler | runs a shell"},{"id":"P1","kind":"point","label":"p"}]}`
+const mapJSON = `{"nodes":[{"id":"S1","label":"catalog/offers.go","kind":"shard","summary":"The catalog | filters offers by time"},{"id":"P1","kind":"point","label":"p"}]}`
 
 func writeReport(t *testing.T) string {
 	dir := t.TempDir()
@@ -55,8 +54,8 @@ func TestFormat(t *testing.T) {
 		t.Fatalf("inline %d, unproven %d", len(in), len(r.Unproven()))
 	}
 	c := Comment("o/r", r.Commit, "reviewer", in[0])
-	for _, want := range []string{"🔴 Critical", "Command injection", "https://github.com/o/r/blob/abcdef1234567/server/h.go#L10", "one of them arguing it was a false positive",
-		"reproduced in a sandbox", "Suggested fix", "Prompt for AI agents", "@reviewer review", "anemos-reviewer:finding " + Fingerprint(in[0])} {
+	for _, want := range []string{"🟠 High", "Expiry policy", "https://github.com/o/r/blob/abcdef1234567/catalog/offers.go#L10",
+		"Confirmed by 2 independent reviewers", "Suggested fix", "Prompt for AI agents", "@reviewer review", "anemos-reviewer:finding " + Fingerprint(in[0])} {
 		if !strings.Contains(c, want) {
 			t.Errorf("comment lacks %q:\n%s", want, c)
 		}
@@ -65,8 +64,11 @@ func TestFormat(t *testing.T) {
 		t.Error("a posted finding is not found again")
 	}
 	w := Walkthrough("o/r", r, "")
-	for _, want := range []string{WalkthroughMarker, "The ping handler \\| runs a shell", "**1 actionable finding**", "1 more confirmed by verifiers", "Path traversal", "1 lead was rejected", "`review-20261028-0500-abcdef1`",
-		"1 seam where the change meets other code", "| server/h.go ↔ lib/ | Ping hands host to lib.Run"} {
+	if strings.Contains(w, "Locale selection") || strings.Contains(w, "Duplicate label") {
+		t.Fatal("published an uncorroborated claim")
+	}
+	for _, want := range []string{WalkthroughMarker, "The catalog \\| filters offers by time", "**1 actionable finding**", "Withheld 1 suggestion", "1 lead was rejected", "`review-abcdef1`",
+		"1 seam where the change meets other code", "| catalog/offers.go ↔ clock/ | The catalog and clock"} {
 		if !strings.Contains(w, want) {
 			t.Errorf("walkthrough lacks %q:\n%s", want, w)
 		}
@@ -88,38 +90,27 @@ func TestFenceOutlastsBackticks(t *testing.T) {
 	}
 }
 
-func TestSlug(t *testing.T) {
-	g := "Review (standard) of the change from 0123456 to abcdef1: ...\n\nSpec: /w/src/.sleipnir/scan/review-20261028-0500-abcdef1/BRIEF.md"
-	if Slug(g) != "review-20261028-0500-abcdef1" || Slug("nothing") != "" {
-		t.Fatalf("slug: %q", Slug(g))
-	}
-}
-
-func TestEnvironKeepsGitHubOut(t *testing.T) {
-	t.Setenv("HEIMDALLM_API_KEY", "k")
-	t.Setenv("GITHUB_TOKEN", "secret")
-	t.Setenv("OTHER", "x")
-	env := strings.Join(Environ([]string{"HEIMDALLM_API_KEY", "GITHUB_TOKEN"}), "\n")
-	if !strings.Contains(env, "HEIMDALLM_API_KEY=k") || strings.Contains(env, "secret") || strings.Contains(env, "OTHER") {
-		t.Fatalf("env: %s", env)
-	}
-}
-
 // The review posts the confirmed finding once, inline on its anchor, and not again on the next push.
 func TestPostSkipsWhatWasPosted(t *testing.T) {
 	var mu sync.Mutex
 	var reviews []github.Review
 	var posted []string
+	var bodyReads int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/access_tokens"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"token": "t", "expires_at": time.Now().Add(time.Hour)})
+		case r.Method == http.MethodGet && r.URL.Path == "/app":
+			_ = json.NewEncoder(w).Encode(github.AppInfo{ID: 1, Slug: "argus"})
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pulls/3/reviews"):
+			bodyReads++
+			_ = json.NewEncoder(w).Encode([]github.Comment{})
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pulls/3/comments"):
-			var cs []map[string]any
+			cs := []map[string]any{}
 			for _, b := range posted {
-				cs = append(cs, map[string]any{"id": 1, "body": b, "user": map[string]string{"type": "Bot"}})
+				cs = append(cs, map[string]any{"id": 1, "body": b, "user": map[string]string{"type": "Bot", "login": "argus[bot]"}})
 			}
 			_ = json.NewEncoder(w).Encode(cs)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/pulls/3/reviews"):
@@ -141,43 +132,30 @@ func TestPostSkipsWhatWasPosted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gh, err := app.Client(context.Background(), 9)
+	gh, err := app.ClientFor(context.Background(), 9, "o/r")
 	if err != nil {
 		t.Fatal(err)
 	}
 	rep, _ := Load(writeReport(t))
 	rn := &Runner{App: app, Cfg: Config{Bot: "reviewer"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	pr := &github.PullRequest{Number: 3}
+	pr := &github.PullRequest{Number: 3, State: "open"}
+	pr.Head.SHA = rep.Commit
 	pr.Base.Repo.FullName = "o/r"
 	for range 2 {
 		if _, err := rn.post(context.Background(), gh, pr, rep); err != nil {
 			t.Fatal(err)
 		}
 	}
+	mu.Lock()
+	defer mu.Unlock()
+	if bodyReads != 1 {
+		t.Errorf("unnecessary review history requests on a duplicate push: %d total", bodyReads)
+	}
 	if len(reviews) != 1 || len(reviews[0].Comments) != 1 {
 		t.Fatalf("reviews: %+v", reviews)
 	}
 	c := reviews[0].Comments[0]
-	if c.Path != "server/h.go" || c.Line != 10 || c.Side != "RIGHT" || reviews[0].Event != "COMMENT" || reviews[0].CommitID != "abcdef1234567" {
+	if c.Path != "catalog/offers.go" || c.Line != 10 || c.Side != "RIGHT" || reviews[0].Event != "COMMENT" || reviews[0].CommitID != "abcdef1234567" {
 		t.Fatalf("comment: %+v", c)
-	}
-}
-
-// A team is never asked for fewer workers than sleipnir swarm accepts, and a failed swarm's last words are what the walkthrough
-// gives as the reason.
-func TestSwarmArgsAndLastLine(t *testing.T) {
-	rn := &Runner{Cfg: Config{Team: 4}}
-	if args := rn.swarmArgs("g"); args[1] != "8" {
-		t.Errorf("a team of 4 was asked as %q", args[1])
-	}
-	p := filepath.Join(t.TempDir(), "swarm.log")
-	if err := os.WriteFile(p, []byte("starting\nsleipnir: swarm: --swarm 4: a team has at least 8 workers\n\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := lastLine(p); got != "sleipnir: swarm: --swarm 4: a team has at least 8 workers" {
-		t.Errorf("lastLine = %q", got)
-	}
-	if lastLine(filepath.Join(t.TempDir(), "none")) != "" {
-		t.Error("a missing log has a last line")
 	}
 }

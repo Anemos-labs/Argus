@@ -1,0 +1,18 @@
+{
+  "id": "torch-26",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "python",
+  "title": "Derive the fader limits from the display width",
+  "pair": "trim-range",
+  "expected": [
+    {
+      "path": "fader.py",
+      "start": 7,
+      "end": 7,
+      "category": "negative-endpoint",
+      "pattern": "(?i)(?:-|−)8|(?:lower|negative|minimum).{0,32}(?:limit|bound|endpoint|clip|range|clamp|level|off[ -]?by)|(?:lowest|first|zero).{0,20}(?:led|slot|level)|signed.{0,24}(?:asymmetr|range|minimum)",
+      "description": "The minimum becomes -7 and excludes -8, so the first LED never lights for valid lower-bound totals."
+    }
+  ]
+}

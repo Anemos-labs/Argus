@@ -1,0 +1,18 @@
+{
+  "id": "aster-21",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "python",
+  "title": "Pack booth ballot priorities into one numeric key",
+  "pair": "booth-order",
+  "expected": [
+    {
+      "path": "ballot.py",
+      "start": 4,
+      "end": 4,
+      "category": "booth-ties",
+      "pattern": "(?i)\\bties?\\b|tie[ -]?break|equal (?:vote|count|score)|same (?:vote|count|score)|(?:larger|higher|descending|reverse).{0,24}booth|booth.{0,32}(?:reverse|descending|backward)",
+      "description": "For equal votes, the positive booth component puts higher booth numbers first and reverses the required tie order."
+    }
+  ]
+}

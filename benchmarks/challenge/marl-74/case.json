@@ -1,0 +1,9 @@
+{
+  "id": "marl-74",
+  "suite": "access",
+  "split": "holdout",
+  "language": "javascript",
+  "title": "Build a reusable assignment index for each anthology panel",
+  "pair": "byline",
+  "expected": []
+}

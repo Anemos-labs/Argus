@@ -1,0 +1,17 @@
+# Guarded file-only profile. Select this overlay instead of heimdallm.yml.
+# The reviewer provisions the provider key after authenticated setup.
+services:
+  broker:
+    command: ["guarded-broker"]
+    environment:
+      ARGUS_HEIMDALLM_IPV4: ${ARGUS_HEIMDALLM_IPV4:?pin api-staging.heimdallm.com}
+  reviewer:
+    environment:
+      ARGUS_MANAGED_PROVIDERS: "1"
+      HEIMDALLM_API_KEY_FILE: /run/argus-providers/heimdallm.key
+    volumes:
+      - type: bind
+        source: ${ARGUS_HOME:?set absolute ARGUS_HOME}/providers
+        target: /run/argus-providers
+        read_only: false
+        bind: {create_host_path: false}

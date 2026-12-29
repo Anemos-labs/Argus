@@ -1,0 +1,87 @@
+# Optional online build. Runtime containers remain unprivileged and isolated.
+ARG ARGUS_VERSION=dev
+FROM golang:1.26.10-bookworm@sha256:5de7c99eb78ca5e515a4c340235d0955ec5964a5071c492c15503d7c267da473 AS base
+WORKDIR /src
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+COPY go.mod ./
+
+FROM base AS proxy
+COPY deploy/isolated/egress ./deploy/isolated/egress
+RUN --network=none go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' \
+    -o /out/argus-egress ./deploy/isolated/egress
+
+FROM scratch AS egress
+COPY --from=proxy --chmod=0555 /out/argus-egress /argus-egress
+USER 65532:65532
+ENTRYPOINT ["/argus-egress"]
+
+FROM base AS harness
+# Pin the release and its module contents. Go verifies the transitive checksums.
+RUN go mod download -json github.com/anemos-labs/sleipnir@v1.22.2 > /tmp/module.json \
+    && grep -Fq '"Sum": "h1:gLeTZDlJ6QH1Dmt61y9rYwJz7iLG8n6EJr+mT6VQOuk="' /tmp/module.json \
+    && mkdir -p /out \
+    && cp "$(go env GOMODCACHE)/github.com/anemos-labs/sleipnir@v1.22.2/LICENSE" /out/SLEIPNIR-LICENSE \
+    && GOBIN=/out go install -trimpath -ldflags='-s -w -buildid=' github.com/anemos-labs/sleipnir/cmd/sleipnir@v1.22.2
+
+FROM base AS confined
+COPY deploy/fileonly ./deploy/fileonly
+RUN go mod download -json github.com/anemos-labs/sleipnir@v1.22.2 > /tmp/module.json \
+    && go run ./deploy/fileonly/compat "$(go env GOMODCACHE)/github.com/anemos-labs/sleipnir@v1.22.2" /tmp/argus-sleipnir /out \
+    && go build -C /tmp/argus-sleipnir -mod=readonly -trimpath -buildvcs=false \
+       -ldflags='-s -w -buildid= -X main.version=v1.22.2' -o /out/sleipnir ./cmd/sleipnir
+RUN --network=none go test -C /tmp/argus-sleipnir -mod=readonly -trimpath -buildvcs=false \
+    -run '^TestArgus' -count=1 -timeout=90s ./internal/session
+# Use the managed callback only for this binary. The ordinary CLI is built
+# without this overlay. Both login test packages use in-process fake issuers.
+RUN --network=none go test -C /tmp/argus-sleipnir -mod=readonly -trimpath -buildvcs=false \
+    -overlay=argus-login.json -run '^TestArgus' -count=1 -timeout=45s ./cmd/argus-login ./internal/chatgptauth \
+    && go build -C /tmp/argus-sleipnir -mod=readonly -trimpath -buildvcs=false \
+       -overlay=argus-login.json -ldflags='-s -w -buildid=' -o /out/argus-login ./cmd/argus-login
+RUN --network=none go build -trimpath -buildvcs=false \
+    -ldflags="-s -w -buildid= -X main.sleipnirSHA256=$(sha256sum /out/sleipnir | cut -d' ' -f1)" \
+    -o /out/argus-fileonly ./deploy/fileonly
+
+FROM base AS binaries
+ARG ARGUS_VERSION
+COPY cmd/reviewer ./cmd/reviewer
+COPY internal ./internal
+COPY deploy/sandbox ./deploy/sandbox
+RUN --network=none go build -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X main.version=${ARGUS_VERSION}" \
+    -o /out/reviewer ./cmd/reviewer \
+    && go build -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o /out/docker ./deploy/sandbox
+
+FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS runtime
+ARG ARGUS_VERSION
+LABEL org.opencontainers.image.revision="${ARGUS_VERSION}"
+RUN apk add --no-cache git ca-certificates && mkdir -p /usr/local/share/licenses/sleipnir
+COPY --from=binaries --chmod=0555 /out/reviewer /usr/local/bin/
+COPY benchmarks/fixtures /usr/share/argus/fixtures
+COPY benchmarks/challenge /usr/share/argus/challenge
+COPY benchmarks/selfreview /usr/share/argus/selfreview
+COPY benchmarks/constraints /usr/share/argus/constraints
+COPY benchmarks/continuity /usr/share/argus/continuity
+COPY benchmarks/ledger /usr/share/argus/ledger
+# A private build context can have a restrictive umask. Only the synthetic
+# fixtures need to be readable by the unprivileged service.
+RUN find /usr/share/argus -type d -exec chmod 0555 {} + \
+    && find /usr/share/argus -type f -exec chmod 0444 {} +
+ENV HOME=/tmp SLEIPNIR_BIN=/usr/local/bin/sleipnir REVIEWER_BENCH_CORPUS=/usr/share/argus/fixtures
+ENTRYPOINT ["/usr/local/bin/reviewer"]
+
+# The file-only variant contains no sandbox gateway client. The worker helper
+# checks the executable identity and establishes kernel restrictions per run.
+FROM runtime AS fileonly
+COPY --from=confined --chmod=0555 /out/sleipnir /out/argus-fileonly /out/argus-login /usr/local/bin/
+COPY --from=confined --chmod=0444 /out/SLEIPNIR-LICENSE /usr/local/share/licenses/sleipnir/LICENSE
+COPY --from=confined --chmod=0444 /out/SLEIPNIR-PROVENANCE /usr/local/share/licenses/sleipnir/PROVENANCE
+ENV ARGUS_WORKER_MODE=file-only
+USER 65532:65532
+
+FROM runtime AS live
+RUN apk add --no-cache bash
+# "docker" is a narrowly scoped sandbox RPC client. The Docker CLI and engine
+# socket are both absent. Never replace it with a general Docker client.
+COPY --from=binaries --chmod=0555 /out/docker /usr/local/bin/
+COPY --from=harness --chmod=0555 /out/sleipnir /usr/local/bin/
+COPY --from=harness --chmod=0444 /out/SLEIPNIR-LICENSE /usr/local/share/licenses/sleipnir/LICENSE
+USER 65532:65532

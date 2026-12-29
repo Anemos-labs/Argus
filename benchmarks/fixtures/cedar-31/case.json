@@ -1,0 +1,9 @@
+{
+  "id": "cedar-31",
+  "suite": "policy",
+  "split": "dev",
+  "language": "go",
+  "title": "Use an early return for future kite slots",
+  "pair": "kite",
+  "expected": []
+}

@@ -1,0 +1,9 @@
+{
+  "id": "r-b622a3488609",
+  "pair": "p-8868c7c00231",
+  "suite": "correctness",
+  "language": "python",
+  "title": "Calculate the next project digest slot directly",
+  "split": "holdout",
+  "expected": []
+}

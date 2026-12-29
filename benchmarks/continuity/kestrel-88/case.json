@@ -1,0 +1,9 @@
+{
+  "id": "kestrel-88",
+  "suite": "context",
+  "split": "holdout",
+  "language": "javascript",
+  "title": "Let the caption formatter receive the complete title set",
+  "pair": "kestrel",
+  "expected": []
+}

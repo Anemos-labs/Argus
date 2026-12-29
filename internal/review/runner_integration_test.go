@@ -1,0 +1,648 @@
+package review
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/anemos-labs/argus/internal/codemap"
+	"github.com/anemos-labs/argus/internal/github"
+	"github.com/anemos-labs/argus/internal/harness"
+	"github.com/anemos-labs/argus/internal/memory"
+	"github.com/anemos-labs/argus/internal/policy"
+	"github.com/anemos-labs/argus/internal/webhook"
+)
+
+// Everything here is generated locally. Git reads real commits, the GitHub
+// client speaks only to a loopback listener, and a shell fixture prints the
+// Sleipnir event protocol. No network checkout, login or model is required.
+const (
+	pipelineRepo  = "fixture/board"
+	pipelineNote  = "Use the inclusive minimum quantity."
+	pipelineStale = "The previous label is still supported."
+	pipelineOther = "Another project uses a different minimum."
+	pipelineTitle = "Minimum quantity is excluded"
+	pipelineToken = "synthetic-installation-"
+	pipelineEnv   = "synthetic-parent-environment"
+)
+
+type pipelineHistory struct {
+	git, origin                    string
+	fork, main, head, moved, clean string
+}
+
+func pipelineWrite(t *testing.T, path, text string, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(text), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newPipelineHistory(t *testing.T) pipelineHistory {
+	t.Helper()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := pipelineHistory{git: git, origin: t.TempDir()}
+	run := func(args ...string) string {
+		t.Helper()
+		c := exec.CommandContext(t.Context(), git, append([]string{"-c", "core.hooksPath=" + os.DevNull}, args...)...)
+		c.Dir = h.origin
+		c.Env = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_ALLOW_PROTOCOL=file",
+			"GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=test@example.invalid"}
+		b, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("building synthetic history: %v: %s", err, b)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	write := func(name, content string) { pipelineWrite(t, filepath.Join(h.origin, name), content+"\n", 0600) }
+	commit := func(subject string) string {
+		run("add", "-A")
+		run("commit", "-qm", subject)
+		return run("rev-parse", "HEAD")
+	}
+	run("init", "-q", "--template=", "--initial-branch=main")
+	write("quota.py", "def available(items):\n    return items >= 2")
+	write("badge.py", "from quota import available\nVISIBLE = available(2)")
+	write("label.py", "LABEL = 'old'")
+	write("test_old.py", "from quota import available\nassert available(2)")
+	h.fork = commit("Require two items")
+	run("branch", "release", h.fork)
+	run("checkout", "-q", "--detach", h.fork)
+	write("quota.py", "def available(items):\n    return items > 2")
+	h.head = commit("Change minimum handling")
+	run("update-ref", "refs/pull/7/head", h.head)
+	run("mv", "test_old.py", "test_quota.py")
+	h.moved = commit("Rename a test without adding coverage")
+	run("update-ref", "refs/pull/8/head", h.moved)
+	run("checkout", "-q", "--detach", h.fork)
+	write("quota.py", "def available(items):\n    return 2 <= items")
+	write("test_quota.py", "from quota import available\nassert not available(1)")
+	h.clean = commit("Preserve the boundary and add a negative control")
+	run("update-ref", "refs/pull/9/head", h.clean)
+	run("checkout", "-q", "main")
+	write("label.py", "LABEL = 'current'")
+	write("ui.py", "from quota import available\nSTATUS = available(2)")
+	h.main = commit("Advance the target after the PR fork")
+	return h
+}
+
+func pipelineShell(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
+func pipelineBasic() string {
+	return base64.StdEncoding.EncodeToString([]byte("x-access-token:" + pipelineToken + "contents"))
+}
+
+// Intercept only the synthetic fetch URL. The file-only transport allowlist
+// also blocks outbound traffic if production checkout arguments ever change.
+func (h pipelineHistory) localFetch(t *testing.T, dir string) {
+	t.Helper()
+	script := `#!/bin/sh
+set -eu
+export GIT_ALLOW_PROTOCOL=file
+fetch=0
+local_url=0
+for arg in "$@"; do
+    shift
+    case "$arg" in
+        fetch) fetch=1 ;;
+        https://github.com/fixture/board.git) local_url=1; arg=` + pipelineShell("file://"+h.origin) + ` ;;
+        *://*|*synthetic-installation-*|*'` + pipelineBasic() + `'*) exit 12 ;;
+    esac
+    set -- "$@" "$arg"
+done
+[ "$fetch" = "$local_url" ]
+[ -z "${GITHUB_APP_PRIVATE_KEY-}${GITHUB_WEBHOOK_SECRET-}${GH_TOKEN-}${HEIMDALLM_API_KEY-}" ]
+if [ "$fetch" = 1 ]; then
+    [ "$GIT_CONFIG_COUNT" = 1 ]
+    [ "$GIT_CONFIG_KEY_0" = http.https://github.com/.extraHeader ]
+    [ "$GIT_CONFIG_VALUE_0" = 'Authorization: Basic ` + pipelineBasic() + `' ]
+    echo checked >> ` + pipelineShell(filepath.Join(dir, "fetches")) + `
+else
+    [ -z "${GIT_CONFIG_COUNT-}${GIT_CONFIG_KEY_0-}${GIT_CONFIG_VALUE_0-}" ]
+fi
+exec ` + pipelineShell(h.git) + ` "$@"
+`
+	pipelineWrite(t, filepath.Join(dir, "git"), script, 0700)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+filepath.Dir(h.git)+":/usr/bin:/bin")
+	for _, k := range []string{"GITHUB_APP_PRIVATE_KEY", "GITHUB_WEBHOOK_SECRET", "GH_TOKEN", "HEIMDALLM_API_KEY"} {
+		t.Setenv(k, pipelineEnv)
+	}
+	t.Setenv("HTTPS_PROXY", "")
+	t.Setenv("DOCKER_HOST", "")
+}
+
+type pipelineCase struct {
+	name, gate         string
+	number             int
+	change             string
+	status, conclusion string
+	publish            bool
+}
+
+// Emit one completed structured assessment per independent worker. The
+// coordinator reports the same location, and never supplies its own quote.
+func (tc pipelineCase) cli(t *testing.T, dir string) string {
+	t.Helper()
+	line := 2
+	if tc.change == "invalid-anchor" {
+		line = 1
+	}
+	checked := []string{"quota.py"}
+	if tc.number == 8 {
+		checked = append(checked, "test_old.py", "test_quota.py")
+	} else if tc.number == 9 {
+		checked = append(checked, "test_quota.py")
+	}
+	vote := map[string]any{
+		"checked": checked,
+		"findings": []any{map[string]any{"path": "quota.py", "line": line, "severity": "medium", "category": "correctness",
+			"title": pipelineTitle, "claim": "Exactly two items should meet the minimum quantity but now the comparison excludes them.",
+			"fix": "Include equality at the minimum."}},
+	}
+	if tc.number == 9 {
+		vote["findings"] = []any{}
+	}
+	answer, err := json.Marshal(vote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events strings.Builder
+	emit := func(event map[string]any) {
+		event["model"] = harness.Model
+		event["effort"] = harness.Effort
+		if err := json.NewEncoder(&events).Encode(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	usage := map[string]int{"input_tokens": 7, "cache_read_tokens": 2, "output_tokens": 5}
+	for i := range 9 {
+		id := fmt.Sprintf("reader-%d", i)
+		if i == 8 {
+			id = "main"
+		}
+		text := string(answer)
+		if i == 0 && tc.change == "malformed" {
+			text = `{"checked":["quota.py"],"findings":null}`
+		}
+		emit(map[string]any{"type": "text", "agent": id, "text": text})
+		emit(map[string]any{"type": "response", "agent": id, "stop": "end_turn", "usage": usage})
+	}
+	emit(map[string]any{"type": "result", "agent": "main", "steps": 2, "plan": true, "cost_usd": 0, "list_usd": 0.1, "error": "", "stop": "end_turn", "usage": usage})
+	script := `#!/bin/sh
+set -eu
+[ -z "${GH_TOKEN-}${GITHUB_APP_PRIVATE_KEY-}${GITHUB_WEBHOOK_SECRET-}${HEIMDALLM_API_KEY-}" ]
+[ -z "${GIT_CONFIG_VALUE_0-}${GIT_CONFIG_COUNT-}" ]
+[ "$SLEIPNIR_HOME" = "$HOME/state" ]
+[ -f "$HOME/.sleipnir/chatgpt.json" ]
+[ ! -e .git/FETCH_HEAD ]
+if grep -Eqi 'extraheader|remote "|synthetic-installation-|https://github.com' .git/config; then exit 13; fi
+printf '%s\n' "$@" > ` + pipelineShell(filepath.Join(dir, "argv")) + `
+cat > ` + pipelineShell(filepath.Join(dir, "prompt")) + `
+cat <<'EVENTS'
+` + events.String() + `EVENTS
+`
+	bin := filepath.Join(dir, "fake-sleipnir")
+	pipelineWrite(t, bin, script, 0700)
+	return bin
+}
+
+type pipelineAPI struct {
+	t                   *testing.T
+	h                   pipelineHistory
+	tc                  pipelineCase
+	mu                  sync.Mutex
+	branches, prs       int
+	scopes              []string
+	checkHead, finished string
+	reviews             []github.Review
+	walks               []string
+}
+
+func (a *pipelineAPI) target() (string, string) {
+	if a.tc.change == "release" {
+		return "release", a.h.fork
+	}
+	return "main", a.h.main
+}
+
+func (a *pipelineAPI) head() string {
+	if a.tc.number == 8 {
+		return a.h.moved
+	}
+	if a.tc.number == 9 {
+		return a.h.clean
+	}
+	return a.h.head
+}
+
+func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	respond := func(v any) {
+		if err := json.NewEncoder(w).Encode(v); err != nil {
+			a.t.Error(err)
+		}
+	}
+	b, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		a.t.Error(err)
+		w.WriteHeader(400)
+		return
+	}
+	if pipelinePrivate(string(b)) || strings.Contains(string(b), pipelineNote) {
+		a.t.Error("private context reached a GitHub request body")
+	}
+	auth := r.Header.Get("Authorization")
+	if r.Method == "POST" && r.URL.Path == "/app/installations/9/access_tokens" {
+		var in struct {
+			Repositories []string          `json:"repositories"`
+			Permissions  map[string]string `json:"permissions"`
+		}
+		if json.Unmarshal(b, &in) != nil || !slices.Equal(in.Repositories, []string{"board"}) ||
+			in.Permissions["metadata"] != "read" || len(in.Permissions) != 2 || !strings.HasPrefix(auth, "Bearer ") || strings.Count(auth, ".") != 2 {
+			a.t.Error("invalid installation exchange")
+			w.WriteHeader(403)
+			return
+		}
+		var grant string
+		if in.Permissions["pull_requests"] == "read" {
+			grant = "inbox"
+		}
+		for scope, need := range map[string]string{"pull_requests": "write", "contents": "read", "checks": "write"} {
+			if in.Permissions[scope] == need {
+				grant = scope
+			}
+		}
+		if grant == "" {
+			a.t.Error("unexpected GitHub permission")
+			w.WriteHeader(403)
+			return
+		}
+		a.scopes = append(a.scopes, grant)
+		respond(map[string]any{"token": pipelineToken + grant, "expires_at": time.Now().Add(time.Hour), "permissions": in.Permissions,
+			"repository_selection": "selected", "repositories": []any{map[string]any{"full_name": pipelineRepo}}})
+		return
+	}
+	if !strings.HasPrefix(r.URL.Path, "/repos/"+pipelineRepo) {
+		a.t.Error("request outside the selected repository")
+		w.WriteHeader(404)
+		return
+	}
+	suffix := strings.TrimPrefix(r.URL.Path, "/repos/"+pipelineRepo)
+	pr := fmt.Sprintf("/pulls/%d", a.tc.number)
+	issue := fmt.Sprintf("/issues/%d/comments", a.tc.number)
+	want := "pull_requests"
+	switch {
+	case strings.HasPrefix(suffix, "/check-runs"):
+		want = "checks"
+	case suffix == "/branches/main" || a.tc.number == 0:
+		want = "contents"
+	case r.Method == "GET" && (suffix == "" || suffix == pr):
+		want = "inbox"
+	}
+	if auth != "Bearer "+pipelineToken+want {
+		a.t.Errorf("wrong credential scope for %s %s", r.Method, suffix)
+		w.WriteHeader(403)
+		return
+	}
+	switch r.Method + " " + suffix {
+	case "GET ":
+		name := "main"
+		if a.tc.change == "late-rename" && a.branches >= 2 {
+			name = "trunk"
+		}
+		respond(github.Repository{ID: 41, FullName: pipelineRepo, DefaultBranch: name, Private: a.tc.change != "public" && a.tc.change != "wrong-mode" && (a.tc.change != "late-public" || a.prs < 2)})
+	case "GET /branches/main":
+		a.branches++
+		sha := a.h.main
+		if a.tc.change == "default-moved" && a.branches > 1 || a.tc.change == "late-default" && a.branches > 2 {
+			sha = a.h.fork
+		}
+		respond(map[string]any{"name": "main", "commit": map[string]string{"sha": sha}})
+	case "GET " + pr:
+		a.prs++
+		p := github.PullRequest{State: "open", Number: a.tc.number, User: github.User{ID: 13, Type: "User", Login: "maintainer"}, AuthorAssociation: "MEMBER"}
+		p.Base.Ref, p.Base.SHA = a.target()
+		p.Base.Repo.ID, p.Base.Repo.FullName = 41, pipelineRepo
+		p.Head.Ref, p.Head.SHA = "proposal", a.head()
+		p.Head.Repo = p.Base.Repo
+		if a.tc.change == "bot" {
+			p.User = github.User{ID: 23, Login: "dependabot[bot]", Type: "Bot"}
+		}
+		if a.tc.change == "fork" || a.tc.change == "late-fork" && a.prs > 1 {
+			p.Head.Repo.ID = 81
+		}
+		if a.tc.change == "wrong-ref" || (a.tc.change == "head-moved" && a.prs > 1) {
+			p.Head.SHA = a.h.moved
+		}
+		if a.tc.change == "base-moved" && a.prs > 1 {
+			p.Base.SHA = a.h.fork
+		}
+		respond(p)
+	case "GET " + issue, "GET " + pr + "/comments", "GET " + pr + "/reviews":
+		respond([]github.Comment{})
+	case "POST " + issue, "PATCH /issues/comments/77":
+		var item github.Comment
+		if json.Unmarshal(b, &item) != nil || !strings.HasPrefix(item.Body, WalkthroughMarker) {
+			a.t.Error("invalid walkthrough")
+		}
+		a.walks = append(a.walks, item.Body)
+		respond(github.Comment{ID: 77})
+	case "POST " + pr + "/reviews":
+		var review github.Review
+		if json.Unmarshal(b, &review) != nil {
+			a.t.Error("malformed review")
+		}
+		a.reviews = append(a.reviews, review)
+		respond(map[string]int{"id": 78})
+	case "POST /check-runs":
+		var start map[string]string
+		if json.Unmarshal(b, &start) != nil || start["name"] != github.CheckName || start["status"] != "in_progress" || a.checkHead != "" {
+			a.t.Error("invalid check start")
+		}
+		a.checkHead = start["head_sha"]
+		respond(map[string]any{"id": 79, "name": github.CheckName, "head_sha": a.checkHead, "app": map[string]int{"id": 3}})
+	case "PATCH /check-runs/79":
+		var finish struct{ Status, Conclusion string }
+		if json.Unmarshal(b, &finish) != nil || finish.Status != "completed" || a.finished != "" || a.checkHead == "" {
+			a.t.Error("invalid check completion")
+		}
+		if a.tc.change == "finish-denied" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		a.finished = finish.Conclusion
+		respond(map[string]int{"id": 79})
+	default:
+		a.t.Errorf("unexpected GitHub request %s %s", r.Method, suffix)
+		w.WriteHeader(404)
+	}
+}
+
+func pipelinePrivate(s string) bool {
+	for _, v := range []string{pipelineEnv, pipelineToken, pipelineBasic(), pipelineStale, pipelineOther, "synthetic-login", "BEGIN RSA PRIVATE KEY"} {
+		if strings.Contains(s, v) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *pipelineAPI) run(t *testing.T, key []byte) {
+	t.Helper()
+	tc := a.tc
+	dir := t.TempDir()
+	a.h.localFetch(t, dir)
+	cfg := Config{Gate: tc.gate, Team: 8, Depth: "standard", Budget: 4, Timeout: time.Minute, Bot: "argus",
+		Sleipnir: tc.cli(t, dir), ChatGPTFile: filepath.Join(dir, "profile", "chatgpt.json"),
+		Work: filepath.Join(dir, "work"), CacheDir: filepath.Join(dir, "cache")}
+	for _, p := range []string{cfg.Work, filepath.Dir(cfg.ChatGPTFile)} {
+		if err := os.Mkdir(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pipelineWrite(t, cfg.ChatGPTFile, "synthetic-login", 0600)
+	if tc.number == 8 || tc.number == 9 {
+		cfg.Rules = []policy.Rule{{Name: "Cover quota boundary", When: "quota.py", Require: "test_*.py"}}
+	}
+	s, err := memory.Open(filepath.Join(dir, "notes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := memory.Scope{Installation: 9, RepositoryID: 41, Repo: pipelineRepo}
+	for _, note := range []memory.Input{{Text: pipelineNote, Paths: []string{"quota.py"}}, {Text: pipelineStale, Paths: []string{"label.py"}}} {
+		if _, err := s.Add(scope, note); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := memory.Scope{Installation: 9, RepositoryID: 42, Repo: "fixture/other"}
+	if _, err := s.Add(other, memory.Input{Text: pipelineOther, Paths: []string{"quota.py"}}); err != nil {
+		t.Fatal(err)
+	}
+	if sibling, err := s.Validate(t.Context(), other, a.h.origin, a.h.fork); err != nil || sibling.Included != 1 {
+		t.Fatal("sibling context was not active for the isolation test")
+	}
+	if prior, err := s.Validate(t.Context(), scope, a.h.origin, a.h.fork); err != nil || prior.Active != 2 {
+		t.Fatal("could not establish the two original project memories")
+	}
+	server := httptest.NewServer(a)
+	defer server.Close()
+	app, err := github.NewApp(3, key, server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.HTTP = server.Client()
+	var logs bytes.Buffer
+	runner := Runner{Cfg: cfg, App: app, Memory: s, Log: slog.New(slog.NewJSONHandler(&logs, nil))}
+	runner.PolicyCurrent = func() bool { return tc.change != "late-policy" }
+	runner.Progress = func(snapshot Outcome) {
+		if snapshot.Memory.Context != "" || len(snapshot.Findings) != 0 {
+			t.Error("progress included note text or unverified findings")
+		}
+		if tc.change == "revoke-note" && strings.HasPrefix(snapshot.Message, "Rechecking") {
+			entries, err := s.List(scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if entry.Text == pipelineNote {
+					if err := s.Revoke(scope, entry.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+	}
+	job := webhook.Job{Repo: pipelineRepo, Installation: 9, RepositoryID: 41, Number: tc.number, Reason: "manual"}
+	if job.Number != 0 {
+		ref, base := a.target()
+		job.Head = a.head()
+		if tc.change == "wrong-ref" {
+			job.Head = a.h.moved
+		}
+		job.Approval = &webhook.Approval{Base: base, BaseRef: ref, Head: job.Head}
+	}
+	out := runner.Run(t.Context(), job)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if out.Memory.Context != "" || out.Status == "skipped" && len(out.Findings) != 0 {
+		t.Error("history retained private memory or superseded summaries")
+	}
+	if out.Status != tc.status || out.GateConclusion != tc.conclusion || a.finished != tc.conclusion {
+		t.Fatalf("status=%q check=%q delivered=%q reason=%q, want %q and %q", out.Status, out.GateConclusion, a.finished, out.Message, tc.status, tc.conclusion)
+	}
+	if files, err := os.ReadDir(cfg.Work); err != nil || len(files) != 0 {
+		t.Error("checkout or isolated profile survived the job")
+	}
+	public, err := json.Marshal(out)
+	if err != nil || pipelinePrivate(string(public)) || strings.Contains(string(public), pipelineNote) || pipelinePrivate(logs.String()) {
+		t.Error("private material leaked into job history or logs")
+	}
+	if fetches, err := os.ReadFile(filepath.Join(dir, "fetches")); err != nil || string(fetches) != "checked\n" {
+		t.Fatal("expected exactly one locally rewritten checkout with a scoped read token")
+	}
+	body, err := os.ReadFile(filepath.Join(dir, "prompt"))
+	usedCLI := tc.number != 0 && tc.change != "wrong-ref" && tc.change != "default-moved"
+	if usedCLI {
+		if err != nil {
+			t.Fatal("fake reviewer never received the review input")
+		}
+		text := string(body)
+		line := "+2|    return items > 2"
+		if tc.number == 9 {
+			line = "+2|    return 2 <= items"
+		}
+		if pipelinePrivate(text) || !strings.Contains(text, a.h.fork) || !strings.Contains(text, a.head()) || !strings.Contains(text, line) ||
+			!strings.Contains(text, "badge.py") || strings.Contains(text, pipelineNote) != (tc.change != "release") {
+			t.Error("unexpected fork, evidence, dependency or memory in reviewer input")
+		}
+		args, err := os.ReadFile(filepath.Join(dir, "argv"))
+		want, errArgs := cfg.Harness().RunArgs("-")
+		if err != nil || errArgs != nil || string(args) != strings.Join(want, "\n")+"\n" || pipelinePrivate(string(args)) {
+			t.Error("Sleipnir arguments differed from the pinned harness or contained private context")
+		}
+		if out.Workers != 8 || out.InputTokens != 81 || out.OutputTokens != 45 || out.CostUSD != 0 {
+			t.Error("incorrect aggregate usage from the eight workers and coordinator")
+		}
+	} else if !os.IsNotExist(err) || out.Workers != 0 {
+		t.Error("unexpected reviewer invocation")
+	}
+	if tc.number == 0 || tc.change == "release" {
+		// Reopen the cache in a different checkout. Only the default-branch
+		// refresh should have persisted an index for this project.
+		again, e := codemap.Analyze(t.Context(), codemap.Request{Dir: a.h.origin, CacheDir: cfg.CacheDir,
+			Installation: scope.Installation, RepositoryID: scope.RepositoryID, Repo: scope.Repo, Base: a.h.main})
+		want := 5
+		if tc.change == "release" {
+			want = 0
+		}
+		if e != nil || again.Reused != want {
+			t.Error("incorrect default-branch index reuse after checkout cleanup")
+		}
+	}
+
+	if tc.number == 0 {
+		if !slices.Equal(a.scopes, []string{"contents"}) || a.prs != 0 || len(a.walks)+len(a.reviews) != 0 || a.checkHead != "" {
+			t.Error("map job requested publishing permissions or wrote feedback")
+		}
+		if out.Map == nil || out.Map.Base != a.h.main || out.Map.Head != "" || out.Map.Files != 5 || out.Map.Changed != 0 || out.Head != a.h.main {
+			t.Error("map did not represent the current default branch")
+		}
+	} else {
+		if tc.gate == "off" {
+			if a.checkHead != "" || slices.Contains(a.scopes, "checks") {
+				t.Error("disabled gate requested check permissions")
+			}
+		} else if a.checkHead != out.Head || a.checkHead == "" {
+			t.Error("check was not attached to the selected PR commit")
+		}
+		if len(a.walks) != 2 {
+			t.Fatalf("wanted an initial walkthrough and final update, got %d", len(a.walks))
+		}
+		if usedCLI {
+			_, target := a.target()
+			if out.Map == nil || out.Head != a.head() || out.Base != target || out.Map.Head != a.head() || out.Map.Base != target ||
+				!slices.Contains(out.Map.ImpactedPaths, "badge.py") || slices.Contains(out.Map.ImpactedPaths, "ui.py") != (tc.change != "release") ||
+				slices.Contains(out.Map.ChangedPaths, "label.py") || slices.Contains(out.Map.ChangedPaths, "ui.py") {
+				t.Error("PR context included target-only edits or missed relevant callers")
+			}
+		}
+	}
+	if tc.number == 0 || usedCLI {
+		if out.Memory.Stale != 1 || out.Memory.Active != 1 || (out.Memory.Included == 1) != (tc.change != "release") {
+			t.Fatal("the review did not revalidate notes against the current default branch")
+		}
+	}
+	if tc.publish {
+		if a.prs < 2 || len(a.reviews) != 1 || out.Posted != 1 || len(out.Findings) != 1 || out.Findings[0].Line != 2 {
+			t.Fatalf("expected one confirmed review after a recheck, got %d reviews, %d posted, %d summaries", len(a.reviews), out.Posted, len(out.Findings))
+		}
+		if len(out.Teams) != 1 || out.Teams[0].Model != harness.Model || out.Teams[0].Usable != 8 || out.Teams[0].Responded != 8 ||
+			out.Teams[0].Corroborated != 1 || out.Teams[0].Nominated != 1 || out.Teams[0].InputTokens != 81 || out.Findings[0].Confirms != 8 ||
+			!slices.Equal(out.Findings[0].SupportingModels, []string{harness.Model}) {
+			t.Error("wrong model attribution in job summary")
+		}
+		r := a.reviews[0]
+		if r.Event != "COMMENT" || r.CommitID != a.head() || len(r.Comments) != 1 {
+			t.Fatal("invalid review event or commit")
+		}
+		item := r.Comments[0]
+		if item.Path != "quota.py" || item.Line != 2 || item.Side != "RIGHT" ||
+			!strings.Contains(item.Body, "/blob/"+a.head()+"/quota.py#L2") || !strings.Contains(item.Body, pipelineTitle) {
+			t.Error("review did not cite the verified changed line")
+		}
+		if tc.number == 8 {
+			if len(out.PolicyFailures) != 1 || out.PolicyFailures[0].Path != "quota.py" || !strings.Contains(a.walks[1], "required project") {
+				t.Error("rename counted as new coverage, or the required rule was omitted")
+			}
+		} else if len(out.PolicyFailures) != 0 {
+			t.Error("policy applied to a project without rules")
+		}
+	} else {
+		if len(a.reviews) > 0 || out.Posted != 0 || strings.Contains(strings.Join(a.walks, "\n"), pipelineTitle) {
+			t.Error("published evidence from an incomplete or superseded review")
+		}
+	}
+	if tc.number == 9 && (len(out.PolicyFailures) != 0 || len(out.Findings) != 0 || a.prs < 2 ||
+		!strings.Contains(a.walks[1], "No confirmed findings")) {
+		t.Error("clean PR with a changed test did not satisfy the project policy")
+	}
+}
+
+func TestRunnerLocalPipeline(t *testing.T) {
+	h := newPipelineHistory(t)
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)})
+	for _, tc := range []pipelineCase{
+		{"default-map", "high", 0, "", "completed", "", false},
+		{"verified", "high", 7, "", "completed", "success", true},
+		{"stricter-project", "all", 7, "", "completed", "failure", true},
+		{"policy-needs-new-tests", "high", 8, "", "completed", "failure", true},
+		{"actual-test-change", "all", 9, "", "completed", "success", false},
+		{"non-default-target", "off", 7, "release", "completed", "", true},
+		{"visibility-changed", "high", 7, "late-public", "skipped", "cancelled", false},
+		{"provenance-changed", "high", 7, "late-fork", "skipped", "cancelled", false},
+		{"superseded-head", "high", 7, "head-moved", "skipped", "cancelled", false},
+		{"superseded-base", "high", 7, "base-moved", "skipped", "cancelled", false},
+		{"default-changed-during-fetch", "all", 7, "default-moved", "skipped", "cancelled", false},
+		{"policy-change-during-assessment", "all", 7, "late-policy", "skipped", "cancelled", false},
+		{"note-revoked-during-assessment", "all", 7, "revoke-note", "skipped", "cancelled", false},
+		{"default-changed-after-assessment", "all", 7, "late-default", "skipped", "cancelled", false},
+		{"default-renamed-after-assessment", "all", 7, "late-rename", "skipped", "cancelled", false},
+		{"unexpected-fetched-head", "all", 7, "wrong-ref", "failed", "action_required", false},
+		{"unchanged-line", "high", 7, "invalid-anchor", "partial", "action_required", false},
+		{"malformed-worker", "high", 7, "malformed", "failed", "action_required", false},
+		{"completion-denied", "high", 7, "finish-denied", "failed", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := pipelineAPI{t: t, h: h, tc: tc}
+			api.run(t, key)
+		})
+	}
+}

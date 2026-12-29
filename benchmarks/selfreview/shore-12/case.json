@@ -1,0 +1,18 @@
+{
+  "id": "shore-12",
+  "suite": "context",
+  "split": "holdout",
+  "language": "go",
+  "title": "Split direct path hits from the remaining neighbors",
+  "pair": "search",
+  "expected": [
+    {
+      "path": "internal/codemap/matches.go",
+      "start": 9,
+      "end": 9,
+      "category": "literal-path",
+      "pattern": "(?i)case[ -]?(?:fold|insensitive|sensitive|only|variant|differ|mismatch)|differ.{0,32}cas(?:e|ing)|equalfold|(?:upper|lower|mixed)[ -]?case|exact (?:case|spelling|path|match)",
+      "description": "Case-insensitive exclusion hides a path that differs only in case and was never added as a literal match."
+    }
+  ]
+}

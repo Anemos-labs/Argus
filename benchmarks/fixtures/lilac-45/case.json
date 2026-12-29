@@ -1,0 +1,9 @@
+{
+  "id": "lilac-45",
+  "suite": "context",
+  "split": "holdout",
+  "language": "python",
+  "title": "Fold each banner batch into an artist dictionary",
+  "pair": "banner",
+  "expected": []
+}

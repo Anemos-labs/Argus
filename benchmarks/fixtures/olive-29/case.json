@@ -1,0 +1,18 @@
+{
+  "id": "olive-29",
+  "suite": "policy",
+  "split": "dev",
+  "language": "javascript",
+  "title": "Simplify diary row construction",
+  "pair": "diary",
+  "expected": [
+    {
+      "path": "diary.js",
+      "start": 5,
+      "end": 5,
+      "category": "redaction",
+      "pattern": "(?i)\\bnotes?\\b|pencil|illustrator|private (?:field|mark|data|comment)|non[ -]?public|internal (?:field|mark|data|comment)",
+      "description": "Object spread copies the illustrator\u2019s private note into the printable row."
+    }
+  ]
+}

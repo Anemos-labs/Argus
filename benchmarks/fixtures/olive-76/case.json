@@ -1,0 +1,9 @@
+{
+  "id": "olive-76",
+  "suite": "policy",
+  "split": "dev",
+  "language": "javascript",
+  "title": "Simplify diary row construction",
+  "pair": "diary",
+  "expected": []
+}

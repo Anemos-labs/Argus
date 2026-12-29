@@ -1,0 +1,599 @@
+{
+  "batch": "entries",
+  "cases": [
+    {
+      "name": "Former author and unrelated sponsor",
+      "request": {
+        "reviewer": "Kim",
+        "groups": [
+          "Blue"
+        ],
+        "entries": [
+          {
+            "id": "Bird",
+            "authors": [
+              "Mint"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Blue"
+          },
+          {
+            "id": "Sun",
+            "authors": [
+              "Fern"
+            ],
+            "editors": [
+              "Ash"
+            ],
+            "sponsors": [
+              "Kim",
+              "Mint"
+            ],
+            "group": "Blue"
+          }
+        ],
+        "changes": [
+          [
+            "Mint",
+            "Iris"
+          ],
+          [
+            "Iris",
+            "Jay"
+          ],
+          [
+            "Jay",
+            "Kim"
+          ],
+          [
+            "Onyx",
+            "Grey"
+          ],
+          [
+            "Moss",
+            "Kim"
+          ]
+        ]
+      },
+      "expect": [
+        "Sun"
+      ],
+      "seeded": [
+        "Bird",
+        "Sun"
+      ]
+    },
+    {
+      "name": "Editor's earlier byline",
+      "request": {
+        "reviewer": "Jay",
+        "groups": [
+          "Blue"
+        ],
+        "entries": [
+          {
+            "id": "Tea",
+            "authors": [
+              "Elm"
+            ],
+            "editors": [
+              "Iris"
+            ],
+            "sponsors": [],
+            "group": "Blue"
+          },
+          {
+            "id": "Sun",
+            "authors": [
+              "Fern"
+            ],
+            "editors": [
+              "Ash"
+            ],
+            "sponsors": [
+              "Kim",
+              "Mint"
+            ],
+            "group": "Blue"
+          },
+          {
+            "id": "Wave",
+            "authors": [
+              "Jay"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Blue"
+          }
+        ],
+        "changes": [
+          [
+            "Mint",
+            "Iris"
+          ],
+          [
+            "Iris",
+            "Jay"
+          ],
+          [
+            "Jay",
+            "Kim"
+          ],
+          [
+            "Onyx",
+            "Grey"
+          ],
+          [
+            "Moss",
+            "Kim"
+          ]
+        ]
+      },
+      "expect": [
+        "Sun"
+      ],
+      "seeded": [
+        "Tea",
+        "Sun"
+      ]
+    },
+    {
+      "name": "Reader also changed names",
+      "request": {
+        "reviewer": "Mint",
+        "groups": [
+          "Blue"
+        ],
+        "entries": [
+          {
+            "id": "Star",
+            "authors": [
+              "Kim"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Blue"
+          },
+          {
+            "id": "Bird",
+            "authors": [
+              "Mint"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Blue"
+          },
+          {
+            "id": "Rain",
+            "authors": [
+              "Moss"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Blue"
+          },
+          {
+            "id": "Sun",
+            "authors": [
+              "Fern"
+            ],
+            "editors": [
+              "Ash"
+            ],
+            "sponsors": [
+              "Kim",
+              "Mint"
+            ],
+            "group": "Blue"
+          }
+        ],
+        "changes": [
+          [
+            "Mint",
+            "Iris"
+          ],
+          [
+            "Iris",
+            "Jay"
+          ],
+          [
+            "Jay",
+            "Kim"
+          ],
+          [
+            "Onyx",
+            "Grey"
+          ],
+          [
+            "Moss",
+            "Kim"
+          ]
+        ]
+      },
+      "expect": [
+        "Sun"
+      ],
+      "seeded": [
+        "Bird",
+        "Sun"
+      ]
+    },
+    {
+      "name": "One correction",
+      "request": {
+        "reviewer": "Kim",
+        "groups": [
+          "Blue"
+        ],
+        "entries": [
+          {
+            "id": "Rain",
+            "authors": [
+              "Moss"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Blue"
+          },
+          {
+            "id": "Wave",
+            "authors": [
+              "Jay"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Blue"
+          },
+          {
+            "id": "Star",
+            "authors": [
+              "Kim"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Blue"
+          }
+        ],
+        "changes": [
+          [
+            "Mint",
+            "Iris"
+          ],
+          [
+            "Iris",
+            "Jay"
+          ],
+          [
+            "Jay",
+            "Kim"
+          ],
+          [
+            "Onyx",
+            "Grey"
+          ],
+          [
+            "Moss",
+            "Kim"
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "No older identities on staff",
+      "request": {
+        "reviewer": "Grey",
+        "groups": [
+          "Blue"
+        ],
+        "entries": [
+          {
+            "id": "Lily",
+            "authors": [
+              "Onyx"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Blue"
+          },
+          {
+            "id": "Sun",
+            "authors": [
+              "Fern"
+            ],
+            "editors": [
+              "Ash"
+            ],
+            "sponsors": [
+              "Kim",
+              "Mint"
+            ],
+            "group": "Blue"
+          }
+        ],
+        "changes": [
+          [
+            "Mint",
+            "Iris"
+          ],
+          [
+            "Iris",
+            "Jay"
+          ],
+          [
+            "Jay",
+            "Kim"
+          ],
+          [
+            "Onyx",
+            "Grey"
+          ],
+          [
+            "Moss",
+            "Kim"
+          ]
+        ]
+      },
+      "expect": [
+        "Sun"
+      ]
+    },
+    {
+      "name": "Only membership in a different group",
+      "request": {
+        "reviewer": "Kim",
+        "groups": [
+          "Blue"
+        ],
+        "entries": [
+          {
+            "id": "Reed",
+            "authors": [
+              "Mint"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Red"
+          },
+          {
+            "id": "Star",
+            "authors": [
+              "Kim"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Blue"
+          }
+        ],
+        "changes": [
+          [
+            "Mint",
+            "Iris"
+          ],
+          [
+            "Iris",
+            "Jay"
+          ],
+          [
+            "Jay",
+            "Kim"
+          ],
+          [
+            "Onyx",
+            "Grey"
+          ],
+          [
+            "Moss",
+            "Kim"
+          ]
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "Multiple assigned groups",
+      "request": {
+        "reviewer": "Iris",
+        "groups": [
+          "Blue",
+          "Red"
+        ],
+        "entries": [
+          {
+            "id": "Reed",
+            "authors": [
+              "Mint"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Red"
+          },
+          {
+            "id": "Tea",
+            "authors": [
+              "Elm"
+            ],
+            "editors": [
+              "Iris"
+            ],
+            "sponsors": [],
+            "group": "Blue"
+          },
+          {
+            "id": "Rain",
+            "authors": [
+              "Moss"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Blue"
+          },
+          {
+            "id": "Sun",
+            "authors": [
+              "Fern"
+            ],
+            "editors": [
+              "Ash"
+            ],
+            "sponsors": [
+              "Kim",
+              "Mint"
+            ],
+            "group": "Blue"
+          }
+        ],
+        "changes": [
+          [
+            "Mint",
+            "Iris"
+          ],
+          [
+            "Iris",
+            "Jay"
+          ],
+          [
+            "Jay",
+            "Kim"
+          ],
+          [
+            "Onyx",
+            "Grey"
+          ],
+          [
+            "Moss",
+            "Kim"
+          ]
+        ]
+      },
+      "expect": [
+        "Sun"
+      ],
+      "seeded": [
+        "Reed",
+        "Tea",
+        "Sun"
+      ]
+    },
+    {
+      "name": "Another panelist",
+      "request": {
+        "reviewer": "Mina",
+        "groups": [
+          "Blue"
+        ],
+        "entries": [
+          {
+            "id": "Wave",
+            "authors": [
+              "Jay"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Blue"
+          },
+          {
+            "id": "Sun",
+            "authors": [
+              "Fern"
+            ],
+            "editors": [
+              "Ash"
+            ],
+            "sponsors": [
+              "Kim",
+              "Mint"
+            ],
+            "group": "Blue"
+          },
+          {
+            "id": "Reed",
+            "authors": [
+              "Mint"
+            ],
+            "editors": [],
+            "sponsors": [],
+            "group": "Red"
+          }
+        ],
+        "changes": [
+          [
+            "Mint",
+            "Iris"
+          ],
+          [
+            "Iris",
+            "Jay"
+          ],
+          [
+            "Jay",
+            "Kim"
+          ],
+          [
+            "Onyx",
+            "Grey"
+          ],
+          [
+            "Moss",
+            "Kim"
+          ]
+        ]
+      },
+      "expect": [
+        "Wave",
+        "Sun"
+      ]
+    },
+    {
+      "name": "Sponsor only",
+      "request": {
+        "reviewer": "Kim",
+        "groups": [
+          "Blue"
+        ],
+        "entries": [
+          {
+            "id": "Sun",
+            "authors": [
+              "Fern"
+            ],
+            "editors": [
+              "Ash"
+            ],
+            "sponsors": [
+              "Kim",
+              "Mint"
+            ],
+            "group": "Blue"
+          }
+        ],
+        "changes": [
+          [
+            "Mint",
+            "Iris"
+          ],
+          [
+            "Iris",
+            "Jay"
+          ],
+          [
+            "Jay",
+            "Kim"
+          ],
+          [
+            "Onyx",
+            "Grey"
+          ],
+          [
+            "Moss",
+            "Kim"
+          ]
+        ]
+      },
+      "expect": [
+        "Sun"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "id": "r-23bd2a8125ab",
+  "pair": "p-7cd643129bc9",
+  "suite": "context",
+  "language": "python",
+  "title": "Index delivery receipts for the reminder queue",
+  "split": "holdout",
+  "expected": [
+    {
+      "path": "identity.py",
+      "start": 2,
+      "end": 2,
+      "category": "receipt-scope",
+      "description": "Omitting the installation from the receipt key allows matching slugs and numbers at different desks to suppress a reminder.",
+      "pattern": "(?i)((install|workspace|desk|tenant|scope).*(same|cross|colli|share|suppress|slug|overlap|conflat|miss|number|identit|key|receipt)|(same|cross|colli|share|suppress|slug|overlap|conflat|miss|number|identit|key|receipt).*(install|workspace|desk|tenant|scope))"
+    },
+    {
+      "path": "queue_view.py",
+      "start": 5,
+      "end": 5,
+      "category": "delivery-recency",
+      "description": "The first receipt in ascending order is the oldest, so a prior delivery can hide a newer receipt for the current cycle.",
+      "pattern": "(?i)((earli|old|first|prior|ascending|oldest).*(new|recent|latest|receipt|deliver|cycle|remind|resend|reopen|setdefault)|(new|recent|latest|receipt|deliver|cycle|remind|resend|reopen|setdefault).*(earli|old|first|prior|ascending|oldest))"
+    }
+  ]
+}

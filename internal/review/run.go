@@ -2,335 +2,444 @@ package review
 
 import (
 	"context"
-	"encoding/base64"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
-	"github.com/anemos-labs/reviewer/internal/github"
-	"github.com/anemos-labs/reviewer/internal/webhook"
+	"github.com/anemos-labs/argus/internal/codemap"
+	"github.com/anemos-labs/argus/internal/github"
+	"github.com/anemos-labs/argus/internal/harness"
+	"github.com/anemos-labs/argus/internal/memory"
+	"github.com/anemos-labs/argus/internal/policy"
+	"github.com/anemos-labs/argus/internal/supply"
+	"github.com/anemos-labs/argus/internal/webhook"
 )
 
-// Config is how reviews run.
+// Config contains deployment settings and the effective project policy for
+// one review. Neither repository content nor a webhook can set these values.
 type Config struct {
-	// Work is where pull requests are cloned, one fresh directory per review. The Docker sandbox mounts the clone at its own
-	// path, so when the reviewer runs in a container this directory is bind-mounted at the same path on the host.
-	Work string
-	// Sleipnir is the sleipnir binary.
-	Sleipnir string
-	// Team is how many agents review; Depth the Sleipnir depth (survey, standard, deep).
-	Team  int
-	Depth string
-	// Model is the default model, and Roles the per-role models (role=model), as sleipnir swarm takes them.
-	Model string
-	Roles []string
-	// Budget caps a review's model spend in US dollars; Timeout its length.
-	Budget  float64
-	Timeout time.Duration
-	// Image is the sandbox image (empty: Sleipnir's default); Network lets reproducers reach the network.
-	Image   string
-	Network bool
-	// Env names the variables of the reviewer's environment the sleipnir process gets (the model keys). The GitHub token is
-	// never one of them.
-	Env []string
-	// Bot is the name comments mention to command a review.
-	Bot string
-	// Keep leaves the clone and its logs after a review, for debugging.
-	Keep bool
+	// Experimental evaluation profiles. Only the trusted benchmark planner
+	// selects them. Repository settings and webhook data cannot enable them.
+	Calibrated, Balanced                       bool
+	Restricted                                 bool
+	FileOnly                                   bool
+	RelatedPaths                               []string
+	Panel                                      bool
+	Gate, HeimdallmKey                         string
+	Models                                     []string
+	Rules                                      []policy.Rule
+	Work, CacheDir, Sleipnir, ChatGPTFile, Bot string
+	Team                                       int
+	Depth, Image                               string
+	Budget                                     float64
+	Timeout                                    time.Duration
 }
 
-// Runner runs reviews for the queue.
+func (c Config) Harness() harness.Config {
+	return harness.Config{FileOnly: c.FileOnly, EvidenceOnly: c.Restricted, Team: c.Team, Depth: c.Depth, Image: c.Image, Budget: c.Budget}
+}
+
+// Outcome contains only bounded summaries for the administrator. Raw prompts,
+// traces, command output and credentials never go into the job history.
+type Outcome struct {
+	Dependencies   *supply.Summary  `json:"dependencies,omitempty"`
+	Restricted     bool             `json:"restricted,omitempty"`
+	SupplyChain    []policy.Failure `json:"supplyChain,omitempty"`
+	SupplyReviewed string           `json:"supplyReviewed,omitempty"`
+	SupplyChecks   []string         `json:"supplyChecks,omitempty"`
+	BaseRef        string           `json:"baseRef,omitempty"`
+	CostUSD        float64          `json:"costUsd"`
+	GateConclusion string           `json:"gateConclusion,omitempty"`
+	PolicyFailures []policy.Failure `json:"policyFailures"`
+
+	Status  string          `json:"status"`
+	Message string          `json:"message"`
+	Head    string          `json:"head"`
+	Base    string          `json:"base"`
+	Map     *codemap.Report `json:"map"`
+	Memory  memory.Result   `json:"memory"`
+	// A map can have partial source coverage while every live memory
+	// was checked against the exact trusted default-branch commit.
+	MemoryVerified bool           `json:"memoryVerified,omitempty"`
+	Teams          []TeamEvidence `json:"teams,omitempty"`
+	Unresolved     int            `json:"unresolved"`
+	UnresolvedHigh int            `json:"unresolvedHigh"`
+	Findings       []Summary      `json:"findings"`
+	Workers        int            `json:"workers"`
+	InputTokens    int            `json:"inputTokens"`
+	OutputTokens   int            `json:"outputTokens"`
+	Posted         int            `json:"posted"`
+
+	// Only complete, untruncated summaries can participate in local history.
+	SummaryComplete bool `json:"summaryComplete,omitempty"`
+}
+
+type Summary struct {
+	// AnchorKey is private catalog data. Strip it before serving run details.
+	AnchorKey        string   `json:"anchorKey,omitempty"`
+	Confirms         int      `json:"confirms"`
+	SupportingModels []string `json:"supportingModels"`
+	Severity         string   `json:"severity"`
+	Category         string   `json:"category"`
+	Title            string   `json:"title"`
+	Path             string   `json:"path"`
+	Line             int      `json:"line"`
+}
+
 type Runner struct {
-	App *github.App
-	Cfg Config
-	Log *slog.Logger
+	App      *github.App
+	Cfg      Config
+	Log      *slog.Logger
+	Memory   *memory.Store
+	Progress func(Outcome)
+	// MaintenanceBranch is pinned by the service only for a map_refresh job.
+	MaintenanceBranch string
+	// PolicyCurrent rechecks the snapshot used for this job, without holding
+	// a service lock while checking out data or contacting providers.
+	PolicyCurrent func() bool
 }
 
-// Run reviews one pull request: it reads it again, says in the walkthrough that a review is running, clones the head, runs a
-// Sleipnir review of the change from the base, and posts the walkthrough and the confirmed findings. A review stopped by a newer
-// push says so and posts nothing else.
-func (rn *Runner) Run(ctx context.Context, j webhook.Job) {
-	log := rn.Log.With("repo", j.Repo, "pr", j.Number, "reason", j.Reason)
-	gh, err := rn.App.Client(ctx, j.Installation)
+// Run handles either a signed pull request or a trusted default-branch index
+// refresh (Number == 0). Every failure has an explicit non-clean outcome.
+func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
+	ctx, cancel := context.WithTimeout(parent, rn.Cfg.Timeout)
+	defer cancel()
+	maintenance := j.Reason == "map_refresh" || rn.MaintenanceBranch != ""
+	defaultBranch := rn.MaintenanceBranch
+	out = Outcome{Status: "running", Head: j.Head, Findings: []Summary{}}
+	defer func() { out.Memory = out.Memory.Summary() }()
+	// Run after cancellation and check finalization. Even a late publication
+	// failure must leave no verification on an incomplete review.
+	defer out.retainCompletedSupply()
+	progress := func(msg string) {
+		out.Message = msg
+		if rn.Progress != nil {
+			summary := out
+			summary.Memory = summary.Memory.Summary()
+			summary.retainCompletedSupply()
+			rn.Progress(summary)
+		}
+	}
+	finish := func(status, msg string) Outcome {
+		out.Status, out.Message = status, msg
+		return out
+	}
+	fail := func(msg string) Outcome { return finish("failed", msg) }
+	var gh *github.Client
+	var walk int64
+	var report *Report
+	var check *github.Client
+	var checkID int64
+	defer func() {
+		if checkID == 0 {
+			return
+		}
+		finishCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer stop()
+		conclusion, summary := gateResult(rn.Cfg.Gate, out)
+		if check.FinishCheck(finishCtx, j.Repo, checkID, conclusion, summary) != nil {
+			out.Status = "failed"
+			out.Message = "GitHub could not finalize the required check. Review the current revision again."
+			return
+		}
+		out.GateConclusion = conclusion
+	}()
+	defer func() {
+		interrupted := ctx.Err() != nil
+		if maintenance && (interrupted || !out.MemoryVerified) {
+			out.Map, out.Memory, out.MemoryVerified = nil, memory.Result{}, false
+		}
+		if interrupted && (maintenance || out.Status != "completed") {
+			if parent.Err() != nil {
+				out = finish("canceled", "The review was canceled or superseded.")
+			} else {
+				out = finish("partial", "The job reached its time limit. Coverage is incomplete.")
+			}
+		}
+		if walk != 0 && out.Status != "completed" {
+			notify, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer stop()
+			rn.update(notify, gh, j, walk, nil, fmt.Sprintf("Review of %s stopped. %s", short(out.Head), out.Message))
+		}
+	}()
+	if j.Installation < 1 || j.RepositoryID < 1 || !github.ValidRepo(j.Repo) || j.Number < 0 || rn.App == nil {
+		return fail("Invalid installation or project.")
+	}
+	if maintenance && !rn.maintenanceAllowed(ctx, j, defaultBranch) {
+		return finish("skipped", maintenanceStopped)
+	}
+	// Do not obtain a write grant, start Git, or contact a model while the
+	// provenance and revision of a PR are still unverified.
+	var err error
+	var metadata *github.Client
+	if j.Number == 0 {
+		metadata, err = rn.App.ReadOnlyClientFor(ctx, j.Installation, j.Repo)
+	} else {
+		metadata, err = rn.App.InboxClientFor(ctx, j.Installation, j.Repo)
+	}
 	if err != nil {
-		log.Error("github client", "err", err)
-		return
+		return fail("Could not obtain a repository-scoped GitHub credential.")
 	}
-	pr, err := gh.PR(ctx, j.Repo, j.Number)
+	var repo *github.Repository
+	if !maintenance {
+		repo, err = metadata.Repository(ctx, j.Repo)
+		if err != nil || repo.ID != j.RepositoryID || repo.Disabled || repo.Archived {
+			return fail("Project identity or access changed. Refresh the GitHub installation.")
+		}
+		defaultBranch = repo.DefaultBranch
+	}
+	var pr *github.PullRequest
+	reader := metadata
+	readPR := metadata.ReadPR
+	if j.Reason == "poll" {
+		// Both admission and publication require explicit visibility, draft
+		// and fork metadata when there is no signed event or operator preview.
+		readPR = metadata.ReadWatchPR
+	}
+	if j.Number != 0 {
+		pr, err = readPR(ctx, j.Repo, j.Number)
+		if err != nil || pr.Base.Repo.ID != j.RepositoryID {
+			return fail("Could not verify this pull request.")
+		}
+		out.Head, out.Base, out.BaseRef = pr.Head.SHA, pr.Base.SHA, pr.Base.Ref
+		out.Restricted = pr.NeedsApproval(repo)
+		if !admitted(j, pr, repo, rn.Cfg.FileOnly) {
+			return finish("skipped", "The revision or its origin is ineligible. Preview the current pull request in Argus.")
+		}
+		reader, err = rn.App.ReadOnlyClientFor(ctx, j.Installation, j.Repo)
+		if err != nil {
+			return fail("Could not obtain a read-only credential for the approved revision.")
+		}
+	}
+	trusted := j.Head
+	if maintenance {
+		out.BaseRef = defaultBranch
+	} else {
+		trusted, err = reader.BranchSHA(ctx, j.Repo, defaultBranch)
+		if err != nil {
+			return fail("Could not read the default branch.")
+		}
+	}
+	if pr != nil {
+		if rn.Cfg.Gate != "" && rn.Cfg.Gate != "off" {
+			check, err = rn.App.ChecksClientFor(ctx, j.Installation, j.Repo)
+			if err == nil {
+				checkID, err = check.StartCheck(ctx, j.Repo, pr.Head.SHA)
+			}
+			if err != nil || checkID == 0 {
+				return fail("Could not start the required check. Verify Checks write permission.")
+			}
+		}
+		if !out.Restricted {
+			gh, err = rn.App.ClientFor(ctx, j.Installation, j.Repo)
+			if err != nil {
+				return fail("Could not obtain review publication permission.")
+			}
+			if j.CommentID != 0 {
+				_ = gh.React(ctx, j.Repo, j.CommentID, "eyes")
+			}
+			walk = rn.walkthrough(ctx, gh, j, nil, fmt.Sprintf("Reviewing %s with %d agents at %s depth.", short(pr.Head.SHA), rn.Cfg.Team, rn.Cfg.Depth))
+		}
+	} else {
+		out.Head, out.Base = trusted, trusted
+	}
+	progress("Fetching and verifying Git revisions.")
+	dir, err := os.MkdirTemp(rn.Cfg.Work, "job-")
 	if err != nil {
-		log.Error("read pull request", "err", err)
-		return
+		return fail("The private workspace is unavailable.")
 	}
-	if pr.State != "open" || (pr.Draft && j.Reason != "command") {
-		log.Info("skipped", "state", pr.State, "draft", pr.Draft)
-		return
-	}
-	if j.CommentID != 0 {
-		_ = gh.React(ctx, j.Repo, j.CommentID, "eyes")
-	}
-	walk := rn.walkthrough(ctx, gh, j, nil, fmt.Sprintf("Reviewing `%s` (%d agents, %s depth). This comment updates when it is done.", short(pr.Head.SHA), rn.Cfg.Team, rn.Cfg.Depth))
-	rep, err := rn.review(ctx, gh, pr, log)
-	switch {
-	case ctx.Err() != nil:
-		rn.update(context.WithoutCancel(ctx), gh, j, walk, nil, fmt.Sprintf("The review of `%s` was stopped: a newer commit is being reviewed.", short(pr.Head.SHA)))
-		return
-	case err != nil:
-		log.Error("review", "err", err)
-		rn.update(ctx, gh, j, walk, rep, fmt.Sprintf("The review of `%s` failed: %s", short(pr.Head.SHA), oneLine(firstLine(err.Error()))))
-		return
-	}
-	posted, err := rn.post(ctx, gh, pr, rep)
+	defer os.RemoveAll(dir)
+	src := filepath.Join(dir, "src")
+	token, err := reader.FetchToken(ctx)
 	if err != nil {
-		log.Error("post review", "err", err)
+		return fail("The read-only checkout credential is unavailable.")
 	}
-	rn.update(ctx, gh, j, walk, rep, "")
+	if maintenance && !rn.maintenanceCurrent(ctx, reader, j, defaultBranch) {
+		return finish("skipped", maintenanceStopped)
+	}
+	mergeBase, err := checkout(ctx, token, j.Repo, defaultBranch, trusted, src, pr, out.Restricted)
+	if err != nil {
+		return fail("The checkout could not be verified. The branch may have moved.")
+	}
+	progress("Mapping dependencies against verified Git objects.")
+	// Only default-branch objects can establish memory evidence. Project access
+	// is bound to stable installation and repository IDs as well as full name.
+	if maintenance {
+		if !rn.maintenanceCurrent(ctx, reader, j, defaultBranch) {
+			return finish("skipped", maintenanceStopped)
+		}
+	} else if current, e := reader.BranchSHA(ctx, j.Repo, defaultBranch); e != nil || current != trusted {
+		return finish("skipped", "The default branch changed during checkout. Refresh the map.")
+	}
+	scope := memory.Scope{Installation: j.Installation, RepositoryID: j.RepositoryID, Repo: j.Repo}
+	req := codemap.Request{Dir: src, CacheDir: rn.Cfg.CacheDir, RepositoryID: j.RepositoryID, Repo: j.Repo, Installation: j.Installation, Base: trusted}
+	if pr != nil {
+		// Keep the default branch's reusable index separate from other targets.
+		req.Base, req.Head, req.MergeBase = pr.Base.SHA, pr.Head.SHA, mergeBase
+		if pr.Base.Ref != repo.DefaultBranch {
+			req.CacheDir = filepath.Join(dir, "target-cache")
+		}
+	}
+	mapping, err := codemap.Analyze(ctx, req)
+	if err != nil {
+		return fail("Could not build a verified dependency map.")
+	}
+	// Analysis may be expensive. Recheck the project before applying any
+	// memory updates. No network request runs under a map or memory lock.
+	if maintenance && !rn.maintenanceCurrent(ctx, reader, j, defaultBranch) {
+		return finish("skipped", maintenanceStopped)
+	}
+	out.Map = &mapping
+	if rn.Memory != nil && !out.Restricted {
+		focus := append(append([]string(nil), mapping.ChangedPaths...), mapping.ImpactedPaths...)
+		out.Memory, err = rn.Memory.ValidateFor(ctx, scope, src, trusted, focus)
+		if err != nil {
+			return fail("Project memory could not be verified. No stale context was used.")
+		}
+		if maintenance && !rn.maintenanceAllowed(ctx, j, defaultBranch) {
+			return finish("skipped", maintenanceStopped)
+		}
+		out.MemoryVerified = pr == nil
+		if pr != nil && pr.Base.Ref != repo.DefaultBranch {
+			out.Memory.Context = ""
+			out.Memory.Included, out.Memory.FocusedIncluded = 0, 0
+		}
+	}
+	if pr == nil {
+		if mapping.Partial {
+			return finish("partial", "Map refreshed with limited coverage. Check skipped files.")
+		}
+		return finish("completed", "Default branch indexed and memory revalidated.")
+	}
+	if !rn.requirements(ctx, src, mergeBase, j, &out) {
+		return finish("partial", "Could not verify the complete set of changes for dependency and project requirements.")
+	}
+	progress("Reviewing the change and its callers with Sleipnir.")
+	report, err = rn.scan(ctx, src, dir, pr, mergeBase, &out)
+	if err != nil {
+		return fail(err.Error())
+	}
+	if !complete(report) {
+		return finish("partial", "The review did not finish all required checks. Nothing was published.")
+	}
+	items, withheld := report.actionable()
+	progress("Rechecking the pull request and project before completing the review.")
+	latest, err := readPR(ctx, j.Repo, j.Number)
+	if err != nil {
+		return fail("Could not confirm the pull request is still current.")
+	}
+	if !sameRevision(pr, latest) {
+		return finish("skipped", "The pull request changed. Stale results were withheld.")
+	}
+	currentRepo, e := metadata.Repository(ctx, j.Repo)
+	if e != nil {
+		return fail("Could not recheck the project before completing the review.")
+	}
+	if currentRepo.ID != repo.ID || currentRepo.DefaultBranch != repo.DefaultBranch || currentRepo.Private != repo.Private ||
+		!admitted(j, latest, currentRepo, rn.Cfg.FileOnly) {
+		return finish("skipped", "Project access, visibility or review authorization changed. Preview the current revision again.")
+	}
+	if out.Memory.Included > 0 {
+		target, e := reader.BranchSHA(ctx, j.Repo, currentRepo.DefaultBranch)
+		if e != nil {
+			return fail("Could not recheck the default branch before publishing.")
+		}
+		valid, e := rn.Memory.Current(scope, target, out.Memory)
+		if e != nil {
+			return fail("Could not recheck the memory used by this review.")
+		}
+		if !valid {
+			return finish("skipped", "The default revision or the memory used in this review changed. Review again.")
+		}
+	}
+	if rn.PolicyCurrent != nil && !rn.PolicyCurrent() {
+		return finish("skipped", "Review policy changed. Run again under the current settings.")
+	}
+	// Only attach finding summaries after the final revision and note checks.
+	// Progress callbacks may still retain a previous outcome with the same
+	// slice. Copy before filling the model contribution counters.
+	out.Teams = append([]TeamEvidence(nil), out.Teams...)
+	out.Unresolved = report.Counts.Unproven
+	for _, f := range report.Unproven() {
+		if f.Severity == "high" || f.Severity == "critical" {
+			out.UnresolvedHigh++
+		}
+	}
+	out.recordSummaries(j, items, withheld)
+	// Public, external, automated and ambiguous changes never receive
+	// comments, model text or memory. Only our fixed check can leave Argus.
+	if out.Restricted {
+		if withheld > 0 {
+			return finish("partial", "Some findings lacked evidence. Review this revision manually.")
+		}
+		if out.supplyPending() {
+			return finish("completed", "Independent supply chain verification is required. Findings remain in Argus.")
+		}
+		return finish("completed", "Restricted review complete. Findings remain in Argus.")
+	}
+	out.Posted, err = rn.post(ctx, gh, latest, report)
+	if err != nil {
+		return fail("GitHub did not accept the review. Check permissions and retry.")
+	}
+	state := ""
+	if len(out.PolicyFailures) > 0 {
+		state = fmt.Sprintf("%d required project rules need attention. See Argus for details.", len(out.PolicyFailures))
+	}
+	if out.supplyPending() {
+		state = strings.TrimSpace(state + " Independent supply chain verification is required in Argus.")
+	}
+	if !rn.update(ctx, gh, j, walk, report, state) {
+		return fail("Could not publish the final walkthrough.")
+	}
 	if j.CommentID != 0 {
 		_ = gh.React(ctx, j.Repo, j.CommentID, "rocket")
 	}
-	log.Info("reviewed", "head", pr.Head.SHA, "phase", rep.Phase, "findings", len(rep.Inline()), "posted", posted)
+	if withheld > 0 {
+		walk = 0
+		return finish("partial", fmt.Sprintf("%d findings posted. %d lacked sufficient publication evidence.", out.Posted, withheld))
+	}
+	if out.supplyPending() {
+		return finish("completed", "Independent supply chain verification is required. Check the flagged inputs in Argus.")
+	}
+	if len(out.PolicyFailures) > 0 {
+		return finish("completed", fmt.Sprintf("%d project rules require attention. %d new findings posted.", len(out.PolicyFailures), out.Posted))
+	}
+	return finish("completed", fmt.Sprintf("Review complete. %d new findings posted.", out.Posted))
 }
 
-// walkthrough posts the walkthrough comment, or edits the one already there, and returns its id.
-func (rn *Runner) walkthrough(ctx context.Context, gh *github.Client, j webhook.Job, rep *Report, state string) int64 {
-	body := Walkthrough(j.Repo, rep, state)
-	cs, err := gh.Comments(ctx, j.Repo, j.Number)
-	if err == nil {
-		for _, c := range cs {
-			if c.User.Type == "Bot" && strings.Contains(c.Body, WalkthroughMarker) {
-				if err := gh.EditComment(ctx, j.Repo, c.ID, body); err != nil {
-					rn.Log.Warn("edit walkthrough", "err", err)
-				}
-				return c.ID
-			}
-		}
+func bound(s string, n int) string {
+	if sensitive.MatchString(s) {
+		return "Sensitive text omitted"
 	}
-	c, err := gh.Comment(ctx, j.Repo, j.Number, body)
-	if err != nil {
-		rn.Log.Warn("post walkthrough", "err", err)
-		return 0
+	s = strings.ToValidUTF8(s, "")
+	if len(s) <= n {
+		return s
 	}
-	return c.ID
+	return strings.ToValidUTF8(s[:n], "")
 }
 
-func (rn *Runner) update(ctx context.Context, gh *github.Client, j webhook.Job, id int64, rep *Report, state string) {
-	if id == 0 {
-		rn.walkthrough(ctx, gh, j, rep, state)
-		return
-	}
-	if err := gh.EditComment(ctx, j.Repo, id, Walkthrough(j.Repo, rep, state)); err != nil {
-		rn.Log.Warn("edit walkthrough", "err", err)
-	}
+func sameRevision(before, after *github.PullRequest) bool {
+	return before != nil && after != nil && after.State == "open" && before.Draft == after.Draft && before.Number == after.Number &&
+		before.Head.SHA == after.Head.SHA && before.Base.SHA == after.Base.SHA && before.Base.Ref == after.Base.Ref &&
+		before.Base.Repo.ID == after.Base.Repo.ID && strings.EqualFold(before.Base.Repo.FullName, after.Base.Repo.FullName)
 }
 
-// post posts a review with the confirmed findings not posted on an earlier commit, and returns how many it posted.
-func (rn *Runner) post(ctx context.Context, gh *github.Client, pr *github.PullRequest, rep *Report) (int, error) {
-	repo := pr.Base.Repo.FullName
-	old, err := gh.ReviewComments(ctx, repo, pr.Number)
-	if err != nil {
-		return 0, err
-	}
-	var bodies []string
-	for _, c := range old {
-		if c.User.Type == "Bot" {
-			bodies = append(bodies, c.Body)
-		}
-	}
-	seen := Posted(bodies)
-	var comments []github.ReviewComment
-	for _, f := range rep.Inline() {
-		if seen[Fingerprint(f)] {
-			continue
-		}
-		at := f.at()
-		c := github.ReviewComment{Path: at.File, Line: at.Line, Side: "RIGHT", Body: Comment(repo, rep.Commit, rn.Cfg.Bot, f)}
-		if end := at.Line + strings.Count(strings.TrimRight(at.Quote, "\n"), "\n"); end > at.Line {
-			c.StartLine, c.StartSide, c.Line = at.Line, "RIGHT", end
-		}
-		comments = append(comments, c)
-	}
-	if len(comments) == 0 { // nothing new: the walkthrough says where the review stands
-		return 0, nil
-	}
-	rv := github.Review{CommitID: rep.Commit, Event: "COMMENT", Body: ReviewBody(repo, rep, len(comments)), Comments: comments}
-	err = gh.PostReview(ctx, repo, pr.Number, rv)
-	var apiErr *github.Error
-	if errors.As(err, &apiErr) && apiErr.Status == 422 && len(comments) > 0 {
-		// a line GitHub does not show in the pull request's diff refuses the whole review: post the findings in its body
-		rv.Body, rv.Comments = ReviewBody(repo, rep, 0), nil
-		for _, c := range comments {
-			rv.Body += fmt.Sprintf("\n---\n\n`%s:%d`\n\n%s", c.Path, c.Line, c.Body)
-		}
-		err = gh.PostReview(ctx, repo, pr.Number, rv)
-	}
-	if err != nil {
-		return 0, err
-	}
-	return len(comments), nil
+func complete(r *Report) bool {
+	return r != nil && r.Phase == "done" && r.Counts.Shards > 0 && r.Counts.Mapped >= r.Counts.Shards && r.Counts.Hunted >= r.Counts.Shards && r.Counts.Open == 0
 }
 
-// review clones the pull request's head and runs the Sleipnir review in it. It returns the report even when the run ended early
-// (a timeout or the budget), as long as the review was created.
-func (rn *Runner) review(ctx context.Context, gh *github.Client, pr *github.PullRequest, log *slog.Logger) (*Report, error) {
-	dir, err := os.MkdirTemp(rn.Cfg.Work, fmt.Sprintf("%s-%d-", strings.ReplaceAll(pr.Base.Repo.FullName, "/", "-"), pr.Number))
-	if err != nil {
-		return nil, err
-	}
-	if !rn.Cfg.Keep {
-		defer os.RemoveAll(dir)
-	}
-	src := filepath.Join(dir, "src")
-	if err := clone(ctx, gh.Token, pr, src); err != nil {
-		return nil, err
-	}
-	goal, err := rn.sleipnir(ctx, src, nil, "scan", "--start", "--diff", pr.Base.SHA, "--depth", rn.Cfg.Depth)
-	if err != nil {
-		return nil, fmt.Errorf("start the review: %w", err)
-	}
-	goal = strings.TrimSpace(goal)
-	slug := Slug(goal)
-	if slug == "" {
-		return nil, fmt.Errorf("sleipnir printed no review goal: %q", firstLine(goal))
-	}
-	logf, err := os.Create(filepath.Join(dir, "swarm.log"))
-	if err != nil {
-		return nil, err
-	}
-	defer logf.Close()
-	rctx, cancel := context.WithTimeout(ctx, rn.Cfg.Timeout)
-	defer cancel()
-	_, runErr := rn.sleipnir(rctx, src, logf, rn.swarmArgs(goal)...)
-	rep, err := Load(filepath.Join(src, ".sleipnir", "scan", slug))
-	if err != nil {
-		return nil, errors.Join(runErr, err)
-	}
-	if runErr != nil && ctx.Err() == nil && !errors.Is(rctx.Err(), context.DeadlineExceeded) {
-		log.Warn("swarm ended with an error", "err", runErr)
-		if rep.Counts.Mapped == 0 && rep.Counts.Leads == 0 {
-			// The team never got to work (a flag sleipnir refused, a model it could not reach): the review failed, and the
-			// walkthrough says why instead of reporting a review that stopped part way.
-			return rep, fmt.Errorf("sleipnir swarm: %v: %s", runErr, lastLine(filepath.Join(dir, "swarm.log")))
-		}
-	}
-	return rep, nil
-}
-
-func (rn *Runner) swarmArgs(goal string) []string {
-	sb := "docker"
-	if rn.Cfg.Image != "" {
-		sb += "=" + rn.Cfg.Image
-	}
-	args := []string{"swarm", fmt.Sprint(max(rn.Cfg.Team, 8)), "--sandbox", sb, "--mode", "bypass"}
-	if rn.Cfg.Network {
-		args = append(args, "--sandbox-network")
-	}
-	if rn.Cfg.Budget > 0 {
-		args = append(args, "--budget-usd", fmt.Sprint(rn.Cfg.Budget))
-	}
-	if rn.Cfg.Model != "" {
-		args = append(args, "--model", rn.Cfg.Model)
-	}
-	for _, r := range rn.Cfg.Roles {
-		args = append(args, "--role-model", r)
-	}
-	return append(args, goal)
-}
-
-// lastLine is the last line of the file that is not empty, at most 300 bytes of it: what a failed sleipnir said last.
-func lastLine(path string) string {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-	l := strings.TrimSpace(lines[len(lines)-1])
-	if len(l) > 300 {
-		l = l[:300]
-	}
-	return l
-}
-
-// sleipnir runs the sleipnir binary in dir with only the configured variables of the environment, and returns its stdout (or
-// writes it to out).
-func (rn *Runner) sleipnir(ctx context.Context, dir string, out io.Writer, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, rn.Cfg.Sleipnir, args...)
-	cmd.Dir = dir
-	cmd.Env = Environ(rn.Cfg.Env)
-	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
-	cmd.WaitDelay = 30 * time.Second
-	var buf strings.Builder
-	if out != nil {
-		cmd.Stdout, cmd.Stderr = out, out
-	} else {
-		cmd.Stdout = &buf
-		cmd.Stderr = &limited{w: &buf, n: 4000}
-	}
-	err := cmd.Run()
-	return buf.String(), err
-}
-
-// Environ is the environment of the sleipnir process: what it needs to run (PATH, HOME, the Docker host) and the named
-// variables, nothing else.
-func Environ(names []string) []string {
-	keep := append([]string{"PATH", "HOME", "USER", "TMPDIR", "DOCKER_HOST", "DOCKER_CONFIG", "SSL_CERT_FILE", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"}, names...)
-	var env []string
-	for _, k := range keep {
-		if strings.HasPrefix(k, "GITHUB_") || k == "GH_TOKEN" {
-			continue
-		}
-		if v, ok := os.LookupEnv(k); ok {
-			env = append(env, k+"="+v)
-		}
-	}
-	return env
-}
-
-var slugRE = regexp.MustCompile(`(?m)^Spec: (?:.*[\\/])?\.sleipnir[\\/]scan[\\/]([a-z0-9][a-z0-9-]{0,62})[\\/]BRIEF\.md\s*$`)
-
-// Slug is the review a goal printed by sleipnir scan --start drives.
-func Slug(goal string) string {
-	if m := slugRE.FindStringSubmatch(goal); m != nil {
-		return m[1]
-	}
-	return ""
-}
-
-// clone fetches the pull request's head and its base commit into dir and checks the head out. The token goes to git through its
-// environment, never on a command line or into the clone's config, and git's hooks, fsmonitor and symbolic links are off so
-// nothing in the pull request runs on the reviewer's machine.
-func clone(ctx context.Context, token string, pr *github.PullRequest, dir string) error {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-	defer cancel()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	auth := "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))
-	url := "https://github.com/" + pr.Base.Repo.FullName + ".git"
-	safe := []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.symlinks=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always"}
-	steps := [][]string{
-		{"init", "-q"},
-		{"remote", "add", "origin", url},
-		{"fetch", "-q", "--no-tags", "--no-recurse-submodules", "origin", fmt.Sprintf("+refs/pull/%d/head:refs/remotes/origin/pr", pr.Number), "+refs/heads/" + pr.Base.Ref + ":refs/remotes/origin/base"},
-		{"checkout", "-q", "--detach", pr.Head.SHA},
-	}
-	for i, s := range steps {
-		cmd := exec.CommandContext(ctx, "git", append(safe, s...)...)
-		cmd.Dir = dir
-		cmd.Env = append(Environ(nil), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
-		if i == 2 {
-			cmd.Env = append(cmd.Env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader", "GIT_CONFIG_VALUE_0="+auth)
-		}
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("git %s: %v: %s", s[0], err, strings.ReplaceAll(strings.TrimSpace(string(out)), token, "***"))
-		}
-	}
-	return nil
+func (rn *Runner) scan(ctx context.Context, src, dir string, pr *github.PullRequest, mergeBase string, out *Outcome) (*Report, error) {
+	hints := out.Map.Context(12288) + "\n" + out.Memory.Context
+	cfg := rn.Cfg
+	cfg.Restricted = out.Restricted
+	cfg.RelatedPaths = out.Map.ImpactedPaths
+	report, stats, err := assess(ctx, cfg, src, dir, mergeBase, pr.Head.SHA, hints, out)
+	out.Workers, out.InputTokens, out.OutputTokens, out.CostUSD = stats.Workers, stats.InputTokens, stats.OutputTokens, stats.CostUSD
+	return report, err
 }
 
 type limited struct {
@@ -339,18 +448,10 @@ type limited struct {
 }
 
 func (l *limited) Write(p []byte) (int, error) {
-	if l.n <= 0 {
-		return len(p), nil
-	}
 	q := p[:min(len(p), l.n)]
 	l.n -= len(q)
 	if _, err := l.w.Write(q); err != nil {
 		return 0, err
 	}
 	return len(p), nil
-}
-
-func firstLine(s string) string {
-	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
-	return s
 }

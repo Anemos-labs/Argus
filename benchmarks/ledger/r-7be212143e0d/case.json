@@ -1,0 +1,9 @@
+{
+  "id": "r-7be212143e0d",
+  "pair": "p-323ee077ec9c",
+  "suite": "policy",
+  "language": "javascript",
+  "title": "Project the response journal into the assignment checklist",
+  "split": "holdout",
+  "expected": []
+}

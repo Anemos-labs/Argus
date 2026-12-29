@@ -1,0 +1,9 @@
+{
+  "id": "copper-15",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "go",
+  "title": "Extract summary counters from the finding matcher",
+  "pair": "matching",
+  "expected": []
+}

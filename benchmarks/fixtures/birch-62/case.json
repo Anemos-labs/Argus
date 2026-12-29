@@ -1,0 +1,18 @@
+{
+  "id": "birch-62",
+  "suite": "policy",
+  "split": "holdout",
+  "language": "go",
+  "title": "Combine ribbon decisions into a single expression",
+  "pair": "ribbon",
+  "expected": [
+    {
+      "path": "ribbon.go",
+      "start": 5,
+      "end": 5,
+      "category": "precedence",
+      "pattern": "(?i)paus(?:e|ed|ing)|precedence|short[ -]?circuit|associativ|suspend",
+      "description": "A jury vote displays a paused ribbon because the pause check only gates the crowd vote."
+    }
+  ]
+}

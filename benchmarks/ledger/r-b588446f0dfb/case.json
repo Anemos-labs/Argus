@@ -1,0 +1,18 @@
+{
+  "id": "r-b588446f0dfb",
+  "pair": "p-51bf1a4995a9",
+  "suite": "retention",
+  "language": "go",
+  "title": "Build history windows once per project",
+  "split": "holdout",
+  "expected": [
+    {
+      "path": "window.go",
+      "start": 8,
+      "end": 8,
+      "category": "bookmark-quota",
+      "description": "A newer bookmark consumes the project window and displaces an ordinary run that belongs inside the independent limit.",
+      "pattern": "(?i)((bookmark|pinn|starred|saved run|marked).*(limit|quota|window|slot|capacit|newest|count|unmarked|displace|crowd|evict|prun|hide|push|exclude|drop|older)|(limit|quota|window|slot|capacit|newest|count|unmarked|displace|crowd|evict|prun|hide|push|exclude|drop|older).*(bookmark|pinn|starred|saved run|marked))"
+    }
+  ]
+}

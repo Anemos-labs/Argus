@@ -1,0 +1,9 @@
+{
+  "id": "reed-83",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "javascript",
+  "title": "Simplify ticket sorting and batch selection",
+  "pair": "raffle",
+  "expected": []
+}

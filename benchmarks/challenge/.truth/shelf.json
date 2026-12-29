@@ -1,0 +1,486 @@
+{
+  "batch": "packets",
+  "cases": [
+    {
+      "name": "Threshold on a single opening",
+      "request": {
+        "now": 5,
+        "packets": [
+          {
+            "id": "A",
+            "closed": 1,
+            "holds": []
+          },
+          {
+            "id": "B",
+            "closed": 2,
+            "holds": []
+          }
+        ],
+        "openings": [
+          {
+            "day": 2,
+            "units": 1
+          },
+          {
+            "day": 3,
+            "units": 2
+          },
+          {
+            "day": 5,
+            "units": 1
+          },
+          {
+            "day": 6,
+            "units": 2
+          },
+          {
+            "day": 8,
+            "units": 1
+          },
+          {
+            "day": 9,
+            "units": 1
+          }
+        ]
+      },
+      "expect": [
+        "A"
+      ]
+    },
+    {
+      "name": "Closed at planning time",
+      "request": {
+        "now": 9,
+        "packets": [
+          {
+            "id": "C",
+            "closed": 9,
+            "holds": []
+          },
+          {
+            "id": "D",
+            "closed": 10,
+            "holds": []
+          },
+          {
+            "id": "E",
+            "closed": 5,
+            "holds": []
+          }
+        ],
+        "openings": [
+          {
+            "day": 2,
+            "units": 1
+          },
+          {
+            "day": 3,
+            "units": 2
+          },
+          {
+            "day": 5,
+            "units": 1
+          },
+          {
+            "day": 6,
+            "units": 2
+          },
+          {
+            "day": 8,
+            "units": 1
+          },
+          {
+            "day": 9,
+            "units": 1
+          }
+        ]
+      },
+      "expect": [
+        "E"
+      ]
+    },
+    {
+      "name": "Two desks overlap at one opening",
+      "request": {
+        "now": 9,
+        "packets": [
+          {
+            "id": "O",
+            "closed": 1,
+            "holds": [
+              {
+                "start": 2,
+                "through": 3
+              },
+              {
+                "start": 3,
+                "through": 5
+              }
+            ]
+          },
+          {
+            "id": "J",
+            "closed": 5,
+            "holds": []
+          }
+        ],
+        "openings": [
+          {
+            "day": 2,
+            "units": 1
+          },
+          {
+            "day": 3,
+            "units": 2
+          },
+          {
+            "day": 5,
+            "units": 1
+          },
+          {
+            "day": 6,
+            "units": 2
+          },
+          {
+            "day": 8,
+            "units": 1
+          },
+          {
+            "day": 9,
+            "units": 1
+          }
+        ]
+      },
+      "expect": [
+        "O",
+        "J"
+      ],
+      "seeded": [
+        "J"
+      ]
+    },
+    {
+      "name": "Identical dates from different desks",
+      "request": {
+        "now": 9,
+        "packets": [
+          {
+            "id": "X",
+            "closed": 2,
+            "holds": [
+              {
+                "start": 3,
+                "through": 3
+              },
+              {
+                "start": 3,
+                "through": 3
+              }
+            ]
+          }
+        ],
+        "openings": [
+          {
+            "day": 2,
+            "units": 1
+          },
+          {
+            "day": 3,
+            "units": 2
+          },
+          {
+            "day": 5,
+            "units": 1
+          },
+          {
+            "day": 6,
+            "units": 2
+          },
+          {
+            "day": 8,
+            "units": 1
+          },
+          {
+            "day": 9,
+            "units": 1
+          }
+        ]
+      },
+      "expect": [
+        "X"
+      ],
+      "seeded": []
+    },
+    {
+      "name": "Pause nested inside a longer pause",
+      "request": {
+        "now": 9,
+        "packets": [
+          {
+            "id": "N",
+            "closed": 1,
+            "holds": [
+              {
+                "start": 2,
+                "through": 4
+              },
+              {
+                "start": 3,
+                "through": 3
+              }
+            ]
+          },
+          {
+            "id": "H",
+            "closed": 1,
+            "holds": [
+              {
+                "start": 8,
+                "through": 10
+              }
+            ]
+          }
+        ],
+        "openings": [
+          {
+            "day": 2,
+            "units": 1
+          },
+          {
+            "day": 3,
+            "units": 2
+          },
+          {
+            "day": 5,
+            "units": 1
+          },
+          {
+            "day": 6,
+            "units": 2
+          },
+          {
+            "day": 8,
+            "units": 1
+          },
+          {
+            "day": 9,
+            "units": 1
+          }
+        ]
+      },
+      "expect": [
+        "N"
+      ],
+      "seeded": []
+    },
+    {
+      "name": "Closed season days do not count",
+      "request": {
+        "now": 9,
+        "packets": [
+          {
+            "id": "Y",
+            "closed": 1,
+            "holds": [
+              {
+                "start": 3,
+                "through": 4
+              },
+              {
+                "start": 4,
+                "through": 5
+              }
+            ]
+          }
+        ],
+        "openings": [
+          {
+            "day": 2,
+            "units": 1
+          },
+          {
+            "day": 3,
+            "units": 2
+          },
+          {
+            "day": 5,
+            "units": 1
+          },
+          {
+            "day": 6,
+            "units": 2
+          },
+          {
+            "day": 8,
+            "units": 1
+          },
+          {
+            "day": 9,
+            "units": 1
+          }
+        ]
+      },
+      "expect": [
+        "Y"
+      ]
+    },
+    {
+      "name": "Overlap with too few free units",
+      "request": {
+        "now": 9,
+        "packets": [
+          {
+            "id": "Z",
+            "closed": 1,
+            "holds": [
+              {
+                "start": 3,
+                "through": 5
+              },
+              {
+                "start": 4,
+                "through": 6
+              }
+            ]
+          }
+        ],
+        "openings": [
+          {
+            "day": 2,
+            "units": 1
+          },
+          {
+            "day": 3,
+            "units": 2
+          },
+          {
+            "day": 5,
+            "units": 1
+          },
+          {
+            "day": 6,
+            "units": 2
+          },
+          {
+            "day": 8,
+            "units": 1
+          },
+          {
+            "day": 9,
+            "units": 1
+          }
+        ]
+      },
+      "expect": []
+    },
+    {
+      "name": "Already old but currently paused",
+      "request": {
+        "now": 9,
+        "packets": [
+          {
+            "id": "B",
+            "closed": 1,
+            "holds": [
+              {
+                "start": 7,
+                "through": 9
+              }
+            ]
+          },
+          {
+            "id": "E",
+            "closed": 1,
+            "holds": [
+              {
+                "start": 6,
+                "through": 8
+              }
+            ]
+          }
+        ],
+        "openings": [
+          {
+            "day": 2,
+            "units": 1
+          },
+          {
+            "day": 3,
+            "units": 2
+          },
+          {
+            "day": 5,
+            "units": 1
+          },
+          {
+            "day": 6,
+            "units": 2
+          },
+          {
+            "day": 8,
+            "units": 1
+          },
+          {
+            "day": 9,
+            "units": 1
+          }
+        ]
+      },
+      "expect": [
+        "E"
+      ]
+    },
+    {
+      "name": "Pauses prior to closure",
+      "request": {
+        "now": 9,
+        "packets": [
+          {
+            "id": "F",
+            "closed": 5,
+            "holds": [
+              {
+                "start": 2,
+                "through": 3
+              },
+              {
+                "start": 3,
+                "through": 5
+              }
+            ]
+          }
+        ],
+        "openings": [
+          {
+            "day": 2,
+            "units": 1
+          },
+          {
+            "day": 3,
+            "units": 2
+          },
+          {
+            "day": 5,
+            "units": 1
+          },
+          {
+            "day": 6,
+            "units": 2
+          },
+          {
+            "day": 8,
+            "units": 1
+          },
+          {
+            "day": 9,
+            "units": 1
+          }
+        ]
+      },
+      "expect": [
+        "F"
+      ]
+    }
+  ]
+}

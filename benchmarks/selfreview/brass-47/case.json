@@ -1,0 +1,9 @@
+{
+  "id": "brass-47",
+  "suite": "context",
+  "split": "holdout",
+  "language": "go",
+  "title": "Extract installation lane selection from queue rotation",
+  "pair": "turns",
+  "expected": []
+}

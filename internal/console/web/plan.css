@@ -1,0 +1,45 @@
+.evaluation-dialog .plan-editor {min-width:0;border:0;margin:0;padding-top:10px}
+.evaluation-dialog .dialog-content {gap:13px}
+.evaluation-dialog .plan-tools {display:flex;align-items:center;flex-wrap:wrap;gap:3px 12px;justify-content:space-between}
+.evaluation-dialog .plan-tools button {padding-inline:6px;color:var(--soft)}
+.evaluation-dialog .evaluation-options {
+  grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;
+}
+.evaluation-dialog .evaluation-options>.field:first-child {grid-column:auto}
+.evaluation-dialog .evaluation-options select {width:100%;min-width:0}
+.evaluation-dialog .matrix {
+  padding:12px 14px 14px;gap:11px 14px;background:var(--canvas);border-radius:8px;
+}
+.evaluation-dialog .matrix legend {padding-inline:4px;font-size:13px;color:var(--soft)}
+.evaluation-dialog .trial-count {border-top:1px solid var(--border);padding-top:12px;gap:5px}
+.evaluation-dialog .trial-count small {line-height:1.55}
+.evaluation-dialog .plan-overview {display:grid;gap:7px}
+.evaluation-dialog .plan-overview h3 {font-size:18px}
+.evaluation-dialog .plan-overview .inline {justify-content:space-between}
+.evaluation-dialog .plan-overview p {color:var(--muted);font-size:13px}
+.plan-batch {background:var(--canvas);border:1px solid var(--border);border-radius:8px;padding:13px 15px;display:grid;gap:5px}
+.plan-batch .eyebrow {color:var(--soft)}
+.plan-batch strong {font:700 19px/1.35 var(--title);letter-spacing:-.02em}
+.plan-batch span {font-size:13px;color:var(--soft)}
+.plan-stats {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--rule);gap:1px}
+.plan-stats div {display:grid;gap:2px;padding:9px 13px;background:var(--panel)}
+.plan-stats dt {color:var(--muted);font-size:12px}
+.plan-stats dd {font-weight:600;font-size:16px}
+.evaluation-dialog .plan-footnote {color:var(--muted);font-size:12px}
+.evaluation-dialog .plan-confirm {display:grid;gap:12px}
+.evaluation-dialog .plan-issue {padding:0 22px 16px}
+@media (min-height:700px) {
+  .evaluation-dialog {scroll-padding-block:78px 122px}
+  .evaluation-dialog .plan-actions {position:sticky;bottom:0;background:var(--panel);z-index:1}
+}
+@media (max-width:490px) {
+  .plan-stats {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .plan-stats div,.plan-batch {padding:12px}
+  .evaluation-dialog .plan-actions .button {flex:1 0 auto}
+  .evaluation-dialog .plan-actions .primary {width:100%;order:1}
+  .evaluation-dialog .plan-issue {padding-inline:16px}
+}
+@media (max-width:400px) {
+  .evaluation-dialog .evaluation-options {grid-template-columns:minmax(0,1fr)}
+  .evaluation-dialog .plan-tools {display:grid;justify-items:start}
+}

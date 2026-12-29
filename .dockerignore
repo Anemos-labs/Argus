@@ -1,0 +1,32 @@
+# Allowing a parent directory includes all of its contents under Docker's
+# pattern rules. List source files explicitly to keep private state out.
+**
+!go.mod
+!go.sum
+!cmd/reviewer/*.go
+!internal/**/*.go
+!internal/console/web/*.html
+!internal/console/web/*.css
+!internal/console/web/*.svg
+!internal/console/web/*.js
+!internal/console/web/*.woff2
+!internal/console/web/*-LICENSE.txt
+!deploy/isolated/egress/*.go
+!deploy/fileonly/*.go
+!deploy/fileonly/compat/*.go
+!deploy/fileonly/compat/guard/*.go
+!deploy/sandbox/**/*.go
+**/*_test.go
+!benchmarks/fixtures/**
+!benchmarks/challenge/**
+!benchmarks/selfreview/**
+!benchmarks/constraints/**
+!benchmarks/continuity/**
+!benchmarks/ledger/**
+**/.env*
+**/.git
+**/.sleipnir
+**/secrets
+**/*.log
+**/*.pem
+**/*.key

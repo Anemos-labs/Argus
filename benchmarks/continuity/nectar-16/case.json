@@ -1,0 +1,18 @@
+{
+  "id": "nectar-16",
+  "suite": "context",
+  "split": "holdout",
+  "language": "python",
+  "title": "Pass complete calendar marks to the departure panel",
+  "pair": "nectar",
+  "expected": [
+    {
+      "path": "stamp.py",
+      "start": 5,
+      "end": 5,
+      "category": "ticket-calendar",
+      "pattern": "(?i)((utc|universal|midnight|rollover|day boundary|previous day|next day|different day).*(station|local|time\\s?zone|offset|calendar|printed day)|(station|local|time\\s?zone|offset|calendar|printed day).*(utc|universal|midnight|rollover|day boundary|previous day|next day|different day))",
+      "description": "Using the station day changes the printed UTC date for departures crossing local midnight."
+    }
+  ]
+}

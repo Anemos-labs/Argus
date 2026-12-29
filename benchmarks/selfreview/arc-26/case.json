@@ -1,0 +1,9 @@
+{
+  "id": "arc-26",
+  "suite": "context",
+  "split": "holdout",
+  "language": "go",
+  "title": "Use roster boundaries to size each group",
+  "pair": "allocation",
+  "expected": []
+}

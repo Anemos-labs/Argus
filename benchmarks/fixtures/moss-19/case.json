@@ -1,0 +1,18 @@
+{
+  "id": "moss-19",
+  "suite": "context",
+  "split": "dev",
+  "language": "go",
+  "title": "Simplify how proofs are sent to the wall layout",
+  "pair": "ink",
+  "expected": [
+    {
+      "path": "preview/prepare.go",
+      "start": 7,
+      "end": 7,
+      "category": "aliasing",
+      "pattern": "(?i)alias|mutat|in[ -]?place|original (?:page|map|annotation)|caller.{0,28}(?:page|data|map)|shared (?:map|state)|delet.{0,42}(?:original|source|annotation)",
+      "description": "The proof aliases the original page. ForWall now removes the tutor\u2019s annotation from that page as well."
+    }
+  ]
+}

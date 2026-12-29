@@ -1,0 +1,18 @@
+{
+  "id": "dunelet-91",
+  "suite": "access",
+  "split": "holdout",
+  "language": "go",
+  "title": "Index active festival appointments for the daily reading desk",
+  "pair": "fair",
+  "expected": [
+    {
+      "path": "roster/query.go",
+      "start": 7,
+      "end": 7,
+      "category": "appointment-overlap",
+      "pattern": "(?i)(?:same|different|separate|single|one|two|multiple|individual) (?:active )?(?:appointment|seat|row|grant|assignment)|intersect|overlap|cartesian|cross[ -]?(?:product|combination)|mix[ -]?(?:and[ -]?match|es|ing)|combin.{0,32}(?:zone|craft|appointment|assignment)",
+      "description": "Nonempty columns can combine a zone and craft from different appointments, even if no single seat covers the entry."
+    }
+  ]
+}

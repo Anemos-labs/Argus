@@ -1,0 +1,9 @@
+{
+  "id": "birch-11",
+  "suite": "policy",
+  "split": "holdout",
+  "language": "go",
+  "title": "Combine ribbon decisions into a single expression",
+  "pair": "ribbon",
+  "expected": []
+}

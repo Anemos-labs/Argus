@@ -1,0 +1,9 @@
+{
+  "id": "flint-67",
+  "suite": "correctness",
+  "split": "dev",
+  "language": "go",
+  "title": "Use division to count bookmark packs",
+  "pair": "bundle",
+  "expected": []
+}

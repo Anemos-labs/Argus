@@ -1,0 +1,9 @@
+{
+  "id": "alder-13",
+  "suite": "consent",
+  "split": "holdout",
+  "language": "python",
+  "title": "Group receipt lookups by edition before laying out the catalogue",
+  "pair": "folio",
+  "expected": []
+}

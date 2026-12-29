@@ -1,0 +1,413 @@
+{
+  "batch": "plates",
+  "cases": [
+    {
+      "name": "Separate print forms",
+      "request": {
+        "medium": "print",
+        "plates": [
+          {
+            "id": "Lake",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Tao"
+            ]
+          },
+          {
+            "id": "Kite",
+            "edition": 2,
+            "credits": [
+              "Mira"
+            ]
+          },
+          {
+            "id": "Reef",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Tao",
+              "Aya"
+            ]
+          }
+        ],
+        "receipts": [
+          {
+            "artist": "Mira",
+            "edition": 2,
+            "medium": "print"
+          },
+          {
+            "artist": "Tao",
+            "edition": 2,
+            "medium": "print"
+          }
+        ]
+      },
+      "expect": [
+        "Lake",
+        "Kite"
+      ]
+    },
+    {
+      "name": "One signer uses two forms",
+      "request": {
+        "medium": "print",
+        "plates": [
+          {
+            "id": "Kite",
+            "edition": 2,
+            "credits": [
+              "Mira"
+            ]
+          },
+          {
+            "id": "Lake",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Tao"
+            ]
+          },
+          {
+            "id": "Reef",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Tao",
+              "Aya"
+            ]
+          }
+        ],
+        "receipts": [
+          {
+            "artist": "Mira",
+            "edition": 2,
+            "medium": "both"
+          },
+          {
+            "artist": "Mira",
+            "edition": 2,
+            "medium": "print"
+          }
+        ]
+      },
+      "expect": [
+        "Kite"
+      ],
+      "seeded": [
+        "Kite",
+        "Lake"
+      ]
+    },
+    {
+      "name": "Third artist undecided",
+      "request": {
+        "medium": "print",
+        "plates": [
+          {
+            "id": "Lake",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Tao"
+            ]
+          },
+          {
+            "id": "Reef",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Tao",
+              "Aya"
+            ]
+          },
+          {
+            "id": "Kite",
+            "edition": 2,
+            "credits": [
+              "Mira"
+            ]
+          }
+        ],
+        "receipts": [
+          {
+            "artist": "Mira",
+            "edition": 2,
+            "medium": "both"
+          },
+          {
+            "artist": "Mira",
+            "edition": 2,
+            "medium": "print"
+          },
+          {
+            "artist": "Tao",
+            "edition": 2,
+            "medium": "print"
+          }
+        ]
+      },
+      "expect": [
+        "Lake",
+        "Kite"
+      ],
+      "seeded": [
+        "Lake",
+        "Reef",
+        "Kite"
+      ]
+    },
+    {
+      "name": "Web proof includes only broad grants",
+      "request": {
+        "medium": "web",
+        "plates": [
+          {
+            "id": "Kite",
+            "edition": 2,
+            "credits": [
+              "Mira"
+            ]
+          },
+          {
+            "id": "Lake",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Tao"
+            ]
+          }
+        ],
+        "receipts": [
+          {
+            "artist": "Mira",
+            "edition": 2,
+            "medium": "both"
+          },
+          {
+            "artist": "Mira",
+            "edition": 2,
+            "medium": "print"
+          },
+          {
+            "artist": "Tao",
+            "edition": 2,
+            "medium": "print"
+          }
+        ]
+      },
+      "expect": [
+        "Kite"
+      ]
+    },
+    {
+      "name": "Skip an older edition",
+      "request": {
+        "medium": "print",
+        "plates": [
+          {
+            "id": "Lake",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Tao"
+            ]
+          },
+          {
+            "id": "Field",
+            "edition": 1,
+            "credits": [
+              "Tao"
+            ]
+          }
+        ],
+        "receipts": [
+          {
+            "artist": "Mira",
+            "edition": 2,
+            "medium": "print"
+          },
+          {
+            "artist": "Tao",
+            "edition": 1,
+            "medium": "both"
+          }
+        ]
+      },
+      "expect": [
+        "Field"
+      ]
+    },
+    {
+      "name": "One artist fills two roles",
+      "request": {
+        "medium": "print",
+        "plates": [
+          {
+            "id": "Map",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Mira"
+            ]
+          },
+          {
+            "id": "Lake",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Tao"
+            ]
+          }
+        ],
+        "receipts": [
+          {
+            "artist": "Mira",
+            "edition": 2,
+            "medium": "print"
+          },
+          {
+            "artist": "Mira",
+            "edition": 2,
+            "medium": "print"
+          }
+        ]
+      },
+      "expect": [
+        "Map"
+      ]
+    },
+    {
+      "name": "Every artist signed",
+      "request": {
+        "medium": "print",
+        "plates": [
+          {
+            "id": "Reef",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Tao",
+              "Aya"
+            ]
+          },
+          {
+            "id": "Lake",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Tao"
+            ]
+          },
+          {
+            "id": "Kite",
+            "edition": 2,
+            "credits": [
+              "Mira"
+            ]
+          }
+        ],
+        "receipts": [
+          {
+            "artist": "Mira",
+            "edition": 2,
+            "medium": "print"
+          },
+          {
+            "artist": "Mira",
+            "edition": 2,
+            "medium": "both"
+          },
+          {
+            "artist": "Tao",
+            "edition": 2,
+            "medium": "print"
+          },
+          {
+            "artist": "Aya",
+            "edition": 2,
+            "medium": "both"
+          }
+        ]
+      },
+      "expect": [
+        "Reef",
+        "Lake",
+        "Kite"
+      ]
+    },
+    {
+      "name": "Missing forms",
+      "request": {
+        "medium": "print",
+        "plates": [
+          {
+            "id": "Kite",
+            "edition": 2,
+            "credits": [
+              "Mira"
+            ]
+          },
+          {
+            "id": "Lake",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Tao"
+            ]
+          }
+        ],
+        "receipts": []
+      },
+      "expect": []
+    },
+    {
+      "name": "Duplicate broad and web forms",
+      "request": {
+        "medium": "web",
+        "plates": [
+          {
+            "id": "Lake",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Tao"
+            ]
+          },
+          {
+            "id": "Reef",
+            "edition": 2,
+            "credits": [
+              "Mira",
+              "Tao",
+              "Aya"
+            ]
+          }
+        ],
+        "receipts": [
+          {
+            "artist": "Mira",
+            "edition": 2,
+            "medium": "both"
+          },
+          {
+            "artist": "Mira",
+            "edition": 2,
+            "medium": "web"
+          },
+          {
+            "artist": "Aya",
+            "edition": 2,
+            "medium": "both"
+          }
+        ]
+      },
+      "expect": [],
+      "seeded": [
+        "Lake",
+        "Reef"
+      ]
+    }
+  ]
+}

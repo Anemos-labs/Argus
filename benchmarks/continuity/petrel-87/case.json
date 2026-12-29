@@ -1,0 +1,9 @@
+{
+  "id": "petrel-87",
+  "suite": "context",
+  "split": "holdout",
+  "language": "go",
+  "title": "Move remaining-seat arithmetic into the admission helper",
+  "pair": "petrel",
+  "expected": []
+}

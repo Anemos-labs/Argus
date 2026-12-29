@@ -1,0 +1,486 @@
+import {h, icon, anchor, button, iconButton, field, modal, muted, toast, tick} from './ui.js';
+import {overview} from './overview.js';
+import {reviews, reviewDetail, reviewFilters, reviewsPath} from './reviews.js';
+import {projects} from './projects.js';
+import {settings} from './readiness.js';
+import {memory, codeMap} from './knowledge.js';
+import {evaluations} from './evaluations.js';
+import {operations} from './operations.js';
+import {sample} from './sample.js';
+
+const root = document.querySelector('#app');
+const pages = {
+  overview: ['Overview', overview],
+  reviews: ['Reviews', reviews],
+  operations: ['Performance', operations],
+  projects: ['Projects', projects],
+  map: ['Code map', codeMap],
+  memory: ['Memory', memory],
+  evaluations: ['Evaluations', evaluations],
+  settings: ['Settings', settings]
+};
+
+let snapshot;
+let stateTag = '';
+let demo;
+let scope = '';
+let view = {};
+let sequence = 0;
+let sessionEpoch = 0;
+let fetched = '';
+let failure = '';
+let updating = false;
+let pending = false;
+let drawer;
+let runtimeCheck;
+
+const logo = () => h('div', 'brand', h('img', {src: './icon.svg', width: 29, height: 29, alt: ''}), 'Argus');
+const owner = repo => repo.split('/')[0];
+const organizations = projects => [...new Set(projects.map(project => owner(project.repo)))].sort();
+
+async function request(path, data, tag = '') {
+  const write = data !== undefined;
+  // A PR list can use eight seconds to obtain a grant and twenty to read GitHub.
+  const timeout = write ? 65000 : path.endsWith('/pulls') ? 32000 : 15000;
+  const res = await fetch('/api/' + path, {
+    method: write ? 'POST' : 'GET',
+    headers: write ? {'Content-Type': 'application/json', 'X-Argus': '1'} : tag ? {'If-None-Match':tag} : {},
+    body: write ? (data instanceof ArrayBuffer ? data : JSON.stringify(data)) : undefined,
+    signal: AbortSignal.timeout(timeout),
+    cache: 'no-store', credentials: 'same-origin', redirect: 'error', mode: 'same-origin'
+  });
+  if (res.status === 304 && path === 'state' && tag) return {unchanged:true, tag};
+  if (!res.ok) {
+    const reason = (await res.json().catch(() => null))?.error;
+    const err = new Error(res.status === 429 ?
+      'Too many requests. Try again in ' + (Number(res.headers.get('Retry-After')) || 60) + ' seconds.' :
+      reason || 'The server returned HTTP ' + res.status + '.');
+    err.status = res.status;
+    throw err;
+  }
+  if (path === 'state') {
+    const data = await res.json();
+    const observed = res.headers.get('X-Argus-Observed-At');
+    if (observed) for (const p of data.projects || []) p.memoryHealthAsOf = observed;
+    return {data, tag:res.headers.get('ETag') || ''};
+  }
+  return res.json();
+}
+
+// The access token is exchanged for an HttpOnly session through a same-origin
+// request. Neither the credential nor any review data goes to browser storage.
+function signIn(message = '') {
+  sessionEpoch++;
+  sequence++;
+  snapshot = demo = runtimeCheck = undefined;
+  fetched = failure = scope = stateTag = '';
+  pending = updating = false;
+  view = {};
+  drawer = undefined;
+  document.querySelectorAll('dialog').forEach(el => el.close());
+  document.querySelector('#notices').replaceChildren();
+  if (location.hash) history.replaceState(null, '', location.pathname);
+  document.title = 'Sign in · Argus';
+  const error = h('div', {role: 'alert', class: 'form-error', hidden: !message}, message);
+  const input = h('input', {type: 'password', autocomplete: 'off', required: true,
+    autocapitalize: 'off', spellcheck: 'false', placeholder: 'Enter your access token'});
+  const submit = h('button', {class: 'button primary', type: 'submit'}, 'Sign in', icon('arrow'));
+  const fileState = h('small', {role:'status',hidden:true});
+  const file = h('input', {type:'file',accept:'.token',hidden:true,'aria-label':'Admin token file'});
+  const selectFile = h('button',{type:'button',class:'button token-file',onclick:() => file.click()},icon('file',16),'Choose token file');
+  const controls = [input, submit, selectFile, file];
+  const busy = loading => controls.forEach(el => el.disabled = loading);
+  const clear = () => {
+    input.value = '';
+    input.type = 'password';
+    fileState.hidden = true;
+    fileState.textContent = '';
+  };
+  input.addEventListener('input',() => {fileState.hidden = true;});
+  file.addEventListener('change', async () => {
+    const selected = file.files?.[0];
+    file.value = '';
+    if (!selected || file.disabled) return;
+    clear();
+    error.hidden = true;
+    busy(true);
+    try {
+      if (selected.size < 32 || selected.size > 1024) throw new Error();
+      const data = await selected.arrayBuffer();
+      const token = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(data).trim();
+      if (!/^[!-~]{32,512}$/.test(token)) throw new Error();
+      if (!form.isConnected) return;
+      input.value = token;
+      fileState.textContent = 'Token loaded locally. Select Sign in to continue.';
+      fileState.hidden = false;
+    } catch {
+      error.textContent = 'Choose a small text file containing only your Argus admin token.';
+      error.hidden = false;
+    } finally {
+      busy(false);
+      if (form.isConnected) (input.value ? submit : selectFile).focus();
+    }
+  });
+  const help = h('details', 'token-help',
+    h('summary', '', 'Where do I find my token?'),
+    h('div', 'stack',
+      h('span', '', 'If you have a private copy on this computer, choose this file'),
+      h('code', '', '~/.local/share/argus-reviewer/admin.token'),
+      h('span', '', 'The default location on the host running Argus is'),
+      h('code', '', '~/.local/share/argus/admin.token'),
+      h('span', '', 'Keep your token out of chat and URLs.')));
+  const form = h('form', {method: 'post', class: 'signin-form'},
+    h('h1', '', 'Sign in to Argus'),
+    h('p', '', 'Use your administrator token to open the dashboard.'),
+    h('div', 'token-entry',
+      h('div', 'token-field',field('Console access token',input)),
+      h('div','token-source',selectFile,file,fileState)),
+    error, submit, help, h('div', 'privacy', icon('lock', 15), 'Argus uses an HTTP-only session cookie.'));
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const token = input.value.trim();
+    clear();
+    busy(true);
+    error.hidden = true;
+    submit.textContent = 'Signing in…';
+    try {
+      await request('login', {token});
+      await refresh();
+    } catch (err) {
+      error.textContent = err.status === 401 ? 'That token was not accepted. Check it and try again.' : err.message;
+      error.hidden = false;
+    } finally {
+      busy(false);
+      submit.replaceChildren('Sign in', icon('arrow'));
+      if (form.isConnected) input.focus();
+    }
+  });
+  root.replaceChildren(h('main', 'signin', h('div', 'signin-box',
+    h('div', 'credentials', logo(), form))));
+  input.focus({preventScroll:true});
+}
+
+async function logout() {
+  try {
+    await request('logout', {});
+    signIn();
+  } catch (err) {
+    if (err.status === 401) signIn();
+    else modal('Sign out failed', h('div', 'dialog-content',
+      h('p', '', 'Your session may still be active. Check the connection and try again.'),
+      button('Retry sign out', logout, 'logout', 'primary')));
+  }
+}
+
+function unavailable() {
+  root.replaceChildren(h('main', 'loading', logo(), h('h1', '', 'Console unavailable'),
+    h('p', '', 'Argus could not load its state. Check the connection to the server.'),
+    button('Retry', () => refresh(), 'refresh', 'primary')));
+}
+
+async function refresh(manual = false) {
+  if (demo) return;
+  const current = ++sequence;
+  updating = true;
+  document.querySelector('#refresh')?.setAttribute('aria-busy', 'true');
+  try {
+    const result = await request('state', undefined, snapshot ? stateTag : '');
+    if (current !== sequence) return;
+    let changed = !snapshot || Boolean(failure);
+    if (!result.unchanged) {
+      const next = result.data;
+      if (!next?.system) throw new Error('Missing system status');
+      next.projects ||= [];
+      next.runs ||= [];
+      changed ||= result.tag ? result.tag !== stateTag : JSON.stringify(next) !== JSON.stringify(snapshot);
+      snapshot = next;
+      stateTag = result.tag;
+    }
+    failure = '';
+    fetched = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+    // A 304 can still cross a local calendar boundary or the overdue
+    // threshold of a project that has stopped checking GitHub.
+    if (manual || changed || Date.now() >= view.revalidateAt) {
+      // A background update must not disrupt an editor, search box or dialog.
+      if (!manual && (document.querySelector('dialog[open]') || document.activeElement.matches('input, select, textarea'))) {
+        pending = true;
+      } else render();
+    }
+    tick();
+    const stamp = document.querySelector('#last-sync');
+    if (stamp) stamp.textContent = 'Synced ' + fetched;
+  } catch (err) {
+    if (current !== sequence) return;
+    if (err.status === 401) signIn(snapshot ? 'Session expired. Sign in again to continue.' : '');
+    else if (!snapshot) unavailable();
+    else {
+      const wasDown = Boolean(failure);
+      failure = 'Connection lost. Showing the last sync at ' + fetched + '.';
+      if (!wasDown || manual) render();
+    }
+  } finally {
+    if (current === sequence) {
+      updating = false;
+      document.querySelector('#refresh')?.removeAttribute('aria-busy');
+    }
+  }
+}
+
+async function access(path, data) {
+  if (demo) throw new Error('Sample data is read-only.');
+  if (failure) throw new Error('Reconnect to Argus and try again.');
+  const epoch = sessionEpoch;
+  let value;
+  try {
+    value = await request(path, data);
+  } catch (err) {
+    // A late result from a closed session must never replace the current UI
+    // or sign out a different operator who has already signed in again.
+    if (epoch !== sessionEpoch) throw new Error('Session changed.');
+    if (err.status === 401) signIn('Session expired. Sign in again to continue.');
+    if (!err.status && data === undefined) throw new Error('Could not retrieve data. Check the connection and try again.');
+    if (!err.status) throw new Error('Could not confirm the request. Refresh to check its status before retrying.');
+    throw err;
+  }
+  if (epoch !== sessionEpoch) throw new Error('Session changed.');
+  return value;
+}
+
+async function change(path, data, message, route) {
+  await access(path, data);
+  await refresh(true);
+  if (!snapshot) return;
+  if (route) go(route);
+  toast(message);
+}
+
+async function recheckRuntime() {
+  if (!snapshot || demo || snapshot.system.offline || runtimeCheck?.busy) return;
+  const focused = document.activeElement.id === 'runtime-recheck';
+  const check = runtimeCheck = {busy:true};
+  render();
+  try {
+    const result = await access('engine/refresh', {});
+    if (result?.ok !== true) throw new Error('Argus could not confirm the runtime check.');
+  } catch (err) {
+    check.error = true;
+    check.status = err.status || 0;
+  }
+  // A failed worker check can disable both providers and evaluations.
+  // Authentication changes discard the old request and its result.
+  if (runtimeCheck !== check) return;
+  check.busy = false;
+  check.finished = new Date().toISOString();
+  await refresh(true);
+  if (focused && document.activeElement === document.body && runtimeCheck === check) {
+    document.getElementById('runtime-recheck')?.focus({preventScroll:true});
+  }
+}
+
+function go(path) {
+  if (location.hash === '#/' + path) render();
+  else location.hash = '/' + path;
+}
+
+function chooseScope(org, target) {
+  drawer?.close();
+  scope = org;
+  const current = location.hash.split('?')[0].split('/')[1] || 'overview';
+  const list = current === 'reviews' ? reviewsPath(view) : current === 'overview' && view.days ?
+    'overview?days=' + view.days : current;
+  view = {};
+  go(target || list);
+}
+
+function toggleDemo() {
+  drawer?.close();
+  sequence++;
+  updating = false;
+  demo = demo ? undefined : sample();
+  scope = '';
+  view = {};
+  history.replaceState(null, '', '#/overview');
+  render(true);
+  if (!demo) refresh(true);
+}
+
+function context() {
+  const data = demo || snapshot;
+  const epoch = sessionEpoch;
+  if (!data) return;
+  const orgs = organizations(data.projects);
+  if (scope && !orgs.includes(scope)) scope = '';
+  const inScope = item => !scope || scope === owner(item.repo);
+  const projects = data.projects.filter(inScope);
+  const runs = data.runs.filter(inScope).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  return {scope, orgs, projects, runs, data, system: data.system, demo: Boolean(demo), view, go, get: path => access(path), post: access, change,
+    chooseScope, toggleDemo, runtimeCheck, recheckRuntime, failure, sessionEpoch,
+    refreshState: () => epoch === sessionEpoch && refresh(true),
+    currentSystem: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.system : null,
+    currentProviderSetup: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.system?.providerSetup : null,
+    currentModelPause: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.system?.modelPause : null,
+    update: patch => { Object.assign(view, patch); render(); }};
+}
+
+function organizationMenu(ctx) {
+  return h('div', 'org-select', icon('org', 16), h('span', 'ellipsis', scope || 'All organizations'), icon('caret', 14),
+    h('select', {'aria-label':'Organization', onchange: event => chooseScope(event.target.value)},
+      h('option', {value: '', selected: !scope}, 'All organizations'),
+      ctx.orgs.map(org => h('option', {value:org, selected:scope === org}, org))));
+}
+
+function navigation(ctx, current) {
+  const active = ctx.runs.filter(item => item.status === 'running' || item.status === 'queued').length;
+  const attention = ctx.projects.some(project => project.memoryHealth?.verificationDue || project.memoryHealth?.expiringSoon ||
+    project.memories?.some(m => m.status === 'stale' || m.status === 'expired'));
+  const link = id => h('a', {href:'#/' + id, 'aria-current':current === id ? 'page' : null,
+    onclick:() => drawer?.close()}, icon(id,16), pages[id][0],
+    id === 'reviews' && active > 0 && h('span', 'count', active),
+    id === 'memory' && attention && h('span', {class:'attention-dot', title:'Memory needs attention','aria-label':'Needs attention'}));
+  return h('nav', {'aria-label':'Main',class:'main-nav'},
+    ['overview','reviews','projects','operations','map','memory','evaluations','settings'].map(link));
+}
+
+function header(ctx, current) {
+  const search = button('Search', palette, 'search', 'search-trigger');
+  search.append(h('kbd', '', /mac/i.test(navigator.platform) ? '⌘ K' : 'Ctrl K'));
+  const refreshButton = iconButton('refresh', 'Refresh state', () => refresh(true));
+  refreshButton.id = 'refresh';
+  const preview = () => ctx.demo ? button('Exit sample data', toggleDemo, 'close', 'quiet') :
+    button('Explore sample data', toggleDemo, 'eye', 'quiet');
+  const firstRun = current === 'overview' && !ctx.projects.length && !ctx.runs.length && !ctx.demo;
+  const mobile = () => {
+    drawer = modal('Navigation', h('div','rail-content',
+      organizationMenu(ctx), navigation(ctx,current),
+      h('div','rail-bottom',preview(),button('Sign out',logout,'logout','quiet'))), 'drawer');
+  };
+  return h('header', 'site-header',
+    h('div','topbar', iconButton('menu','Open navigation',mobile,'mobile-menu'),
+      h('a',{href:'#/overview','aria-label':'Argus home'},logo()),
+      h('div','desktop-scope',h('span', 'org-slash', '/'),organizationMenu(ctx)),
+      h('div','mobile-page',pages[current][0]),
+      h('div', 'top-actions',
+        !ctx.demo && h('div','sync', h('span','dot ' + (failure ? 'red' : 'green')),
+          h('span', {id:'last-sync'},failure ? 'Disconnected' : 'Synced ' + fetched)),
+        !ctx.demo && refreshButton, search,
+        h('div','session-actions',
+          !firstRun && iconButton(ctx.demo ? 'close' : 'eye',ctx.demo ? 'Exit sample data' : 'Explore sample data',toggleDemo),
+          iconButton('logout','Sign out',logout)))),
+    h('div','tabs-bar',navigation(ctx,current)));
+}
+
+function palette() {
+  const ctx = context();
+  if (!ctx || document.querySelector('dialog[open]')) return;
+  const input = h('input', {type:'search', 'aria-label':'Search console', placeholder:'Find a project, review or page…', autofocus: true});
+  const list = h('div', 'results');
+  const dialog = modal('Search', h('div', 'palette',
+    h('div', 'search-input', icon('search'), input, h('kbd', '', 'Esc')), list), 'search-dialog');
+  const items = [
+    ...Object.entries(pages).map(([key, [label]]) => ({name: label, key, target: key, detail: 'Page'})),
+    ...ctx.projects.map(project => ({name: project.repo, key:'projects', target:'projects/' + encodeURIComponent(project.id), detail:'Project'})),
+    ...ctx.runs.map(run => ({name: run.repo + (run.number ? ' #' + run.number : ' · Code map'),
+      key:run.number ? 'reviews' : 'map', target:'reviews/' + encodeURIComponent(run.id), detail: run.status,
+      extras: [run.head, ...(run.findings || []).map(f => f.title)].join(' ')}))
+  ];
+  const filter = () => {
+    const term = input.value.toLowerCase().trim();
+    const results = items.filter(item => [item.name,item.detail,item.extras].join(' ').toLowerCase().includes(term)).slice(0, 40);
+    list.replaceChildren(...results.map(item => {
+      const link = anchor(item.target, h('span', 'ellipsis', item.name), 'result', item.key);
+      link.append(muted(item.detail));
+      link.addEventListener('click', () => dialog.close());
+      return link;
+    }));
+    if (!results.length) list.append(h('p', 'muted', 'No matches in this workspace.'));
+  };
+  input.addEventListener('input', filter);
+  dialog.addEventListener('keydown', event => {
+    const matches = [input,...list.querySelectorAll('a')];
+    const index = matches.indexOf(document.activeElement);
+    if (index < 0 || matches.length < 2) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      matches[(index + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length].focus();
+    } else if (event.key === 'Enter' && index === 0) {
+      event.preventDefault();
+      matches[1].click();
+    }
+  });
+  filter();
+  input.focus();
+}
+
+function render(navigated = false) {
+  const ctx = context();
+  if (!ctx) return;
+  pending = false;
+  const [fragment, query] = location.hash.split('?');
+  const [, requested, id] = fragment.split('/');
+  if (requested === 'reviews' && !id && view.focus === undefined) {
+    Object.assign(view,reviewFilters(query));
+  } else if (requested === 'overview' && view.days === undefined) {
+    view.days = reviewFilters(query).days;
+  }
+  const current = Object.hasOwn(pages, requested) ? requested : 'overview';
+  let detail = '';
+  try { detail = decodeURIComponent(id || ''); } catch { /* Invalid fragment opens the list. */ }
+  const [title, page] = pages[current];
+  document.title = (demo ? 'Sample · ' : '') + title + ' · Argus';
+  const focused = document.activeElement;
+  const focusKey = focused?.getAttribute('aria-label') || focused?.id;
+  const content = current === 'reviews' && detail ? reviewDetail(ctx, detail) : page(ctx, detail);
+  const main = h('main', {id:'main', 'data-page':current, tabindex: -1}, content);
+  const skip = button('Skip to content', () => main.focus(), null, 'skip');
+  root.replaceChildren(skip,
+    h('div', 'workspace', header(ctx, current),
+      demo && h('div', 'banner sample', icon('eye'), 'Sample data · Read-only', button('Exit preview', toggleDemo, 'close', 'quiet')),
+      !demo && ctx.system.modelPause?.paused && h('div', {class:'banner disconnected', role:'status'}, icon('stop'),
+        ctx.system.modelPause.persisted ? 'Model work paused for all organizations.' :
+          'Model work paused in memory only. Retry saving before a restart.',
+        anchor('settings','Manage pause','text-link')),
+      !demo && failure && h('div', {class:'banner disconnected', role:'alert'}, icon('warning'), failure,
+        button('Retry', () => refresh(true), 'refresh', 'quiet')),
+      main));
+  if (navigated) {
+    window.scrollTo(0, 0);
+    main.focus({preventScroll:true});
+    if (current === 'settings' && detail === 'providers') {
+      const section = main.querySelector('#providers');
+      section?.focus({preventScroll:true});
+      section?.scrollIntoView({block:'start'});
+    }
+  } else if (focusKey && !focused.isConnected) {
+    const matching = [...root.querySelectorAll('[aria-label], [id]')].find(el =>
+      (el.getAttribute('aria-label') === focusKey || el.id === focusKey) && el.matches('select, button, input') && el.getClientRects().length);
+    matching?.focus({preventScroll:true});
+  }
+}
+
+window.addEventListener('hashchange', () => {
+  view = {};
+  render(true);
+});
+document.addEventListener('keydown', event => {
+  if (!snapshot || event.isComposing || event.defaultPrevented) return;
+  if (((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') ||
+      (event.key === '/' && !event.target.matches('input, select, textarea'))) {
+    event.preventDefault();
+    palette();
+  }
+});
+document.addEventListener('close', () => { if (pending && !document.querySelector('dialog[open]')) render(); }, true);
+function poll() {
+  if (document.hidden || demo || !snapshot || updating) return;
+  if (pending && !document.querySelector('dialog[open]') && !document.activeElement.matches('input, select, textarea')) render();
+  refresh();
+}
+document.addEventListener('visibilitychange', poll);
+setInterval(poll, 15000);
+// Refresh the local console only, while the operator is in the short
+// browser sign-in flow. Polling never contacts a provider.
+setInterval(() => {
+  if (['starting','authorize','exchanging','confirm','saving','busy'].includes(snapshot?.system.providerSetup?.phase)) poll();
+}, 1800);
+refresh();

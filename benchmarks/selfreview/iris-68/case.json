@@ -1,0 +1,9 @@
+{
+  "id": "iris-68",
+  "suite": "correctness",
+  "split": "holdout",
+  "language": "go",
+  "title": "Factor repeated family observations into a merge operation",
+  "pair": "families",
+  "expected": []
+}

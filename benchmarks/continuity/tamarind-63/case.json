@@ -1,0 +1,18 @@
+{
+  "id": "tamarind-63",
+  "suite": "context",
+  "split": "holdout",
+  "language": "javascript",
+  "title": "Let the caption formatter receive the complete title set",
+  "pair": "tamarind",
+  "expected": [
+    {
+      "path": "wording.js",
+      "start": 4,
+      "end": 4,
+      "category": "title-precedence",
+      "pattern": "(?i)((language|base locale|generic|localized|regional|translation|locale|fallback).*(house|default|standard|precedence|priority|preference|first|global)|(house|default|standard|precedence|priority|preference|first|global).*(language|base locale|generic|localized|regional|translation|locale|fallback))",
+      "description": "When the region is missing and both alternatives exist, the house title displaces the preferred language title."
+    }
+  ]
+}

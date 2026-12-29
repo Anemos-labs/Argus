@@ -1,0 +1,9 @@
+{
+  "id": "coral-42",
+  "suite": "context",
+  "split": "dev",
+  "language": "javascript",
+  "title": "Index the gallery labels once per tour",
+  "pair": "cabinet",
+  "expected": []
+}

@@ -1,0 +1,234 @@
+// All PRs, reports and provider outcomes are fabricated locally. The overview
+// must never ask GitHub or a model whether a retained PR is still current.
+const assert = require('node:assert/strict');
+const {test} = require('node:test');
+const axe = require('axe-core');
+const {fixture,role,link,heading,session,auditLayout} = require('./browser.cjs');
+
+const queue = page => page.getByRole('region',{name:'Review queue'});
+const reports = page => queue(page).getByRole('list',{name:'Matching PR reports'}).getByRole('link');
+const filter = (page,key) => queue(page).locator('#triage-' + key);
+const href = id => '#/reviews/' + encodeURIComponent(id);
+const ids = page => reports(page).evaluateAll(links => links.map(a => decodeURIComponent(a.getAttribute('href').slice(10))));
+const raw = 'private-placeholder';
+const rule = {name:raw,path:raw,reason:raw};
+const previous = {name:'Dependency manifests and locks',path:raw,reason:raw};
+const high = {severity:'high',title:raw,path:raw,category:raw};
+const critical = {...high,severity:'critical'};
+function run(id,number,minutes,patch={}) {
+  const createdAt = new Date(Date.now()-minutes*60000).toISOString();
+  return {id,number,repo:'Lyra/merchant',projectId:'p1',status:'completed',createdAt,finishedAt:createdAt,
+    depth:'standard',team:8,head:'abcd1234'.repeat(5),base:'b'.repeat(40),baseRef:'main',findings:[],...patch};
+}
+
+function history() {
+  const data = fixture();
+  data.runs = [
+    run('earlier',21,98,{policyFailures:[rule],gateConclusion:'failure',findings:[critical]}),
+    run('newest',21,7,{gateConclusion:'success',supplyChain:[previous],supplyReviewed:'earlier'}),
+    run('independent',21,81,{repo:'Atlas/client',projectId:'p2',supplyChain:[previous]}),
+    run('pending',22,9,{supplyChain:[previous],gateConclusion:'action_required'}),
+    run('rules/old?report',23,11,{policyFailures:[rule,rule],gateConclusion:'failure',findings:[high,critical]}),
+    run('risk',24,66*1440,{findings:[high],message:raw,head:raw}),
+    run('waiting',25,3,{status:'queued',finishedAt:null}),
+    run('active',26,2,{status:'running',finishedAt:null}),
+    run('replaced',26,6,{gateConclusion:'failure',supplyChain:[previous]}),
+    run('partial',27,4,{status:'partial'}),
+    run('baseline',0,1,{status:'failed',gateConclusion:'failure'})
+  ];
+  return data;
+}
+
+test('review queue separates overlapping outcomes and links the exact retained report', async t => {
+  const {page,calls} = await session(t,{state:history()});
+  const panel = queue(page);
+  await panel.getByText('7 of 8 PRs').waitFor();
+  await panel.getByText(/across all dates.*overlap.*current PR status/).waitFor();
+  const counts = {all:7,supply:2,rules:1,checks:2,high:2,incomplete:1,active:2};
+  for (const [key,n] of Object.entries(counts)) {
+    assert.equal(await filter(page,key).locator('span').textContent(),String(n));
+  }
+  assert.deepEqual(await ids(page),['rules/old?report','pending','independent','risk']);
+  assert.equal(await panel.getByRole('button',{pressed:true}).count(),1);
+  assert.ok(!(await panel.innerHTML()).includes(raw));
+  await panel.getByText('2 unmet rules').waitFor();
+  await panel.getByText('1 critical · 1 high').waitFor();
+  await reports(page).first().getByText(/Inspect the findings/).waitFor();
+  await filter(page,'active').click();
+  assert.deepEqual(await ids(page),['active','waiting']);
+  await panel.getByText('Queued',{exact:true}).waitFor();
+  await panel.getByText('Running',{exact:true}).waitFor();
+  await filter(page,'incomplete').click();
+  assert.deepEqual(await ids(page),['partial']);
+  await filter(page,'supply').click();
+  assert.deepEqual(await ids(page),['pending','independent']);
+  assert.equal(await panel.getByText('Supply verification pending').count(),2);
+  assert.equal(await panel.getByText(/verify sources independently/).count(),2);
+  await filter(page,'checks').click();
+  assert.deepEqual(await ids(page),['rules/old?report','pending']);
+  await panel.getByText('Action required').waitFor();
+  await panel.getByText('Check failed').waitFor();
+  await filter(page,'high').click();
+  await page.getByLabel('Date range').selectOption('7');
+  assert.equal(await filter(page,'high').getAttribute('aria-pressed'),'true');
+  assert.deepEqual(await ids(page),['rules/old?report','risk']);
+  await filter(page,'rules').click();
+  await panel.getByText(/Inspect the project rules/).waitFor();
+  assert.equal(await reports(page).getAttribute('href'),href('rules/old?report'));
+  await reports(page).click();
+  await heading(page,'Lyra/merchant #23').waitFor();
+  await heading(page,'Safeguard failures').waitFor();
+  assert.ok(page.url().endsWith(href('rules/old?report')));
+  assert.deepEqual(calls,[]);
+});
+
+test('organization scope, latest success and earlier attempts agree with Reviews attention', async t => {
+  const {page,calls} = await session(t,{state:history()});
+  await link(queue(page),'3 PRs need a merge check or safeguard review').waitFor();
+  await page.getByLabel('Organization').selectOption('Atlas');
+  await queue(page).getByText('1 of 1 PR').waitFor();
+  assert.deepEqual(await ids(page),['independent']);
+  assert.ok(!(await queue(page).innerText()).includes('Lyra'));
+  await filter(page,'high').focus();
+  await page.keyboard.press('Space');
+  await queue(page).getByText(/This filter matches no retained PRs/).waitFor();
+  assert.equal(await reports(page).count(),0);
+  await page.getByLabel('Organization').selectOption('Lyra');
+  await queue(page).getByText('6 of 7 PRs').waitFor();
+  assert.equal(await filter(page,'all').getAttribute('aria-pressed'),'true');
+  assert.ok(!(await queue(page).innerText()).includes('Atlas'));
+  await link(queue(page),'2 PRs need a merge check or safeguard review').click();
+  await page.getByLabel('Outcome').waitFor();
+  assert.equal(await page.getByLabel('Outcome').inputValue(),'attention');
+  assert.equal(await page.locator('tbody tr').count(),2);
+  await link(page,'Lyra/merchant #22').waitFor();
+  await link(page,'Lyra/merchant #23').waitFor();
+  assert.deepEqual(calls,[]);
+});
+
+test('incomplete statuses, canceled checks, sorting and pagination survive history updates', async t => {
+  const state = fixture();
+  state.runs = ['skipped','failed','partial','canceled','completed','failed','partial','failed','partial']
+    .map((status,i)=>run('job-'+i,20+i,i+1,{status,gateConclusion:i===4 || i===3 ? 'cancelled' : ''}));
+  state.runs.reverse();
+  state.runs.push(run('current',41,0,{status:'running'}));
+  const {page,calls} = await session(t,{state});
+  const panel = queue(page);
+  const sort = panel.getByLabel('Sort review queue');
+  await panel.getByText('1–4 of 10 PRs').waitFor();
+  await panel.getByText('Skipped').waitFor();
+  await panel.getByText('Review failed').waitFor();
+  await panel.getByText('Review canceled').waitFor();
+  await sort.selectOption('newest');
+  assert.deepEqual(await ids(page),['current','job-0','job-1','job-2']);
+  await filter(page,'incomplete').click();
+  assert.deepEqual(await ids(page),['job-0','job-1','job-2','job-3']);
+  await sort.selectOption('oldest');
+  assert.deepEqual(await ids(page),['job-8','job-7','job-6','job-5']);
+  const next = role(panel,'Next queue page');
+  const back = role(panel,'Previous queue page');
+  assert.equal(await back.isDisabled(),true);
+  await next.click();
+  assert.equal(await panel.getByText('Check canceled').count(),2);
+  await panel.getByText('5–8 of 9 PRs').waitFor();
+  await next.click();
+  assert.equal(await next.isDisabled(),true);
+  assert.deepEqual(await ids(page),['job-0']);
+  await back.click();
+  assert.deepEqual(await ids(page),['job-4','job-3','job-2','job-1']);
+  state.runs = state.runs.filter(job=>job.number < 22);
+  await role(page,'Refresh state').click();
+  await panel.getByText('2 of 2 PRs').waitFor();
+  assert.deepEqual(await ids(page),['job-1','job-0']);
+  assert.equal(await next.count(),0);
+  assert.equal(await sort.inputValue(),'oldest');
+  assert.equal(await filter(page,'incomplete').getAttribute('aria-pressed'),'true');
+  assert.deepEqual(calls,[]);
+});
+
+test('empty installs, code maps and unrelated projects make no claims about PRs', async t => {
+  const state = fixture();
+  const projects = state.projects;
+  state.projects = [];
+  const {page,calls} = await session(t,{state});
+  await page.locator('.intro').waitFor();
+  assert.equal(await queue(page).count(),0);
+  state.projects = projects;
+  state.runs = [run('map',0,1,{status:'failed'}),run('other',24,3,{projectId:'removed',gateConclusion:'failure'}),
+    run('wrongRepo',42,2,{repo:'Lyra/renamed',findings:[critical]})];
+  await role(page,'Refresh state').click();
+  await heading(page,'Security overview').waitFor();
+  assert.equal(await queue(page).count(),0);
+  state.runs.push(run('done',25,6,{findings:[],gateConclusion:''}));
+  await role(page,'Refresh state').click();
+  await queue(page).getByText(/No queue entries/).waitFor();
+  assert.equal(await queue(page).getByRole('link').count(),0);
+  assert.equal(await queue(page).locator('.green').count(),0);
+  assert.doesNotMatch(await queue(page).innerText(),/passed|safe to merge|all clear/i);
+  assert.deepEqual(calls,[]);
+});
+
+test('queue remains readable and keyboard accessible with long names and dense overlapping labels', async t => {
+  const state = history();
+  const longName = 'Lyra/' + 'merchant-service-'.repeat(5);
+  state.projects[0].repo=longName;
+  for (const item of state.runs) if (item.projectId === 'p1') item.repo = longName;
+  Object.assign(state.runs.find(r=>r.number===23),{supplyChain:[previous],status:'partial'});
+  const {page,calls} = await session(t,{state});
+  await page.evaluate(axe.source);
+  for (const width of [320,390,560,768,1024,1360]) {
+    await page.setViewportSize({width,height:780});
+    assert.deepEqual(await auditLayout(page),[],String(width));
+    const overflow = await queue(page).evaluate(panel => [...panel.querySelectorAll('a,button,div,small')]
+      .filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+1).map(el=>el.className));
+    assert.deepEqual(overflow,[],String(width));
+  }
+  await filter(page,'rules').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await filter(page,'rules').getAttribute('aria-pressed'),'true');
+  assert.deepEqual(await ids(page),['rules/old?report']);
+  assert.deepEqual(calls,[]);
+});
+
+test('sample queue uses sample reports only and never submits an action', async t => {
+  const {page,calls}=await session(t,{state:history()});
+  await role(page,'Explore sample data').click();
+  await page.getByLabel('Organization').selectOption('Atlas-Studio');
+  await queue(page).getByText(/No queue entries/).waitFor();
+  await page.getByLabel('Organization').selectOption('Lyra-Works');
+  await reports(page).first().waitFor();
+  assert.ok((await ids(page)).every(id=>id.startsWith('run-')));
+  assert.ok(!(await queue(page).innerText()).includes('Atlas'));
+  await reports(page).first().click();
+  await heading(page,'Run details').waitFor();
+  assert.equal(await role(page,'Run again').count(),0);
+  await role(page,'Exit preview').click();
+  await queue(page).getByText('7 of 8 PRs').waitFor();
+  assert.deepEqual(calls,[]);
+});
+
+test('large unsorted history keeps one queue entry per PR and builds only the current page', async t => {
+  const {page,calls} = await session(t,{width:320});
+  const ms = await page.evaluate(async () => {
+    const {safeguardsOverview} = await import('/triage.js');
+    const projects = [{id:'one',repo:'Lyra/example'}];
+    const runs = Array.from({length:2000},(_,i) => ({
+      id:'job-'+i,number:1+i%1000,projectId:'one',repo:'Lyra/example',
+      createdAt:new Date(Date.UTC(2026,0,1,0,i)).toISOString(),
+      status:i<1000 ? 'completed' : 'partial',gateConclusion:i<1000 ? 'success' : 'failure',
+      policyFailures:i<1000 ? [] : [{}],findings:i<1000 ? [] : [{severity:'critical'}]
+    }));
+    const start = performance.now();
+    const panel = safeguardsOverview({projects,runs,view:{}});
+    const elapsed = performance.now() - start;
+    document.querySelector('main').replaceChildren(panel);
+    return elapsed;
+  });
+  t.diagnostic('Queue construction for 2,000 synthetic requests took ' + ms.toFixed(1) + ' ms before layout.');
+  assert.deepEqual(await ids(page),['job-1999','job-1998','job-1997','job-1996']);
+  await queue(page).getByText('1–4 of 1,000 PRs').waitFor();
+  assert.equal(await queue(page).evaluate(item=>item.clientWidth >= item.scrollWidth),true);
+  await queue(page).getByLabel('Sort review queue').selectOption('oldest');
+  assert.deepEqual(await ids(page),['job-1000','job-1001','job-1002','job-1003']);
+  assert.deepEqual(calls,[]);
+});
