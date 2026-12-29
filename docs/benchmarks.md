@@ -206,7 +206,12 @@ For each actionable comment and label in the same file, the scorer checks line o
 
 Location-only and text-only counts each contribute one FP and one FN per pair. Add duplicates, neither FP and ambiguous FP to those pairs to recover total FP. Add neither FN and ambiguous FN to the pairs to recover total FN. The text-match denominator for location accuracy can also include ambiguous candidates. A shared line cannot establish semantic agreement.
 
-Every new successful trial stores six integer counts under `diagnostics` in `results.json`. The existing `duplicates` field supplies the seventh count. The table's **Measured / completed** column shows coverage. All counts in a row, including FP and FN, cover only measured completions. Failures supply no counts. Older successes lack these measurements because raw review text was discarded. Offline `-report` omits the table when every trial lacks counts and shows dashes for unmeasured groups in a mixed run. The plan identity, quality gates, dashboard summary and `-compare` calculations stay unchanged.
+Every new successful trial stores six classification counts under `diagnostics` in private `results.json`. The existing `duplicates` field supplies the seventh count. A separate `diagnostics.anchors` object supplies seven integers for **Citation distances**.
+
+- The six distance columns partition isolated text-only pairs. Earlier and later describe where the citation falls relative to the expected range. The distance is the difference between their nearest line numbers, grouped as 1, 2–3 or 4+. A citation spanning lines 7–9 is one line earlier than an expected range of 10–12. Overlapping ranges have no distance bucket.
+- **Different file** counts a comment whose wording matches exactly one label on another file, when that label matches only this comment and neither side has any same-file candidate. Each pair remains in both Neither FP and Neither FN. A pattern match alone cannot establish that the comment identified the issue. Neither check awards partial credit.
+
+Each table's **Measured / completed** column shows its own coverage. Older successes can lack one or both measurements because raw review text was discarded. Failed attempts supply no counts. Offline `-report` omits a table when every trial lacks its counts and shows dashes for unmeasured groups in a mixed run. The counters retain no text, paths, identifiers or exact line numbers. The scorer tests at most 128 actionable comments against 16 labels once per pair. The plan identity, quality gates, dashboard summary and `-compare` calculations stay unchanged.
 
 ## Interpret small samples
 

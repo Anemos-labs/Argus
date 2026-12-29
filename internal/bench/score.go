@@ -83,7 +83,11 @@ func evaluate(c fixture, rep *review.Report) (score, diagnostics) {
 	inline := rep.Inline()
 	strict := make([][]int, len(inline))
 	weak := make([][]int, len(inline))
-	signals := associations{predictions: make([]candidate, len(inline)), labels: make([]int, len(c.Expected))}
+	signals := associations{
+		predictions: make([]candidate, len(inline)),
+		labels:      make([]int, len(c.Expected)),
+		otherLabels: make([]int, len(c.Expected)),
+	}
 	candidates := 0
 	for i, f := range inline {
 		// Exclude quoted source and generated payloads. Merely copying a line
@@ -96,11 +100,16 @@ func evaluate(c fixture, rep *review.Report) (score, diagnostics) {
 		at := f.Anchor
 		end := at.Line + strings.Count(strings.TrimRight(at.Quote, "\n"), "\n")
 		for j, e := range c.Expected {
+			// Evaluate each pattern once per comment. Different-file hits
+			// never enter either matching graph used for scoring.
+			text := e.re.MatchString(body)
 			if at.File != e.Path {
+				if text {
+					signals.differentFile(i, j)
+				}
 				continue
 			}
 			location := at.Line <= e.End && end >= e.Start
-			text := e.re.MatchString(body)
 			signals.record(i, j, location, text)
 			if !text {
 				continue
@@ -108,6 +117,8 @@ func evaluate(c fixture, rep *review.Report) (score, diagnostics) {
 			weak[i] = append(weak[i], j)
 			if location {
 				strict[i] = append(strict[i], j)
+			} else {
+				signals.predictions[i].gap = nearestGap(at.Line, end, e.Start, e.End)
 			}
 		}
 		if len(strict[i]) > 0 {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -140,8 +141,8 @@ func TestProductionPathWithOfflineEvents(t *testing.T) {
 			}
 			for _, task := range saved.Plan.tasks() {
 				x, ok := saved.completed(task)
-				want := diagnostics{NeitherFP: x.FalsePositives}
-				if !ok || x.Diagnostics == nil || *x.Diagnostics != want {
+				want := diagnostics{NeitherFP: x.FalsePositives, Anchors: &anchorCounts{}}
+				if !ok || x.Diagnostics == nil || !reflect.DeepEqual(*x.Diagnostics, want) {
 					t.Fatalf("missing or unexpected counts for %s: %+v", task.key(), x.Diagnostics)
 				}
 			}

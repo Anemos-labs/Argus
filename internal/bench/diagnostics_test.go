@@ -37,11 +37,11 @@ func TestDiagnosticsOnlyNameIsolatedPairs(t *testing.T) {
 		{"unproven", one, []review.Finding{unproven}, diagnostics{NeitherFN: 1}},
 		{"clean control", nil, nil, diagnostics{}},
 		{"control alarm", nil, []review.Finding{right}, diagnostics{NeitherFP: 1}},
-		{"wrong file", one, []review.Finding{otherFile}, diagnostics{NeitherFP: 1, NeitherFN: 1}},
+		{"wrong file", one, []review.Finding{otherFile}, diagnostics{NeitherFP: 1, NeitherFN: 1, Anchors: &anchorCounts{DifferentFile: 1}}},
 		{"no signal", one, []review.Finding{finding("one", "other", 9)}, diagnostics{NeitherFP: 1, NeitherFN: 1}},
 		{"quote alone", one, []review.Finding{sameLine}, diagnostics{LocationOnly: 1}},
-		{"text", one, []review.Finding{finding("one", "Alpha", 8)}, diagnostics{TextOnly: 1}},
-		{"both isolated", two, []review.Finding{sameLine, finding("two", "beta", 8)}, diagnostics{TextOnly: 1, LocationOnly: 1}},
+		{"text", one, []review.Finding{finding("one", "Alpha", 8)}, diagnostics{TextOnly: 1, Anchors: &anchorCounts{LaterFar: 1}}},
+		{"both isolated", two, []review.Finding{sameLine, finding("two", "beta", 8)}, diagnostics{TextOnly: 1, LocationOnly: 1, Anchors: &anchorCounts{LaterFar: 1}}},
 		{"strict", one, []review.Finding{right}, diagnostics{}},
 		{"published dedup", one, []review.Finding{right, right}, diagnostics{}},
 		{"strict duplicate", one, []review.Finding{right, finding("two", "alpha", 2)}, diagnostics{}},
@@ -52,7 +52,10 @@ func TestDiagnosticsOnlyNameIsolatedPairs(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s, d := evaluate(fixture{Expected: tt.labels}, &review.Report{Findings: tt.comments})
-			if d != tt.want || !d.valid(s) {
+			if tt.want.Anchors == nil {
+				tt.want.Anchors = &anchorCounts{}
+			}
+			if !reflect.DeepEqual(d, tt.want) || !d.valid(s) {
 				t.Fatalf("score %+v, got %+v, want %+v", s, d, tt.want)
 			}
 		})
@@ -100,7 +103,7 @@ func TestDiagnosticsPreserveScoresForAllTwoByTwoGraphs(t *testing.T) {
 				}
 				if i+j == 0 {
 					first = d
-				} else if d != first {
+				} else if !reflect.DeepEqual(d, first) {
 					t.Fatalf("graph %08b: order changed counts from %+v to %+v", bits, first, d)
 				}
 			}

@@ -40,6 +40,7 @@ var reportFields = map[string]map[string]reportField{
 	"breakdown":       reportKeys[Breakdown](),
 	"comparisons":     reportKeys[Comparison](),
 	"diagnostics":     reportKeys[diagnostics](),
+	"anchors":         reportKeys[anchorCounts](),
 	"panel_stop":      reportKeys[panelStop](),
 	"panel_rejection": reportKeys[panelRejection](),
 }
@@ -92,7 +93,7 @@ func reportShape(raw []byte, root string) bool {
 				if !delimiter(']') {
 					return false
 				}
-			} else if key == "failures" {
+			} else if key == "failures" || key == "anchors" {
 				if !object(key) {
 					return false
 				}
