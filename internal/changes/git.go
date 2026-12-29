@@ -126,6 +126,12 @@ func validPath(path string) bool {
 }
 
 func (g git) list(base, head string) ([]change, bool, error) {
+	return g.listMatching(base, head, maxFiles, nil)
+}
+
+// Filter valid Git paths before the count limit. A large unrelated edit
+// should not hide a matching path later in the tree.
+func (g git) listMatching(base, head string, limit int, selectPath func(string) bool) ([]change, bool, error) {
 	data, err := g.read("", maxMetadata, "diff-tree", "-r", "--no-commit-id", "--raw", "--no-abbrev", "-z",
 		"--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", base, head, "--")
 	if errors.Is(err, errLarge) {
@@ -138,6 +144,9 @@ func (g git) list(base, head string) ([]change, bool, error) {
 	deleted := map[string]bool{}
 	partial := false
 	for len(data) > 0 {
+		if err := g.ctx.Err(); err != nil {
+			return nil, false, err
+		}
 		meta, rest, ok := bytes.Cut(data, []byte{0})
 		name, rest, ok2 := bytes.Cut(rest, []byte{0})
 		fields := strings.Fields(string(meta))
@@ -158,7 +167,14 @@ func (g git) list(base, head string) ([]change, bool, error) {
 				deleted[c.old] = true
 			}
 		}
-		if len(changes) >= maxFiles || !validPath(c.path) {
+		if !validPath(c.path) {
+			partial = true
+			continue
+		}
+		if selectPath != nil && !selectPath(c.path) {
+			continue
+		}
+		if len(changes) >= limit {
 			partial = true
 			continue
 		}
@@ -180,13 +196,13 @@ func (c change) regular() bool {
 	return true
 }
 
-// Ask for sizes first, before expanding any blobs. Unavailable entries are
-// reported as partial and never gain line anchors.
-func (g git) blobs(changes []change) (map[string][]byte, error) {
+// Inspect unique regular blobs without expanding them. Line anchors skip
+// permission-only edits, but whole-file snapshots include both sides.
+func blobIDs(changes []change, includeModeOnly bool) []string {
 	ids := make([]string, 0, len(changes)*2)
 	seen := map[string]bool{"": true}
 	for _, c := range changes {
-		if !c.regular() || c.old == c.new {
+		if !c.regular() || !includeModeOnly && c.old == c.new {
 			continue
 		}
 		for _, id := range []string{c.old, c.new} {
@@ -196,17 +212,18 @@ func (g git) blobs(changes []change) (map[string][]byte, error) {
 			}
 		}
 	}
-	result := map[string][]byte{"": nil}
+	return ids
+}
+
+func (g git) blobSizes(ids []string) (map[string]int, error) {
+	sizes := map[string]int{"": 0}
 	if len(ids) == 0 {
-		return result, nil
+		return sizes, nil
 	}
 	info, err := g.read(strings.Join(ids, "\n")+"\n", maxMetadata, "cat-file", "--batch-check")
 	if err != nil {
 		return nil, err
 	}
-	var total int
-	var selected []string
-	sizes := map[string]int{}
 	for _, id := range ids {
 		row, rest, ok := bytes.Cut(info, []byte{'\n'})
 		info = rest
@@ -218,13 +235,37 @@ func (g git) blobs(changes []change) (map[string][]byte, error) {
 		if err != nil || n < 0 {
 			return nil, errGit
 		}
-		if n > maxBlob || n > maxTotal-total {
+		sizes[id] = n
+	}
+	if len(info) != 0 {
+		return nil, errGit
+	}
+	return sizes, nil
+}
+
+// Ask for sizes first, before expanding any blobs. Unavailable entries are
+// reported as partial and never gain line anchors.
+func (g git) blobs(changes []change) (map[string][]byte, error) {
+	ids := blobIDs(changes, false)
+	sizes, err := g.blobSizes(ids)
+	if err != nil {
+		return nil, err
+	}
+	return g.readBlobs(ids, sizes, maxBlob, maxTotal)
+}
+
+func (g git) readBlobs(ids []string, sizes map[string]int, limit, budget int) (map[string][]byte, error) {
+	var total int
+	var selected []string
+	for _, id := range ids {
+		n, ok := sizes[id]
+		if !ok || n > limit || n > budget-total {
 			continue
 		}
 		total += n
 		selected = append(selected, id)
-		sizes[id] = n
 	}
+	result := map[string][]byte{"": nil}
 	if len(selected) == 0 {
 		return result, nil
 	}
@@ -240,6 +281,9 @@ func (g git) blobs(changes []change) (map[string][]byte, error) {
 		}
 		result[id] = rest[:n:n]
 		data = rest[n+1:]
+	}
+	if len(data) != 0 {
+		return nil, errGit
 	}
 	return result, nil
 }
