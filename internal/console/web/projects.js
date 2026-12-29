@@ -1,7 +1,7 @@
 import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, field, select, table,
   muted, hash, capitalize, date, relative, fmt, formDialog, modal, fileOnlyInfo} from './ui.js';
 import {feedbackSummary} from './feedback.js';
-import {previewReview, restrictedReportHelp, validFixturePaths} from './revision.js';
+import {previewReview, validFixturePaths} from './revision.js';
 import {setup, registrationButton} from './registration.js';
 import {managedProviders, providerAction} from './providers.js';
 import {automationFields, readAutomation, automaticUsage, automaticQuotaLabel, commandStatus, startUsage, mapStatus} from './automation.js';
@@ -729,6 +729,55 @@ const gates = [
   ['all','Any confirmed finding']
 ];
 
+function mergeCheck(project) {
+  const effect = h('p',{class:'policy-help',role:'status',id:'gate-effect'});
+  const threshold = select('GitHub merge check', gates, project.gate || 'off', null,
+    {name:'gate','aria-describedby':'gate-effect gate-setup'});
+  const explain = () => {
+    effect.textContent = threshold.value==='high' ? 'Critical and high findings fail the check.' :
+      threshold.value==='all' ? 'Any confirmed finding fails the check.' : 'Off sends no check to GitHub. If the branch requires Argus, merges will wait for a result.';
+  };
+  threshold.addEventListener('change',explain);
+  explain();
+  return h('section',{class:'automation-fields','aria-label':'Merge policy'},
+    field('GitHub merge check',threshold),
+    h('div','stack',effect,
+      h('p',{class:'policy-help',id:'gate-setup'},
+        'An enabled check sends a status separately from PR comments. To block merges, grant the App ',
+        h('strong','','Checks write'),' permission and require ',h('strong','','Argus / review'),
+        ' in GitHub branch rules. Argus cannot change those rules.')),
+    h('details','',
+      h('summary','','What else can stop the check from passing?'),
+      h('div','mode-detail',
+        h('p','','Both thresholds require a complete review, passing project rules and any required dependency or build verification. Unconfirmed concerns at the selected severity also need attention.'),
+        h('p','','Every Argus discussion, including those on earlier revisions, needs a maintainer reply explaining the decision. Start with ',
+          h('code','','Fixed:'),', ',h('code','','Intentional:'),', ',h('code','','False positive:'),' or ',h('code','','Not applicable:'),
+          ' and give at least three meaningful words. Mark the discussion resolved and run the review again.'))));
+}
+
+function reportSettings(project, threads) {
+  const scope = project.private === true ?
+    'In this private repository, forks, bots such as Dependabot, and outside or unverified contributors need manual approval. Other private PRs are unchanged.' :
+    project.private === false ? 'Every PR in this public repository needs manual approval.' :
+      'Public PRs and contributions from forks, bots or unverified authors need manual approval.';
+  const audience = project.private === true ? 'People with repository access can read the report.' :
+    project.private === false ? 'Anyone can read the report.' : 'Anyone can read reports on public PRs.';
+  return h('section',{class:'automation-fields','aria-labelledby':'report-scope'},
+    h('div','stack',h('h3',{id:'report-scope'},'PRs that need manual approval'),
+      h('p',{class:'policy-help',id:'report-approval'},scope,
+        ' Approve the exact commits for each review. Argus only reads files. Project memory is excluded.')),
+    h('label','check-field',
+      h('input',{name:'githubReports',type:'checkbox',checked:project.githubReports === true,autocomplete:'off',
+        'aria-labelledby':'report-title','aria-describedby':'report-approval report-help'}),
+      h('strong',{id:'report-title'},threads ? 'Post a summary and inline comments on GitHub' : 'Post a summary on GitHub')),
+    h('div',{class:'mode-detail',id:'report-help'},
+      h('p','',h('strong','','Off · '),'Findings stay in Argus unless you post a saved report yourself. The merge check can still run.'),
+      h('p','',h('strong','','On · '),'Approving the review also lets Argus update one PR summary',
+        threads ? ' and add inline comments on eligible changed lines.' : '.',
+        ' ',h('strong','',audience)),
+      h('p','','Reports include screened finding titles and file links. They flag partial coverage and exclude private feedback, source code and raw model responses.')));
+}
+
 const canSetFixtures = system => system?.fixturePaths === true && system.runtime === 'file-only' && system.offline === false;
 
 function fixtureEditor(project) {
@@ -957,7 +1006,7 @@ function editProject(ctx, project) {
   depth.addEventListener('change', explainSessions);
   provider.addEventListener('change', explainSessions);
   explainSessions();
-  const check = field('GitHub merge check', select('GitHub merge check', gates, project.gate || 'off', null, {name:'gate'}));
+  const check = mergeCheck(project);
   const automation = automationFields(ctx,project);
   // Keep the effect of the selected mode next to Save, including on a phone
   // when the operator has scrolled past the scheduling controls.
@@ -976,14 +1025,7 @@ function editProject(ctx, project) {
       numberField('Memory life (days)', 'memoryDays', project.memoryDays, 1, 90)),
     h('small', '', 'Choose a 1–240 minute timeout and a 1–90 day memory lifetime. The $0.10–100 budget applies to Heimdallm reviews only.'),
     models, independent, check,
-    h('p', 'policy-help', 'Enabled checks fail on incomplete reviews, safeguard failures and confirmed findings at the selected severity. Give the App Checks write permission and require ', h('strong', '', 'Argus / review'), ' in GitHub branch rules to enforce the result.'),
-    ctx.system.githubReports && h('label','check-field',
-      h('input',{name:'githubReports',type:'checkbox',checked:project.githubReports === true,autocomplete:'off',
-        'aria-labelledby':'report-title','aria-describedby':'report-help'}),
-      h('span','',h('strong',{id:'report-title'},'Publish restricted review reports on GitHub'),
-        h('small',{id:'report-help'},'Each restricted review still requires manual approval and excludes project memory. ',
-          restrictedReportHelp(ctx.system.githubThreads),project.private === true ? ' Other private reviews are unchanged.' :
-            ' Anyone can read reports on public PRs.'))),
+    ctx.system.githubReports && reportSettings(project,ctx.system.githubThreads),
     canSetFixtures(ctx.system) && fixtureEditor(project),
     ruleEditor(project)
   ], 'Save settings', data => ctx.change(projectPath(project) + '/settings', {
@@ -1065,7 +1107,7 @@ function projectDetail(ctx, p) {
           p.models?.length ? setting('Budget per review', '$' + fmt(p.budget)) : setting('Billing', 'ChatGPT subscription'),
           setting('Timeout', p.timeoutMinutes + ' min'),
           setting('Memory lifetime', p.memoryDays + ' days'),
-          ctx.system.githubReports && setting('Restricted reviews', !p.githubReports ? 'Local findings' :
+          ctx.system.githubReports && setting('PRs that need manual approval', !p.githubReports ? 'Local findings' :
             ctx.system.githubThreads ? 'Summary and inline discussions' : 'GitHub report'),
           canSetFixtures(ctx.system) && p.fixturePaths?.length > 0 &&
             setting('Fixture exclusions', fmt(p.fixturePaths.length)+(p.fixturePaths.length===1?' pattern':' patterns')),
@@ -1108,7 +1150,8 @@ export function projects(ctx, id) {
       filtered.map(p => [
         h('div', 'stack', anchor(projectPath(p), p.repo, 'row-link'), h('small', 'inline', icon('branch', 13), p.branch)),
         ready(p.enabled, 'Enabled', 'Paused'), modeCell(ctx,p),
-        h('div', 'stack', capitalize(p.depth), h('small', '', p.team + ' workers · ' + (p.models?.length ? 'Heimdallm' : 'Astra'))),
+        h('div', 'stack', capitalize(p.depth), h('small', '', p.team + ' workers · ' + (p.models?.length ? 'Heimdallm' : 'Astra')),
+          h('small','','Merge check · '+(p.gate==='high'?'Critical and high':p.gate==='all'?'Any confirmed finding':'Off'))),
         h('div','stack',p.mapAt ? relative(p.mapAt) : muted('Not built'),mapStatus(ctx,p,true)), fmt(p.memories?.length || 0),
         ctx.demo ? anchor(projectPath(p), 'Details', 'text-link') :
           button('Edit', () => editProject(ctx, p), 'settings', 'small')

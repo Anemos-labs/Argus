@@ -452,22 +452,56 @@ test('metadata refresh waits for project jobs and ignores discovery completed af
   assert.deepEqual(calls,[discovery]);
 });
 
+const publication = dialog => dialog.getByRole('region',{name:'PRs that need manual approval',exact:true});
+const postSummary = dialog => publication(dialog).getByRole('checkbox',{name:/^Post a summary( and inline comments)? on GitHub$/});
+const mergeCheck = dialog => dialog.getByRole('combobox',{name:'GitHub merge check',exact:true});
+
+async function describedBy(control) {
+  return control.evaluate(el=>(el.getAttribute('aria-describedby')||'').split(/\s+/)
+    .map(id=>document.getElementById(id)?.innerText||'').join(' ').replace(/\s+/g,' '));
+}
+
+async function checkReportLayout(dialog) {
+  const widths = await publication(dialog).evaluate(el =>
+    [el,el.closest('.dialog-content'),el.closest('dialog'),document.documentElement]
+      .map(node=>node.scrollWidth-node.clientWidth));
+  assert.ok(widths.every(width=>width<=1),'Report explanation or settings content overflowed at phone width');
+}
+
 test('restricted GitHub reports require a supported, per-project opt-in independent of automatic reviews', async t => {
   const {page,dialog,edit,calls,state} = await setup(t,{private:false});
-  const reports = dialog.getByRole('checkbox',{name:'Publish restricted review reports on GitHub',exact:true});
+  const reports = postSummary(dialog);
+  const check = mergeCheck(dialog);
   await edit();
-  assert.equal(await reports.count(),0);
+  assert.equal(await publication(dialog).count(),0);
+  assert.equal(await dialog.locator('input[name=githubReports]').count(),0);
+  assert.equal(await check.inputValue(),'off');
   await submit(page,'Save settings');
   assert.deepEqual(calls,[saved()]);
   state.system.githubReports = true;
   await poll(page);
+  await page.setViewportSize({width:320,height:640});
   await edit();
+  await role(dialog,'Safeguards').click();
+  const copy = (await publication(dialog).innerText()).replace(/\s+/g,' ');
+  assert.match(copy,/Every PR in this public repository needs manual approval/i);
+  assert.match(copy,/Project memory is excluded/i);
+  assert.match(copy,/Findings stay in Argus.*merge check can still run/i);
+  assert.match(await describedBy(reports),/Every PR in this public repository.*exact commits.*Anyone can read/i);
+  assert.match(copy,/screened finding titles and file links/i);
+  assert.match(copy,/partial coverage/i);
+  assert.match(copy,/Anyone can read/i);
+  assert.doesNotMatch(copy,/inline comments|In this private repository/i);
   assert.equal(await reports.isChecked(),false);
-  await dialog.getByText(/manual approval.*screened finding titles and file links.*partial coverage.*public PRs/).waitFor();
   await reports.check();
+  assert.equal(await check.inputValue(),'off');
   assert.equal(await option(dialog,manual).isChecked(),true);
+  assert.equal(await option(dialog,automatic).isDisabled(),true);
+  assert.equal(await option(dialog,signed).isDisabled(),true);
   assert.equal(await commands(dialog).isChecked(),false);
   assert.equal(await dailyLimit(dialog).count(),0);
+  assert.equal(await role(dialog,'Save settings').getAttribute('aria-describedby'),null);
+  await checkReportLayout(dialog);
   await submit(page,'Save settings');
   assert.deepEqual(calls.at(-1),saved({githubReports:true}));
   await page.getByText('GitHub report',{exact:true}).waitFor();
@@ -483,13 +517,88 @@ test('restricted GitHub reports require a supported, per-project opt-in independ
 test('inline discussion support changes the report disclosure without adding a second policy', async t => {
   const {page,dialog,edit,calls}=await setup(t,{}, {githubReports:true,githubThreads:true});
   await edit();
-  await dialog.getByText(/one PR summary.*one GitHub review.*screened finding.*discussion on the diff.*without reopening/).waitFor();
-  const reports=dialog.getByRole('checkbox',{name:'Publish restricted review reports on GitHub',exact:true});
+  const section=publication(dialog);
+  const copy=(await section.innerText()).replace(/\s+/g,' ');
+  assert.match(copy,/In this private repository.*forks.*bots.*outside or unverified contributors.*manual approval/i);
+  assert.match(copy,/Other private PRs are unchanged/i);
+  assert.match(copy,/People with repository access can read/i);
+  assert.match(copy,/one PR summary/i);
+  assert.match(copy,/inline comments/i);
+  assert.match(await describedBy(postSummary(dialog)),/forks.*manual approval.*inline comments.*repository access/i);
+  assert.doesNotMatch(copy,/Anyone can read|Every PR in this public repository/i);
+  assert.equal(await section.getByRole('checkbox').count(),1);
+  assert.equal(await section.getByRole('combobox').count(),0);
+  assert.equal(await section.getByRole('radio').count(),0);
+  const reports=postSummary(dialog);
   assert.equal(await reports.isChecked(),false);
   await reports.check();
   await submit(page,'Save settings');
   assert.deepEqual(calls,[saved({githubReports:true})]);
   await page.getByText('Summary and inline discussions',{exact:true}).waitFor();
+});
+
+test('GitHub summaries, merge checks and review scheduling save and reopen independently',async t=>{
+  const {page,dialog,edit,calls}=await setup(t,
+    {automatic:true,polling:true,watchStatus:status(),gate:'high'},
+    {githubReports:true,githubThreads:true,webhook:true});
+  const reports=postSummary(dialog);
+  const check=mergeCheck(dialog);
+  const row=page.getByRole('row').filter({hasText:'Lyra/merchant'});
+  const other=page.getByRole('row').filter({hasText:'Atlas/client'});
+  await edit();
+  await role(dialog,'Safeguards').click();
+  const policy=dialog.getByRole('region',{name:'Merge policy',exact:true});
+  assert.match(await describedBy(check),/Critical and high findings fail the check.*separately from PR comments.*Checks write.*Argus \/ review.*branch rules/);
+  assert.equal(await policy.getByRole('checkbox').count(),0);
+  await policy.getByText('What else can stop the check from passing?',{exact:true}).click();
+  await policy.getByText(/earlier revisions.*maintainer reply.*resolved/i).waitFor();
+  assert.match(await policy.innerText(),/Fixed:.*Intentional:.*False positive:.*Not applicable:.*three meaningful words/);
+  assert.equal(await reports.isChecked(),false);
+  await reports.check();
+  assert.equal(await check.inputValue(),'high');
+  assert.equal(await option(dialog,automatic).isChecked(),true);
+  assert.equal(await commands(dialog).isChecked(),false);
+  assert.equal(await role(dialog,'Save settings').getAttribute('aria-describedby'),'review-activation');
+  assert.deepEqual(calls,[]);
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved({automatic:true,polling:true,gate:'high',githubReports:true})]);
+
+  await navigate(page,'projects');
+  await row.getByText(/Merge check · Critical and high/).waitFor();
+  await other.getByText('Merge check · Off',{exact:true}).waitFor();
+  await role(row,'Edit').click();
+  assert.equal(await reports.isChecked(),true);
+  await option(dialog,signed).check();
+  assert.equal(await check.inputValue(),'high');
+  await check.selectOption('off');
+  assert.match(await describedBy(check),/Off sends no check to GitHub/);
+  assert.equal(await reports.isChecked(),true);
+  assert.equal(await option(dialog,signed).isChecked(),true);
+  await submit(page,'Save settings');
+  assert.deepEqual(calls.at(-1),saved({automatic:true,polling:false,githubReports:true}));
+  await row.getByText('Merge check · Off',{exact:true}).waitFor();
+
+  await role(row,'Edit').click();
+  assert.equal(await option(dialog,signed).isChecked(),true);
+  assert.equal(await check.inputValue(),'off');
+  await option(dialog,manual).check();
+  await check.selectOption('all');
+  assert.match(await describedBy(check),/Any confirmed finding fails the check/);
+  assert.equal(await reports.isChecked(),true);
+  await reports.uncheck();
+  assert.equal(await check.inputValue(),'all');
+  assert.equal(await option(dialog,manual).isChecked(),true);
+  assert.equal(await role(dialog,'Save settings').getAttribute('aria-describedby'),null);
+  await submit(page,'Save settings');
+  assert.deepEqual(calls.at(-1),saved({gate:'all',githubReports:false}));
+  await row.getByText('Merge check · Any confirmed finding',{exact:true}).waitFor();
+  await other.getByText('Merge check · Off',{exact:true}).waitFor();
+  await role(row,'Edit').click();
+  assert.equal(await reports.isChecked(),false);
+  assert.equal(await check.inputValue(),'all');
+  assert.equal(await option(dialog,manual).isChecked(),true);
+  await submit(page,'Cancel');
+  assert.equal(calls.length,3);
 });
 
 test('synthetic fixture directories are opt-in on live file-only deployments and can be explicitly cleared', async t => {
@@ -1059,7 +1168,8 @@ test('in-flight, paused, unconfigured and missing data have distinct status in d
 test('watch settings, status and table fit a small phone and preserve keyboard access to advanced options', async t => {
   const {page,dialog,edit,watch,calls} = await setup(t,{automatic:true,polling:true,
     allowCommands:true,automaticUsage:usage({used:2,pending:2,blocked:true}),mapRefresh:true,mapCheck:daily(),
-    watchStatus:status({reason:'limited',seen:1005,failures:11}),repo:'o'.repeat(39)+'/'+'r'.repeat(100)});
+    watchStatus:status({reason:'limited',seen:1005,failures:11}),repo:'o'.repeat(39)+'/'+'r'.repeat(100),
+    githubReports:true,gate:'all'},{githubReports:true,githubThreads:true});
   await page.evaluate(axe.source);
   async function audit(view) {
     for (const [width,height] of [[320,640],[390,805],[740,360],[820,740],[1360,920]]) {
@@ -1077,6 +1187,13 @@ test('watch settings, status and table fit a small phone and preserve keyboard a
   await role(dialog,'Safeguards').click();
   assert.equal(await dialog.getByLabel('GitHub merge check').evaluate(el=>el===document.activeElement),true);
   await page.setViewportSize({width:320,height:640});
+  await checkReportLayout(dialog);
+  const reports=postSummary(dialog);
+  await reports.focus();
+  await page.keyboard.press('Space');
+  assert.equal(await reports.isChecked(),false);
+  assert.equal(await mergeCheck(dialog).inputValue(),'all');
+  assert.equal(await option(dialog,automatic).isChecked(),true);
   await role(dialog,'Save settings').focus();
   const warning = dialog.locator('#review-activation');
   assert.equal(await warning.evaluate(el=>{
