@@ -84,7 +84,10 @@ func (a *recorder) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	// Check completion uses only the inbox grant and reads back every
 	// published root, even when its severity is below the threshold.
-	if r.Header.Get("Authorization") == "Bearer offline-grant-pull_requests:read" {
+	hasGrant := func(need string) bool {
+		return r.Header.Get("Authorization") == "Bearer offline-grant-"+need
+	}
+	if hasGrant("pull_requests:read") {
 		if r.Method == "GET" && r.URL.Path == fmt.Sprintf("/repos/%s/pulls/%d/comments", repository, a.pr.Number) {
 			roots := []github.Comment{}
 			for i := range a.reviews {
@@ -135,7 +138,7 @@ func (a *recorder) RoundTrip(r *http.Request) (*http.Response, error) {
 	case strings.HasSuffix(suffix, "/reactions"):
 		need = "issues:write"
 	}
-	if r.Header.Get("Authorization") != "Bearer offline-grant-"+need {
+	if !hasGrant(need) {
 		return reject("incorrect grant for fake GitHub endpoint")
 	}
 	switch r.Method + " " + suffix {
