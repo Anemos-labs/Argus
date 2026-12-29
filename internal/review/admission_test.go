@@ -187,13 +187,19 @@ func TestSupplyChainRequiresIndependentConfirmation(t *testing.T) {
 		}
 		check("action_required")
 		j.Reason = "manual"
+		if !r.requirements(t.Context(), h.origin, base, j, &out) || out.SupplyReviewed != "" || len(out.SupplyChecks) != 0 {
+			t.Fatal("a run ID alone was accepted")
+		}
+		check("action_required")
+		j.Approval.SupplyChecks = policy.SupplyChecklist(out.SupplyChain)
 		j.Approval.BaseRef = "release"
 		if !r.requirements(t.Context(), h.origin, base, j, &out) {
 			t.Fatal("unreadable change")
 		}
 		check("action_required")
 		j.Approval.BaseRef = "main"
-		if !r.requirements(t.Context(), h.origin, base, j, &out) || out.SupplyReviewed != "independent-run" {
+		if !r.requirements(t.Context(), h.origin, base, j, &out) || out.SupplyReviewed != "independent-run" ||
+			!slices.Equal(out.SupplyChecks, j.Approval.SupplyChecks) {
 			t.Fatal("missing attestation")
 		}
 		check("success")
@@ -267,6 +273,8 @@ func TestGitlinkAdmissionRequiresCurrentManualVerification(t *testing.T) {
 			}
 			check("action_required")
 			a.SupplyRun = "verified-run"
+			check("action_required")
+			a.SupplyChecks = policy.SupplyChecklist(out.SupplyChain)
 			a.BaseRef = "release"
 			check("action_required")
 			a.BaseRef = "main"
@@ -283,8 +291,9 @@ func TestGitlinkAdmissionRequiresCurrentManualVerification(t *testing.T) {
 	out := Outcome{Head: head, Base: current, BaseRef: "main", Status: "partial"}
 	job := webhook.Job{Reason: "manual", Head: head, Approval: &webhook.Approval{
 		Head: head, Base: current, BaseRef: "main", SupplyRun: "verified-run",
+		SupplyChecks: policy.SupplyChecklist(policy.SupplyChainWithGitlinks(nil, []string{name})),
 	}}
-	if r.requirements(t.Context(), dir, current, job, &out) || !out.supplyPending() || out.SupplyReviewed != "" {
+	if r.requirements(t.Context(), dir, current, job, &out) || !out.supplyPending() || out.SupplyReviewed != "" || len(out.SupplyChecks) != 0 {
 		t.Fatal("manual verification hid incomplete source coverage")
 	}
 	if got, _ := gateResult("high", out); got != "action_required" {
@@ -295,6 +304,7 @@ func TestGitlinkAdmissionRequiresCurrentManualVerification(t *testing.T) {
 	out = Outcome{Head: tree(), Base: empty, BaseRef: "main", Status: "partial"}
 	job = webhook.Job{Reason: "manual", Head: out.Head, Approval: &webhook.Approval{
 		Head: out.Head, Base: empty, BaseRef: "main", SupplyRun: "verified-run",
+		SupplyChecks: policy.SupplyChecklist(policy.SupplyChainWithGitlinks(nil, []string{""})),
 	}}
 	if r.requirements(t.Context(), dir, empty, job, &out) || !out.supplyPending() || len(out.SupplyChain) != 1 ||
 		out.SupplyChain[0].Path != "" || !strings.Contains(out.SupplyChain[0].Reason, "were not inspected") {

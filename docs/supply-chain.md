@@ -2,7 +2,7 @@
 
 Argus flags changes to recognized dependency sources, registries, build automation and imported code for a human decision. The rule applies equally to people and update bots. A passing model review, a companion lockfile or another changed file cannot satisfy it.
 
-Use the **full diff for the current revision**. Each category shows one example path when available. Check every relevant file in that category, including deleted files and the original locations of renamed files.
+Complete the [verification checklist](verification-checklist.md) for the specific revision. Use the **full diff for the current revision**. Each category shows one example path when available. Check every relevant file in that category, including deleted files and the original locations of renamed files.
 
 | Review category | Examples of matched paths | What to verify |
 | --- | --- | --- |

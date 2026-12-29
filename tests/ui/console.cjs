@@ -344,13 +344,14 @@ test('mismatched previews keep the entered PR number and never expose an approva
 
 function supplyFixture() {
   const state = fixture();
-  const preview = revision(81,{restricted:true,private:false,supplyRun:'prior'});
+  const preview = revision(81,{restricted:true,private:false,supplyRun:'prior',
+    supplyChecks:['full_diff','publishers','versions_integrity']});
   state.system.runtime = 'file-only';
   state.runs = [{id:'prior',number:81,projectId:'p1',repo:state.projects[0].repo,status:'completed',
     createdAt:new Date().toISOString(),finishedAt:new Date().toISOString(),depth:'standard',team:8,
     head:preview.head,base:preview.base,baseRef:preview.baseRef,restricted:true,
     findings:[{path:'src/file.go',line:1,title:'Missing total',severity:'medium',confirms:2}],
-    supplyChain:[{name:'Dependency change',path:'package-lock.json',reason:'Verify the publisher.'}]}];
+    supplyChain:[{name:'Dependency manifests and locks',path:'package-lock.json',reason:'Verify the publisher.'}]}];
   return {state,preview};
 }
 
@@ -367,23 +368,24 @@ test('supply verification is separate from approval, optional, and valid only fo
   await page.evaluate(axe.source);
   for (const verify of [false,true]) {
     const dialog = await previewDialog(page,81);
-    await dialog.getByText('Dependency change').waitFor();
+    await dialog.getByText('Dependency manifests and locks').waitFor();
     const approval = dialog.getByLabel(/I approve reviewing PR/);
-    const attestation = dialog.getByLabel(/I independently verified/);
-    assert.equal(await attestation.isChecked(),false);
+    const attestation = dialog.getByRole('group',{name:'Independent verification'}).getByRole('checkbox');
+    assert.equal(await attestation.count(),3);
+    assert.deepEqual(await attestation.evaluateAll(boxes=>boxes.map(b=>b.checked)),[false,false,false]);
     assert.equal(await approval.isChecked(),false);
     assert.deepEqual(await auditLayout(page),[]);
-    if (verify) await attestation.check();
+    if (verify) for (const box of await attestation.all()) await box.check();
     assert.equal(await role(dialog,'Start review').isDisabled(),true);
     await approval.check();
     await role(dialog,'Start review').click();
     await dialog.waitFor({state:'hidden'});
     assert.deepEqual(last(calls),{method:'POST',target:'/api/projects/p1/run',data:{
-      number:81,permit:'approval-'+count,...(verify ? {supplyRun:'prior'} : {})}});
+      number:81,permit:'approval-'+count,...(verify ? {supplyRun:'prior',supplyChecks:preview.supplyChecks} : {})}});
   }
   for (let i=0;i<3;i++) {
     const dialog = await previewDialog(page,81);
-    assert.equal(await dialog.getByLabel(/I independently verified/).count(),0);
+    assert.equal(await dialog.getByRole('group',{name:'Independent verification'}).count(),0);
     await dialog.getByText(/prior supply-chain report is unavailable/).waitFor();
     await role(dialog,'Cancel').click();
   }
@@ -1258,7 +1260,8 @@ test('dependency changes use text, distinguish partial results and stay separate
   await role(page,'Preview revision').click();
   const dialog = page.getByRole('dialog',{name:'Confirm review'});
   await dialog.getByText('1.2.4',{exact:true}).waitFor();
-  assert.equal(await dialog.getByLabel(/I independently verified/).isChecked(),false);
+  const checks = dialog.getByRole('group',{name:'Independent verification'}).getByRole('checkbox');
+  assert.deepEqual(await checks.evaluateAll(boxes=>boxes.map(b=>b.checked)),[false,false,false]);
   assert.equal(await dialog.getByLabel(/I approve reviewing PR/).isChecked(),false);
   assert.deepEqual(await auditLayout(page),[]);
 });

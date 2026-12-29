@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/anemos-labs/argus/internal/github"
+	"github.com/anemos-labs/argus/internal/policy"
 	"github.com/anemos-labs/argus/internal/webhook"
 )
 
@@ -32,22 +33,24 @@ type permit struct {
 }
 
 type revisionPreview struct {
-	Number     int    `json:"number"`
-	Head       string `json:"head"`
-	Base       string `json:"base"`
-	BaseRef    string `json:"baseRef"`
-	Restricted bool   `json:"restricted"`
-	Private    bool   `json:"private"`
-	Draft      bool   `json:"draft"`
-	Allowed    bool   `json:"allowed"`
-	Permit     string `json:"permit"`
-	SupplyRun  string `json:"supplyRun,omitempty"`
+	Number       int      `json:"number"`
+	Head         string   `json:"head"`
+	Base         string   `json:"base"`
+	BaseRef      string   `json:"baseRef"`
+	Restricted   bool     `json:"restricted"`
+	Private      bool     `json:"private"`
+	Draft        bool     `json:"draft"`
+	Allowed      bool     `json:"allowed"`
+	Permit       string   `json:"permit"`
+	SupplyRun    string   `json:"supplyRun,omitempty"`
+	SupplyChecks []string `json:"supplyChecks,omitempty"`
 }
 
 type approvalRequest struct {
-	number    int
-	permit    string
-	supplyRun string
+	number       int
+	permit       string
+	supplyRun    string
+	supplyChecks []string
 }
 
 // Reject repeated keys, aliases, nulls and missing numbers. Zero is an
@@ -76,6 +79,15 @@ func (v *approvalRequest) UnmarshalJSON(data []byte) error {
 		case "supplyRun":
 			if in.supplyRun != "" || d.Decode(&in.supplyRun) != nil || in.supplyRun == "" || len(in.supplyRun) > 128 {
 				return invalid
+			}
+		case "supplyChecks":
+			if in.supplyChecks != nil || d.Decode(&in.supplyChecks) != nil || len(in.supplyChecks) < 2 || len(in.supplyChecks) > 7 {
+				return invalid
+			}
+			for _, check := range in.supplyChecks {
+				if check == "" || len(check) > 32 {
+					return invalid
+				}
 			}
 		default:
 			return invalid
@@ -124,7 +136,26 @@ func (a permit) matchesSupply(run *Run) bool {
 	return run != nil && run.ID != "" && len(run.ID) <= 128 && run.ProjectID == a.project.ID &&
 		run.Repo == a.project.Repo && run.Number == a.number && run.Restricted == a.approval.Restricted &&
 		run.Head == a.approval.Head && run.Base == a.approval.Base && run.BaseRef == a.approval.BaseRef &&
-		run.FinishedAt != nil && run.Status == "completed" && len(run.SupplyChain) > 0 && run.SupplyReviewed == ""
+		run.FinishedAt != nil && run.Status == "completed" && len(run.SupplyChain) > 0 && run.SupplyReviewed == "" && len(run.SupplyChecks) == 0
+}
+
+// A checklist is optional as a whole. Validate both the answers the operator
+// was offered and the retained evidence, including at worker dispatch.
+func (a permit) acceptsSupply(db *catalog, id string, answers []string) bool {
+	if id == "" {
+		return len(answers) == 0
+	}
+	if id != a.approval.SupplyRun || !slices.Equal(answers, a.approval.SupplyChecks) {
+		return false
+	}
+	run := db.run(id)
+	return a.matchesSupply(run) && policy.VerifiedSupply(run.SupplyChain, answers)
+}
+
+func (a permit) matchesJob(db *catalog, job webhook.Job) bool {
+	v := job.Approval
+	return v != nil && a.number == job.Number && reflect.DeepEqual(a.approval, *v) &&
+		a.acceptsSupply(db, v.SupplyRun, v.SupplyChecks)
 }
 
 func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
@@ -133,7 +164,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 	if !body(w, r, &req) {
 		return
 	}
-	if req.number == 0 || req.permit != "" || req.supplyRun != "" {
+	if req.number == 0 || req.permit != "" || req.supplyRun != "" || req.supplyChecks != nil {
 		reject(w, 400, "Choose a positive pull request number.")
 		return
 	}
@@ -214,8 +245,10 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		a.approval = webhook.Approval{Head: out.Head, Base: out.Base, BaseRef: out.BaseRef, Restricted: restricted}
 		for i := range s.db.Runs {
 			if run := &s.db.Runs[i]; a.matchesSupply(run) {
-				out.SupplyRun = run.ID
-				a.approval.SupplyRun = run.ID
+				if checks := policy.SupplyChecklist(run.SupplyChain); len(checks) != 0 {
+					out.SupplyRun, out.SupplyChecks = run.ID, checks
+					a.approval.SupplyRun, a.approval.SupplyChecks = run.ID, slices.Clone(checks)
+				}
 				break
 			}
 		}
@@ -233,7 +266,7 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request) {
 	if !body(w, r, &req) {
 		return
 	}
-	if req.number == 0 && (req.permit != "" || req.supplyRun != "") || req.number > 0 && req.permit == "" {
+	if req.number == 0 && (req.permit != "" || req.supplyRun != "" || req.supplyChecks != nil) || req.number > 0 && req.permit == "" {
 		reject(w, 400, "Preview a pull request before review, or send only zero for a map.")
 		return
 	}
@@ -257,12 +290,15 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request) {
 	if req.number > 0 {
 		if a.number != req.number || a.approval.Head == "" || !time.Now().Before(a.expires) ||
 			!approvalCurrent(*p, a, s.app, s.cfg.Review.FileOnly) || r.Context().Err() != nil ||
-			req.supplyRun != "" && (req.supplyRun != a.approval.SupplyRun || !a.matchesSupply(s.db.run(req.supplyRun))) {
+			!a.acceptsSupply(&s.db, req.supplyRun, req.supplyChecks) {
 			reject(w, 409, "This approval is no longer valid. Preview the pull request again.")
 			return
 		}
-		a.approval.SupplyRun = req.supplyRun
+		if req.supplyRun == "" {
+			a.approval.SupplyRun, a.approval.SupplyChecks = "", nil
+		}
 		approval := a.approval
+		approval.SupplyChecks = slices.Clone(a.approval.SupplyChecks)
 		job.Approval, job.Head = &approval, approval.Head
 	}
 	if !s.enqueue(*p, job) {

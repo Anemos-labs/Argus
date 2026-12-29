@@ -118,6 +118,9 @@ func (db *catalog) finish(id, status, message string) {
 	if r := db.run(id); r != nil && r.FinishedAt == nil {
 		now := time.Now().UTC()
 		r.Status, r.Message, r.FinishedAt = status, message, &now
+		if status != "completed" {
+			r.SupplyReviewed, r.SupplyChecks = "", nil
+		}
 	}
 }
 
@@ -186,6 +189,7 @@ func load(dir string) (catalog, error) {
 			now := time.Now().UTC()
 			r.FinishedAt = &now
 			r.Status, r.Message = "canceled", "Service restarted before completion. Run again to review the current revision."
+			r.SupplyReviewed, r.SupplyChecks = "", nil
 		}
 	}
 	db.prune()

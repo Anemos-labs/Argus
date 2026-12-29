@@ -96,9 +96,10 @@ func TestPublicationProofRestrictedConclusions(t *testing.T) {
 				if tc.rule {
 					out.PolicyFailures = []policy.Failure{issue}
 				}
-				out.SupplyChain = []policy.Failure{issue}
+				out.SupplyChain = policy.SupplyChain([]string{private + "/package.json"})
 				if !tc.pending {
 					out.SupplyReviewed = private
+					out.SupplyChecks = policy.SupplyChecklist(out.SupplyChain)
 				}
 				if tc.unresolved {
 					out.Unresolved = 1
@@ -127,6 +128,11 @@ func TestPublicationProofRestrictedConclusions(t *testing.T) {
 				if decoder.Decode(&sent) != nil || sent.Status != "completed" || sent.Conclusion != tc.want ||
 					len(sent.Output) != 2 || sent.Output["title"] == "" || sent.Output["summary"] == "" || bytes.Contains(body, []byte(private)) {
 					t.Fatal("unexpected private check shape or content")
+				}
+				for _, id := range out.SupplyChecks {
+					if bytes.Contains(body, []byte(id)) {
+						t.Fatal("private supply checklist reached GitHub")
+					}
 				}
 				if first != nil && !bytes.Equal(first, body) {
 					t.Fatal("changing private details changed the public check")

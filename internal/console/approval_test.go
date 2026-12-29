@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +59,13 @@ func TestApprovalRequestContract(t *testing.T) {
 			`{"number":0,"permit":null}`, `{"number":0,"permit":"x"}`, `{"number":0,"supplyRun":""}`,
 			`{"number":1,"permit":"first","permit":"second"}`, `{"number":1,"permit":"x","supplyRun":null}`,
 			`{"number":1,"permit":"x","supplyRun":"a","supplyRun":"b"}`,
+			`{"number":1,"permit":"x","supplyChecks":null}`,
+			`{"number":1,"permit":"x","supplyChecks":[]}`,
+			`{"number":1,"permit":"x","supplyChecks":[null,"b"]}`,
+			`{"number":1,"permit":"x","supplyChecks":["a","b",4]}`,
+			`{"number":1,"permit":"x","supplyChecks":["a","b","c","d","e","f","g","h"]}`,
+			`{"number":1,"permit":"x","supplyChecks":["a","b"],"supplyChecks":["a","b"]}`,
+			`{"number":0,"supplyChecks":["full_diff","path_list"]}`,
 		} {
 			w := approvalPost(f, path, raw)
 			if w.Code != 400 || w.Header().Get("Cache-Control") != "no-store" {
@@ -115,7 +124,7 @@ func TestApprovalExactRevisionSingleUse(t *testing.T) {
 	}
 	work := f.next()
 	want := webhook.Approval{Head: v.Head, Base: v.Base, BaseRef: v.BaseRef}
-	if work.job.Approval == nil || *work.job.Approval != want || work.job.Head != v.Head || work.job.Number != 42 {
+	if !reflect.DeepEqual(work.job.Approval, &want) || work.job.Head != v.Head || work.job.Number != 42 {
 		t.Fatal("job lost its approved revision")
 	}
 	work.result <- review.Outcome{Status: "completed"}
@@ -373,21 +382,22 @@ func TestApprovalSupplyEvidence(t *testing.T) {
 	prior := f.next()
 	prior.result <- review.Outcome{
 		Status: "completed", Head: v.Head, Base: v.Base, BaseRef: v.BaseRef, Restricted: v.Restricted,
-		SupplyChain: []policy.Failure{{Name: "fixture", Path: "manifest", Reason: "verify"}},
+		SupplyChain: policy.SupplyChain([]string{"package-lock.json", ".npmrc"}),
 	}
 	evidence := f.idle().Runs[0]
 	if evidence.ID != prior.job.ID {
 		t.Fatal("missing evidence fixture")
 	}
 	v = f.preview(atlasAPI, 13)
-	if v.SupplyRun != evidence.ID {
+	checks := []string{"full_diff", "publishers", "versions_integrity", "registries"}
+	if v.SupplyRun != evidence.ID || !slices.Equal(v.SupplyChecks, checks) {
 		t.Fatal("eligible completed evidence missing from preview")
 	}
-	// An unchecked verification box omits supplyRun. The worker must not
+	// An omitted checklist omits supplyRun. The worker must not
 	// infer independent verification merely from the prior report.
 	f.call(atlasAPI+"run", approvedRun(v), 200)
 	unchecked := f.next()
-	if unchecked.job.Approval == nil || unchecked.job.Approval.SupplyRun != "" {
+	if unchecked.job.Approval == nil || unchecked.job.Approval.SupplyRun != "" || unchecked.job.Approval.SupplyChecks != nil {
 		t.Fatal("supply verification was implicitly granted")
 	}
 	unchecked.result <- review.Outcome{Status: "completed", Head: v.Head, Base: v.Base, BaseRef: v.BaseRef}
@@ -396,7 +406,23 @@ func TestApprovalSupplyEvidence(t *testing.T) {
 	v = f.preview(atlasAPI, 13)
 	request := approvedRun(v)
 	request["supplyRun"] = unchecked.job.ID
+	request["supplyChecks"] = checks
 	f.call(atlasAPI+"run", request, 409)
+	// The entire checklist is optional, but a partial or mismatched
+	// submission can never be downgraded into an ordinary review.
+	for _, selection := range []map[string]any{
+		{"supplyRun": evidence.ID},
+		{"supplyChecks": checks},
+		{"supplyRun": evidence.ID, "supplyChecks": checks[:3]},
+		{"supplyRun": evidence.ID, "supplyChecks": []string{"full_diff", "publishers", "versions_integrity", "build_sources"}},
+		{"supplyRun": evidence.ID, "supplyChecks": []string{"full_diff", "publishers", "versions_integrity", "publishers"}},
+		{"supplyRun": evidence.ID, "supplyChecks": []string{"full_diff", "registries", "versions_integrity", "publishers"}},
+	} {
+		v = f.preview(atlasAPI, 13)
+		selection["number"], selection["permit"] = v.Number, v.Permit
+		f.call(atlasAPI+"run", selection, 409)
+		f.call(atlasAPI+"run", approvedRun(v), 409)
+	}
 	for _, edit := range []func(*Run){
 		func(r *Run) { r.ProjectID = "72-801" },
 		func(r *Run) { r.Repo = "Hera/Beacon" },
@@ -410,10 +436,13 @@ func TestApprovalSupplyEvidence(t *testing.T) {
 		func(r *Run) { r.FinishedAt = nil },
 		func(r *Run) { r.SupplyChain = nil },
 		func(r *Run) { r.SupplyReviewed = "already-reviewed" },
+		func(r *Run) { r.SupplyChecks = checks },
+		func(r *Run) { r.SupplyChain = []policy.Failure{{Name: "unknown"}} },
 	} {
 		v = f.preview(atlasAPI, 13)
 		request = approvedRun(v)
 		request["supplyRun"] = evidence.ID
+		request["supplyChecks"] = checks
 		f.s.mu.Lock()
 		edit(f.s.db.run(evidence.ID))
 		f.s.mu.Unlock()
@@ -428,14 +457,20 @@ func TestApprovalSupplyEvidence(t *testing.T) {
 	v = f.preview(atlasAPI, 13)
 	request = approvedRun(v)
 	request["supplyRun"] = evidence.ID
+	request["supplyChecks"] = checks
 	f.call(atlasAPI+"run", request, 200)
 	verified := f.next()
 	if verified.job.Approval == nil || verified.job.Approval.SupplyRun != evidence.ID ||
+		!slices.Equal(verified.job.Approval.SupplyChecks, checks) ||
 		verified.job.Approval.BaseRef != v.BaseRef || v.BaseRef != evidence.BaseRef {
 		t.Fatal("explicit supply verification did not reach the worker")
 	}
-	verified.result <- review.Outcome{Status: "completed", Head: v.Head, Base: v.Base, BaseRef: v.BaseRef, SupplyReviewed: evidence.ID}
-	f.idle()
+	verified.result <- review.Outcome{Status: "completed", Head: v.Head, Base: v.Base, BaseRef: v.BaseRef,
+		SupplyReviewed: evidence.ID, SupplyChain: evidence.SupplyChain, SupplyChecks: checks}
+	latest := f.idle().Runs[0]
+	if latest.SupplyReviewed != evidence.ID || !slices.Equal(latest.SupplyChecks, checks) {
+		t.Fatal("verification missing from the exact review")
+	}
 }
 
 func TestApprovalSupplyEvidencePrunedWhileQueued(t *testing.T) {
@@ -446,7 +481,7 @@ func TestApprovalSupplyEvidencePrunedWhileQueued(t *testing.T) {
 	grant := prior.job.Approval
 	prior.result <- review.Outcome{
 		Status: "completed", Head: grant.Head, Base: grant.Base, BaseRef: grant.BaseRef,
-		SupplyChain: []policy.Failure{{Name: "fixture", Path: "manifest", Reason: "verify"}},
+		SupplyChain: policy.SupplyChain([]string{"go.mod"}),
 	}
 	f.idle()
 	f.manual(atlasAPI, 18)
@@ -454,6 +489,7 @@ func TestApprovalSupplyEvidencePrunedWhileQueued(t *testing.T) {
 	v := f.preview(atlasAPI, 17)
 	req := approvedRun(v)
 	req["supplyRun"] = prior.job.ID
+	req["supplyChecks"] = v.SupplyChecks
 	f.call(atlasAPI+"run", req, 200)
 
 	// Other workers may finish enough work to rotate the original report
@@ -474,5 +510,45 @@ func TestApprovalSupplyEvidencePrunedWhileQueued(t *testing.T) {
 	runs := f.idle().Runs
 	if !pruned || runs[0].Number != 17 || runs[0].StartedAt != nil || runs[0].Status != "canceled" {
 		t.Fatal("job retained verification after its prior evidence was pruned")
+	}
+}
+
+func TestApprovalChecklistBoundWhileQueued(t *testing.T) {
+	for _, mutate := range []string{"queued answers", "changed categories"} {
+		t.Run(mutate, func(t *testing.T) {
+			f := newGitHubConsole(t)
+			f.register(71, "Atlas/Beacon", 200)
+			f.manual(atlasAPI, 21)
+			prior := f.next()
+			grant := prior.job.Approval
+			prior.result <- review.Outcome{Status: "completed", Head: grant.Head, Base: grant.Base,
+				BaseRef: grant.BaseRef, SupplyChain: policy.SupplyChain([]string{"Dockerfile"})}
+			f.idle()
+			f.manual(atlasAPI, 22)
+			blocker := f.next()
+			v := f.preview(atlasAPI, 21)
+			req := approvedRun(v)
+			req["supplyRun"], req["supplyChecks"] = prior.job.ID, v.SupplyChecks
+			f.call(atlasAPI+"run", req, 200)
+			independent := false
+			f.s.mu.Lock()
+			for approval, a := range f.s.approvedJobs {
+				if approval.SupplyRun != prior.job.ID || len(approval.SupplyChecks) != 2 {
+					continue
+				}
+				independent = &approval.SupplyChecks[0] != &a.approval.SupplyChecks[0]
+				if mutate == "queued answers" {
+					approval.SupplyChecks[1] = "registries"
+				} else {
+					f.s.db.run(prior.job.ID).SupplyChain = policy.SupplyChain([]string{".npmrc"})
+				}
+			}
+			f.s.mu.Unlock()
+			blocker.result <- review.Outcome{Status: "completed"}
+			r := f.idle().Runs[0]
+			if !independent || r.Number != 21 || r.Status != "canceled" || r.StartedAt != nil || len(r.SupplyChecks) > 0 || r.SupplyReviewed != "" {
+				t.Fatal("the queued review did not retain an independent, exact checklist")
+			}
+		})
 	}
 }

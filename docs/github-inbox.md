@@ -13,9 +13,9 @@ and an available reviewer. Automatic triggers still need
    branch. For each manual review, confirm those exact commits and select
    **Start review**. A new revision requires fresh confirmation.
 4. If Argus shows [supply-chain checks](supply-chain.md) from a prior review of
-   the exact same commits, verify the changes independently before selecting
-   the separate confirmation. Leaving it unchecked permits another review
-   with the verification still pending.
+   the exact same commits, verify each item independently before completing
+   the [checklist](verification-checklist.md). Leave every item unchecked
+   to run another review with verification still pending.
 
 A public repository, fork, bot or unverifiable contribution requires
 [restricted review](evidence.md). The console blocks these reviews on
@@ -68,8 +68,10 @@ The confirmation dialog sends the number (for example `{"number":42}`) to
 verifies the full revision, current project identity and origin. A permitted
 response contains a one-use value that expires in five minutes. It is held in
 memory and consumed on submission, even if the queue refuses the job.
-`POST /api/projects/{id}/run` takes the number and `permit`, plus an optional
-`supplyRun` identifier for explicit verification. Never log these requests.
+`POST /api/projects/{id}/run` takes the number and `permit`. For explicit
+verification include both `supplyRun` and `supplyChecks`, the ordered list
+of confirmed check IDs from the preview. Omit both for a review without
+verification. Never log these requests.
 A default-branch map still uses `{"number":0}` without a permit.
 
 The worker verifies current permissions before starting. It rechecks the

@@ -329,8 +329,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 	if j.Number > 0 && j.Reason == "manual" {
 		a, ok := s.approvedJobs[j.Approval]
 		delete(s.approvedJobs, j.Approval)
-		if !ok || j.Approval == nil || a.number != j.Number || a.approval != *j.Approval ||
-			j.Approval.SupplyRun != "" && !a.matchesSupply(s.db.run(j.Approval.SupplyRun)) || !approvalCurrent(p, a, s.app, s.cfg.Review.FileOnly) {
+		if !ok || !a.matchesJob(&s.db, j) || !approvalCurrent(p, a, s.app, s.cfg.Review.FileOnly) {
 			s.db.finish(j.ID, "canceled", "Review authorization or project settings changed. Preview this revision again.")
 			s.persist()
 			s.mu.Unlock()
@@ -369,6 +368,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 		end := time.Now().UTC()
 		if ctx.Err() != nil {
 			outcome.Status, outcome.Message = "canceled", "The job was canceled or superseded."
+			outcome.SupplyReviewed, outcome.SupplyChecks = "", nil
 		}
 		outcome.Memory = outcome.Memory.Summary()
 		r.Outcome, r.FinishedAt = outcome, &end

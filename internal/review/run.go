@@ -50,6 +50,7 @@ type Outcome struct {
 	Restricted     bool             `json:"restricted,omitempty"`
 	SupplyChain    []policy.Failure `json:"supplyChain,omitempty"`
 	SupplyReviewed string           `json:"supplyReviewed,omitempty"`
+	SupplyChecks   []string         `json:"supplyChecks,omitempty"`
 	BaseRef        string           `json:"baseRef,omitempty"`
 	CostUSD        float64          `json:"costUsd"`
 	GateConclusion string           `json:"gateConclusion,omitempty"`
@@ -104,11 +105,15 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	defer cancel()
 	out = Outcome{Status: "running", Head: j.Head, Findings: []Summary{}}
 	defer func() { out.Memory = out.Memory.Summary() }()
+	// Run after cancellation and check finalization. Even a late publication
+	// failure must leave no verification on an incomplete review.
+	defer out.retainCompletedSupply()
 	progress := func(msg string) {
 		out.Message = msg
 		if rn.Progress != nil {
 			summary := out
 			summary.Memory = summary.Memory.Summary()
+			summary.retainCompletedSupply()
 			rn.Progress(summary)
 		}
 	}

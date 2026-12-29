@@ -53,7 +53,8 @@ func TestPublicationAndCheckPrecedence(t *testing.T) {
 			out := f.runner.Run(t.Context(), f.job)
 			f.api.verify(t, out, tc.status, tc.check, tc.posted)
 			if out.Restricted || out.Workers != 8 || (out.Unresolved > 0) != tc.votes.split || len(out.Findings) != tc.posted ||
-				(len(out.PolicyFailures) > 0) != tc.rule || (len(out.SupplyChain) > 0) != tc.supply || (out.SupplyReviewed != "") != tc.verified {
+				(len(out.PolicyFailures) > 0) != tc.rule || (len(out.SupplyChain) > 0) != tc.supply || (out.SupplyReviewed != "") != tc.verified ||
+				policy.VerifiedSupply(out.SupplyChain, out.SupplyChecks) != tc.verified {
 				t.Fatal("the expected evidence, policy or attestation did not reach the outcome")
 			}
 			if len(f.api.walks) != 2 || !slices.Contains(f.api.grants, "pull_requests:write") || f.api.repoReads < 1 || f.api.prReads < 1 {
@@ -105,9 +106,18 @@ func TestReleaseRequiresFreshRefsAndPolicy(t *testing.T) {
 
 func TestCheckCompletionFailureIsNotReportedAsSuccess(t *testing.T) {
 	h := generate(t)
-	f := h.trial(t, false, ballots{})
-	f.api.denyFinish = true
-	f.api.verify(t, f.runner.Run(t.Context(), f.job), "failed", "", 0)
+	for _, supply := range []bool{false, true} {
+		f := h.trial(t, supply, ballots{})
+		if supply {
+			f.approve(false, "verified-prior")
+		}
+		f.api.denyFinish = true
+		out := f.runner.Run(t.Context(), f.job)
+		f.api.verify(t, out, "failed", "", 0)
+		if out.SupplyReviewed != "" || len(out.SupplyChecks) != 0 {
+			t.Fatal("a failed check retained a verification")
+		}
+	}
 }
 
 func TestRestrictedDisposition(t *testing.T) {

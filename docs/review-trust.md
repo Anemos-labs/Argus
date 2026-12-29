@@ -5,6 +5,8 @@ merge rules separately. Argus never approves or merges a pull request.
 
 ## Starting a review
 
+The [admission matrix](trust-matrix.md) shows how visibility, origin, author and draft status affect each entry point.
+
 - **Automatic PR reviews** are off by default. When enabled, signed
   [webhooks](webhooks.md) can trigger reviews for non-draft PRs on open,
   push, reopen or readiness for review. Both branches must belong to the
@@ -42,10 +44,14 @@ registry settings, build or release automation, vendored code and submodules.
 Matching known paths can miss other inputs.
 
 Independently check publishers, sources, checksums, image digests and
-upstream revisions as applicable. Only then select the verification box
-in a fresh preview. It links the new run to a completed review awaiting
+upstream revisions as applicable. Only then confirm every item on the
+[verification checklist](verification-checklist.md) in a fresh preview.
+Leave all items empty to review again without recording verification.
+Completing the checklist links the new run to a completed review awaiting
 verification for the same project, PR, head, base, target branch and
-restriction level. This records **an operator's attestation**. Argus does
+restriction level. The service validates the checklist again at dispatch
+and compares it with the categories found in the fresh diff. Only a completed review with matching checks retains
+**the operator’s attestation**. Argus does
 not verify artifact signatures or validate the operator's evidence. Other
 [project rules](../internal/policy/README.md) and review thresholds still apply.
 

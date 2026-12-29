@@ -41,6 +41,7 @@ type Approval struct {
 	Head, Base, BaseRef string
 	Restricted          bool
 	SupplyRun           string
+	SupplyChecks        []string
 }
 
 // Handler serves the webhook endpoint. Use one instance for all requests and

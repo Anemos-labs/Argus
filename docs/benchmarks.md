@@ -19,7 +19,7 @@ B and D isolate the effect of giving a standard review the map. Their checkout a
 
 E through H are opt-in panels. Eight independent, single-agent Sleipnir sessions review the same synthetic PR. A ninth session coordinates their answers after all eight workers finish. All nine use Astra 6.3 at medium effort with the same sandbox policy. One panel counts as one review. Its latency and token totals include the coordinator. Each session receives one ninth of the configured budget, rounded down to six decimal places. A zero share is invalid. Review trials still need eight usable worker assessments.
 
-D and E build the same impact map and receive the same dependency hints. For workers with a checkout, E through H add a source briefing of at most 4 KiB from HEAD, which may include callers identified by the map. The D/E comparison combines a change in orchestration with a change in evidence. Evidence-only workers in D through H receive the same bounded source excerpts.
+D and E build the same impact map and receive the same dependency hints. For workers with a checkout, E through H add a source briefing of at most 4 KiB from HEAD, which may include callers identified by the map. The D/E comparison combines a change in orchestration with a change in evidence. In [evidence-only v4](evidence.md) the independent panels may receive corresponding merge-base excerpts within the same 8 KiB allowance.
 
 ### Compare panel wording and map presentation
 
