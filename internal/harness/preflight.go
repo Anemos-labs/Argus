@@ -92,7 +92,7 @@ func checkFlags(help string) error {
 		}
 		flags[help[m[2]:m[3]]] = help[m[1]:end]
 	}
-	const required = "json model agent-model effort agents-max agents-depth review git sandbox no-mcp no-web no-memory mode budget-usd"
+	const required = "json model agent-model effort agents-max agents-depth review git sandbox no-mcp no-web no-memory no-agents no-recon mode budget-usd"
 	for _, k := range strings.Fields(required) {
 		if _, ok := flags[k]; !ok {
 			return fmt.Errorf("Sleipnir run lacks --%s", k)

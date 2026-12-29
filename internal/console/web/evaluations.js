@@ -7,7 +7,11 @@ const points = value => Number.isFinite(value) ? (value > 0 ? '+' : '') + fmt(va
 const seconds = value => Number.isFinite(value) ? (value > 0 ? '+' : '') + fmt(value) + ' s' : '—';
 const hasUsage = config => config.attempts > config.missing_usage;
 const label = config => h('div', 'arm', h('strong', '', config.id),
-  h('div', 'stack', capitalize(config.depth) + (config.impact ? ' + map' : ''), h('small', '', config.team + ' agents')));
+  config.id === 'E' ?
+    h('div','stack','Independent panel',h('small','amber','Experimental · ' + config.team + ' workers')) :
+    h('div', 'stack', capitalize(config.depth) + (config.impact ? ' + map' : ''), h('small', '', config.team + ' agents')));
+const panelDetails = 'E uses standard depth and an impact map. Eight independent Astra 6.3 Medium worker sessions run before a separate coordinator session. ' +
+  'Up to 4 KiB of extra source context can include affected callers, so comparisons with D also reflect differences in evidence.';
 
 // Keep a common zero baseline. Report undefined rates separately so a
 // configuration with no completed trials never appears to have scored zero.
@@ -99,19 +103,24 @@ function breakdown(ctx, rows) {
 }
 
 function runMatrix(ctx) {
-  const options = [['A','Survey'], ['B','Standard'], ['C','Deep'], ['D','Standard with impact map']];
+  const options = [['A','Survey'], ['B','Standard'], ['C','Deep'], ['D','Standard with impact map'], ['E','Independent panel']];
   const count = h('small', {role:'status'});
-  const inputs = options.map(([value]) => h('input', {type:'checkbox', name:'arm', value, checked:value !== 'D', onchange:update}));
+  const inputs = options.map(([value]) => h('input', {type:'checkbox', name:'arm', value, checked:['A','B','C'].includes(value), onchange:update}));
+  const panelInfo = h('small','',panelDetails,' All nine sessions share the trial budget.');
   const limit = select('Cases per configuration', [[2,'2 cases'],[4,'4 cases'],[6,'6 cases'],[8,'8 cases'],[0,'All cases']], 2, update, {name:'limit'});
   function update() {
     const selected = inputs.filter(input => input.checked).length;
-    count.textContent = limit.value === '0' ? 'All available cases for ' + selected + ' configurations.' :
+    panelInfo.hidden = !inputs.some(input => input.value === 'E' && input.checked);
+    count.textContent = !selected ? 'Choose at least one configuration.' : limit.value === '0' ?
+      'All available cases for ' + selected + (selected === 1 ? ' configuration.' : ' configurations.') :
       selected * Number(limit.value) + ' planned trials, one at a time.';
   }
   update();
   formDialog('Start evaluation', [
     h('fieldset', 'matrix', h('legend', '', 'Configurations'),
-      options.map(([id, label],i) => h('label', 'check-field', inputs[i], id + ' · ' + label))),
+      options.map(([id, label],i) => h('label', 'check-field', inputs[i],
+        h('span','inline',id + ' · ' + label, id === 'E' && badge('Experimental','amber',false)))),
+      panelInfo),
     h('div', 'fields', field('Split', select('Split', [['dev','Development'],['holdout','Holdout']], 'dev', null, {name:'split'})),
       field('Cases per configuration', limit)),
     count,
@@ -159,7 +168,8 @@ function reportPanel(ctx,summary) {
         muted(capitalize(summary.effort) + ' effort · ' + (summary.sleipnir_version || 'Sleipnir'))),
         h('div', 'stack', h('strong', '', fmt(summary.completed) + ' / ' + fmt(summary.planned) + ' completed'),
           muted(fmt(summary.failed) + ' failed · ' + fmt(summary.retries) + ' retries')),
-        h('div', 'stack', date(summary.generated_at), muted('Corpus ', hash(summary.corpus))))),
+        h('div', 'stack', date(summary.generated_at), muted('Corpus ', hash(summary.corpus)))),
+      configs.some(c => c.id === 'E') && h('p','panel-copy',badge('Experimental','amber',false),' ',panelDetails)),
     !complete && note('Results are incomplete. Quality metrics use completed trials. Recall floor includes missed labels on failed and unstarted trials.', 'amber'),
     comparisonChart(ctx,configs),
     panel('Review quality', null, quality(configs), h('p', 'panel-copy',

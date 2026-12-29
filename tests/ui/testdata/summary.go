@@ -11,6 +11,7 @@ import (
 
 func main() {
 	options := bench.Defaults()
+	options.Configs = "A,B,C,D,E"
 	options.Limit = 2
 	summary, err := bench.Preview(options)
 	if err != nil {

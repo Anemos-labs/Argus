@@ -59,6 +59,8 @@ func TestPreflightFailsClosed(t *testing.T) {
 		"unsupported release":    strings.Replace(script, "v1.22.2", "v0.1.0", 1),
 		"no agent selection":     strings.Replace(script, "agent-model", "unused", 1),
 		"no sandbox":             strings.Replace(script, "sandbox", "sandbox-network", 1),
+		"delegation required":    strings.Replace(script, "no-agents", "allow-agents", 1),
+		"no context switch":      strings.Replace(script, "no-recon", "extra-context", 1),
 		"no plan mode":           strings.Replace(script, "plan", "default", 1),
 		"no review work":         strings.Replace(script, "MODEL=review", "MODEL=plan", 1),
 		"no local Git":           strings.Replace(script, "local", "full", 1),

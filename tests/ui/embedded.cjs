@@ -105,7 +105,9 @@ test('embedded Argus serves fonts, exchanges a session and saves offline setup',
 test('importing a synthetic preview persists one unverified report separately from the latest run', {timeout:90000}, async t => {
   const {page, problems} = await openService(t);
   const buffer = execFileSync('go', ['run','./tests/ui/testdata/summary.go'], {cwd:resolve(__dirname,'../..')});
-  assert.equal(JSON.parse(buffer).completed,0);
+  const preview = JSON.parse(buffer);
+  assert.equal(preview.completed,0);
+  assert.deepEqual(preview.configs.map(c=>c.id),['A','B','C','D','E']);
   await page.getByRole('link',{name:'Evaluations',exact:true}).click();
   await page.getByRole('link',{name:'History',exact:true}).click();
   await page.getByText('No saved reports').waitFor();
@@ -116,8 +118,10 @@ test('importing a synthetic preview persists one unverified report separately fr
     await dialog.getByRole('button',{name:'Import report'}).click();
     await page.getByRole('heading',{name:'Saved evaluation'}).waitFor();
     await page.getByText(/origin and execution are unverified/).waitFor();
+    await page.locator('.compare-row').getByText('Independent panel').waitFor();
     await page.reload();
     await page.getByText('Operator import',{exact:true}).waitFor();
+    await page.getByText('E · Experimental panel').waitFor();
     assert.equal(await page.locator('.history-table tbody tr').count(),1);
     await page.getByText('Incomplete',{exact:true}).waitFor();
   }

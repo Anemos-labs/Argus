@@ -17,7 +17,7 @@ import (
 var (
 	ErrEvaluationDisabled = errors.New("live evaluations are unavailable")
 	ErrEvaluationRunning  = errors.New("an evaluation is already running")
-	ErrEvaluationOptions  = errors.New("choose unique configurations A, B, C or D, a dev or holdout split, and 0, 2, 4, 6 or 8 cases")
+	ErrEvaluationOptions  = errors.New("choose unique configurations A, B, C, D or E, a dev or holdout split, and 0, 2, 4, 6 or 8 cases")
 )
 
 // Evaluator owns one serial matrix. Only a caller with live readiness can
@@ -142,7 +142,7 @@ func (e *Evaluator) Start(configs, split string, limit int) error {
 	seen := ""
 	for i := range ids {
 		id := strings.TrimSpace(ids[i])
-		if len(id) != 1 || !strings.Contains("ABCD", id) || strings.Contains(seen, id) {
+		if len(id) != 1 || !strings.Contains("ABCDE", id) || strings.Contains(seen, id) {
 			return ErrEvaluationOptions
 		}
 		seen += id

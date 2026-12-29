@@ -56,11 +56,19 @@ type arm struct {
 	Impact bool   `json:"impact"`
 }
 
+// Arm IDs are part of both the checkpoint and the plan identity. E is
+// explicitly selected. Keeping the existing fields preserves the canonical
+// serialization and identity of every earlier A–D selection.
+func (a arm) panel() bool { return a.ID == "E" }
+
+func pairCount(n int) int { return n * (n - 1) / 2 }
+
 var arms = []arm{
 	{"A", "survey", 8, false},
 	{"B", "standard", 8, false},
 	{"C", "deep", 8, false},
 	{"D", "standard", 8, true},
+	{"E", "standard", 8, true},
 }
 
 type sample struct {
@@ -229,7 +237,12 @@ func (o Options) matrix(cases []fixture) (plan, error) {
 		id := strings.TrimSpace(part)
 		idx := slices.IndexFunc(arms, func(a arm) bool { return a.ID == id })
 		if idx < 0 || slices.Contains(p.Arms, arms[idx]) {
-			return p, errors.New("configs must be unique members of A,B,C,D")
+			return p, errors.New("configs must be unique members of A,B,C,D,E")
+		}
+		// Panel divides the per-trial ceiling among all workers plus the
+		// coordinator and rounds down to whole millionths of a dollar.
+		if arms[idx].panel() && o.BudgetUSD/float64(arms[idx].Team+1)*1e6 < 1 {
+			return p, errors.New("panel budget is too small for a positive share per session")
 		}
 		p.Arms = append(p.Arms, arms[idx])
 	}

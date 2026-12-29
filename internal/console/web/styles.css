@@ -596,7 +596,9 @@ summary:hover {color:var(--gold)}
   .run-state small {font-size:11px}
 }
 .compare {display:grid;gap:15px;padding:4px var(--pad) var(--pad)}
-.compare-row {display:grid;grid-template-columns:minmax(140px,1fr) minmax(0,4fr) minmax(76px,auto);align-items:center;gap:16px}
+.compare-row {display:grid;grid-template-columns:minmax(190px,1fr) minmax(0,4fr) minmax(76px,auto);align-items:center;gap:16px}
+.compare-row .arm {min-width:0;white-space:normal}
+.compare-row .arm>strong {flex:none}
 .compare-row>strong {font-size:13px;font-weight:580;text-align:right}
 .measure {display:flex;align-items:center;height:10px;border-radius:4px;background:var(--border);overflow:hidden}
 .measure svg {width:100%;height:10px}

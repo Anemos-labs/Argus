@@ -222,6 +222,11 @@ func (h History) Markdown() string {
 		write("**Incomplete studies.** Read completion and recall floor first. Surviving reviews may have a different case mix.\n\n")
 	}
 	write("Fixture identity `%s`. All differences are after minus before. Lower latency and token use favor the candidate. A dash indicates missing evidence.\n\n", h.Before.Fixtures)
+	for _, c := range h.Configs {
+		if c.Before.panel() {
+			b.WriteString(panelNote)
+		}
+	}
 	write("|Config|Run|Done|Failed|Precision|Recall|Recall floor|Median s|p95 s|Tokens / completion|Tokens / TP|Missing usage|\n")
 	write("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, c := range h.Configs {

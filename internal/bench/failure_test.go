@@ -3,7 +3,9 @@ package bench
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/anemos-labs/argus/internal/harness"
 )
@@ -68,4 +70,26 @@ func TestFailureCodeCheckpointCompatibility(t *testing.T) {
 	if m.Failures["run"] != 1 || m.Failures["worker_answers"] != 1 || m.Attempts != 2 || m.Failed != 1 {
 		t.Fatal("failure counts lost")
 	}
+}
+
+func TestPanelFailureCodes(t *testing.T) {
+	o := testOptions(t)
+	o.Configs = "E"
+	a := newTestArchive(t, o)
+	for sentinel, code := range map[error]string{
+		harness.ErrPanelSession:  "panel_session",
+		harness.ErrPanelEvidence: "panel_evidence",
+		harness.ErrPanelWorkers:  "panel_workers",
+	} {
+		got, usable := classifyFailure(fmt.Errorf("untrusted stderr: %w", sentinel), harness.Stats{Error: true}, 8)
+		if got != code || usable != nil || arms[3].validFailure(code) || !a.Plan.Arms[0].validFailure(code) {
+			t.Fatal("panel failure escaped its route or had the wrong code", code)
+		}
+		key := a.Plan.tasks()[0].key()
+		a.Trials[key] = append(a.Trials[key], attempt{Failure: code, StartedAt: time.Now()})
+	}
+	if err := a.validate(); err != nil {
+		t.Fatal(err)
+	}
+	requireRoundTrip(t, a.summarize(time.Now()))
 }

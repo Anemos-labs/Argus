@@ -95,7 +95,7 @@ func TestEvaluatorAdmission(t *testing.T) {
 		limit       int
 	}{
 		{"", "dev", 2}, {"A,,B", "dev", 2}, {"D,D", "dev", 0}, {"b", "dev", 2},
-		{" A,A ", "dev", 2}, {"AB", "dev", 2}, {"E", "dev", 2}, {"A", "dev", 3},
+		{" A,A ", "dev", 2}, {"AB", "dev", 2}, {"F", "dev", 2}, {"A", "dev", 3},
 		{"A", "dev", 10}, {"A", "holdout", -2}, {"A", "all", 0}, {"A", "holdout ", 2},
 	} {
 		if err := e.Start(item.arms, item.split, item.limit); !errors.Is(err, ErrEvaluationOptions) {
@@ -106,7 +106,7 @@ func TestEvaluatorAdmission(t *testing.T) {
 		t.Run("valid selection", func(t *testing.T) {
 			// A disabled controller validates the selection without starting it.
 			disabled := NewEvaluator(t.TempDir(), "", review.Config{}, false)
-			err := disabled.Start("A, B,C,D", "holdout", limit)
+			err := disabled.Start("A, B,C,D,E", "holdout", limit)
 			if !errors.Is(err, ErrEvaluationDisabled) {
 				t.Fatalf("expected disabled evaluator, got %v", err)
 			}

@@ -13,7 +13,7 @@ import (
 // syntheticCLI emits fixed public test events only. It has no transport,
 // provider credentials, model or access to any real GitHub repositories.
 // Sending the same finding for both twins intentionally creates a false alarm.
-func syntheticCLI(t *testing.T, workers int, expectMap bool) string {
+func syntheticCLI(t *testing.T, workers int, armID string) string {
 	t.Helper()
 	d := t.TempDir()
 	write := func(name string, b []byte, mode os.FileMode) string {
@@ -29,6 +29,9 @@ func syntheticCLI(t *testing.T, workers int, expectMap bool) string {
 	}
 	write("probe", probe, 0700)
 	answer := `{"checked":["wall.py"],"findings":[{"path":"wall.py","line":5,"severity":"medium","category":"policy","title":"Pending cards are shown","claim":"Pending cards are visible before approval","fix":"Require consent before display"}]}`
+	if armID == "E" {
+		answer = `{"checked":["parts/display.py"],"findings":[{"path":"parts/display.py","line":3,"severity":"medium","category":"correctness","title":"Allocation exhausted","claim":"Negative capacity can produce tiles after an allocation cut","fix":"Clamp capacity to zero"}]}`
+	}
 	var logs bytes.Buffer
 	encoder := json.NewEncoder(&logs)
 	emit := func(v any) {
@@ -43,12 +46,19 @@ func syntheticCLI(t *testing.T, workers int, expectMap bool) string {
 			id = "main"
 		}
 		emit(map[string]any{"type": "text", "agent": id, "text": answer})
-		emit(map[string]any{"type": "response", "agent": id, "usage": usage})
+		emit(map[string]any{"type": "response", "agent": id, "usage": usage, "stop": "end_turn"})
 	}
-	emit(map[string]any{"type": "result", "text": answer, "steps": 2, "cost_usd": 0, "list_usd": 1.25, "plan": true, "usage": usage, "error": ""})
+	result := map[string]any{"type": "result", "text": answer, "steps": 2, "cost_usd": 0, "list_usd": 1.25, "plan": true, "usage": usage, "error": ""}
+	if armID == "E" {
+		result["session"] = "panel-PROCESS_ID"
+		emit(result)
+		write("events", logs.Bytes(), 0600)
+		return write("probe-benchmark", []byte(syntheticPanelProcess), 0700)
+	}
+	emit(result)
 	write("events", logs.Bytes(), 0600)
 	checkMap := "no"
-	if expectMap {
+	if armID == "D" {
 		checkMap = "yes"
 	}
 	script := `#!/bin/sh
@@ -94,7 +104,10 @@ func isolatedOptions(t *testing.T, workers int, arm string) Options {
 	o.Live = true
 	o.Configs = arm
 	o.Cases = "amber-23,amber-61"
-	o.Binary = syntheticCLI(t, workers, arm == "D")
+	if arm == "E" {
+		o.Cases = "salt-33,salt-52"
+	}
+	o.Binary = syntheticCLI(t, workers, arm)
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)

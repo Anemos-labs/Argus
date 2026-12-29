@@ -1,6 +1,6 @@
 # Comparing Argus review settings
 
-Start with **Evaluations → Start evaluation** in the operator console. A two-case development run pairs a seeded regression with a clean refactor. The default A/B/C selection runs six reviews. Add D to measure the impact map against B. Check completion and failed attempts before looking at the quality numbers.
+Start with **Evaluations → Start evaluation** in the operator console. A two-case development run pairs a seeded regression with a clean refactor. The default A/B/C selection runs six reviews. Add D to measure the impact map against B. Explicitly select E to test independent sessions and a short source briefing against D. Check completion and failed attempts before looking at the quality numbers.
 
 Each trial uses the same production read-only assessment path with [Sleipnir v1.22.2](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/docs/CLI.md), with a coordinator and eight review workers on `chatgpt/gpt-6.3-astra` at medium effort. The workers receive a synthetic change in a fresh Git repository. No GitHub token, actual pull request, labels, behavioral checks or review history enter the trial. The harness never posts the results.
 
@@ -10,8 +10,13 @@ Each trial uses the same production read-only assessment path with [Sleipnir v1.
 | B · Standard | Intended behavior, callers, boundary conditions and tests | 2 workers | Off |
 | C · Deep | Consumers, negative controls and evidence against a suspected regression | 3 workers | Off |
 | D · Standard with map | Same as B, with up to 12,288 bytes of dependency context | 2 workers | On |
+| E · Independent panel | Same standard depth and map as D, eight separate reviewers and up to 4 KiB of HEAD source excerpts | 2 workers | On |
 
 B and D isolate the effect of giving a standard review the map. Their checkout and model are identical. D builds a fresh index for each trial, so its elapsed time includes the map build. For cache reuse and skipped commits, see [map and memory validation](validation.md). C changes both instructions and the agreement threshold.
+
+E is an opt-in pilot. Eight independent, single-agent Sleipnir sessions review the same synthetic PR. A ninth session coordinates their answers after all eight workers finish. All nine use Astra 6.3 at medium effort with the same sandbox policy. One panel counts as one review. Its latency and token totals include the coordinator. Each session receives one ninth of the configured budget, rounded down to six decimal places. A zero share is invalid. Review trials still need eight usable worker assessments.
+
+D and E both build the impact map and get the same dependency hints. Only E adds a source briefing of at most 4 KiB from HEAD, which may include callers identified by the map. A difference between D and E therefore combines a change in orchestration with a change in evidence. This comparison cannot isolate either effect.
 
 ## Validate offline
 
@@ -26,7 +31,7 @@ go run ./cmd/argus-bench -split all -configs A,B,C,D
 go test -race -count=1 ./internal/bench ./cmd/argus-bench
 ```
 
-Without `-live`, the first command validates the labels, snapshot bounds, twin identities and changed lines against temporary Git histories. It plans 96 reviews, calls no model and writes no scores. The tests include synthetic event streams through the production assessment path, all 512 possible three-by-three matching graphs, attempts with missing workers, checkpoint recovery and false-alarm controls. None measures live model quality.
+Without `-live`, the first command validates the labels, snapshot bounds, twin identities and changed lines against temporary Git histories. It plans 96 reviews, calls no model and writes no scores. Selecting `-configs A,B,C,D,E` plans 120 reviews and ten pairwise comparisons. Earlier A–D selections retain their existing matrix identity under the same runtime and inputs. The tests include synthetic event streams through the production assessment path, all 512 possible three-by-three matching graphs, attempts with missing workers, checkpoint recovery and false-alarm controls. None measures live model quality.
 
 To measure the evaluator itself, run the in-memory benchmarks. They exclude the model, checkout, fixture loading, file writes and network time. The scoring benchmark compares two labels against 2, 24 and 128 synthetic comments. The summary benchmark computes all six pairwise intervals over 96 or 480 synthetic trials. The import benchmark checks the schema, counters and ratios in a 96-trial summary.
 
@@ -49,11 +54,14 @@ go run ./cmd/argus-bench -live -configs A,B,C,D -limit 2 \
 
 go run ./cmd/argus-bench -live -configs B,D -suite context -repeat 3 \
   -parallel 1 -timeout 20m -wall-timeout 2h -out argus-benchmark/context
+
+go run ./cmd/argus-bench -live -configs D,E -limit 2 \
+  -parallel 1 -timeout 20m -wall-timeout 2h -out argus-benchmark/panel
 ```
 
 The CLI orders complete case pairs together, rotating the first configuration across cases and rounds. Use an even `-limit` to keep twins together, or omit it for all matching cases. `-cases amber-23,amber-61` selects an explicit pair. `-split dev` is the default. Freeze prompts, labels and thresholds before trying `-split holdout`. Keep a new holdout if those observations inform further tuning.
 
-The console runs one trial at a time. The CLI allows up to three parallel trials. Keep concurrency fixed for latency comparisons. Each review defaults to 20 minutes and each invocation to two hours, with a short shutdown grace period. The command stops launching trials after three consecutive failures by default. Use `-stop-after-failures` to adjust this. **The Sleipnir dollar budget does not cap ChatGPT plan usage.** Limit the number of cases, repeats, concurrent jobs and elapsed time.
+The console runs one trial at a time. The CLI allows up to three parallel trials. For the D/E pilot, use `-parallel 1` initially because one panel already starts eight worker sessions. Keep concurrency fixed for latency comparisons. Each review defaults to 20 minutes and each invocation to two hours, with a short shutdown grace period. The command stops launching trials after three consecutive failures by default. Use `-stop-after-failures` to adjust this. **The Sleipnir dollar budget does not cap ChatGPT plan usage.** Limit the number of cases, repeats, concurrent jobs and elapsed time.
 
 ## Resume and inspect results
 
@@ -131,6 +139,9 @@ The cases were chosen by hand. Related examples, incomplete families and selecti
 | `workers` | Fewer than eight distinct workers returned usable response events |
 | `worker_answers` | Workers responded but too few returned valid structured assessments. Check `usable_workers` in the attempt |
 | `coordinator_answer` | The final coordinator answer did not meet the structured response contract |
+| `panel_session` | An independent worker or coordinator process or event stream did not finish correctly |
+| `panel_evidence` | A panel session lacked valid evidence of the requested route, response or distinct session identity |
+| `panel_workers` | The independent workers’ proposed observations could not be validated for the coordinator |
 | `missing_result`, `unfinished`, `stream`, `cli` | The process or its event stream was incomplete. Check runtime readiness, image availability and plan access |
 | `credentials`, `subscription`, `model_drift` | The dedicated profile or the requested route could not be verified. Check the profile and pinned CLI version |
 | `workspace`, `checkout`, `diff`, `map`, `cleanup` | The temporary checkout, Git evidence, dependency map or cleanup failed |

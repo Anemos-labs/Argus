@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -50,6 +51,11 @@ var failures = []string{
 	"run", "stream", "subscription", "workers", "report", "report_identity", "invalid_anchor",
 	"coordinator_answer", "worker_answers", "credentials", "cli", "missing_result", "model_drift", "unfinished", "diff",
 	"incomplete_report", "inconsistent_report", "cleanup",
+	"panel_session", "panel_evidence", "panel_workers",
+}
+
+func (a arm) validFailure(code string) bool {
+	return slices.Contains(failures, code) && (a.panel() || !strings.HasPrefix(code, "panel_"))
 }
 
 func (a archive) validate() error {
@@ -134,9 +140,11 @@ func (a archive) validateCounters() error {
 			}
 			switch {
 			case x.Failure != "":
-				if !slices.Contains(failures, x.Failure) || x.score != (score{}) {
+				if !t.arm.validFailure(x.Failure) || x.score != (score{}) {
 					return invalid
 				}
+			case t.arm.panel() && x.Workers != t.arm.Team:
+				return invalid
 			case i != len(trials)-1 || !x.score.valid(t.sample.Expected) || !x.UsageKnown || x.Stats.Check(t.arm.Team) != nil:
 				return invalid
 			}

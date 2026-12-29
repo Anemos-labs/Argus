@@ -60,14 +60,16 @@ type Stream struct {
 
 	// mixedModel is set only by Mixed after validating the model roster.
 	mixedModel string
-	line       []byte
-	workers    map[string]struct{}
-	answers    map[string]*answer
-	main       bool
-	result     bool
-	finalized  bool
-	stats      Stats
-	err        error
+	// Panel additionally requires one independent, identifiable main session.
+	panel     *panelEvidence
+	line      []byte
+	workers   map[string]struct{}
+	answers   map[string]*answer
+	main      bool
+	result    bool
+	finalized bool
+	stats     Stats
+	err       error
 }
 
 const maxEvent = 8 << 20
@@ -197,6 +199,10 @@ func (s *Stream) event(line []byte) {
 	}
 	if json.Unmarshal(line, &kind) != nil || kind.Type == "" {
 		s.reject(errStream)
+		return
+	}
+	if s.panel != nil && (s.result || !s.panel.observe(kind.Type, line)) {
+		s.reject(ErrPanelEvidence)
 		return
 	}
 	switch kind.Type {

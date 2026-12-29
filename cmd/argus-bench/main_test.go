@@ -85,3 +85,22 @@ func TestCompareCLI(t *testing.T) {
 		t.Fatal("mismatched labels must not produce deltas")
 	}
 }
+
+func TestCLIExplicitPanelValidation(t *testing.T) {
+	for _, tc := range []struct{ configs, expected string }{
+		{"", "6 planned reviews"},
+		{"E", "2 planned reviews"},
+		{"D,E", "4 planned reviews"},
+		{"A,B,C,D,E", "10 planned reviews"},
+	} {
+		args := []string{"-corpus", "../../benchmarks/fixtures", "-sleipnir", "unavailable", "-limit", "2"}
+		if tc.configs != "" {
+			args = append(args, "-configs", tc.configs)
+		}
+		var stdout, stderr bytes.Buffer
+		err := run(t.Context(), args, &stdout, &stderr)
+		if err != nil || !strings.Contains(stdout.String(), tc.expected) || !strings.Contains(stdout.String(), "Validation only") {
+			t.Fatalf("offline plan %q failed: %s %v", tc.configs, stdout.String(), err)
+		}
+	}
+}

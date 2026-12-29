@@ -53,6 +53,8 @@ func number(x *float64) string {
 	return fmt.Sprintf("%.2f", *x)
 }
 
+const panelNote = "E uses eight independent sessions followed by a separate coordinator. One trial covers all nine sessions. D and E use the same standard review depth and map. E also receives up to 4 KiB of HEAD source excerpts. Their difference combines orchestration and briefing effects.\n\n"
+
 func (s Summary) markdown(families string) string {
 	var b strings.Builder
 	write := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
@@ -64,16 +66,24 @@ func (s Summary) markdown(families string) string {
 	}
 	write("Protocol `%s` · Assessment `%s`  \nCorpus `%s`  \nMatrix `%s`\n\n", s.Protocol, s.Assessment, s.Corpus, s.PlanID)
 	write("## Quality\n\n")
-	write("|Config|Depth|Done|Failed|TP|FP|FN|Precision|Recall|Recall floor|F1|Location|Control alarms|Twin pass|Duplicates|Unproven|\n")
+	write("|Config|Review|Done|Failed|TP|FP|FN|Precision|Recall|Recall floor|F1|Location|Control alarms|Twin pass|Duplicates|Unproven|\n")
 	write("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 	for _, m := range s.Configs {
 		depth := m.Depth
 		if m.Impact {
 			depth += " + impact map"
 		}
+		if m.panel() {
+			depth += " + independent panel"
+		}
 		write("|%s|%s|%d/%d|%d|%d|%d|%d|%s|%s|%s|%s|%s|%d/%d|%d/%d|%d|%d|\n", m.ID, depth, m.Completed, m.Planned, m.Failed, m.TruePositives, m.FalsePositives, m.FalseNegatives, pct(m.Precision), pct(m.Recall), pct(m.RecallFloor), pct(m.F1), pct(m.LocationAccuracy), m.FalseAlarms, m.ControlCases, m.PassingTwins, m.CompleteTwins, m.Duplicates, m.Unproven)
 	}
 	write("\nQuality uses completed trials only. The recall floor includes all planned labels. A dash means unavailable. A label needs a one-to-one match on diagnosis pattern, file and line range. Location measures exact matches among same-file diagnosis matches. Clean controls must receive no actionable comments. Twin passes require perfect positive and control reviews. These synthetic labels are proxies and unmatched findings require human adjudication.\n\n")
+	for _, m := range s.Configs {
+		if m.panel() {
+			b.WriteString(panelNote)
+		}
+	}
 	b.WriteString(families)
 	write("## Resources\n\n")
 	write("|Config|Minimum responders|Median s|p95 s|Input tokens|Output tokens|Tokens / completion|Tokens / TP|Billed USD|API list estimate USD|Missing usage|\n")

@@ -26,6 +26,9 @@ func Assess(ctx context.Context, cfg Config, src, parent, base, head, hints stri
 
 func assess(ctx context.Context, cfg Config, src, parent, base, head, hints string, outcome *Outcome) (*Report, harness.Stats, error) {
 	var stats harness.Stats
+	if cfg.Panel && (cfg.Depth != "standard" || len(cfg.Models) != 0) {
+		return nil, stats, errors.New("The experimental panel uses standard depth and Astra only.")
+	}
 	args, err := cfg.Harness().RunArgs("-")
 	if err != nil {
 		return nil, stats, err
@@ -46,49 +49,37 @@ func assess(ctx context.Context, cfg Config, src, parent, base, head, hints stri
 	if err != nil || len(diff.Files) == 0 {
 		return nil, stats, errors.New("No verifiable change was available.")
 	}
-	if len(cfg.Models) > 0 {
-		answers, total, e := harness.Mixed(ctx, cfg.Harness(), cfg.Sleipnir, cfg.HeimdallmKey, src, parent, cfg.Models, func(n int, perspective string) string {
+	var answers map[string]string
+	switch {
+	case cfg.Panel:
+		source := panelSource(ctx, cfg, src, base, head, diff, hints)
+		answers, stats, err = harness.Panel(ctx, cfg.Harness(), cfg.Sleipnir, cfg.ChatGPTFile, src, parent, func(i int) string {
+			return panelTask(source, i)
+		}, func(workers map[string]string) (string, error) {
+			return panelCoordinator(cfg, diff, source, workers)
+		})
+	case len(cfg.Models) > 0:
+		answers, stats, err = harness.Mixed(ctx, cfg.Harness(), cfg.Sleipnir, cfg.HeimdallmKey, src, parent, cfg.Models, func(n int, perspective string) string {
 			group := cfg
 			group.Team = n
 			return "Group focus: " + perspective + "\n" + prompt(group, base, head, diff, hints)
 		})
-		outcome.recordTeams(cfg, total, answers)
-		if e != nil {
-			return nil, total, errors.New("A Heimdallm reviewer group failed. Check the models, sandbox and provider budget.")
+		if err != nil {
+			err = errors.New("A Heimdallm reviewer group failed. Check the models, sandbox and provider budget.")
 		}
-		if after, e := git(ctx, src, "", "rev-parse", "--verify", "HEAD"); e != nil || after != head {
-			return nil, total, errors.New("The checkout moved during review.")
-		}
-		combined, e := combineGroups(cfg, answers)
-		if e != nil {
-			return nil, total, e
-		}
-		rep, e := assemble(cfg, base, head, diff, combined)
-		return rep, total, e
+	default:
+		answers, stats, err = delegated(ctx, cancel, cfg, args, src, parent, prompt(cfg, base, head, diff, hints))
 	}
-	home, err := harness.NewHome(parent, cfg.ChatGPTFile)
-	if err != nil {
-		return nil, stats, errors.New("The isolated reviewer profile is unavailable.")
-	}
-	defer os.RemoveAll(home)
-	cmd := exec.CommandContext(ctx, cfg.Sleipnir, args...)
-	cmd.Dir, cmd.Env = src, harness.Env(home)
-	cmd.Stdin = strings.NewReader(prompt(cfg, base, head, diff, hints))
-	stream := &harness.Stream{Abort: cancel}
-	cmd.Stdout = stream
-	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
-	cmd.WaitDelay = 15 * time.Second
-	runErr := cmd.Run()
-	stats, err = stream.Summary()
-	answers := stream.Answers()
 	outcome.recordTeams(cfg, stats, answers)
 	if err != nil {
 		return nil, stats, err
 	}
-	if runErr != nil {
-		return nil, stats, errors.New("The read-only review process did not finish successfully.")
-	}
-	if err = stats.Check(cfg.Team); err != nil {
+	if len(cfg.Models) > 0 {
+		answers, err = combineGroups(cfg, answers)
+		if err != nil {
+			return nil, stats, err
+		}
+	} else if err = stats.Check(cfg.Team); err != nil {
 		return nil, stats, err
 	}
 	// The immutable diff above is the source of every quoted line. Reject a
@@ -98,6 +89,33 @@ func assess(ctx context.Context, cfg Config, src, parent, base, head, hints stri
 	}
 	rep, err := assemble(cfg, base, head, diff, answers)
 	return rep, stats, err
+}
+
+func delegated(ctx context.Context, cancel context.CancelFunc, cfg Config, args []string, src, parent, goal string) (map[string]string, harness.Stats, error) {
+	var stats harness.Stats
+	home, err := harness.NewHome(parent, cfg.ChatGPTFile)
+	if err != nil {
+		return nil, stats, errors.New("The isolated reviewer profile is unavailable.")
+	}
+	defer os.RemoveAll(home)
+	cmd := exec.CommandContext(ctx, cfg.Sleipnir, args...)
+	cmd.Dir, cmd.Env = src, harness.Env(home)
+	cmd.Stdin = strings.NewReader(goal)
+	stream := &harness.Stream{Abort: cancel}
+	cmd.Stdout = stream
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 15 * time.Second
+	runErr := cmd.Run()
+	stats, err = stream.Summary()
+	answers := stream.Answers()
+	if err != nil {
+		return nil, stats, err
+	}
+	if runErr != nil {
+		return nil, stats, errors.New("The read-only review process did not finish successfully.")
+	}
+	return answers, stats, nil
+
 }
 
 const maxChangedFiles = 256

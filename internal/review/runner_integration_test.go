@@ -445,6 +445,7 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 	app.HTTP = server.Client()
 	var logs bytes.Buffer
 	runner := Runner{Cfg: cfg, App: app, Memory: s, Log: slog.New(slog.NewJSONHandler(&logs, nil))}
+	runner.PolicyCurrent = func() bool { return tc.change != "late-policy" }
 	runner.Progress = func(snapshot Outcome) {
 		if snapshot.Memory.Context != "" || len(snapshot.Findings) != 0 {
 			t.Error("progress included note text or unverified findings")
@@ -608,6 +609,7 @@ func TestRunnerLocalPipeline(t *testing.T) {
 		{"superseded-head", "high", 7, "head-moved", "skipped", "cancelled", false},
 		{"superseded-base", "high", 7, "base-moved", "skipped", "cancelled", false},
 		{"default-changed-during-fetch", "all", 7, "default-moved", "skipped", "cancelled", false},
+		{"policy-change-during-assessment", "all", 7, "late-policy", "skipped", "cancelled", false},
 		{"note-revoked-during-assessment", "all", 7, "revoke-note", "skipped", "cancelled", false},
 		{"default-changed-after-assessment", "all", 7, "late-default", "skipped", "cancelled", false},
 		{"default-renamed-after-assessment", "all", 7, "late-rename", "skipped", "cancelled", false},

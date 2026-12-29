@@ -17,6 +17,12 @@ func classifyFailure(err error, stats harness.Stats, team int) (string, *int) {
 		return "timeout", nil
 	case errors.Is(err, context.Canceled):
 		return "interrupted", nil
+	case errors.Is(err, harness.ErrPanelSession):
+		return "panel_session", nil
+	case errors.Is(err, harness.ErrPanelEvidence):
+		return "panel_evidence", nil
+	case errors.Is(err, harness.ErrPanelWorkers):
+		return "panel_workers", nil
 	case err == nil:
 		switch {
 		case stats.Error:

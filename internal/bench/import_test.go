@@ -31,7 +31,7 @@ func requireRoundTrip(t *testing.T, s Summary) {
 }
 
 func TestDecodeSummaryRoundTrips(t *testing.T) {
-	for _, arms := range []string{"B", "A,B", "A,B,C,D"} {
+	for _, arms := range []string{"B", "A,B", "A,B,C,D", "A,B,C,D,E"} {
 		t.Run(arms, func(t *testing.T) {
 			o := testOptions(t)
 			o.Configs = arms

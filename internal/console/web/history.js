@@ -5,7 +5,9 @@ const sourceNames = {console:'Console', pilot:'Pilot', previous:'Previous', arch
 const source = item => sourceNames[item.source] || 'Unknown source';
 const complete = item => item.planned > 0 && item.completed === item.planned && item.failed === 0;
 const splits = item => [...(item.splits || [])].sort().join(' + ');
-const caption = item => date(item.generated_at) + ' · ' + source(item) + ' · ' + item.id.slice(0,8);
+const hasPanel = item => item.configs?.some(c => c.id === 'E');
+const caption = item => date(item.generated_at) + ' · ' + source(item) +
+  (hasPanel(item) ? ' · E experimental' : '') + ' · ' + item.id.slice(0,8);
 const imported = item => item.source === 'import';
 const warning = () => note('Operator-supplied report. Its structure and arithmetic were checked. Its origin and execution are unverified.', 'amber');
 const signed = n => (n > 0 ? '+' : '') + fmt(n);
@@ -47,7 +49,9 @@ function compare(reference, candidate, running) {
       note('The plan or Sleipnir version changed. Budgets, timeouts or case selection may also differ.', 'amber'),
     table(['Configuration','Reference F1','Candidate F1','ΔF1','ΔRecall','ΔFalse alarms','ΔMedian time','ΔTokens / review'],
       matches.map(([a,b]) => [
-        h('strong', '', a.id + ' · ' + a.depth + (a.impact ? ' + map' : '')), pct(a.f1),pct(b.f1),delta(a.f1,b.f1),
+        a.id === 'E' ? h('div','stack',h('strong','','E · Independent panel'),h('small','amber','Experimental')) :
+          h('strong', '', a.id + ' · ' + a.depth + (a.impact ? ' + map' : '')),
+        pct(a.f1),pct(b.f1),delta(a.f1,b.f1),
         delta(a.recall,b.recall),delta(a.clean_false_alarm_rate,b.clean_false_alarm_rate),delta(a.median_seconds,b.median_seconds,' s'),
         delta(tokensPer(a,a.completed),tokensPer(b,b.completed),'')
       ]),'comparison-table'),
@@ -117,7 +121,8 @@ function historyTable(state, inspect, running) {
       h('div', 'stack', h('span', imported(item) ? 'amber' : '', source(item)),
         h('small','',imported(item) ? 'Origin unverified' : item.retained ? 'Retained' : 'Current snapshot')),
       h('div', 'stack', item.model, h('small','', item.effort + ' · ' + (item.assessment || '—'))),
-      h('div', 'stack', (item.configs || []).map(arm => arm.id).join(' / '), muted(splits(item) || '—')),
+      h('div', 'stack', (item.configs || []).map(arm => arm.id).join(' / '), muted(splits(item) || '—'),
+        hasPanel(item) && h('small','amber','E · Experimental panel')),
       h('div', 'stack', active ? badge('Running','blue') : complete(item) ? badge('Complete','green') : badge('Incomplete','amber'),
         h('small','',fmt(item.completed) + ' of ' + fmt(item.planned))),
       active ? anchor('evaluations','View live','text-link') : button('Inspect', () => inspect(item),'right','small')

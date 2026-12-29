@@ -203,6 +203,14 @@ func (a archive) settled(active map[string]bool) archive {
 	return a
 }
 
+func (t task) reviewConfig(o Options) review.Config {
+	return review.Config{
+		Sleipnir: o.Binary, Timeout: o.Timeout, ChatGPTFile: o.ChatGPTFile,
+		Team: t.arm.Team, Depth: t.arm.Depth, Panel: t.arm.panel(),
+		Image: t.sample.Image, Budget: o.BudgetUSD,
+	}
+}
+
 func execute(parent context.Context, o Options, t task, c fixture) (result attempt) {
 	ctx, cancel := context.WithTimeout(parent, o.Timeout)
 	defer cancel()
@@ -238,6 +246,7 @@ func execute(parent context.Context, o Options, t task, c fixture) (result attem
 		result.Failure = "checkout"
 		return
 	}
+	cfg := t.reviewConfig(o)
 	var hints string
 	if t.arm.Impact {
 		m, err := codemap.Analyze(ctx, codemap.Request{Dir: p.dir, CacheDir: filepath.Join(tmp, "cache"), Installation: 1, Repo: "synthetic/project", Base: p.base, Head: p.head})
@@ -246,8 +255,8 @@ func execute(parent context.Context, o Options, t task, c fixture) (result attem
 			return
 		}
 		hints = m.Context(ImpactContextBytes)
+		cfg.RelatedPaths = m.ImpactedPaths
 	}
-	cfg := review.Config{Sleipnir: o.Binary, Timeout: o.Timeout, ChatGPTFile: o.ChatGPTFile, Team: t.arm.Team, Depth: t.arm.Depth, Image: t.sample.Image, Budget: o.BudgetUSD}
 	report, stats, err := review.Assess(ctx, cfg, p.dir, tmp, p.base, p.head, hints)
 	result.Stats = stats
 	result.UsageKnown = stats.Steps > 0 && stats.InputTokens > 0 && stats.OutputTokens > 0 && !stats.Error

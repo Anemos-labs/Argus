@@ -378,6 +378,38 @@ test('evaluation start defaults to A/B/C and a small development split; missing 
   assert.equal(last(calls).target,'/api/evaluations/cancel');
 });
 
+test('experimental independent panels are explicit evaluation choices only and stay distinct from standard impact reviews', async t => {
+  const state = fixture();
+  state.system.benchmark = true;
+  const configs = ['D','E'].map(id => ({id,depth:'standard',team:8,impact:true,planned:2,completed:2,f1:0.8}));
+  state.evaluations = {model:'Example model',planned:4,completed:4,failed:0,configs};
+  const {page,calls} = await session(t,{state,width:320});
+  await navigate(page,'evaluations');
+  const rows = page.locator('.compare-row');
+  assert.match(await rows.first().innerText(),/Standard \+ map/);
+  assert.match(await rows.last().innerText(),/Independent panel/);
+  assert.match(await rows.last().innerText(),/Experimental/);
+  await role(page,'Start evaluation').click();
+  const dialog = page.getByRole('dialog');
+  const panel = dialog.getByRole('checkbox',{name:/Independent panel/});
+  assert.equal(await panel.isChecked(),false);
+  assert.equal(await dialog.getByRole('checkbox',{name:/Standard with impact map/}).isChecked(),false);
+  assert.equal(await dialog.getByText(/All nine sessions/).isVisible(),false);
+  for (const id of ['A','B','C']) await dialog.locator('input[value="' + id + '"]').uncheck();
+  await panel.check();
+  await dialog.getByText(/All nine sessions share/).waitFor();
+  await dialog.getByLabel('Split').selectOption('holdout');
+  await dialog.getByLabel('Cases per configuration').selectOption('0');
+  await dialog.getByText('All available cases for 1 configuration.').waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await submit(page,'Start evaluation');
+  assert.deepEqual(last(calls),{target:'/api/evaluations/run',method:'POST',data:{configs:'E',split:'holdout',limit:0}});
+  await navigate(page,'reviews');
+  await role(page,'Run review').click();
+  assert.equal(await dialog.getByText(/Independent panel|Experimental/).count(),0);
+});
+
 test('sample screens remain usable at narrow widths and are free of serious accessibility errors',async t => {
   const {page} = await session(t);
   await role(page,'Explore sample data').click();
@@ -776,6 +808,23 @@ test('evaluation history distinguishes imported provenance and hides incompatibl
   await page.locator('.compare-row').getByText('1m 40s').waitFor();
   await role(page,'Compare this run').click();
   assert.equal(await page.getByLabel('Candidate evaluation').inputValue(),rows[0].id);
+});
+
+test('history compares E with E only even when depth, team and impact match D', async t => {
+  const rows = ['a','b','c'].map((id,i) => {
+    const item = report(id,0.9-i*0.1);
+    Object.assign(item.configs[0],{id:i === 2 ? 'D' : 'E',depth:'standard',impact:true});
+    return item;
+  });
+  const {page} = await session(t,{respond:call => call.target.endsWith('/history') ?
+    {json:{items:rows,limit:24}} : {json:rows[0]}});
+  await navigate(page,'evaluations/history');
+  await page.locator('.comparison-result').first().getByText('E · Independent panel').waitFor();
+  assert.equal(await page.locator('.history-table').getByText('E · Experimental panel').count(),2);
+  await page.getByLabel('Reference evaluation').selectOption(rows[2].id);
+  await page.getByText(/No shared configuration/).waitFor();
+  await role(page,'Inspect').first().click();
+  await page.getByText(/Eight independent Astra/).waitFor();
 });
 
 test('bounded summary import rejects malformed files locally then opens the saved report', async t => {

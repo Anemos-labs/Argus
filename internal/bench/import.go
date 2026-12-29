@@ -36,7 +36,7 @@ var reportFields = map[string]map[string]bool{
 	"comparisons": requiredKeys[Comparison](),
 }
 
-var rowLimits = map[string]int{"configs": len(arms), "breakdown": maxStrata * len(arms), "comparisons": 6}
+var rowLimits = map[string]int{"configs": len(arms), "breakdown": maxStrata * len(arms), "comparisons": pairCount(len(arms))}
 
 // The standard JSON decoder accepts repeated, missing and case-aliased keys.
 // Validate shape and bound arrays before allocating any typed report slices.
@@ -131,7 +131,7 @@ func DecodeSummary(b []byte) (Summary, error) {
 	var s Summary
 	if decode(b, &s) != nil || !versionsOK(s.Assessment, s.Protocol, s.Version) || s.Model != harness.Model || s.Effort != harness.Effort || s.GeneratedAt.IsZero() || !hexDigest.MatchString(s.PlanID) ||
 		!hexDigest.MatchString(s.Corpus) || s.Planned < 1 || s.Planned > maxTrials || len(s.Configs) < 1 || len(s.Configs) > len(arms) ||
-		len(s.Breakdown) < len(s.Configs) || len(s.Breakdown) > maxStrata*len(s.Configs) || len(s.Comparisons) != len(s.Configs)*(len(s.Configs)-1)/2 {
+		len(s.Breakdown) < len(s.Configs) || len(s.Breakdown) > maxStrata*len(s.Configs) || len(s.Comparisons) != pairCount(len(s.Configs)) {
 		return Summary{}, errors.New("invalid benchmark summary")
 	}
 	if _, offset := s.GeneratedAt.Zone(); offset != 0 || s.GeneratedAt.Year() < 1 {
@@ -209,7 +209,7 @@ func (m Metrics) validate() error {
 		m.Attempts != m.Completed+m.Failed+m.Retries {
 		return errors.New("invalid benchmark coverage")
 	}
-	if m.Completed > 0 && (m.WorkerMin < m.Team || m.WorkerMin > 1000) || m.Completed == 0 && m.WorkerMin != 0 {
+	if m.Completed > 0 && (m.WorkerMin < m.Team || m.WorkerMin > 1000 || m.panel() && m.WorkerMin != m.Team) || m.Completed == 0 && m.WorkerMin != 0 {
 		return errors.New("invalid benchmark worker count")
 	}
 	if min(m.ControlCases, m.FalseAlarms, m.CompleteTwins, m.PassingTwins) < 0 ||
@@ -219,7 +219,7 @@ func (m Metrics) validate() error {
 	}
 	var failed int
 	for k, n := range m.Failures {
-		if !slices.Contains(failures, k) || n < 1 || n > m.Attempts {
+		if !m.arm.validFailure(k) || n < 1 || n > m.Attempts {
 			return errors.New("invalid benchmark failure counter")
 		}
 		failed += n

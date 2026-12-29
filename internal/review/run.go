@@ -22,6 +22,8 @@ import (
 // Config contains deployment settings and the effective project policy for
 // one review. Neither repository content nor a webhook can set these values.
 type Config struct {
+	RelatedPaths                               []string
+	Panel                                      bool
 	Gate, HeimdallmKey                         string
 	Models                                     []string
 	Rules                                      []policy.Rule
@@ -75,6 +77,9 @@ type Runner struct {
 	Log      *slog.Logger
 	Memory   *memory.Store
 	Progress func(Outcome)
+	// PolicyCurrent rechecks the snapshot used for this job, without holding
+	// a service lock while checking out data or contacting providers.
+	PolicyCurrent func() bool
 }
 
 // Run handles either a signed pull request or a trusted default-branch index
@@ -280,6 +285,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 			return finish("skipped", "The default revision or the memory used in this review changed. Review again.")
 		}
 	}
+	if rn.PolicyCurrent != nil && !rn.PolicyCurrent() {
+		return finish("skipped", "Review policy changed. Run again under the current settings.")
+	}
 	// Only attach finding summaries after the final revision and note checks.
 	// Progress callbacks may still retain a previous outcome with the same
 	// slice. Copy before filling the model contribution counters.
@@ -344,7 +352,9 @@ func complete(r *Report) bool {
 
 func (rn *Runner) scan(ctx context.Context, src, dir string, pr *github.PullRequest, mergeBase string, out *Outcome) (*Report, error) {
 	hints := out.Map.Context(12288) + "\n" + out.Memory.Context
-	report, stats, err := assess(ctx, rn.Cfg, src, dir, mergeBase, pr.Head.SHA, hints, out)
+	cfg := rn.Cfg
+	cfg.RelatedPaths = out.Map.ImpactedPaths
+	report, stats, err := assess(ctx, cfg, src, dir, mergeBase, pr.Head.SHA, hints, out)
 	out.Workers, out.InputTokens, out.OutputTokens, out.CostUSD = stats.Workers, stats.InputTokens, stats.OutputTokens, stats.CostUSD
 	return report, err
 }
