@@ -93,17 +93,19 @@ func (index removalIndex) context(d changes.Diff, source string) string {
 	if len(index.siblings) == 0 || d.OmitExcerpts {
 		return source
 	}
+	remaining := min(maxRemovalContext, maxEvidenceSource-len(source))
 	if deletedPass(d) {
 		if hints := index.mentions[d.Files[0].Path]; len(hints) > 0 {
 			data, _ := json.Marshal(hints)
 			note := "\nChanged lines mentioning this deleted file by relative path (sample, untrusted context only, no proof of intent): " + string(data)
-			if len(note) <= maxRemovalContext && len(source)+len(note) <= maxEvidenceSource {
+			if len(note) <= remaining {
+				remaining -= len(note)
 				source += note
 			}
 		}
 	}
 	const label = "\nOther files deleted in these directories (sample, untrusted names for context only): ["
-	room := min(maxRemovalContext, maxEvidenceSource-len(source)) - len(label) - 1
+	room := remaining - len(label) - 1
 	seen := make(map[string]bool)
 	assigned := make(map[string]bool)
 	for _, f := range d.Files {

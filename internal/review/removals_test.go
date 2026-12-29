@@ -44,6 +44,20 @@ func TestRemovalContextKeepsAssignmentsSeparate(t *testing.T) {
 	}
 }
 
+func TestRemovalReferencesShareOneAllowanceWithSiblingNames(t *testing.T) {
+	const file = "ui/deleted.js"
+	d := changes.Diff{InventoryComplete: true, Files: []changes.File{{Path: file, Deleted: true}}}
+	index := removalIndex{siblings: map[string][]string{}, mentions: map[string][]changedReference{file: {{File: "ui/app.js", Side: "removed"}}}}
+	for i := range 120 {
+		index.siblings["ui"] = append(index.siblings["ui"], fmt.Sprintf("ui/view-%d.js", i))
+	}
+	const src = "immutable evidence"
+	got := index.context(d, src)
+	if !strings.Contains(got, "ui/app.js") || !strings.Contains(got, "ui/view-0.js") || len(got)-len(src) > maxRemovalContext {
+		t.Fatalf("supplement size %d exceeds combined allowance or dropped a reference", len(got)-len(src))
+	}
+}
+
 func TestRemovalContextPreservesEvidenceLimits(t *testing.T) {
 	index := removalIndex{siblings: make(map[string][]string)}
 	for i := 0; i < 400; i++ {

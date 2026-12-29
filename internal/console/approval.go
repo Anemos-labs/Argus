@@ -148,6 +148,7 @@ func (s *Service) pruneApprovals(next catalog) {
 // whether it supports a checklist. A completed review with no categories
 // retires old warnings, even when the project has no dependency manifest.
 func (a permit) supplySource(db *catalog) *Run {
+	var observed []policy.Failure
 	for i := range db.Runs {
 		r := &db.Runs[i]
 		if r.ProjectID != a.project.ID || r.Repo != a.project.Repo || r.Number != a.number ||
@@ -157,11 +158,22 @@ func (a permit) supplySource(db *catalog) *Run {
 			continue
 		}
 		if r.Status == "partial" && !r.SupplyInventory {
-			// Partial model coverage can still prove a reclassification,
-			// but a partial run with no supply evidence says nothing.
-			if len(r.SupplyChain) == 0 && r.RemovedTestCount == 0 && r.Dependencies == nil {
+			// This attempt cannot authorize a checklist. Preserve prior
+			// verified evidence only while every observed category, path
+			// and reason agrees, with no test-list reclassification.
+			if r.RemovedTestCount > 0 || r.Dependencies != nil && len(r.SupplyChain) == 0 {
+				return nil
+			}
+			if len(r.SupplyChain) == 0 {
 				continue
 			}
+			if observed != nil && !slices.Equal(observed, r.SupplyChain) {
+				return nil
+			}
+			observed = r.SupplyChain
+			continue
+		}
+		if observed != nil && !slices.Equal(observed, r.SupplyChain) {
 			return nil
 		}
 		if len(r.SupplyChain) == 0 || r.ID == "" || len(r.ID) > 128 || strings.TrimSpace(r.ID) != r.ID ||

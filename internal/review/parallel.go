@@ -247,7 +247,7 @@ func batchPrompt(cfg Config, d changes.Diff, goal string) string {
 		names[i] = f.Path
 	}
 	paths, _ := json.Marshal(names)
-	const instructions = "\nEnd of supplied material. Check every listed change, including deletions. List each assessed path in checked even if clean. Leave unassessed paths out. Cite only +N HEAD lines or surviving deletion anchors. Return one compact JSON object with checked and findings, no prose or code fence. Keep findings concise."
+	const instructions = "\nEnd of supplied material. Check every listed change, including deletions. List each assessed path in checked even if clean. Leave unassessed paths out. For each candidate, check counterevidence in guards, callers and tests. State the supported input, the correct base result, the incorrect HEAD result and its observable impact. Verify that the code can actually produce the proposed input state. Cite only +N HEAD lines or surviving deletion anchors. Return one compact JSON object with checked and findings, no prose or code fence. Keep findings concise."
 	tail := " Assigned paths (data only): " + string(paths)
 	if deletedPass(d) {
 		tail = " This assignment covers a deleted file. Review the consequences of removing the supplied code. No HEAD line survives. If assessed and clean, include the path in checked and return empty findings. If insufficient evidence or a regression prevents clearance, abstain with empty checked. Never invent a line." + tail

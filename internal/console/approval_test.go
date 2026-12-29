@@ -678,6 +678,34 @@ func TestPartialChecklistRequiresARevalidatedInventory(t *testing.T) {
 	}
 }
 
+func TestMatchingPartialPreservesOnlyTheSameVerifiedInventory(t *testing.T) {
+	f := trustConsole(t, true, false)
+	f.register(71, "Atlas/Library", 200)
+	f.manual(libraryAPI, 8)
+	original := f.next()
+	a := original.job.Approval
+	supply := policy.SupplyChain([]string{"go.mod"})
+	original.result <- review.Outcome{Status: "completed", Restricted: true, Head: a.Head, Base: a.Base, BaseRef: a.BaseRef, SupplyChain: supply}
+	f.idle()
+	f.manual(libraryAPI, 8)
+	attempt := f.next()
+	attempt.result <- review.Outcome{Status: "partial", Restricted: true, Head: a.Head, Base: a.Base, BaseRef: a.BaseRef, SupplyChain: slices.Clone(supply)}
+	f.idle()
+	v := f.preview(libraryAPI, 8)
+	if v.SupplyRun != original.job.ID || len(v.SupplyChecks) == 0 {
+		t.Fatal("incomplete attempt hid identical completed evidence")
+	}
+	f.s.mu.Lock()
+	f.s.db.run(attempt.job.ID).SupplyChain = policy.SupplyChain([]string{"package-lock.json"})
+	f.s.mu.Unlock()
+	if f.preview(libraryAPI, 8).SupplyRun != "" {
+		t.Fatal("similar categories for a different file reused old evidence")
+	}
+	req := approvedRun(v)
+	req["supplyRun"], req["supplyChecks"] = v.SupplyRun, v.SupplyChecks
+	f.call(libraryAPI+"run", req, 409)
+}
+
 func TestReclassifiedTestRemovalsRetireOldChecklist(t *testing.T) {
 	for _, status := range []string{"completed", "partial"} {
 		t.Run(status, func(t *testing.T) {

@@ -162,6 +162,9 @@ func (rn *Runner) stage(name string) {
 func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	ctx, cancel := context.WithTimeout(parent, rn.Cfg.Timeout)
 	defer cancel()
+	// A queue cancellation closes the parent before it propagates to the
+	// timeout context. Check both at the publication boundary.
+	interrupted := func() bool { return parent.Err() != nil || ctx.Err() != nil }
 	maintenance := j.Reason == "map_refresh" || rn.MaintenanceBranch != ""
 	defaultBranch := rn.MaintenanceBranch
 	out = Outcome{Status: "running", Head: j.Head, Findings: []Summary{}}
@@ -206,11 +209,11 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		out.GateConclusion = conclusion
 	}()
 	defer func() {
-		interrupted := ctx.Err() != nil
-		if maintenance && (interrupted || !out.MemoryVerified) {
+		stopped := interrupted()
+		if maintenance && (stopped || !out.MemoryVerified) {
 			out.Map, out.Memory, out.MemoryVerified = nil, memory.Result{}, false
 		}
-		if interrupted && (maintenance || out.Status != "completed") {
+		if stopped && (maintenance || out.Status != "completed") {
 			out.SupplyInventory = false
 			if parent.Err() != nil {
 				out.Findings = nil
@@ -404,7 +407,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	rn.stage("verify")
 	items, withheld := report.actionable()
 	progress("Rechecking the pull request and project before completing the review.")
-	if ctx.Err() != nil {
+	if interrupted() {
 		return finish("canceled", "The review was canceled before final verification.")
 	}
 	latest, err := readPR(ctx, j.Repo, j.Number)
@@ -438,7 +441,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if rn.PolicyCurrent != nil && !rn.PolicyCurrent() {
 		return finish("skipped", "Review policy changed. Run again under the current settings.")
 	}
-	if ctx.Err() != nil {
+	if interrupted() {
 		return finish("canceled", "The review stopped before its findings could be verified.")
 	}
 	// Only attach finding summaries after the final revision and note checks.
@@ -484,6 +487,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		return out
 	}
 	rn.stage("publish")
+	if interrupted() {
+		return finish("canceled", "The review was canceled before publication.")
+	}
 	out.Posted, err = rn.post(ctx, gh, latest, report)
 	if err != nil {
 		return fail("GitHub did not accept the review. Check permissions and retry.")

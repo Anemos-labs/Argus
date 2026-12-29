@@ -11,8 +11,12 @@ const count = value => Number.isSafeInteger(value) && value >= 0;
 // A deletion retry replaces a pass without splitting it into smaller groups.
 // Older runs recorded only splits in repacked.
 export function replacementPasses(coverage) {
-  const retries = coverage?.deletionRetries || 0;
-  const splits = (coverage?.repacked || 0) - retries;
+  const retries = coverage?.deletionRetries ?? 0;
+  const repacked = coverage?.repacked ?? 0;
+  if (!count(retries) || !count(repacked) || retries > repacked || repacked > coverage?.planned) {
+    return {splits:0, deletionLabel:false};
+  }
+  const splits = repacked - retries;
   return {splits, deletionLabel:retries > 0 && fmt(retries)+(retries===1?' deletion retry':' deletion retries')};
 }
 const ratio = (n, total) => fmt(n) + ' of ' + fmt(total);

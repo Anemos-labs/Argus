@@ -337,6 +337,17 @@ test('deletion retries stay distinct from splits and only replacement passes cou
   assert.equal(await summary.getByText('9 / 9',{exact:true}).count(),1);
 });
 
+test('inconsistent retry counters cannot produce negative splits or inflate verified coverage',async t=>{
+  const state=fixture();
+  state.runs=[running(state.projects[0],{status:'completed',finishedAt:at(-2),live:null,
+    coverage:{parallel:true,planned:4,repacked:1,deletionRetries:3,verified:4,paths:4,completed:3,ballots:{valid:16}}})];
+  const {page}=await session(t,{state});
+  await navigate(page,'reviews/active');
+  const summary=region(page,'Review coverage');
+  await summary.getByText('3 / 3',{exact:true}).waitFor();
+  assert.doesNotMatch(await summary.innerText(),/deletion retr|pass(es)? split/);
+});
+
 test('unconfirmed locations are distinguishable from findings in the local report',async t=>{
   const state=fixture();
   state.runs=[running(state.projects[0],{status:'completed',finishedAt:at(-2),live:null,coverage:null,
