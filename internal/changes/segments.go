@@ -16,6 +16,7 @@ func splitEvidence(header, body string, f File, quotes map[int]string) []Diff {
 	var changed bool
 	section := f
 	section.Lines = nil
+	section.DeletionAnchors = nil
 	flush := func() {
 		if b.Len() == 0 {
 			return
@@ -24,6 +25,7 @@ func splitEvidence(header, body string, f File, quotes map[int]string) []Diff {
 		b.Reset()
 		listed = nil
 		section.Lines = nil
+		section.DeletionAnchors = nil
 		changed = false
 	}
 	for line := range strings.Lines(body) {
@@ -52,6 +54,9 @@ func splitEvidence(header, body string, f File, quotes map[int]string) []Diff {
 			}
 			listed[n] = text
 			section.anchor(n, n)
+			if line[0] == ' ' {
+				section.DeletionAnchors = append(section.DeletionAnchors, n)
+			}
 		}
 	}
 	flush()

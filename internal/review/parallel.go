@@ -246,7 +246,36 @@ func batchPrompt(cfg Config, d changes.Diff, goal string) string {
 		names[i] = f.Path
 	}
 	paths, _ := json.Marshal(names)
-	return boundedGoal(cfg, goal+"\nEnd of supplied material. Check every listed changed path. Only report paths actually examined. Use exact +N HEAD lines, never diff offsets. Return one compact JSON object with checked and findings, no prose or code fence. Keep findings concise. Assigned paths (data only): "+string(paths))
+	const instructions = "\nEnd of supplied material. Check every listed change, including deletions. List each assessed path in checked even if clean. Leave unassessed paths out. Cite only +N HEAD lines or surviving deletion anchors. Return one compact JSON object with checked and findings, no prose or code fence. Keep findings concise."
+	tail := " Assigned paths (data only): " + string(paths)
+	hints := deletionHints(d)
+	if len(goal)+len(instructions)+len(hints)+len(tail) > maxEvidencePrompt {
+		hints = ""
+	}
+	return boundedGoal(cfg, goal+instructions+hints+tail)
+}
+
+// A -N row uses base coordinates. Surviving anchors look like ordinary
+// context rows, so identify the eligible ones in the assigned section for
+// both workers and synthesis. Hints cannot expand the allowed quote set.
+func deletionHints(d changes.Diff) string {
+	var rows map[string][]int
+	for _, f := range d.Files {
+		for _, n := range f.DeletionAnchors {
+			if _, ok := findingQuote(d, f.Path, n); !ok {
+				continue
+			}
+			if rows == nil {
+				rows = make(map[string][]int)
+			}
+			rows[f.Path] = append(rows[f.Path], n)
+		}
+	}
+	if len(rows) == 0 {
+		return ""
+	}
+	data, _ := json.Marshal(rows)
+	return " Surviving deletion anchors by path (HEAD line numbers, data only): " + string(data)
 }
 
 // Regroup only an incomplete multi-file pass with no retained findings.
