@@ -78,6 +78,29 @@ func TestSupplyChainOrdinaryPaths(t *testing.T) {
 	}
 }
 
+func TestGitlinkPolicyMergesCustomAndConventionalPaths(t *testing.T) {
+	custom := []string{"engine/runtime", "assets/other"}
+	if got := SupplyChain(custom); len(got) != 0 {
+		t.Fatal("ordinary paths alone were treated as submodules")
+	}
+	paths := append(slices.Clone(custom), "vendor/one", "pkg/package.json", "modules/.gitmodules")
+	want := SupplyChainWithGitlinks(paths, custom)
+	if len(want) != 2 || want[0].Path != "pkg/package.json" || want[1].Name != "Vendored code and submodules" ||
+		want[1].Path != "assets/other" || !strings.Contains(want[1].Reason, "were not inspected") {
+		t.Fatalf("wrong check or duplicate category: %+v", want)
+	}
+	slices.Reverse(paths)
+	slices.Reverse(custom)
+	if !slices.Equal(want, SupplyChainWithGitlinks(paths, custom)) {
+		t.Fatal("check changed with input order")
+	}
+	bad := []string{"unsafe\npath"}
+	if got := SupplyChainWithGitlinks(bad, bad); len(got) != 2 || got[0].Path != "" || got[1].Path != "" ||
+		got[0].Name != "Invalid changed path" || got[1].Name != "Vendored code and submodules" {
+		t.Fatalf("lost check or exposed invalid path: %+v", got)
+	}
+}
+
 func TestSupplyChainAggregation(t *testing.T) {
 	changed := []string{
 		"z/go.sum", "clients/dependabot/package.json", "a/.github/actions/check/package.json",

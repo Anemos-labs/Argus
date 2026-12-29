@@ -46,7 +46,7 @@ func Snapshots(ctx context.Context, dir, base, head string, selectPath func(stri
 	if err != nil {
 		return nil, false, err
 	}
-	edits, partial, err := g.listMatching(base, head, maxSnapshotPaths, selectPath)
+	edits, skipped, err := g.listMatching(base, head, maxSnapshotPaths, selectPath)
 	if err != nil {
 		return nil, false, err
 	}
@@ -56,6 +56,7 @@ func Snapshots(ctx context.Context, dir, base, head string, selectPath func(stri
 	}
 	// Reserve both sides before requesting any contents. Repeated Git IDs
 	// count on every occurrence, even when the transfer is deduplicated.
+	partial := skipped.partial
 	left := maxSnapshotBytes
 	var selected []change
 	for _, c := range edits {

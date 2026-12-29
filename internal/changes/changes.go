@@ -21,6 +21,9 @@ import (
 type File struct {
 	Path  string
 	Lines [][2]int
+	// Gitlink identifies a submodule pointer on either side of the change.
+	// Only the pointer is present in this tree. Its contents need human review.
+	Gitlink bool
 	// Evidence requires actual added or modified text. Moving an identical
 	// file, changing permissions or removing lines does not qualify.
 	Evidence bool
@@ -30,11 +33,27 @@ type File struct {
 // shortened excerpts and line-ending changes hidden by the prompt format.
 // A context-only reader needs both flags to be false.
 type Diff struct {
-	Files     []File
-	Partial   bool
-	Truncated bool
-	Context   string
-	quotes    map[string]map[int]string
+	Files          []File
+	Partial        bool
+	Truncated      bool
+	Context        string
+	quotes         map[string]map[int]string
+	omittedGitlink bool
+}
+
+// Gitlinks returns the changed submodule paths. One empty entry means that
+// additional paths were omitted for safety or size. Partial is then true.
+func (d Diff) Gitlinks() []string {
+	var names []string
+	for _, f := range d.Files {
+		if f.Gitlink {
+			names = append(names, f.Path)
+		}
+	}
+	if d.omittedGitlink {
+		names = append(names, "")
+	}
+	return names
 }
 
 // Quote returns the exact anchored head line without its line terminator.
@@ -58,7 +77,7 @@ func Read(ctx context.Context, dir, base, head string) (Diff, error) {
 	if err != nil {
 		return Diff{}, err
 	}
-	edits, partial, err := g.list(base, head)
+	edits, skipped, err := g.list(base, head)
 	if err != nil {
 		return Diff{}, err
 	}
@@ -66,18 +85,22 @@ func Read(ctx context.Context, dir, base, head string) (Diff, error) {
 	if err != nil {
 		return Diff{}, err
 	}
-	d := Diff{Partial: partial, quotes: make(map[string]map[int]string)}
+	d := Diff{Partial: skipped.partial, omittedGitlink: skipped.gitlink, quotes: make(map[string]map[int]string)}
 	// The path list may itself be abbreviated, with no header or marker
 	// available for the omitted entries.
-	p := prompt{truncated: partial}
+	p := prompt{truncated: skipped.partial}
 	linesLeft, bytesLeft := maxLines, maxTotal
 	for _, c := range edits {
 		if err := ctx.Err(); err != nil {
 			return Diff{}, err
 		}
-		d.Files = append(d.Files, File{Path: c.path})
+		d.Files = append(d.Files, File{Path: c.path, Gitlink: c.gitlink()})
 		f := &d.Files[len(d.Files)-1]
 		p.header(c)
+		if f.Gitlink {
+			p.gitlink(c)
+			c = c.source()
+		}
 		if !c.regular() {
 			d.Partial = true
 			p.add("[unsupported file type]\n")
@@ -373,6 +396,17 @@ func (p *prompt) header(c change) {
 	p.add("--- " + a + "\n+++ " + b + "\n")
 	if c.oldMode != c.newMode {
 		p.add("mode " + c.oldMode + " -> " + c.newMode + "\n")
+	}
+}
+
+// Keep revision metadata separate from numbered source and trusted quotes.
+func (p *prompt) gitlink(c change) {
+	p.add("[Submodule pointer only. External contents were not inspected. Human verification required.]\n")
+	if c.oldMode == gitlinkMode {
+		p.add("base gitlink " + c.old + "\n")
+	}
+	if c.newMode == gitlinkMode {
+		p.add("head gitlink " + c.new + "\n")
 	}
 }
 

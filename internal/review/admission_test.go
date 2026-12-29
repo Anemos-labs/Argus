@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/github"
 	"github.com/anemos-labs/argus/internal/policy"
 	"github.com/anemos-labs/argus/internal/webhook"
@@ -130,19 +132,24 @@ func TestRefusedBeforeWriteOrCheckout(t *testing.T) {
 	}
 }
 
-func TestSupplyChainRequiresIndependentConfirmation(t *testing.T) {
-	h := newPipelineHistory(t)
-	run := func(args ...string) string {
+func supplyGit(t *testing.T, git, dir string) func(...string) string {
+	t.Helper()
+	return func(args ...string) string {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), h.git, append([]string{"-c", "core.hooksPath=" + os.DevNull}, args...)...)
-		cmd.Dir = h.origin
-		cmd.Env = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_ALLOW_PROTOCOL=file", "GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=test@example.invalid"}
+		cmd := exec.CommandContext(t.Context(), git, append([]string{"-c", "core.hooksPath=" + os.DevNull}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_ALLOW_PROTOCOL=", "GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=test@example.invalid", "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=test@example.invalid"}
 		b, err := cmd.Output()
 		if err != nil {
 			t.Fatal(err)
 		}
 		return strings.TrimSpace(string(b))
 	}
+}
+
+func TestSupplyChainRequiresIndependentConfirmation(t *testing.T) {
+	h := newPipelineHistory(t)
+	run := supplyGit(t, h.git, h.origin)
 	pipelineWrite(t, filepath.Join(h.origin, "package.json"), "{\"dependencies\":{\"example\":\"1.2.3\"}}\n", 0600)
 	run("add", "package.json")
 	run("commit", "-qm", "Prepare package input")
@@ -198,5 +205,99 @@ func TestSupplyChainRequiresIndependentConfirmation(t *testing.T) {
 		check("failure")
 		out.Status = "partial"
 		check("action_required")
+	}
+}
+
+func TestGitlinkAdmissionRequiresCurrentManualVerification(t *testing.T) {
+	const name = "runtime/engine.go"
+	dir := t.TempDir()
+	run := supplyGit(t, "git", dir)
+	run("init", "-q", "--template=")
+	// Only synthetic index metadata is available. The external commits
+	// themselves do not exist in this repository.
+	tree := func() string {
+		return run("commit-tree", run("write-tree", "--missing-ok"), "-m", "Synthetic tree")
+	}
+	empty := tree()
+	run("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("a", 40)+","+name)
+	first := tree()
+	run("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("b", 40)+","+name)
+	current := tree()
+	mapping, err := codemap.Analyze(t.Context(), codemap.Request{
+		Dir: dir, CacheDir: t.TempDir(), Installation: 1, RepositoryID: 2,
+		Repo: "fixture/gitlink", Base: first, Head: current,
+	})
+	if err != nil || mapping.Files != 0 || mapping.Parsed != 0 || mapping.HeadParsed != 0 ||
+		len(mapping.Links) > 0 || !mapping.Partial || mapping.Skipped == 0 {
+		t.Fatalf("external contents counted as mapped: %v %+v", err, mapping)
+	}
+	diff, err := changes.Read(t.Context(), dir, first, current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidence, err := buildEvidence(t.Context(), dir, first, current, diff, &Outcome{Base: first, Map: &mapping})
+	if err != nil || !strings.Contains(evidence, "External contents were not inspected") {
+		t.Fatalf("restricted prompt omitted pointer-only scope: %v", err)
+	}
+	const checked = `{"checked":["runtime/engine.go"],"findings":[]}`
+	answers := map[string]string{"main": checked, "a": checked, "b": checked}
+	r := Runner{}
+	for _, restricted := range []bool{false, true} {
+		rep, err := assemble(Config{Team: 2, Depth: "standard", Restricted: restricted}, first, current, diff, answers)
+		if err != nil || !complete(rep) || rep.Counts.Lines != 0 {
+			t.Fatalf("metadata-only coverage: %v", err)
+		}
+		for _, revs := range [][2]string{{empty, first}, {first, current}, {current, empty}} {
+			base, head := revs[0], revs[1]
+			out := Outcome{Head: head, Base: base, BaseRef: "main", Status: "completed", Restricted: restricted}
+			a := &webhook.Approval{Head: head, Base: base, BaseRef: "main", Restricted: restricted}
+			job := webhook.Job{Reason: "manual", Head: head, Approval: a}
+			check := func(want string) {
+				t.Helper()
+				if !r.requirements(t.Context(), dir, base, job, &out) || len(out.SupplyChain) != 1 ||
+					out.SupplyChain[0].Path != name || !strings.Contains(out.SupplyChain[0].Reason, "were not inspected") ||
+					out.Dependencies != nil || out.supplyPending() != (want == "action_required") {
+					t.Fatal("missing independent verification for custom gitlink path")
+				}
+				for _, mode := range []string{"all", "high"} {
+					if got, msg := gateResult(mode, out); got != want || strings.Contains(msg, name) {
+						t.Fatalf("unexpected %s gate: %s", mode, got)
+					}
+				}
+			}
+			check("action_required")
+			a.SupplyRun = "verified-run"
+			a.BaseRef = "release"
+			check("action_required")
+			a.BaseRef = "main"
+			check("success")
+			job.Reason = "synchronize"
+			check("action_required")
+		}
+	}
+	// A pointer beside an unsupported type is still a manual check, but
+	// the incomplete review can never consume an operator attestation.
+	blob := run("hash-object", "-w", "--stdin")
+	run("update-index", "--add", "--cacheinfo", "120000,"+blob+","+name)
+	head := tree()
+	out := Outcome{Head: head, Base: current, BaseRef: "main", Status: "partial"}
+	job := webhook.Job{Reason: "manual", Head: head, Approval: &webhook.Approval{
+		Head: head, Base: current, BaseRef: "main", SupplyRun: "verified-run",
+	}}
+	if r.requirements(t.Context(), dir, current, job, &out) || !out.supplyPending() || out.SupplyReviewed != "" {
+		t.Fatal("manual verification hid incomplete source coverage")
+	}
+	if got, _ := gateResult("high", out); got != "action_required" {
+		t.Fatal("partial gitlink transition passed the gate")
+	}
+	run("update-index", "--force-remove", "--", name)
+	run("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("c", 40)+",hidden\nname")
+	out = Outcome{Head: tree(), Base: empty, BaseRef: "main", Status: "partial"}
+	job = webhook.Job{Reason: "manual", Head: out.Head, Approval: &webhook.Approval{
+		Head: out.Head, Base: empty, BaseRef: "main", SupplyRun: "verified-run",
+	}}
+	if r.requirements(t.Context(), dir, empty, job, &out) || !out.supplyPending() || len(out.SupplyChain) != 1 ||
+		out.SupplyChain[0].Path != "" || !strings.Contains(out.SupplyChain[0].Reason, "were not inspected") {
+		t.Fatal("unsafe path leaked or omitted gitlink skipped mandatory verification")
 	}
 }

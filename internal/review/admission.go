@@ -41,6 +41,7 @@ func admitted(j webhook.Job, pr *github.PullRequest, repo *github.Repository, fi
 // rule. Missing coverage remains a separate, blocking outcome.
 func (rn *Runner) requirements(ctx context.Context, src, base string, j webhook.Job, out *Outcome) bool {
 	out.SupplyReviewed = ""
+	out.SupplyChain = nil
 	out.Dependencies = nil
 	diff, err := changes.Read(ctx, src, base, out.Head)
 	if err != nil {
@@ -53,7 +54,7 @@ func (rn *Runner) requirements(ctx context.Context, src, base string, j webhook.
 			evidence = append(evidence, f.Path)
 		}
 	}
-	out.SupplyChain = policy.SupplyChain(paths)
+	out.SupplyChain = policy.SupplyChainWithGitlinks(paths, diff.Gitlinks())
 	if len(out.SupplyChain) != 0 && slices.ContainsFunc(paths, supply.Supported) {
 		out.Dependencies = dependencyChanges(ctx, src, base, out.Head)
 	}

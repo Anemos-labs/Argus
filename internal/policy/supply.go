@@ -44,6 +44,14 @@ var supplyRules = [supplyKinds]Failure{
 // Work is linear in the path list and its bytes. State is bounded independently
 // of the number of paths. Do not sort or otherwise modify the caller's slice.
 func SupplyChain(paths []string) []Failure {
+	return SupplyChainWithGitlinks(paths, nil)
+}
+
+// SupplyChainWithGitlinks adds verified Git mode information to the path
+// rules. gitlinks is the subset of paths with mode 160000 on either side.
+// An empty entry indicates an undisplayable pointer in a partial diff.
+// A custom location needs the same manual check as a conventional one.
+func SupplyChainWithGitlinks(paths, gitlinks []string) []Failure {
 	var first [supplyKinds]string
 	invalid := false
 	for _, name := range paths {
@@ -58,6 +66,18 @@ func SupplyChain(paths []string) []Failure {
 			}
 		}
 	}
+	for _, name := range gitlinks {
+		if name == "" {
+			continue
+		}
+		if _, ok := supplyPath(name); !ok {
+			invalid = true
+			continue
+		}
+		if first[supplyVendor] == "" || name < first[supplyVendor] {
+			first[supplyVendor] = name
+		}
+	}
 	out := []Failure{}
 	if invalid {
 		out = append(out, Failure{
@@ -66,11 +86,15 @@ func SupplyChain(paths []string) []Failure {
 		})
 	}
 	for i, name := range first {
-		if name != "" {
-			check := supplyRules[i]
-			check.Path = supplyDisplay(name)
-			out = append(out, check)
+		check := supplyRules[i]
+		if i == supplyVendor && len(gitlinks) > 0 {
+			// Keep the warning even if every example path was unsafe.
+			check.Reason = "Human review required. Submodule contents are external and were not inspected. Verify each changed revision and imported file against the intended upstream source."
+		} else if name == "" {
+			continue
 		}
+		check.Path = supplyDisplay(name)
+		out = append(out, check)
 	}
 	return out
 }
