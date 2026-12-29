@@ -167,3 +167,40 @@ func TestBatchRejectsOnlyMalformedPass(t *testing.T) {
 		t.Fatalf("incorrect isolation %v", err)
 	}
 }
+
+func TestBatchRollingQuorumAndVerification(t *testing.T) {
+	cfg := evidenceConfig(t.TempDir())
+	cfg.Models, cfg.Team, cfg.Depth = []string{"heimdallm/example/a"}, 128, "deep"
+	rn := Runner{Cfg: cfg}
+	work := make([]batchPass, 128)
+	for i := range work {
+		path := fmt.Sprintf("file%d.go", i)
+		work[i] = batchPass{diff: changes.Diff{Files: []changes.File{{Path: path}}}, evidence: "INPUT " + path}
+	}
+	calls := 0
+	run := func(_ context.Context, h harness.Config, _, _, _, _, _ string, goals []string) ([]string, harness.Stats, error) {
+		calls++
+		if calls == 1 && (h.Slots != 128 || len(goals) != 512) || calls == 2 && (h.Slots != 127 || len(goals) != 127) {
+			t.Errorf("call %d slots %d assignments %d", calls, h.Slots, len(goals))
+		}
+		answers := make([]string, len(goals))
+		for i, g := range goals {
+			_, tail, _ := strings.Cut(g, "INPUT ")
+			answers[i] = fmt.Sprintf(`{"checked":[%q],"findings":[]}`, strings.Fields(tail)[0])
+			if calls == 1 && (i%4 == 0 || i == 5) {
+				answers[i] = "invalid"
+			}
+		}
+		return answers, harness.Stats{Workers: len(goals), ProviderTurns: len(goals), CostUSD: .01}, nil
+	}
+	var out Outcome
+	reports, err := rn.evaluateBatch(t.Context(), workerInput{}, "fork", work, &out, func(string) {}, run)
+	if err != nil || calls != 2 || len(reports) != 128 || out.Workers != 512 || out.ProviderTurns != 639 {
+		t.Fatalf("calls %d reports %d turns %d err %v", calls, len(reports), out.ProviderTurns, err)
+	}
+	for i, r := range reports {
+		if (i != 1) != complete(r) {
+			t.Fatalf("incorrect acceptance at %d", i)
+		}
+	}
+}

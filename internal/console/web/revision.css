@@ -1,0 +1,34 @@
+/* Keep the operational decision readable above any long declaration table. */
+.revision-summary,.revision-mode {
+  display:flex;align-items:center;justify-content:space-between;gap:8px 18px;flex-wrap:wrap;
+  font-size:13px;
+}
+.revision-next,.revision-mode,.revision-changes {
+  padding:13px var(--pad);border-top:1px solid var(--rule);
+}
+.revision-next>.stack {flex:1 1 440px}
+.revision-next>.text-link {font-size:12.5px}
+.revision-categories {list-style:none;padding:0 var(--pad);font-size:13px}
+.revision-categories li {
+  display:grid;grid-template-columns:minmax(165px,32%) minmax(0,1fr);
+  gap:6px 22px;border-top:1px solid var(--rule);padding:11px 0;
+}
+.revision-categories code {color:var(--muted);font-size:12px}
+.revision-mode {color:var(--muted);justify-content:flex-start;font-size:12.5px}
+.revision-mode strong {color:var(--soft)}
+.revision-mode .icon {color:var(--blue)}
+.revision-record summary {cursor:pointer;color:var(--soft);margin-top:10px}
+.revision-record .findings {padding:0;margin-top:8px}
+.revision-changes {margin:0;display:grid;grid-template-columns:minmax(0,1fr);gap:7px;font-size:13px}
+.revision-changes [hidden] {display:none}
+.revision-flags,.revision-partial {font-size:12.5px;color:var(--gold)}
+.revision-flags {display:flex;flex-wrap:wrap;gap:3px 17px}
+.revision-changes .panel-copy {padding:10px 0 0;font-size:12px}
+.revision-changes .table-scroll {max-height:19rem}
+.revision-changes .delta-table th {position:sticky;top:0;background:var(--rail)}
+.revision-changes .delta-table td {white-space:normal;padding-block:10px}
+.revision-changes .delta-table .badge {align-self:flex-start;white-space:normal}
+@media(max-width:760px) {
+  .revision-categories li {grid-template-columns:minmax(0,1fr)}
+  .revision-next,.revision-mode,.revision-changes {padding-block:11px}
+}

@@ -82,6 +82,8 @@ func toolChanges() []change {
 		{"reg.Register(toolgroups.NewTool(held, s))\n\tspecs, err := reg.Specs()",
 			"if s.argusMode == argusOrdinary {visible.Register(toolgroups.NewTool(held, s))}\nspecs, err := visible.Specs()"},
 		{"s.Registry, s.Specs = reg, specs", "s.Registry, s.Specs = visible, specs"},
+		{"BuildProvider(s.cfg, ref, ProviderOptions{CaptureTokens: s.opts.CaptureTokens, Media: BlobMedia(s.Blobs)})",
+			"BuildProvider(s.argusProviderConfig(ref), ref, ProviderOptions{CaptureTokens: s.opts.CaptureTokens, Media: BlobMedia(s.Blobs)})"},
 		{"ag, err := agent.New(agent.Config{", "ag, err := s.argusNewAgent(treeTool, agent.Config{"},
 		{"func (s *Session) syncToolsTo(ag *agent.Agent, specs []core.ToolSpec, gen uint64, reason string) {",
 			"func (s *Session) syncToolsTo(ag *agent.Agent, specs []core.ToolSpec, gen uint64, reason string) {\nif s.argusMode != argusOrdinary {return}"},

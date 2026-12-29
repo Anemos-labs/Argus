@@ -134,7 +134,7 @@ func (a *runActivity) observe(event harness.Activity) {
 	// never add, the previous sample for this process.
 	g.Events, g.Responses, g.Workers, g.Done = event.Events, event.Responses, event.Workers, event.Done
 	g.Started, g.Active, g.Retrying = event.Started, event.Active, event.Retrying
-	if v.Stage == "synthesis" {
+	if event.Expected > 0 {
 		g.Expected = event.Expected
 	}
 	g.input, g.output = event.InputTokens, event.OutputTokens

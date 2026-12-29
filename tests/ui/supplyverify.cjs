@@ -276,3 +276,49 @@ test('action reference changes are distinct from verified checksums and keep the
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
 });
+
+test('a failed restricted review separates manual verification from isolation and keeps flagged changes in view', async t => {
+  const {state,previous}=supply([rows[0],rows[2]]);
+  Object.assign(previous,{
+    status:'failed',restricted:true,
+    supplyChain:previous.supplyChain.map(row=>({...row,reason:'Human review required. Review '+row.path+'.'})),
+    dependencies:{total:9,partial:true,changes:Array.from({length:7},(_,i)=>({
+      package:'example-'+i,path:'package.json',section:'dependencies',before:'1',after:'2',
+      registryChanged:i===6,checksumChanged:i===5,count:1
+    }))}
+  });
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/prior');
+  const panel=page.locator('section.panel').filter({has:heading(page,'Review safeguards')});
+  await panel.getByText('Verify 2 supply-chain categories').waitFor();
+  await panel.getByText(/The checklist requires a completed review/).waitFor();
+  assert.equal(await panel.getByRole('listitem').count(),2);
+  assert.equal(await panel.getByText(/Human review required/).count(),0);
+  assert.equal(await panel.locator('.revision-mode .amber').count(),0);
+  assert.equal(await link(panel,'Compare commits').getAttribute('href'),
+    'https://github.com/'+previous.repo+'/compare/'+previous.base+'...'+previous.head);
+  await panel.getByText('1 registry change').waitFor();
+  await panel.getByText('1 checksum change').waitFor();
+  await panel.getByText(/Partial list/).waitFor();
+  assert.equal(await panel.getByRole('table').count(),0);
+  await role(panel,'Show changes').click();
+  await panel.getByRole('table').waitFor();
+  assert.match(await panel.locator('tbody tr').first().innerText(),/example-6/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await role(panel,'Hide changes').click();
+  assert.equal(await panel.getByRole('table').count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('routine file-only protection does not ask for verification or use a warning badge',async t=>{
+  const {state,previous}=supply([]);
+  previous.restricted=true;
+  const {page}=await session(t,{state});
+  await navigate(page,'reviews/prior');
+  const panel=page.locator('section.panel').filter({has:heading(page,'Review safeguards')});
+  await panel.getByText('Restricted review').waitFor();
+  await panel.getByText(/Findings stay local/).waitFor();
+  assert.equal(await panel.locator('.amber,.red').count(),0);
+  assert.equal(await link(panel,'Compare commits').count(),0);
+});

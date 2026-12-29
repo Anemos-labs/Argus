@@ -1,10 +1,8 @@
 import {skyShader} from './galaxy.js';
 import {irisShader} from './iris.js';
-import {topologyCache} from './topology.js';
 
 // World positions are rotated into camera coordinates once per frame. Use
 // the same pinhole projection for the picking and annotation layer as GL.
-const pi = Math.PI;
 function unit(key) {
   let h=2166136261;
   for(let i=0;i<key.length;i++) h=Math.imul(h^key.charCodeAt(i),16777619);
@@ -50,20 +48,6 @@ void main(){
   vec2 p=gl_PointCoord*2.-1.;
   float r=length(p);
   if(r>=1.)discard;
-  if(style<0.){
-    fragColor=vec4(color,1.-smoothstep(0.,1.,r));return;
-  }
-  if(style>1.5){
-    // A four-faceted satellite distinguishes an agent from a spherical file.
-    float d=abs(p.x)+abs(p.y)*.72;
-    float lit=clamp(style-2.,0.,1.);
-    float flare=exp(-abs(p.y)*35.-abs(p.x)*3.)+exp(-abs(p.x)*30.-abs(p.y)*4.);
-    float edge=exp(-abs(d-.27)*46.);
-    float face=1.-smoothstep(.20,.28,d);
-    vec3 diamond=(p.x<0.?vec3(.98):color)*face;
-    fragColor=vec4(diamond+color*(edge+flare*(.55+lit)+exp(-r*6.)),max(face,edge));
-    return;
-  }
   float body=1.-smoothstep(.226,.26,r);
   vec2 xy=p*4.;
   vec3 n=vec3(xy,sqrt(max(.0,1.-dot(xy,xy))));
@@ -111,7 +95,7 @@ out vec4 fragColor;
 void main(){
   float d=abs(st.y);
   float v=fract(uTime*.235+signalData.x)-st.x;
-  float beam=exp(-abs(v)*110.)+step(0.,v)*exp(-v*23.)*.52;
+  float beam=signalData.x<0.?0.:.55*exp(-abs(v)*69.);
   float intensity=(.58*exp(-d*12.)+.08*exp(-d*3.)+beam*exp(-d*d*13.)*2.);
   fragColor=vec4((color+vec3(.44*beam))*intensity*signalData.y,0.);
 }`;
@@ -155,19 +139,12 @@ function batch(gl,widths,instances) {
   };
 }
 
-function dustField(){
-  return Array.from({length:1500},(_,i)=>{
-    const a=pi*2*unit('arm'+i),r=.23+unit('rad'+i)**1.7*.98;
-    const layer=(unit('plane'+i)-.5)*.065+.055*Math.sin(a*3+r*5);
-    return [r*Math.cos(a),layer,r*Math.sin(a),unit('brightness'+i),r<.36];
-  });
-}
 const skyCopy=`#version 300 es
 precision highp float;
 uniform sampler2D background;
 in vec2 uv;
 out vec4 fragColor;
-void main(){fragColor=texture(background,uv*.5+.5);}`;
+void main(){fragColor=vec4(texture(background,uv*.5+.5).rgb*.36+vec3(.012,.026,.041),1.);}`;
 
 export function spaceRenderer(canvas) {
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,powerPreference:'low-power'});
@@ -175,17 +152,16 @@ export function spaceRenderer(canvas) {
   const sky=program(gl,quad,skyShader),copy=program(gl,quad,skyCopy);
   const eye=program(gl,quad,irisShader),files=program(gl,spheres,material),lines=program(gl,strands,plasma);
   const drawPoints=batch(gl,[3,3,2],false),drawLines=batch(gl,[3,3,3,3,2],true);
-  const dust=dustField(),texture=gl.createTexture();
+  const texture=gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D,texture);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   const backdrop=gl.createFramebuffer();
-  let zoom=1,center=[0,0,0],previousTime=0;
-  const layout=topologyCache();
+
   let positions,world=new Map(),moving=[],movedAt=0;
   function positionFiles(s,paused) {
-    const next=layout(s);
+    const next=s.coordinates;
     if (next!==positions) {
       const previous=world;
       positions=next;
@@ -223,8 +199,8 @@ export function spaceRenderer(canvas) {
   let sw=0,sh=0;
   const dispose=()=>gl.getExtension('WEBGL_lose_context')?.loseContext();
   function draw(s,paused) {
-    const {w,h,time,rotation:yaw,pitch,nodes,groups,links}=s;
-    const left=groups.length && w>800?205:0;
+    const {w,h,time,rotation:yaw,pitch,zoom}=s;
+    const {nodes,links}=s.view;
     const focus=s.selected, highlighted=s.hover||focus;
     // Bound fill rate on large panels and step down on software renderers.
     if (s.frameMs>76 && s.frameMs<600 && !paused) {
@@ -235,16 +211,11 @@ export function spaceRenderer(canvas) {
     if (canvas.width!==W || canvas.height!==H) {canvas.width=W;canvas.height=H;}
     const sin=Math.sin(yaw),cos=Math.cos(yaw),sp=Math.sin(pitch),cp=Math.cos(pitch);
     positionFiles(s,paused);
-    const chosen=world.get(focus);
-    const destination=chosen || [0,0,0];
-    const k=paused?1:1-Math.exp(-Math.max(0,Math.min(.12,time-previousTime))*9);
-    previousTime=time;
-    center=center.map((v,i)=>v+(destination[i]-v)*k);
-    zoom+=((chosen?1.72:1)*s.zoom-zoom)*k;
-    const focal=Math.min((w-left)*1.07,h*1.95)*zoom;
-    const origin=[left*.5,w<=700?10:0];
+    // Filtering, group changes and freshly completed workers must never
+    // alter the projection. Only explicit camera controls can move it.
+    const focal=Math.min(w*.96,h*1.74)*zoom;
+    const origin=[0,w<=700?-6:0];
     function transform(x,y,z){
-      x-=center[0];y-=center[1];z-=center[2];
       const depth=x*sin+z*cos;
       return [x*cos-z*sin,y*cp-depth*sp,depth*cp+y*sp];
     }
@@ -283,22 +254,9 @@ export function spaceRenderer(canvas) {
     gl.enable(gl.BLEND);
     const core=transform(0,0,0);
     const [cx,cy,scale]=screen(core);
-    let r=Math.min(h*.72, (w-left)*.43,scale*.30);
-    if (chosen) {
-      // In an edge-on orbit a centred selection can line up exactly with
-      // the optical axis. Keep the selected file legible as the lens recedes.
-      const [fx,fy]=screen(transform(...chosen));
-      r=Math.min(r,Math.max(0,Math.hypot(fx-cx,fy-cy)-14));
-    }
+    const r=focus || s.cluster ? 0 : Math.min(h*.14,w*.11,scale*.155);
     s.eye={x:cx,y:cy,r};
-    const stars=[],points=[[],[]],edges=[];
-    for(const [x,y,z,b,warm] of dust) {
-      const p=transform(x,y,z);
-      const intensity=(.12+b**4*.8);
-      stars.push(...p,...(warm?[intensity,intensity*.63,intensity*.21]:[intensity*.29,intensity*.68,intensity]),(1+2*b*b)*ratio,-1);
-    }
-    gl.blendFunc(gl.SRC_ALPHA,gl.ONE);
-    use(files);drawPoints(stars);
+    const points=[[],[]],edges=[];
     for(const n of nodes) {
       const age=Math.max(0,time-(n.born ?? -1));
       const f=paused?1:1-Math.max(0,1-age*1.05)**3;
@@ -307,12 +265,15 @@ export function spaceRenderer(canvas) {
       n.pos=p;
       const [x,y,size]=screen(p);
       n.x=x;n.y=y;
-      const hot=n.path===highlighted;
+      const hot=n.path===highlighted || n.path===focus;
       n.rank=hot?10000:n.target?1000:n.degree*3+p[2]*4;
       n.color=n.target?'#78ffcf':n.changed?'#ffcb75':'#9aeaff';
       n.rgb=n.target?[.18,1,.68]:n.changed?[1,.58,.11]:[.18,.73,1];
       const bright=hot || n.target;
-      n.size=(bright?46:25+Math.min(13,n.degree*2))*(hot?1:Math.min(1,Math.sqrt(148/nodes.length)*Math.sqrt(zoom)))*Math.max(.48,Math.min(1.75,size*2.35/focal));
+      const detail=hot||s.cluster||focus;
+      const base=hot?41:bright?32:22+Math.min(11,n.degree*1.8);
+      const density=detail?1:Math.min(1,Math.sqrt(134/nodes.length)*Math.sqrt(zoom));
+      n.size=base*density*Math.max(.6,Math.min(1.43,size*2.35/focal));
       const clearance=Math.hypot(x-cx,y-cy)-r*.91-n.size*.14;
       const visibility=n.path===focus || !r ? 1 : ease(clearance/10);
       n.occluded=visibility<.1;
@@ -330,35 +291,12 @@ export function spaceRenderer(canvas) {
       const length=Math.hypot(x-X,y-Y,z-Z);
       const lift=(phase-.5)*Math.min(.55,.024+length*.49);
       const mid=transform((x+X)*.54,(y+Y)*.5+lift,(z+Z)*.54);
-      const intensity=hot?2:density*(highlighted?.12:a.target?1.6:.85)*(length>.44?.32:1.24);
-      edges.push(...a.pos,...mid,...b.pos,...a.rgb,phase,intensity);
+      const local=s.membership.get(e.from)===s.membership.get(e.to);
+      const detail=s.cluster || focus || hot;
+      const intensity=hot?1.55:density*(highlighted?.24:detail?1.2:local?.91:.24);
+      const moving=detail && links.length<=60 || links.length<=18;
+      edges.push(...a.pos,...mid,...b.pos,...a.rgb,moving?phase:-1,intensity);
     }
-    // Each probe corresponds to one participant observed by the harness.
-    // Its orbital plane is its model group, never a claim about file access.
-    const probes=[[],[]];
-    const dense=groups.reduce((sum,g)=>sum+g.observed.length,0)>48;
-    groups.forEach((g,i)=>{
-
-      const speed=.28+.12*(i%3);
-      (g.observed || []).forEach((agent,j)=>{
-        // Keep a large team legible by subdividing its orbital plane.
-        const lane=Math.floor(j/16);
-        const tilt=.18+i*2.4+lane*.32;
-        const orbit=.355+.055*(i%4)+.022*lane;
-        const a=j*2.39996+i*.7+time*speed;
-        const pulse=paused?0:Math.max(0,1-(time-agent.pulse)*.85);
-        const active=s.agent?.[0]===i && s.agent[1]===j;
-        const color=agent.replied?[.2,1,.76]:agent.main?[1,.74,.32]:[.52,.85,1];
-        for(let tail=0;tail<(dense && !active?2:9);tail++) {
-          const angle=a-tail*.023;
-          const dx=orbit*Math.cos(angle), dz=orbit*Math.sin(angle);
-          const p=transform(dx,dz*Math.sin(tilt)*.66,dz*Math.sqrt(1-.4356*Math.sin(tilt)**2));
-          const size=2.35/Math.max(.7,2.35-p[2]);
-          const radius=tail?Math.max(.5,3.3-tail*.35):(active?65:agent.main?37:dense?15:27)+pulse*(dense?9:22);
-          probes[Number(p[2]>=core[2])].push(...p,...(tail?color.map(c=>c*(1-tail/10)*.48):color),radius*ratio*size,tail?-1:2+pulse);
-        }
-      });
-    });
     function layer(list) {
       gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
       use(files);
@@ -366,16 +304,18 @@ export function spaceRenderer(canvas) {
     }
     gl.blendFunc(gl.ONE,gl.ONE);
     use(lines);drawLines(edges);
-    layer(points[0]);drawPoints(probes[0]);
-    gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
-    const u=use(eye);
-    gl.uniform4f(u.box,2*cx/w-1,1-2*cy/h,2*r/w,2*r/h);
-    if(u.uPulse)gl.uniform1f(u.uPulse,groups.reduce((v,g)=>Math.max(v,1-(time-g.pulse)),0));
-    gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(Math.floor((cx-r)*ratio),Math.floor((h-cy-r)*ratio),Math.ceil(2*r*ratio),Math.ceil(2*r*ratio));
-    gl.drawArrays(gl.TRIANGLES,0,3);
-    gl.disable(gl.SCISSOR_TEST);
-    layer(points[1]);drawPoints(probes[1]);
+    layer(points[0]);
+    if (r>0) {
+      gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+      const u=use(eye);
+      gl.uniform4f(u.box,2*cx/w-1,1-2*cy/h,2*r/w,2*r/h);
+      if(u.uPulse)gl.uniform1f(u.uPulse,0);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(Math.floor((cx-r)*ratio),Math.floor((h-cy-r)*ratio),Math.ceil(2*r*ratio),Math.ceil(2*r*ratio));
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      gl.disable(gl.SCISSOR_TEST);
+    }
+    layer(points[1]);
   }
   return {draw,dispose};
 }

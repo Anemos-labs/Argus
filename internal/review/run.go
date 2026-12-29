@@ -78,7 +78,12 @@ type Outcome struct {
 	Workers        int            `json:"workers"`
 	InputTokens    int            `json:"inputTokens"`
 	OutputTokens   int            `json:"outputTokens"`
-	Posted         int            `json:"posted"`
+	// ProviderTurns counts native requests with usage, including failed and
+	// retried assignments. Reported reasoning is included in OutputTokens.
+	ReasoningTokens int `json:"reasoningTokens,omitempty"`
+	ProviderTurns   int `json:"providerTurns,omitempty"`
+	Cutoffs         int `json:"cutoffs,omitempty"`
+	Posted          int `json:"posted"`
 
 	// Only complete, untruncated summaries can participate in local history.
 	SummaryComplete bool `json:"summaryComplete,omitempty"`
@@ -484,6 +489,7 @@ func (rn *Runner) scan(ctx context.Context, src, dir string, pr *github.PullRequ
 	cfg.RelatedPaths = out.Map.ImpactedPaths
 	report, stats, err := assess(ctx, cfg, src, dir, mergeBase, pr.Head.SHA, hints, out)
 	out.Workers, out.InputTokens, out.OutputTokens, out.CostUSD = stats.Workers, stats.InputTokens, stats.OutputTokens, stats.CostUSD
+	out.ReasoningTokens, out.ProviderTurns, out.Cutoffs = stats.ReasoningTokens, stats.ProviderTurns, stats.Cutoffs
 	return report, err
 }
 

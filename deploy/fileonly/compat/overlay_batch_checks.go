@@ -20,9 +20,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/cost"
 	"github.com/anemos-labs/sleipnir/internal/provider"
+	"github.com/anemos-labs/sleipnir/internal/provider/openaichat"
 	"github.com/anemos-labs/sleipnir/internal/tree"
 )
 
@@ -69,7 +71,8 @@ func (f *argusBatchProvider) Do(ctx context.Context, r *provider.Request, on fun
 		_, _ = fmt.Sscanf(r.Label, "review-%d", &i)
 	}
 	valid := r != nil && i > 0 && i <= f.n && r.Label == fmt.Sprintf("review-%d.1", i) &&
-		r.Prompt != nil && r.Prompt.Model == argusFixtureModel && len(r.Prompt.Tools) == 0
+		r.Prompt != nil && r.Prompt.Model == argusFixtureModel && len(r.Prompt.Tools) == 0 &&
+		r.Prompt.Params.MaxTokens == 2048 && r.Prompt.Params.Thinking == "off"
 	if valid {
 		var msg strings.Builder
 		for _, m := range r.Prompt.Messages {
@@ -333,40 +336,195 @@ func TestArgusBatchFraming(t *testing.T) {
 	}
 }
 
-// A provider can finish a request before Sleipnir accepts the answer.
-// Simulate a gateway returning leaked formatting, which triggers a second
-// provider request in the same worker's single read-only assignment.
+// The release fixture streams a correction within a single call. Only
+// the final answer crosses the pipe, even when earlier deltas look complete.
 type argusCorrectionProvider struct {
 	*argusBatchProvider
 }
 
 func (f argusCorrectionProvider) Do(ctx context.Context, r *provider.Request, on func(provider.Event)) (*provider.Response, error) {
-	var i int
-	fmt.Sscanf(r.Label, "review-%d", &i)
-
-	answer := argusReply(i - 1)
 	if r.Label == "review-10.1" {
-		answer = "intermediate <|channel|> discarded"
+		on(provider.Event{Kind: provider.EvText, Text: "intermediate <|channel|> discarded"})
+		on(provider.Event{Kind: provider.EvReset})
 	}
-	on(provider.Event{Kind: provider.EvStart})
-	on(provider.Event{Kind: provider.EvText, Text: answer})
-	price := argusFixturePrice
-	return &provider.Response{Model: argusFixtureModel, Stop: core.StopEnd, CostUSD: &price,
-		Usage: core.Usage{InputTokens: 20, OutputTokens: 8},
-		Turn:  core.Turn{Role: core.RoleAssistant, Blocks: []core.Block{core.Text(answer)}, Origin: core.OriginModel}}, nil
+	response, err := f.argusBatchProvider.Do(ctx, r, on)
+	if err == nil {
+		response.Usage.CacheReadTokens = 0
+	}
+	return response, err
 }
+
 func TestArgusCorrection(t *testing.T) {
 	o, f, out, prompt := argusBatchFixture(t, 128)
 	o.Provider = argusCorrectionProvider{f}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	err := RunArgusBatch(ctx, o, prompt)
-	argusWriteFixture(t, "ARGUS_CORRECT", out.Bytes())
-	if bytes.Contains(out.Bytes(), []byte("intermediate")) || bytes.Count(out.Bytes(), []byte(`"type":"argus_turn"`)) != 129 ||
-		bytes.Count(out.Bytes(), []byte(`"type":"argus_answer"`)) != 128 || !bytes.Contains(out.Bytes(), []byte(`"type":"argus_batch"`)) {
+	if err := RunArgusBatch(ctx, o, prompt); err != nil {
+		t.Fatal(err)
+	}
+	if f.calls != 128 || bytes.Contains(out.Bytes(), []byte("intermediate")) ||
+		bytes.Count(out.Bytes(), []byte(`"type":"argus_turn"`)) != 128 ||
+		bytes.Count(out.Bytes(), []byte(`"type":"argus_answer"`)) != 128 ||
+		!bytes.Contains(out.Bytes(), []byte(`"type":"argus_batch"`)) {
 		t.Fatal("provider correction lost or duplicated answers")
 	}
+	argusWriteFixture(t, "ARGUS_CORRECT", out.Bytes())
+}
+
+type argusTruncationProvider struct{ *argusBatchProvider }
+
+func (f argusTruncationProvider) EffortLevels(string) ([]string, bool) {
+	return []string{"none", "low"}, true
+}
+func (f argusTruncationProvider) Do(ctx context.Context, r *provider.Request, on func(provider.Event)) (*provider.Response, error) {
+	response, err := f.argusBatchProvider.Do(ctx, r, on)
 	if err != nil {
+		return nil, err
+	}
+	if r.Prompt.Params.Effort != "none" {
+		return nil, errors.New("supported effort missing")
+	}
+	switch r.Label {
+	case "review-1.1":
+		response.Stop = core.StopMaxTokens
+		response.Usage.OutputTokens = argusOutputLimit
+		response.Usage.ReasoningTokens = argusOutputLimit - 4
+	case "review-2.1":
+		response.Usage.OutputTokens = argusOutputLimit + 1
+	}
+	return response, nil
+}
+
+func TestArgusBatchOneGenerationPerAssignment(t *testing.T) {
+	o, f, out, prompt := argusBatchFixture(t, 3)
+	o.Provider = argusTruncationProvider{f}
+	// Session defaults cannot re-enable extra turns or raise the output cap.
+	o.MaxSteps, o.FixedSteps = 100, false
+	o.Params = core.Params{MaxTokens: 64000, Effort: "high"}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if err := RunArgusBatch(ctx, o, prompt); err != nil {
 		t.Fatal(err)
+	}
+	if f.invalid || f.calls != 3 || bytes.Count(out.Bytes(), []byte(`"type":"argus_turn"`)) != 3 ||
+		bytes.Count(out.Bytes(), []byte(`"stop":"max_tokens"`)) != 2 ||
+		bytes.Count(out.Bytes(), []byte(`"type":"argus_answer"`)) != 1 ||
+		!bytes.Contains(out.Bytes(), []byte(`"reasoning_tokens":2044`)) ||
+		!bytes.Contains(out.Bytes(), []byte(`"failed":["review-1","review-2"]`)) ||
+		!bytes.Contains(out.Bytes(), []byte(`"type":"argus_partial"`)) {
+		t.Fatal("cutoff lost usage, got retried, or became a vote")
+	}
+	argusWriteFixture(t, "ARGUS_CUTOFF_FIXTURE", out.Bytes())
+}
+
+func TestArgusBatchBlocksDuplicateTransportCalls(t *testing.T) {
+	f := &argusBatchProvider{n: 1, fail: true, seen: map[int]bool{}, ready: make(chan struct{})}
+	once := &argusSingleRequest{Provider: f, label: "review-1.1"}
+	req := &provider.Request{Label: "review-1.1", Prompt: &core.Prompt{
+		Model: argusFixtureModel, Params: core.Params{MaxTokens: 2048, Thinking: "off"},
+		Messages: []core.Message{{Blocks: []core.Block{core.Text(argusAssignment(0))}}},
+	}}
+	for range 2 {
+		if _, err := once.Do(t.Context(), req, func(provider.Event) {}); err != errArgusBatch {
+			t.Fatal("failed request not blocked or private error propagated")
+		}
+	}
+	if f.calls != 1 || f.invalid {
+		t.Fatal("unexpected provider interaction")
+	}
+}
+
+func TestArgusBatchQwenWireScope(t *testing.T) {
+	ref := ModelRef{Provider: "heimdallm", Model: "qwen/qwen4-example"}
+	original := &config.Config{}
+	s := &Session{argusMode: argusDelegated, cfg: original, opts: Options{Sink: &argusSink{}, Model: ref.String()}}
+	configured := s.argusProviderConfig(ref)
+	before, _ := lookupProvider(original, ref.Provider)
+	after, ok := lookupProvider(configured, ref.Provider)
+	if !ok || configured == original || original.Providers != nil ||
+		before.BaseURL != after.BaseURL || before.APIKeyEnv != after.APIKeyEnv ||
+		len(extraBodyFor(before, ref.Model)) != 0 || len(extraBodyFor(after, "qwen/qwen3")) != 0 {
+		t.Fatal("provider configuration leaked to unrelated context")
+	}
+	prompt := &core.Prompt{Model: ref.Model, Params: core.Params{MaxTokens: argusOutputLimit, Effort: "none"}}
+	raw, err := openaichat.Build(prompt, openaichat.Options{ReasoningEffortField: "reasoning_effort", ExtraBody: extraBodyFor(after, ref.Model)}, true)
+	var request struct {
+		Max    int    `json:"max_tokens"`
+		Effort string `json:"reasoning_effort"`
+		Format struct {
+			Type string `json:"type"`
+		} `json:"response_format"`
+	}
+	if err != nil || json.Unmarshal(raw, &request) != nil || request.Max != 2048 || request.Effort != "none" || request.Format.Type != "json_object" {
+		t.Fatal("missing bounded JSON generation settings")
+	}
+	for _, other := range []ModelRef{{Provider: "other", Model: ref.Model}, {Provider: "heimdallm", Model: "qwen/qwen40"}, {Provider: "heimdallm", Model: "qwen/qwen3"}} {
+		s.opts.Model = other.String()
+		if s.argusProviderConfig(other) != original {
+			t.Fatal("changed unrelated model settings")
+		}
+	}
+	s.opts.Model = ref.String()
+	s.opts.Sink = NewJSONSink(&bytes.Buffer{})
+	if s.argusProviderConfig(ref) != original {
+		t.Fatal("changed a delegated review")
+	}
+}
+
+// Hold the first assignment until the (capacity+1)th starts. A scheduler
+// that waits for the entire first wave will time out here.
+type argusRolling struct {
+	*argusBatchProvider
+	replaced chan struct{}
+}
+
+func (f *argusRolling) Do(ctx context.Context, r *provider.Request, on func(provider.Event)) (*provider.Response, error) {
+	var n int
+	fmt.Sscanf(r.Label, "review-%d", &n)
+	f.mu.Lock()
+	f.active++
+	f.calls++
+	f.peak = max(f.peak, f.active)
+	if f.active == 128 {
+		select {
+		case <-f.ready:
+		default:
+			close(f.ready)
+		}
+	}
+	f.mu.Unlock()
+	defer func() { f.mu.Lock(); f.active--; f.mu.Unlock() }()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-f.ready:
+	}
+	if n == 1 {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-f.replaced:
+		}
+	}
+	if n == 129 {
+		close(f.replaced)
+	}
+	answer := argusReply(n - 1)
+	on(provider.Event{Kind: provider.EvText, Text: answer})
+	price := argusFixturePrice
+	return &provider.Response{Model: argusFixtureModel, Stop: core.StopEnd, CostUSD: &price, Usage: core.Usage{InputTokens: 20, OutputTokens: 8}, Turn: core.Turn{Role: core.RoleAssistant, Blocks: []core.Block{core.Text(answer)}, Origin: core.OriginModel}}, nil
+}
+func TestArgusRollingQueue(t *testing.T) {
+	o, f, out, prompt := argusBatchFixture(t, 320)
+	o.AgentLimits.MaxConcurrent = 128
+	o.Provider = &argusRolling{f, make(chan struct{})}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	prompt = argusBatchHeader + "320\n" + strings.TrimPrefix(prompt, argusBatchHeader)
+	if err := RunArgusBatch(ctx, o, prompt); err != nil {
+		t.Fatal(err)
+	}
+	if f.calls != 320 || f.peak != 128 || !bytes.Contains(out.Bytes(), []byte(`"type":"argus_batch"`)) {
+		t.Fatalf("calls %d peak %d", f.calls, f.peak)
 	}
 }

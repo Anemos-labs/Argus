@@ -1,5 +1,6 @@
 import {spaceRenderer} from './space.js';
 import {h} from './ui.js';
+import {topologyCache, neighborhood} from './topology.js';
 import {drawOrbit, labels} from './orbit.js';
 
 // Reuse the same canvas during dashboard refreshes. Detached views are never
@@ -24,6 +25,8 @@ export function activityScene(run, saved = false) {
   const reset = h('button',{'aria-label':'Reset camera'},'Reset');
   const plus = h('button',{'aria-label':'Zoom in'},'+');
   const minus = h('button',{'aria-label':'Zoom out'},'−');
+  const clusters = h('button',{'aria-label':'Browse clusters','aria-expanded':'false'},'Clusters');
+  clusters.disabled=true;
   const camera = h('div','orbit-camera',minus,reset,plus);
   const title = h('strong'), totals = h('span'), scope = h('span');
   const filter = h('button',{'aria-label':'Show linked files only'});
@@ -34,17 +37,23 @@ export function activityScene(run, saved = false) {
   const select = h('select', {'aria-label':'Inspect a mapped file'});
   const info = h('div','orbit-info');
   info.hidden = true;
-  const roster = h('div',{class:'orbit-roster',tabindex:0,'aria-label':'Observed agent activity',role:'group'});
-  const progress = h('div','orbit-progress');
-  const guide = h('div','orbit-guide','◇ Agent   ·   ● Replied   ·   Arcs point to dependencies');
+  const roster = h('div',{class:'orbit-roster','aria-label':'Observed agent activity',role:'group'});
+  const guide = h('div','orbit-guide','Drag to orbit  ·  Scroll to zoom');
   const key = h('div','orbit-key');
   const root = h('section',{class:'orbit','aria-label':'Dependency constellation'},
-    canvas,space,camera,roster,progress,guide,h('div','orbit-top',h('div','orbit-heading',title,totals,scope,filter),h('div','orbit-controls',motion,expand)),
+    canvas,space,camera,roster,guide,h('div','orbit-top',h('div','orbit-heading',title,totals,scope,filter),h('div','orbit-controls',clusters,motion,expand)),
     h('div','orbit-base',key,select),info);
   const ctx = canvas.getContext('2d');
-  let renderer;
-  try {renderer=spaceRenderer(space);} catch { /* The 2D view remains usable. */ }
-  camera.hidden=space.hidden=!renderer;
+  let renderer, initialized=false;
+  // The dashboard can keep this view folded for the entire review.
+  // Defer allocating a GPU context until there is actually a viewport.
+  camera.hidden=space.hidden=true;
+  function initialize(){
+    initialized=true;
+    try {renderer=spaceRenderer(space);} catch { /* Keep the 2D fallback. */ }
+    camera.hidden=space.hidden=!renderer;
+    guide.textContent=renderer?'Drag to orbit  ·  Scroll to zoom':'Drag to orbit';
+  }
   space.addEventListener('webglcontextlost',()=>{
     renderer=null;
     space.hidden=camera.hidden=true;
@@ -57,25 +66,98 @@ export function activityScene(run, saved = false) {
     renderer?.dispose();
     renderer=null;
   }
-  const scene = {nodes:[],links:[],groups:[],rotation:.32,pitch:.31,zoom:1,time:0,selected:'',hover:'',saved};
+  const scene = {nodes:[],links:[],rotation:.32,pitch:.31,zoom:1,time:0,selected:'',hover:'',saved};
+  const layout=topologyCache();
+  let clusterKey='', listing=false, graphChanged=true;
+  function totalsShown() {
+    const shown=scene.view||scene;
+    totals.textContent=shown.nodes.length ? shown.nodes.length+' files · '+shown.links.length+' links shown':'Awaiting index';
+  }
+  function view() {
+    const cluster=clusterKey && scene.membership?.get(clusterKey);
+    if (!cluster) clusterKey='';
+    scene.cluster=cluster || null;
+    scene.view=neighborhood(scene.nodes,scene.links,scene.selected,scene.cluster);
+    totalsShown();
+  }
+  clusters.onclick=()=>{
+    listing=!listing;
+    clusterKey='';
+    choose('',true);
+  };
   let paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let manual=false, drag, frame, last, visible = false, dirty = true;
+  let drag, frame, last, visible = false, dirty = true;
   const invalidate = () => {dirty = true;};
-  function choose(path) {
+  function choose(path,keepPanel=false) {
+    if (!keepPanel) {
+      clusterKey='';
+      listing=false;
+    }
     scene.selected = path;
+    scene.hover='';
     select.value = path;
-    info.hidden = !path;
+    view();
+    displayPanel();
+    invalidate();
+  }
+  function showCluster(key) {
+    listing=false;
+    clusterKey=key;
+    choose('',true);
+  }
+  function displayPanel() {
+    const path=scene.selected;
+    const cluster=scene.cluster;
+    clusters.setAttribute('aria-expanded',String(listing || !!cluster));
+    info.hidden=!(path || cluster || listing);
     info.replaceChildren();
-    if (path) {
-      const links = scene.links.filter(e => e.from === path || e.to === path);
-      info.append(h('button',{'aria-label':'Clear file focus',onclick:()=>choose('')},'×'),
-        h('strong','',path), h('div','',links.length+' sampled links'),
-        ...links.map(e => {
-          const out = path === e.from, other = out ? e.to : e.from;
+    if (info.hidden) return;
+    const anchor=scene.view.nodes.find(n=>n.path===(path||cluster?.key));
+    info.classList.toggle('on-right',!!anchor && anchor.x<scene.w/2);
+    const close=h('button',{'aria-label':path?'Clear file focus':'Close clusters',onclick:()=>{
+      choose('');
+      (path?select:clusters).focus({preventScroll:true});
+    }},'×');
+    if (listing) {
+      info.append(close,h('strong','','Dependency clusters'),
+        h('div','','Grouped by shared source connections'),
+        ...[...scene.clusters.values()].map(group=>h('button',{title:group.key,onclick:()=>showCluster(group.key)},
+          group.name+' · '+group.files.length+' files')));
+    } else if (cluster) {
+      info.append(close,h('strong','',cluster.name),
+        h('div','',cluster.files.length+' files · '+scene.view.links.length+' internal links'),
+        h('button',{class:'orbit-back',onclick:()=>clusters.click()},'All clusters'),
+        ...cluster.files.map(file=>h('button',{onclick:()=>choose(file)},file)));
+    } else {
+      const links=scene.view.links;
+      const incoming=links.filter(e=>e.to===path).length;
+      const group=scene.membership?.get(path);
+      info.append(close,h('strong','',path),
+        h('div','',links.length?incoming+' incoming · '+(links.length-incoming)+' outgoing':'No links in this sample'),
+        ...(group?[h('button',{class:'orbit-back',onclick:()=>showCluster(group.key)},'View cluster · '+group.files.length+' files')]:[]),
+        ...links.map(e=>{
+          const out=path===e.from, other=out?e.to:e.from;
           return h('button',{onclick:()=>choose(other)},(out?'→ ':'← ')+other+' · '+e.kind);
         }));
     }
-    invalidate();
+    info.scrollTop=0;
+  }
+  function updateRoster(groups) {
+    roster.hidden=!groups.length;
+    if (!groups.length) return;
+    // Agent telemetry is separate from the file graph. A completed answer
+    // establishes participation, never which paths an agent read.
+    const workers=groups.flatMap(g=>g.agents||[]);
+    const done=workers.filter(a=>a.replied).length;
+    const summary=workers.length?done+' / '+workers.length+' replied':'Waiting for workers';
+    roster.replaceChildren(h('span','',summary));
+    if (workers.length>20) return;
+    for (const group of groups) {
+      for (const [i,a] of (group.agents || []).entries()) {
+        const title=group.label+' · '+(a.main?'Lead':'Agent '+(i+1))+' · '+a.events+' events · '+a.responses+' turns'+(a.replied?' · Replied':'');
+        roster.append(h('span',{class:'orbit-worker'+(a.replied?' answered':''),role:'img','aria-label':title,title}));
+      }
+    }
   }
   function update(next) {
     currentRun=next;
@@ -96,70 +178,41 @@ export function activityScene(run, saved = false) {
     filter.textContent=linkedOnly?'Show all sampled files':unlinked+' without visible links · Hide';
     filter.title='A missing link in a sample does not prove a file has no dependencies.';
     const mapped=new Set(map.paths || []);
-    const old = new Map(scene.nodes.map(node=>[node.path,node]));
-    const nodes = [...files].slice(0,940).map(path => ({
-      path, transient:!mapped.has(path) && !endpoints.has(path) && !changed.has(path), born:old.get(path)?.born ?? scene.time,
-      target:targets.has(path), changed:changed.has(path), degree:0
-    }));
-    const index = new Map(nodes.map(n=>[n.path,n]));
-    scene.links = links.filter(e=>index.has(e.from) && index.has(e.to)).map(e=>{
-      const a=index.get(e.from), b=index.get(e.to);
-      a.degree++; b.degree++;
-      return {...e,a,b};
-    });
-    const names = nodes.map(n=>n.path);
-    const signature = JSON.stringify([names,links]);
-    if (signature !== scene.signature) {
-      scene.signature = signature;
-      select.replaceChildren(h('option',{value:''},files.size?'Inspect file…':'Waiting for files'),
-        ...names.sort().map(p=>h('option',{value:p},p)));
-      select.disabled = !files.size;
-      scene.nodes = nodes;
-      choose(index.has(scene.selected)?scene.selected:'');
-    }
-    scene.nodes = nodes;
-    const samePass = scene.pass===live.since;
-    scene.pass = live.since;
-    scene.groups = (live.groups || []).map((g,i)=>{
-      const prev = samePass ? scene.groups[i] : null;
-      const pulse = prev && g.events>prev.events ? scene.time : prev?.pulse ?? -10;
-      const observed = (g.agents || []).map((a,j)=>({
-        ...a, fresh:!!prev && a.events>(prev.observed[j]?.events || 0),
-        pulse:prev && a.events>(prev.observed[j]?.events || 0)?scene.time:prev?.observed[j]?.pulse ?? -10
+    const names=[...files].slice(0,940).sort();
+    const signature=JSON.stringify([names,links]);
+    if (signature!==scene.signature) {
+      graphChanged=true;
+      scene.signature=signature;
+      const old=new Map(scene.nodes.map(n=>[n.path,n]));
+      scene.nodes=names.map(path=>({
+        path, x:old.get(path)?.x, y:old.get(path)?.y, born:old.get(path)?.born ?? scene.time,
+        transient:!mapped.has(path) && !endpoints.has(path) && !changed.has(path),degree:0
       }));
-      return {...g,pulse,observed};
-    });
-    scene.stage = live.stage;
-    scene.agent=null;
-    const scroll = roster.scrollTop;
-    roster.hidden = !scene.groups.length;
-    roster.replaceChildren(...scene.groups.map((g,i)=>{
-      const workers = g.observed;
-      return h('div','orbit-group',
-        h('div','orbit-model',h('b','',String(i+1).padStart(2,'0')),h('span',{title:g.label},g.label.replace(/^heimdallm\//,''))),
-        h('div','orbit-status',g.done?'Complete':g.events?g.events+' events':'Awaiting signal',
-          h('span','',g.expected?g.workers+'/'+g.expected:'Lead')),
-        workers.length>0 && h('div','orbit-workers',workers.map((a,j)=>{
-          const text=(a.main?'Lead':'Agent '+(j+1))+' · '+a.events+' events · '+a.responses+' turns'+(a.replied?' · Replied':'');
-          return h('span',{class:(a.main?'lead ':'')+(a.replied?'answered ':'')+(a.fresh?'signal':''),role:'img','aria-label':text,title:text,
-            onpointerenter:()=>{scene.agent=[i,j];invalidate();},
-            onpointerleave:()=>{scene.agent=null;invalidate();}});
-        })));
-    }));
-    roster.scrollTop = scroll;
-    guide.hidden = !scene.groups.length;
-    progress.textContent = '';
-    if (!saved && Number.isInteger(map.parsed)) {
-      progress.textContent = [map.parsed+' parsed',map.reused+' reused',map.headParsed+' PR files parsed',map.edges+' base links'].join('   /   ');
+      const index=new Map(scene.nodes.map(n=>[n.path,n]));
+      scene.links=links.filter(e=>index.has(e.from) && index.has(e.to)).map(e=>{
+        const a=index.get(e.from), b=index.get(e.to);
+        a.degree++;b.degree++;
+        return {...e,a,b};
+      });
+      select.replaceChildren(h('option',{value:''},names.length?'Inspect file…':'Waiting for files'),
+        ...names.map(p=>h('option',{value:p},p)));
+      select.disabled=!names.length;
+      if (!index.has(scene.selected)) scene.selected='';
+      select.value=scene.selected;
     }
-    if (saved && next.repo) progress.textContent = next.repo;
+    const nodes=scene.nodes;
+    for (const node of nodes) {
+      node.target=targets.has(node.path);
+      node.changed=changed.has(node.path);
+    }
+    updateRoster(live.groups||[]);
     scene.expanded = root.classList.contains('expanded');
     const exact=map.phase==='complete' && Number.isInteger(map.nodesTotal);
     const shown=nodes.length-targetsOutside(map, nodes);
     const allLinks=exact && map.linksTotal===scene.links.length && shown===map.nodesTotal;
     const kind=next.number?'PR':'Base';
     title.textContent=(saved?'Saved ':live.stage==='map' && map.phase!=='complete'?(map.phase||'Indexing')+' · ':'')+kind+(allLinks?' graph':' sample');
-    totals.textContent=nodes.length ? nodes.length+' files · '+scene.links.length+' links shown':'Awaiting index';
+    totalsShown();
     scope.textContent=exact ? map.nodesTotal+' files · '+map.linksTotal+' links in index':
       next.number && next.coverage?.paths ? next.coverage.paths+' changed paths' :
       map.files!=null?map.files+' base files':'';
@@ -188,13 +241,12 @@ export function activityScene(run, saved = false) {
     invalidate();
   }
   setZoom(1);
-  minus.onclick = () => {manual=true;setZoom(scene.zoom/1.2);};
-  plus.onclick = () => {manual=true;setZoom(scene.zoom*1.2);};
-  reset.onclick = () => {manual=false;scene.rotation=.32;scene.pitch=.31;setZoom(1);choose('');};
+  minus.onclick = () => {setZoom(scene.zoom/1.2);};
+  plus.onclick = () => {setZoom(scene.zoom*1.2);};
+  reset.onclick = () => {scene.rotation=.32;scene.pitch=.31;setZoom(1);choose('');};
   canvas.addEventListener('wheel',event=>{
     if (!renderer || !event.deltaY) return;
     event.preventDefault();
-    manual=true;
     const unit=event.deltaMode===1?16:event.deltaMode===2?canvas.clientHeight:1;
     const delta=Math.max(-180,Math.min(180,event.deltaY*unit));
     setZoom(scene.zoom*Math.exp(-delta*(event.ctrlKey?.008:.002)));
@@ -208,6 +260,7 @@ export function activityScene(run, saved = false) {
         e.preventDefault(); (e.shiftKey ? active.at(-1) : active[0]).focus();
       }
     }
+    if (e.key==='Escape' && !info.hidden) {choose('');select.focus({preventScroll:true}); return;}
     if (e.key === 'Escape' && root.classList.contains('expanded')) {
       root.classList.remove('expanded'); controls(); expand.focus();
     }
@@ -215,13 +268,16 @@ export function activityScene(run, saved = false) {
   select.onchange = () => choose(select.value);
   function hit(e) {
     const rect = canvas.getBoundingClientRect();
-    let best = 16, path = '';
-    for (const n of scene.nodes) {
-      if (n.occluded) continue;
+    const x=e.clientX-rect.left,y=e.clientY-rect.top;
+    const label=scene.labelHits?.find(b=>b.x<=x && b.x+b.w>=x && b.y<=y && b.y+23>=y);
+    if (label) return label;
+    let best=12, path='';
+    for (const n of scene.view?.nodes || []) {
+      if (n.occluded || !Number.isFinite(n.x)) continue;
       const d = Math.hypot(n.x+rect.left-e.clientX,n.y+rect.top-e.clientY);
       if (d<best) { best=d; path=n.path; }
     }
-    return path;
+    return {path};
   }
   canvas.onpointerdown = e => {
     canvas.setPointerCapture(e.pointerId);
@@ -229,28 +285,35 @@ export function activityScene(run, saved = false) {
   };
   canvas.onpointermove = e => {
     if (drag) {
-      manual=true;
       scene.rotation = drag.angle-(e.clientX-drag.x)*.008;
       scene.pitch = Math.max(-1.48,Math.min(1.48,drag.pitch+(e.clientY-drag.y)*.007));
     }
-    scene.hover = drag?'':hit(e); invalidate();
+    const pick=drag?{}:hit(e);
+    scene.hover=pick.cluster?'':pick.path||'';
+    canvas.style.cursor=drag?'grabbing':pick.path?'pointer':'grab';
+    invalidate();
   };
   canvas.onpointerleave = () => {scene.hover=''; invalidate();};
   canvas.onlostpointercapture = canvas.onpointercancel = () => {drag=null;};
   canvas.onpointerup = e => {
-    if (drag && Math.hypot(drag.x-e.clientX,drag.y-e.clientY)<4) choose(hit(e));
+    if (drag && Math.hypot(drag.x-e.clientX,drag.y-e.clientY)<4) {
+      const pick=hit(e);
+      if (pick.cluster) showCluster(pick.path);
+      else choose(pick.path);
+    }
+    canvas.style.cursor='grab';
     drag = null;
   };
   function animate(now) {
     if (!root.isConnected) { release(); return; }
     if (!visible) {frame=null;return;}
     frame = requestAnimationFrame(animate);
-    if (!dirty && (paused || now-last < 1000/50)) return;
+    if (!dirty && (paused || now-last < 1000/30)) return;
     scene.frameMs = last ? now-last : 0;
     const delta = paused || !last ? 0 : Math.min(.08,(now-last)/1000);
     last = now;
     scene.time += delta;
-    if (!manual && !drag && !scene.hover && !scene.selected) scene.rotation += delta*.092;
+
     if (dirty) {
       scene.w = canvas.clientWidth; scene.h = canvas.clientHeight;
       const scale = Math.min(1.75,window.devicePixelRatio || 1);
@@ -261,12 +324,23 @@ export function activityScene(run, saved = false) {
       dirty=false;
     }
     if (!scene.w || !scene.h) return;
+    if (!initialized) initialize();
+    if (graphChanged) {
+      scene.coordinates=layout(scene);
+      graphChanged=false;
+      view();
+      clusters.disabled=!scene.clusters.size;
+      if (clusters.disabled) listing=false;
+      displayPanel();
+    }
+    if (!info.hidden) {
+      scene.panel={x:info.offsetLeft,y:info.offsetTop,w:info.offsetWidth,h:info.offsetHeight};
+    } else scene.panel=null;
     if (renderer) {
       renderer.draw(scene,paused);
       ctx.clearRect(0,0,scene.w,scene.h);
-      const left=scene.groups.length && scene.w>800 ? 205 : 0;
-      labels(ctx,scene,scene.eye.x,scene.eye.y,scene.hover||scene.selected,left+6);
-    } else drawOrbit(ctx,scene,paused);
+      labels(ctx,scene,scene.eye.x,scene.eye.y,scene.hover||scene.selected,10);
+    } else drawOrbit(ctx,scene);
   }
   const observer = new IntersectionObserver(entries=>{
     visible = entries.at(-1).isIntersecting;

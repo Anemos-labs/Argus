@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/anemos-labs/sleipnir/internal/agent"
+	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/tools"
@@ -79,6 +80,31 @@ func (s *Session) argusRegistry(id string, t *tree.Tool) *tools.Registry {
 	return visible
 }
 
+// Qwen4 accepts JSON object responses and an explicit "none" effort
+// on Heimdallm. Other providers, model families and CLI sessions retain
+// the adapter's own options.
+func argusQwen4(model string) bool {
+	const prefix = "heimdallm/qwen/qwen4"
+	return model == prefix || strings.HasPrefix(model, prefix+"-") || strings.HasPrefix(model, prefix+".")
+}
+
+func (s *Session) argusProviderConfig(ref ModelRef) *config.Config {
+	if _, batch := s.opts.Sink.(*argusSink); !batch || s.argusMode != argusDelegated ||
+		s.cfg == nil || ref.String() != s.opts.Model || !argusQwen4(s.opts.Model) {
+		return s.cfg
+	}
+	// Keep endpoint, credential lookup and trust checks inside BuildProvider.
+	// Copy each changed map, since the session and other children share them.
+	cfg := *s.cfg
+	p, _ := cfg.ProviderEntry(ref.Provider)
+	per, _ := p.Options["model_extra_body"].(map[string]any)
+	existing, _ := per[ref.Model].(map[string]any)
+	body := mergeMaps(existing, map[string]any{"response_format": map[string]any{"type": "json_object"}})
+	p.Options = mergeMaps(p.Options, map[string]any{"model_extra_body": mergeMaps(per, map[string]any{ref.Model: body})})
+	cfg.Providers = mergeMaps(cfg.Providers, map[string]config.Provider{ref.Provider: p})
+	return &cfg
+}
+
 // Both execution and the provider's schemas come from the same per-agent
 // registry. Unlike the ordinary harness, a child never inherits the root's
 // schema, including after a child is reattached (see syncToolsTo).
@@ -90,6 +116,23 @@ func (s *Session) argusNewAgent(t *tree.Tool, cfg agent.Config) (*agent.Agent, e
 			return nil, err
 		}
 		cfg.ToolSpecs, cfg.HeldGroup = specs, nil
+		if _, batch := s.opts.Sink.(*argusSink); batch && cfg.ID != RootAgent {
+			if cfg.Provider == nil || cfg.Compactor != nil || cfg.MaxSteps != 1 || cfg.ExtendSteps ||
+				cfg.MaxTokensCeiling != 0 || cfg.Params.MaxTokens != argusOutputLimit || len(cfg.ToolSpecs) != 0 {
+				return nil, errArgusBatch
+			}
+			// Advertised effort levels are model-specific. Do not guess what
+			// an unknown model accepts or force an unsupported value.
+			cfg.Effort = nil
+			if argusQwen4(s.opts.Model) {
+				cfg.Params.Effort = "none"
+			} else if source, ok := cfg.Provider.(interface{ EffortLevels(string) ([]string, bool) }); ok {
+				if levels, known := source.EffortLevels(cfg.Model.ID); known && slices.Contains(levels, "none") {
+					cfg.Params.Effort = "none"
+				}
+			}
+			cfg.Provider = &argusSingleRequest{Provider: cfg.Provider, label: cfg.ID + ".1"}
+		}
 	}
 	return agent.New(cfg)
 }

@@ -141,12 +141,23 @@ function layout(nodes,links,prior) {
   const {paths,degree,adj}=data;
   const groups=communities(data);
   place(groups,paths,prior);
-  const slots=new Map(), coords=[], centers=new Map();
+  const slots=new Map(), coords=[], centers=new Map(), clusters=new Map(), membership=new Map();
   for (const {members,key,slot} of groups) {
     const size=members.length;
     const radius=Math.min(.179,.061+.023*Math.sqrt(size));
     const {angle,radius:r,y}=slot;
     centers.set(key,size);
+    if (size>=2) {
+      const files=members.map(id=>paths[id]);
+      // The package name is only a label when every member belongs there.
+      // Mixed groups are identified by their best-connected source.
+      const dir=folder(key);
+      const name=dir && files.every(path=>folder(path)===dir) ?
+        dir.split('/').pop()+'/' : key.split('/').pop();
+      const group={key,name,files};
+      clusters.set(key,group);
+      for (const path of files) membership.set(path,group);
+    }
     for (const [j,id] of members.entries()) {
       slots.set(paths[id],slot);
       const f=radius*Math.sqrt(j/size),theta=golden*j;
@@ -171,7 +182,7 @@ function layout(nodes,links,prior) {
     positions.set(path,!sum||centers.has(path)?p:
       [p[0]*.84+.16*x/sum,p[1]*.84+.16*y/sum,p[2]*.84+.16*z/sum]);
   }
-  return {positions,slots,centers};
+  return {positions,slots,centers,clusters,membership};
 }
 
 export function layoutTopology(nodes=[],links=[]) {
@@ -186,6 +197,27 @@ export function topologyCache() {
       signature=scene.signature;
     }
     scene.centers=current.centers;
+    scene.clusters=current.clusters;
+    scene.membership=current.membership;
     return current.positions;
   };
+}
+
+
+// Selection is a visibility filter on top of the existing layout. Never
+// recompute the camera or repartition files just to inspect a dependency.
+export function neighborhood(nodes,links,selected,cluster) {
+  let visible, edges;
+  if (selected) {
+    visible=new Set([selected]);
+    edges=links.filter(e=>e.from===selected || e.to===selected);
+    for (const e of edges) {
+      visible.add(e.from);
+      visible.add(e.to);
+    }
+  } else if (cluster) {
+    visible=new Set(cluster.files);
+    edges=links.filter(e=>visible.has(e.from) && visible.has(e.to));
+  } else return {nodes,links};
+  return {nodes:nodes.filter(n=>visible.has(n.path)),links:edges};
 }

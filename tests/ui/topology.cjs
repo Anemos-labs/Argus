@@ -122,3 +122,21 @@ test('growing a scene leaves existing communities and unrelated targets in place
   const next=layout({nodes:[...more,...nodes,{path:'a-new-target'}],links:[...links,...more.slice(1).map(n=>pair(more[0].path,n.path))],signature:'growth'});
   for(const [path,p] of initial) assert.deepEqual(next.get(path),p);
 });
+
+test('focus filters exact incoming and outgoing links without relaying out the map',async()=>{
+  const {topologyCache,neighborhood:visible}=await moduleReady;
+  const layout=topologyCache();
+  const {nodes,links}=neighborhood();
+  const scene={nodes,links,signature:'base'};
+  const world=layout(scene);
+  const group=scene.membership.get('hubA');
+  assert.equal(group.files.length,5);
+  const cluster=visible(nodes,links,'',group);
+  assert.deepEqual(cluster.nodes.map(n=>n.path),['hubA','src/item0','src/item2','src/item4','src/item6']);
+  assert.equal(cluster.links.length,4);
+  const focus=visible(nodes,links,'hubA',null);
+  assert.equal(focus.links.length,5);
+  assert.deepEqual(focus.nodes.map(n=>n.path),['hubA','hubB','src/item0','src/item2','src/item4','src/item6']);
+  assert.deepEqual(visible(nodes,links,'',null),{nodes,links});
+  assert.equal(layout({...scene,selected:'hubA'}),world);
+});

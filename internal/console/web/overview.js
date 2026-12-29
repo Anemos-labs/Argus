@@ -1,4 +1,4 @@
-import {h, svg, icon, anchor, button, actions, panel, heading, note, empty, badge, select, muted, fmt, duration, relative} from './ui.js';
+import {h, svg, icon, anchor, button, actions, panel, heading, note, badge, select, muted, fmt, duration, relative} from './ui.js';
 import {connectButton, runControl, reviewNotice, reviewerAvailable} from './projects.js';
 import {automaticUsage, automaticQuotaLabel} from './automation.js';
 import {registrationButton} from './registration.js';
@@ -187,15 +187,61 @@ function delivery(ctx) {
       anchor('projects/'+encodeURIComponent(project.id),'Configure reviews','button small','settings')));
 }
 
+// Keep provider input and output distinguishable even when only some runs
+// reported usage. Never infer a zero from a missing measurement.
 function usage(reviews, pending) {
   const billed = reviews.filter(reportedCost);
   const measured = reviews.filter(measuredTokens);
-  const tokens = measured.reduce((sum,r)=>sum+r.inputTokens+r.outputTokens,0);
-  if (!billed.length) return [tokens ? compact.format(tokens) : '—',
-    tokens ? 'Reported by ' + plural(measured.length,'run') : pending ? 'Awaiting usage' : 'No usage reported'];
+  const token = (field,label) => {
+    const count = measured.reduce((sum,r)=>sum+r[field],0);
+    return h('span',{title:fmt(count)+' '+label+' tokens'},
+      compact.format(count), h('span','token-unit', label === 'input' ? 'in' : 'out'));
+  };
+  const tokens = measured.length ? h('span','token-split',token('inputTokens','input'),token('outputTokens','output')) : '—';
+  if (!billed.length) return [tokens, measured.length ? 'Reported by ' + plural(measured.length,'run') :
+    pending ? 'Awaiting usage' : 'No usage reported'];
   const cost = billed.reduce((sum,r)=>sum+r.costUsd,0);
-  return [tokens ? compact.format(tokens) : '—', (cost < 0.01 ? '<$0.01' : '$'+cost.toFixed(2)) +
+  return [tokens, (cost < 0.01 ? '<$0.01' : '$'+cost.toFixed(2)) +
     ' from ' + plural(billed.length,'paid run')];
+}
+
+// Only the newest request for a visible PR can lead the dashboard. Keep
+// raw model messages, filenames and the finding text in the report.
+function interruptedReview(ctx) {
+  const projects = new Map(ctx.projects.map(p=>[p.id,p.repo]));
+  let latest;
+  for (const run of ctx.runs) {
+    if (!run.number || !run.id || projects.get(run.projectId)!==run.repo ||
+        !Number.isFinite(Date.parse(run.createdAt))) continue;
+    if (!latest || Date.parse(run.createdAt)>Date.parse(latest.createdAt)) latest = run;
+  }
+  if (!latest || !['failed','partial'].includes(latest.status)) return null;
+  const {coverage,teams = []} = latest;
+  const failed = latest.status==='failed';
+  const count = n=>Number.isSafeInteger(n) && n>=0;
+  const verified = coverage?.paths>0 && count(coverage.verified) && coverage.verified<=coverage.paths;
+  const measured = teams?.length && teams.every(t=>count(t.requested) && count(t.responded) && count(t.usable) &&
+    t.usable<=t.responded && t.responded<=t.requested);
+  const total = key => teams.reduce((sum,t)=>sum+t[key],0);
+  const requested = measured ? total('requested') : 0;
+  const fact = (label,value) => h('div','',h('dt','',label),h('dd','',value));
+  return h('section',{class:'latest-interruption'+(failed?' failed':''),'aria-label':'Latest PR review'},
+    h('div','interruption-identity',
+      h('div','inline',icon('warning',15),failed ? 'Latest review failed' : 'Latest review incomplete',
+        relative(latest.finishedAt || latest.createdAt)),
+      h('h2','',h('bdi','',latest.repo),' #'+latest.number)),
+    (verified || requested>0) && h('dl','interruption-counts',
+      verified && fact('Paths verified',fmt(coverage.verified)+' of '+fmt(coverage.paths)),
+      requested>0 && fact('Replies',fmt(total('responded'))+' of '+fmt(requested)),
+      requested>0 && fact('Usable replies',fmt(total('usable')))),
+    anchor('reviews/'+encodeURIComponent(latest.id), [failed ? 'Inspect failure' : 'Inspect coverage',icon('arrow',15)],'button primary'));
+}
+
+function workQueue(ctx) {
+  const queue = safeguardsOverview(ctx);
+  const projects = h('div','overview-projects',delivery(ctx),memoryAttention(ctx));
+  if (queue) return h('div','work-queue',queue,projects);
+  return projects;
 }
 
 export function overview(ctx) {
@@ -214,34 +260,37 @@ export function overview(ctx) {
   const active = ctx.runs.filter(run=>run.status==='running').length;
   const waiting = ctx.runs.filter(run=>run.status==='queued').length;
   const pending = reviews.filter(run=>run.status==='running' || run.status==='queued').length;
-  const awaiting = pending > 0 && !done.length && !findings.length;
+  const noResults = reviews.length>0 && !done.length && !findings.length;
   const jobCounts = [active > 0 && fmt(active)+' running',waiting > 0 && fmt(waiting)+' waiting'].filter(Boolean);
   const [tokens,cost] = usage(reviews,pending);
-  const metric = (name,value,sub,glyph,route) => anchor(route,[
-    h('div','inline',icon(glyph,15),name),h('strong','',value),h('small','',sub)
+  const metric = (name,value,sub,route) => anchor(route,[
+    h('div','inline',name,icon('right',13)),h('strong','',value),h('small','',sub)
   ],'pipeline-stat');
+  const live = liveActivity(ctx);
+  const stopped = !live && interruptedReview(ctx);
+  const range = select('Date range',reviewRanges,days,event=>{
+    const days = event.target.value;
+    history.replaceState(null,'','#/overview?days='+days);
+    ctx.update({days});
+  });
   return [
-    heading('Security overview',(ctx.scope||'All organizations')+' · '+plural(ctx.projects.length,'project')+' · Retained reviews',
-      select('Date range',reviewRanges,days,event=>{
-        const days = event.target.value;
-        history.replaceState(null,'','#/overview?days='+days);
-        ctx.update({days});
-      }),runControl(ctx,undefined,false,'outline')),
+    heading('Security overview',(ctx.scope || 'All organizations')+' · '+plural(ctx.projects.length,'project'),
+      runControl(ctx,undefined,false,stopped || live ? 'outline' : 'primary')),
     reviewNotice(ctx),
-    liveActivity(ctx),
-    h('section',{class:'pipeline','aria-label':'Review metrics'},
-      metric('PR reviews',fmt(reviews.length),!done.length && pending ? fmt(pending)+' in progress' : fmt(done.length)+' completed','reviews',reports()),
-      metric('Findings',awaiting ? '—' : fmt(findings.length),awaiting ? 'Awaiting results' : fmt(urgent)+' high or critical','shield',reports({focus:'findings'})),
-      metric('Median time',duration(median),!done.length && pending ? 'Awaiting completion' : 'Completed reviews','clock',reports({status:'completed'})),
-      metric('Tokens',tokens,cost,'engine',reports({focus:'usage'})),
-      metric('Live jobs',fmt(active+waiting),jobCounts.join(' · ') || 'No active jobs','activity',reviewsPath({status:'active'}))),
-    h('div','operations-grid',
-      panel('Review activity',anchor('operations','View performance','text-link','operations'),
-        reviews.length ? historyChart(reviews,Number(days)) :
-          empty('activity','No reviews in this period','Review activity appears here after the first PR run.')),
-      delivery(ctx)),
-    memoryAttention(ctx),
-    safeguardsOverview(ctx),
+    live || stopped,
+    workQueue(ctx),
+    h('section',{class:'panel review-activity','aria-label':'Review activity'},
+      h('div','panel-top',h('h2','','Review activity'),h('div','actions',
+        anchor('operations','View performance','text-link','operations'),range)),
+      h('section',{class:'pipeline','aria-label':'Review metrics'},
+        metric('PR reviews',fmt(reviews.length),!done.length && pending ? fmt(pending)+' in progress' : fmt(done.length)+' completed',reports()),
+        metric('Findings',noResults ? '—' : fmt(findings.length),noResults ? pending ? 'Awaiting results' : 'No completed reviews' :
+          fmt(urgent)+' high or critical',reports({focus:'findings'})),
+        metric('Median time',duration(median),!done.length && pending ? 'Awaiting completion' : 'Completed reviews',reports({status:'completed'})),
+        metric('Tokens',tokens,cost,reports({focus:'usage'})),
+        metric('Live jobs',fmt(active+waiting),jobCounts.join(' · ') || 'No active jobs',reviewsPath({status:'active'}))),
+      reviews.length ? historyChart(reviews,Number(days)) :
+        h('p','panel-copy','No PR reviews in this period.')),
     ctx.runs.length!==0 && panel('Recent runs',anchor('reviews','View all','text-link'),reviewTable(ctx.runs.slice(0,6)))
   ];
 }

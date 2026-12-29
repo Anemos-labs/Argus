@@ -8,6 +8,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -27,7 +28,9 @@ var errBatchInput = errors.New("invalid or oversized evidence batch")
 // deadline and validates the functional requirements of each answer.
 func Batch(ctx context.Context, cfg Config, binary, keyFile, src, parent, model string, tasks []string) ([]string, Stats, error) {
 	failed := Stats{Error: true}
-	if err := cfg.validate(true, 1); err != nil {
+	limited := cfg
+	limited.Team = cfg.slotCount()
+	if err := limited.validate(true, 1); err != nil {
 		return nil, failed, err
 	}
 	if !cfg.FileOnly || !cfg.EvidenceOnly || cfg.Budget <= 0 || cfg.Team != len(tasks) {
@@ -56,7 +59,11 @@ func Batch(ctx context.Context, cfg Config, binary, keyFile, src, parent, model 
 				return nil, failed, err
 			}
 		}
-		g := group{config: c, model: model, goal: goal, batch: newBatchEvidence(c.Team)}
+		envelope := goal
+		if c.Team > c.slotCount() {
+			envelope = batchPrefix + strconv.Itoa(c.Team) + "\n" + strings.TrimPrefix(goal, batchPrefix)
+		}
+		g := group{config: c, model: model, goal: envelope, batch: newBatchEvidence(c.Team)}
 		g.batch.native = true
 		if err := g.run(ctx, path, key, src, parent); err != nil {
 			if ctx.Err() != nil {
@@ -155,7 +162,7 @@ func runBatchAttempts(ctx context.Context, cfg Config, tasks []string, launch fu
 // Stream the envelope one task at a time. Both limits include framing and
 // JSON escaping. No individual task, provider key or evidence goes on argv.
 func batchGoal(ctx context.Context, tasks []string, wireLimit, jsonLimit int) (string, error) {
-	if len(tasks) < 1 || len(tasks) > MaxTeam(true) {
+	if len(tasks) < 1 || len(tasks) > 512 {
 		return "", errBatchInput
 	}
 	var wire strings.Builder

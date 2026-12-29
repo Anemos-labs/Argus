@@ -17,15 +17,18 @@ import (
 // ReviewCoverage counts each path once. Only a complete, independently
 // reviewed pass contributes verified files. No model-supplied text is stored.
 type ReviewCoverage struct {
-	Parallel bool   `json:"parallel,omitempty"`
-	Batch    int    `json:"batch,omitempty"`
-	Paths    int    `json:"paths"`
-	Verified int    `json:"verified"`
-	Binary   int    `json:"binary"`
-	Excluded int    `json:"excluded"`
-	Planned  int    `json:"planned"`
-	Started  int    `json:"started"`
-	Stop     string `json:"stop,omitempty"`
+	Completed int           `json:"completed,omitempty"`
+	Rejected  int           `json:"rejected,omitempty"`
+	Ballots   *ballotCounts `json:"ballots,omitempty"`
+	Parallel  bool          `json:"parallel,omitempty"`
+	Batch     int           `json:"batch,omitempty"`
+	Paths     int           `json:"paths"`
+	Verified  int           `json:"verified"`
+	Binary    int           `json:"binary"`
+	Excluded  int           `json:"excluded"`
+	Planned   int           `json:"planned"`
+	Started   int           `json:"started"`
+	Stop      string        `json:"stop,omitempty"`
 }
 
 func (c ReviewCoverage) description() string {

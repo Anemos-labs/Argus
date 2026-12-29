@@ -104,7 +104,8 @@ test('parallel waves count dispatched, active and replying workers across collap
   assert.equal(await wave(detail).getByRole('listitem').count(),6);
   assert.equal(await metric(detail,'Workers dispatched').innerText(),'8 of 12');
   assert.doesNotMatch(await wave(detail).getByRole('listitem').last().innerText(),/dispatched|active|0 of 0/);
-  assert.match(await detail.innerText(),/awaiting a finished response in this wave/);
+  assert.equal(await detail.locator('.pool-status progress').getAttribute('max'),'12');
+  assert.match(await detail.locator('.pool-status').innerText(),/4 queued/);
   assert.deepEqual(await auditLayout(page),[]);
   // Same pass counters and stage. New dispatches and group events still update.
   Object.assign(run.live.groups[2],{started:2,active:2,events:1,lastEvent:at(-1)});

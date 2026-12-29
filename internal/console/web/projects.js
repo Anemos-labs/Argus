@@ -199,7 +199,7 @@ function providers(ctx, project, team, range) {
     (!ctx.system.heimdallm || ctx.system.offline) && note(providerHelp(ctx,'heimdallm',true),'amber'),
     note('Heimdallm receives review context, including code and eligible memories. Model usage can incur external charges.', 'amber'),
     h('small', '', 'Add 1–8 unique model IDs. Each model uses its default effort. Workers split evenly, with extras assigned from the top.'),
-    h('small', '', 'On restricted file-only reviews, Argus dispatches the selected worker count concurrently across passes with at least eight readers each. Provider queues can delay replies. All models share one timeout and one budget per review. Larger teams can spend the budget faster.'),
+    h('small', '', 'On restricted file-only reviews this sets concurrent slots. Each free slot takes the next assignment. Small changes may need fewer workers. All models share one timeout and one budget per review. Larger teams can spend the budget faster.'),
     rows, actions(add,browse));
   const input = team.querySelector('input');
   input.setAttribute('aria-describedby',range.id+' '+allocation.id);

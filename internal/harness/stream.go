@@ -21,10 +21,15 @@ type Stats struct {
 	InputTokens  int             `json:"input_tokens"` // includes cache reads and writes
 	CacheReads   int             `json:"cache_read_tokens"`
 	OutputTokens int             `json:"output_tokens"`
-	CostUSD      float64         `json:"cost_usd"` // amount billed per token
-	ListUSD      float64         `json:"list_usd"` // usage priced at the API list price
-	Plan         bool            `json:"plan"`
-	Error        bool            `json:"error"`
+	// These native batch diagnostics are kept out of benchmark archives.
+	// Reasoning is a subset of output. A provider turn is not a worker vote.
+	ReasoningTokens int     `json:"-"`
+	ProviderTurns   int     `json:"-"`
+	Cutoffs         int     `json:"-"`
+	CostUSD         float64 `json:"cost_usd"` // amount billed per token
+	ListUSD         float64 `json:"list_usd"` // usage priced at the API list price
+	Plan            bool    `json:"plan"`
+	Error           bool    `json:"error"`
 }
 
 // Check is the last gate before considering a report for scoring or posting.

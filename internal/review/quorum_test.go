@@ -1,0 +1,70 @@
+package review
+
+import (
+	"maps"
+	"slices"
+	"testing"
+
+	"github.com/anemos-labs/argus/internal/changes"
+)
+
+func TestBatchQualifiesWorkersIndividually(t *testing.T) {
+	_, diff, _ := evidenceHistory(t)
+	cfg := Config{Depth: "standard", Models: []string{"heimdallm/example/a", "heimdallm/example/b"}}
+	finding := observation{Path: "quota.py", Line: 2, Severity: "medium", Category: "correctness", Title: "Equality dropped", Claim: "Quota excludes two items", Fix: "Include equality"}
+	anchored := testNominations(t, finding)
+	finding.Line = 1
+	invalid := testNominations(t, finding)
+	job := batchPass{diff: diff, team: 8, quotas: []int{4, 4}, workers: map[string]string{
+		"m1/w16": anchored, "m1/w17": "", "m1/w18": "private-marker", "m1/w19": invalid,
+		"m2/w4": testNominations(t), "m2/w5": `{"checked":["other.go"],"findings":[]}`,
+		"m2/w6": `{"checked":[],"findings":[]}`,
+	}}
+	before := maps.Clone(job.workers)
+	valid, quotas, counts, ok := qualifiedBatch(cfg, job)
+	if !ok || !slices.Equal(quotas, []int{1, 1}) || counts != (ballotCounts{Missing: 2, Malformed: 1, Unanchored: 1, Incomplete: 2, Valid: 2}) {
+		t.Fatalf("unexpected pass eligibility %v, quotas %v, counts %+v", ok, quotas, counts)
+	}
+	if !maps.Equal(valid, map[string]string{"m1/w16": anchored, "m2/w4": job.workers["m2/w4"]}) || !maps.Equal(before, job.workers) || !slices.Equal(job.quotas, []int{4, 4}) {
+		t.Fatal("ballot assignment was altered")
+	}
+	cfg.Depth = "deep"
+	if _, _, _, ok := qualifiedBatch(cfg, job); ok {
+		t.Fatal("two readers passed a deep review")
+	}
+	job.workers["m1/w17"] = anchored
+	if _, _, _, ok := qualifiedBatch(cfg, job); !ok {
+		t.Fatal("third independent reader ignored")
+	}
+	job.workers["m2/w4"] = ""
+	job.workers["m1/w18"] = anchored
+	if _, _, _, ok := qualifiedBatch(cfg, job); ok {
+		t.Fatal("three readers substituted for a missing model")
+	}
+}
+
+func TestBatchQualificationIsPerPathAndPerReader(t *testing.T) {
+	cfg := Config{Depth: "standard", Models: []string{"heimdallm/example/a"}}
+	both := `{"checked":["one","two","two"],"findings":[]}`
+	job := batchPass{diff: changes.Diff{Files: []changes.File{{Path: "one"}, {Path: "two"}}}, team: 3, quotas: []int{3}, workers: map[string]string{
+		"m1/w0": both, "m1/w1": `{"checked":["one"],"findings":[]}`, "m1/w2": "",
+	}}
+	if _, _, _, ok := qualifiedBatch(cfg, job); ok {
+		t.Fatal("a repeated path counted as another reader")
+	}
+	job.workers["m1/w2"] = `{"checked":["two"],"findings":[]}`
+	if _, _, _, ok := qualifiedBatch(cfg, job); !ok {
+		t.Fatal("independent readers of both paths rejected")
+	}
+	for _, id := range []string{"m1/main", "m2/w0", "m1/w00", "m1/w0/other", "m1/w3"} {
+		job.workers[id] = both
+		if _, _, _, ok := qualifiedBatch(cfg, job); ok {
+			t.Fatal("unassigned identity accepted")
+		}
+		delete(job.workers, id)
+	}
+	job.diff.Truncated = true
+	if _, _, _, ok := qualifiedBatch(cfg, job); ok {
+		t.Fatal("truncated evidence accepted")
+	}
+}

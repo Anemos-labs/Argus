@@ -56,7 +56,7 @@ func (s *Stream) emitActivity() {
 	if s.batch != nil {
 		snapshot.Expected = len(s.batch.order)
 		snapshot.Started = len(s.batch.seen)
-		snapshot.Active = snapshot.Started - snapshot.Workers
+		snapshot.Active = max(0, snapshot.Started-snapshot.Workers-s.batch.ended)
 	}
 	snapshot.Agents = slices.Clone(snapshot.Agents)
 	s.Progress(snapshot)

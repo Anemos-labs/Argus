@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -30,6 +31,8 @@ type batchEvidence struct {
 	seen   map[string]bool
 	// Discard all text from interrupted turns, including any continuation.
 	discarded map[string]bool
+	failed    map[string]bool
+	ended     int
 	missing   int
 }
 
@@ -70,7 +73,7 @@ func (s *Stream) batchEvent(kind string, line []byte) {
 	b := s.batch
 	if b.native {
 		switch kind {
-		case "argus_started", "argus_pulse", "argus_turn", "argus_answer", "argus_batch", "argus_partial":
+		case "argus_started", "argus_pulse", "argus_turn", "argus_answer", "argus_failed", "argus_batch", "argus_partial":
 		default:
 			s.reject(errBatchProtocol)
 			return
@@ -88,7 +91,8 @@ func (s *Stream) batchEvent(kind string, line []byte) {
 		(e.CostUSD != nil) != terminal || (e.Failed != nil) != partial ||
 		(e.Usage != nil) != (kind == "response" || kind == "argus_turn") ||
 		e.Text != "" && kind != "text" && kind != "thinking" && kind != "argus_answer" ||
-		e.Stop != "" && kind != "response" || e.HitRatio < 0 || e.HitRatio > 1 {
+		e.Stop != "" && kind != "response" && !(kind == "argus_turn" && e.Stop == "max_tokens") ||
+		e.HitRatio < 0 || e.HitRatio > 1 {
 		s.reject(errBatchFormat)
 		return
 	}
@@ -114,7 +118,10 @@ func (s *Stream) batchEvent(kind string, line []byte) {
 		}
 		for _, id := range b.order {
 			_, ok := s.workers[id]
-			if !b.seen[id] || !ok && !failures[id] && !b.discarded[id] {
+			// A native failure must appear once in progress and exactly once
+			// in the final roster. Never let a ledger replace a completed vote.
+			if !b.seen[id] || b.native && failures[id] != b.failed[id] ||
+				!ok && !failures[id] && (b.native || !b.discarded[id]) {
 				s.reject(errBatchLedger)
 				return
 			}
@@ -159,20 +166,41 @@ func (s *Stream) batchEvent(kind string, line []byte) {
 	if kind == "notice" {
 		return
 	}
-	if _, replied := s.workers[e.Agent]; replied {
+	if _, replied := s.workers[e.Agent]; replied || b.failed[e.Agent] {
 		s.reject(errBatchOrder)
 		return
 	}
 	switch kind {
+	case "argus_failed":
+		if b.failed == nil {
+			b.failed = make(map[string]bool)
+		}
+		b.failed[e.Agent] = true
+		b.discarded[e.Agent] = true
+		b.ended++
+		if s.Progress != nil {
+			s.activity.Events++
+			s.emitActivity()
+		}
 	case "argus_pulse":
 		s.textActivity(e.Agent)
 	case "argus_turn":
 		u := e.Usage.usage
-		if !u.valid() || e.Usage.Reasoning < 0 {
+		if !u.valid() || e.Usage.Reasoning < 0 || e.Usage.Reasoning > u.Output || s.stats.ProviderTurns == math.MaxInt {
 			s.reject(errBatchUsage)
 			return
 		}
 		s.addUsage(u)
+		if s.err != nil {
+			return
+		}
+		// Both subsets are bounded by their validated totals.
+		s.stats.ProviderTurns++
+		s.stats.ReasoningTokens += e.Usage.Reasoning
+		if e.Stop == "max_tokens" {
+			s.stats.Cutoffs++
+			b.discarded[e.Agent] = true
+		}
 		if b.turns == nil {
 			b.turns = make(map[string]bool)
 		}

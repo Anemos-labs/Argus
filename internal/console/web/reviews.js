@@ -210,6 +210,32 @@ function cancel(ctx, run) {
     () => ctx.change('runs/' + encodeURIComponent(run.id) + '/cancel', {}, 'Cancellation requested'), {danger:true});
 }
 
+function reviewProgressSummary(run) {
+  const c=run.coverage;
+  if (!c?.parallel || running(run)) return null;
+  const teams=run.teams||[];
+  const sum=key=>teams.reduce((n,t)=>n+(t[key]||0),0);
+  const b=c.ballots;
+  const metric=(label,value)=>h('div','',h('dt','',label),h('dd','',value));
+  const blocked=run.status==='failed' || run.status==='partial';
+  const ratio=(n,total)=>fmt(n)+' / '+fmt(total);
+  return h('section',{class:'review-result panel','aria-label':'Review coverage'},
+    h('div','result-heading',h('h2','',blocked?'Review incomplete':run.status==='completed'?'Review complete':'Review stopped'),
+      h('span','',runDuration(run))),
+    h('dl','result-numbers',
+      metric('Verified paths',ratio(c.verified,c.paths)),
+      metric('Passes finished',b?ratio(c.completed||0,c.planned):'Unrecorded'),
+      teams.length>0 && metric('Worker replies',ratio(sum('responded'),sum('requested'))),
+      teams.length>0 && metric(b?'Validated answers':'Parsed answers',fmt(b?.valid??sum('usable')))),
+    h('progress',{'aria-label':'Verified paths',value:c.verified,max:c.paths||1}),
+    b && h('p','result-reasons',
+      [c.rejected && fmt(c.rejected)+' passes below requirements', b.missing && fmt(b.missing)+' missing answers',
+        b.malformed && fmt(b.malformed)+' invalid formats',b.unanchored && fmt(b.unanchored)+' invalid line references',
+        b.incomplete && fmt(b.incomplete)+' without assigned paths', c.binary && fmt(c.binary)+' binary paths',
+        c.excluded && fmt(c.excluded)+' excluded changes'].filter(Boolean).join(' · ')),
+    blocked && !b && sum('usable')>0 && h('p','result-reasons','Parsed answers still need independent reviewers and valid changed lines. This earlier run did not record individual rejection reasons.'));
+}
+
 export function reviewDetail(ctx, id) {
   const run = ctx.runs.find(r => r.id === id);
   const back = anchor('reviews','All runs','back','left');
@@ -236,6 +262,7 @@ export function reviewDetail(ctx, id) {
       !running(run) && canRerun && button(run.number ? 'Run again' : 'Rebuild map',
         () => runDialog(ctx, project, !run.number, run.number, {head:run.head,base:run.base,baseRef:run.baseRef}), 'refresh', 'primary')),
     runProgress(ctx,run),
+    reviewProgressSummary(run),
     run.message && note(run.message, run.status === 'failed' ? 'red' : run.status === 'partial' ? 'amber' : 'blue'),
     h('div', 'split',
       panel('Run details', null, h('dl', 'settings-list',
@@ -258,9 +285,14 @@ export function reviewDetail(ctx, id) {
       panel('Sleipnir usage', active && muted(priorUsage ? 'Earlier passes' : 'Pending'), h('dl', 'settings-list',
         item('Models', modelList(run)),
         (!active || priorUsage) && [item('Workers observed', usageCount(run.workers)), item('Input tokens', usageCount(run.inputTokens)),
-          item('Response tokens', usageCount(run.outputTokens)), item('Reported cost', cost(run))],
+          item('Response tokens', usageCount(run.outputTokens)),
+          run.providerTurns>0 && [item('Of which reasoning',fmt(run.reasoningTokens||0)),item('Provider turns',fmt(run.providerTurns)),item('Output limit reached',fmt(run.cutoffs||0))],
+          item('Reported cost', cost(run))],
         (!active || run.posted > 0) && item('Comments posted', fmt(run.posted))),
-        active && !priorUsage && h('p','panel-copy','Usage totals appear when a review pass finishes.')),
+        active && !priorUsage && h('p','panel-copy','Usage totals appear when a review pass finishes.'),
+        run.coverage?.parallel && priorUsage && h('p','panel-copy',run.providerTurns?
+          'Output includes reported reasoning and discarded replies. Input includes cache reads and repeated context across assignments.':
+          'This earlier run recorded total output including reasoning. A separate reasoning count is unavailable.')),
       run.restricted ? panel('Review memory',badge('Excluded','neutral',false),
         h('p','panel-copy','Project memories are excluded from restricted reviews.')) :
       panel('Review memory', project && anchor('memory/' + encodeURIComponent(project.id), 'View memory', 'text-link'),

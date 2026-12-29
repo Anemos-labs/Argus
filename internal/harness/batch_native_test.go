@@ -34,7 +34,7 @@ func TestBatchNativeRelease(t *testing.T) {
 	if err = g.accept(s, []byte("synthetic-only-key"), nil); err != nil {
 		t.Fatal(err)
 	}
-	if !last.Done || last.Active != 0 || last.Responses != 129 || last.Workers != 128 || g.stats.CostUSD != 129.0/1024 || g.stats.OutputTokens != 129*8 || g.stats.InputTokens != 129*20 {
+	if !last.Done || last.Active != 0 || last.Responses != 128 || last.Workers != 128 || g.stats.CostUSD != 128.0/1024 || g.stats.OutputTokens != 128*8 || g.stats.InputTokens != 128*20 {
 		t.Fatal("correction counted incorrectly")
 	}
 	for i, a := range g.batch.ordered(g.answers) {

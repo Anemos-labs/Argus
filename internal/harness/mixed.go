@@ -386,7 +386,13 @@ func (g *group) accept(stream *Stream, key []byte, runErr error) error {
 			return errNoBatchReplies
 		}
 	}
-	if err := g.stats.checkWorkers(expected, 1, true); err != nil {
+	// A native queue may contain more assignments than concurrent slots.
+	// The exact answer and worker counts are checked against the roster below.
+	required := expected
+	if g.batch != nil && g.batch.native {
+		required = min(required, MaxTeam(true))
+	}
+	if err := g.stats.checkWorkers(required, 1, true); err != nil {
 		return err
 	}
 	if g.stats.Plan || g.stats.CostUSD > g.config.Budget {
@@ -415,7 +421,8 @@ func (g *group) accept(stream *Stream, key []byte, runErr error) error {
 func (s *Stats) add(other Stats) error {
 	if other.Workers > math.MaxInt-s.Workers || other.Steps > math.MaxInt-s.Steps ||
 		other.InputTokens > math.MaxInt-s.InputTokens || other.OutputTokens > math.MaxInt-s.OutputTokens ||
-		other.CacheReads > math.MaxInt-s.CacheReads || math.IsInf(s.CostUSD+other.CostUSD, 0) ||
+		other.ReasoningTokens > math.MaxInt-s.ReasoningTokens || other.ProviderTurns > math.MaxInt-s.ProviderTurns ||
+		other.Cutoffs > math.MaxInt-s.Cutoffs || other.CacheReads > math.MaxInt-s.CacheReads || math.IsInf(s.CostUSD+other.CostUSD, 0) ||
 		math.IsInf(s.ListUSD+other.ListUSD, 0) {
 		return errors.New("invalid aggregate usage")
 	}
@@ -424,6 +431,9 @@ func (s *Stats) add(other Stats) error {
 	s.InputTokens += other.InputTokens
 	s.CacheReads += other.CacheReads
 	s.OutputTokens += other.OutputTokens
+	s.ReasoningTokens += other.ReasoningTokens
+	s.ProviderTurns += other.ProviderTurns
+	s.Cutoffs += other.Cutoffs
 	s.CostUSD += other.CostUSD
 	s.ListUSD += other.ListUSD
 	s.Error = s.Error || other.Error

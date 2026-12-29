@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -20,6 +21,7 @@ type batchPass struct {
 	quotas   []int
 	workers  map[string]string
 	team     int
+	counts   ballotCounts
 }
 
 type batchResponse struct {
@@ -60,6 +62,7 @@ func (rn *Runner) dispatchBatch(ctx context.Context, input workerInput, tasks []
 		wg.Go(func() {
 			hc := rn.Cfg.Harness()
 			hc.Team, hc.Budget, hc.EvidenceOnly = len(goals), share, true
+			hc.Slots = min(len(goals), harness.GroupSize(rn.Cfg.Team, len(tasks), i))
 			if report := hc.Progress; report != nil {
 				hc.Progress = func(e harness.Activity) { e.Group = i; e.Expected = len(goals); report(e) }
 			}
@@ -94,6 +97,9 @@ func accountBatch(out *Outcome, responses []batchResponse, models []string, lead
 		s := r.usage
 		out.InputTokens += s.InputTokens
 		out.OutputTokens += s.OutputTokens
+		out.ReasoningTokens += s.ReasoningTokens
+		out.ProviderTurns += s.ProviderTurns
+		out.Cutoffs += s.Cutoffs
 		out.CostUSD += s.CostUSD
 		t := TeamEvidence{Model: models[m], Focus: "Independent checks of assigned changes.", InputTokens: s.InputTokens, OutputTokens: s.OutputTokens, CostUSD: s.CostUSD}
 		if !leads {
@@ -118,7 +124,11 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 	cfg := rn.Cfg
 	cfg.Restricted = true
 	n := len(cfg.Models)
-	allocateBatch(work, cfg.Team, n)
+	// Team is the concurrent request limit. Avoid replicating a short last
+	// pass hundreds of times. Keep one spare reader beyond the path quorum.
+	readers := max(n, quorum(cfg.Depth)+1)
+	assignments := max(len(work)*readers, min(cfg.Team, len(work)*8))
+	allocateBatch(work, assignments, n)
 	tasks := make([][]string, n)
 	var files []changes.File
 	for _, job := range work {
@@ -127,6 +137,9 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 		for m, count := range job.quotas {
 			for range count {
 				goal := panelAssignment(cfg, job.evidence, slot)
+				if goal != "" {
+					goal = batchPrompt(cfg, job.diff, goal)
+				}
 				if goal == "" {
 					return nil, ErrEvidenceDiff
 				}
@@ -136,10 +149,10 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 		}
 	}
 	rn.startPass(changes.Diff{Files: files})
-	progress(fmt.Sprintf("Dispatching %d workers across %d passes.", cfg.Team, len(work)))
+	progress(fmt.Sprintf("Scheduling %d assignments across %d passes with %d slots.", assignments, len(work), cfg.Team))
 	balance := cfg.Budget - out.CostUSD
 	// Reserve a proportional part of the remaining cap for verification.
-	workerBudget := balance * float64(cfg.Team) / float64(cfg.Team+len(work)*n)
+	workerBudget := balance * float64(assignments) / float64(assignments+len(work)*n)
 	responses, err := rn.dispatchBatch(ctx, input, tasks, workerBudget, launch)
 	accountBatch(out, responses, cfg.Models, false)
 	if len(responses) > 0 {
@@ -161,9 +174,22 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 	}
 	leads := make([][]string, n)
 	var eligible []int
-	for i, job := range work {
+	for i := range work {
+		job := &work[i]
+		var qualified bool
+		job.workers, job.quotas, job.counts, qualified = qualifiedBatch(cfg, *job)
+		if !qualified {
+			continue
+		}
+		job.team = len(job.workers)
 		cfg.Team = job.team
-		goal, err := panelCoordinator(cfg, job.diff, job.evidence, job.workers)
+		goal, err := coordinate(cfg, job.diff, job.evidence, job.workers, quorum(cfg.Depth))
+		if err == nil {
+			goal = batchPrompt(cfg, job.diff, goal)
+			if goal == "" {
+				continue
+			}
+		}
 		if err != nil {
 			// Reject this pass without discarding unrelated assessments.
 			continue
@@ -180,7 +206,7 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 		return nil, errors.New("Review settings changed before response verification.")
 	}
 	if len(eligible) == 0 {
-		return nil, errors.New("No pass returned enough valid, anchored assessments for verification.")
+		return make([]*Report, len(work)), nil
 	}
 	rn.stage("synthesis")
 	progress(fmt.Sprintf("Checking responses across %d passes.", len(eligible)))
@@ -211,6 +237,17 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 	return reports, nil
 }
 
+// Explicit paths at the end keep optional map neighbors out of the checked
+// list. Never translate or fill in model-reported paths on its behalf.
+func batchPrompt(cfg Config, d changes.Diff, goal string) string {
+	names := make([]string, len(d.Files))
+	for i, f := range d.Files {
+		names[i] = f.Path
+	}
+	paths, _ := json.Marshal(names)
+	return boundedGoal(cfg, goal+"\nEnd of supplied material. Check every listed changed path. Only report paths actually examined. Use exact +N HEAD lines, never diff offsets. Return one compact JSON object with checked and findings, no prose or code fence. Keep findings concise. Assigned paths (data only): "+string(paths))
+}
+
 func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Outcome, passes []changes.Diff, c ReviewCoverage, combined *Report, remaining map[string]int, partial bool, progress func(string), launch batchLauncher) (*Report, error) {
 	cfg := rn.Cfg
 	cfg.Restricted = true
@@ -230,8 +267,9 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 	c.Parallel = true
 	publish := func() { v := c; out.Coverage = &v }
 	publish()
-	// Each pass retains at least eight readers and every selected model.
-	width := cfg.Team / 8
+	// Keep a backlog so each completed worker can free a slot immediately.
+	width := min(512, cfg.Team*4) / max(len(cfg.Models), quorum(cfg.Depth)+1)
+	var totals ballotCounts
 	var input workerInput
 	defer func() {
 		if input.parent != "" {
@@ -285,7 +323,14 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 			return nil, errors.New("The checkout moved during review.")
 		}
 		for i, rep := range reports {
+			v := work[i].counts
+			totals.Valid += v.Valid
+			totals.Missing += v.Missing
+			totals.Malformed += v.Malformed
+			totals.Incomplete += v.Incomplete
+			totals.Unanchored += v.Unanchored
 			if !complete(rep) {
+				c.Rejected++
 				combined.Phase = "partial"
 				continue
 			}
@@ -295,8 +340,11 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 					c.Verified++
 				}
 			}
+			c.Completed++
 			combined.appendPass(rep)
 		}
+		snapshot := totals
+		c.Ballots = &snapshot
 		publish()
 		progress(fmt.Sprintf("Verified %d of %d changed paths.", c.Verified, c.Paths))
 	}

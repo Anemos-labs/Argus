@@ -132,7 +132,16 @@ function job(ctx, run, detail, first, current) {
         elapsed && h('span','',queued ? 'Waiting ' : 'Elapsed ',elapsed),
         deadline && h('span','','Deadline · ',deadline)));
   const scene = first && !queued && !ctx.demo && !ctx.failure && activityScene(run);
+  const wrapper = scene && (current?.querySelector('details.live-map') ||
+    h('details',{class:'live-map',open:Boolean(document.querySelector('.live-map[open]') && scene.hasAttribute('data-orbit-slot'))},
+      h('summary','',icon('map',15),'Dependency map',h('span','','Explore file relationships')),scene));
+  const filling=parallel && !leads && count(tally?.started) && count(run.team) && tally.expected>run.team;
   const metrics = [
+    filling && h('div','pool-status',
+      h('span','',fmt(run.team)+' concurrent slots'),
+      h('progress',{max:tally.expected,value:tally.workers,'aria-label':'Assignments returned'}),
+      h('span','',fmt(tally.expected-tally.started)+' queued')),
+
     !parallel && run.number > 0 && !groups.length && preparing(live.stage) &&
       h('p','live-hint','Review activity is pending while Argus prepares the changes.'),
     parallel && dispatchStats(tally,live,leads),
@@ -141,22 +150,22 @@ function job(ctx, run, detail, first, current) {
       h('ul',{role:'list','aria-label':parallel ? 'Current wave groups' : 'Current pass groups',class:'live-groups'},
         shown.map(group=>groupCard(group,detail,parallel,leads))),
       groups.length > shown.length && anchor(path(run),'View all '+fmt(groups.length)+' groups','text-link')),
-    tally && h('p','live-hint',parallel ?
+    !filling && tally && h('p','live-hint',parallel ?
       (leads ? 'Leads check completed worker responses. ' : '')+'Active requests are dispatches awaiting a finished response in this wave.' :
       'Replies count distinct participants observed in this pass with a finished response. They may have worked at different times.',
       detail && ' Provider turns include coordinator and tool activity.'),
-    !queued && hasPaths(run.coverage) && h('p','live-hint live-verification',verification),
+    !queued && hasPaths(run.coverage) && h('p','live-hint live-verification',filling?'Verification follows the current assignments. Paths count when all pieces pass.':verification),
     detail && !queued && (binary > 0 || excluded > 0) && h('p','live-hint',
       [binary > 0 && fmt(binary)+' binary paths',excluded > 0 && fmt(excluded)+' excluded paths'].filter(Boolean).join(' · '))];
   // Moving the canvas to a detached replacement row releases pointer capture
   // during a drag. Leave it mounted and change just the surrounding controls.
-  if (current && scene && scene.parentNode === current) {
+  if (current && scene && scene.parentNode === wrapper && wrapper.parentNode === current) {
     current.firstElementChild.replaceWith(header);
-    while (scene.nextSibling) scene.nextSibling.remove();
-    current.append(...metrics.filter(Boolean));
+    while (wrapper.previousSibling!==header) wrapper.previousSibling.remove();
+    wrapper.before(...metrics.filter(Boolean));
     return current;
   }
-  return h('div','live-job' + (queued ? ' live-queued' : ''),header,scene,metrics);
+  return h('div','live-job' + (queued ? ' live-queued' : ''),header,metrics,wrapper);
 }
 
 // Patch only the job rows for counter-only updates. This leaves the page,

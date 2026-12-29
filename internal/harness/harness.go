@@ -29,6 +29,7 @@ type Config struct {
 	// ordinary checkout also skip recon, but keep the ordinary tools.
 	EvidenceOnly bool
 	Team         int
+	Slots        int `json:"-"` // Concurrent children for a larger queue of restricted assignments.
 	Depth        string
 	Image        string
 	Budget       float64
@@ -108,7 +109,7 @@ func (c Config) runArgs(goal, model, effort string) []string {
 		args = append(args, "--effort", effort)
 	}
 	args = append(args,
-		"--agents-max", strconv.Itoa(c.Team), "--agents-depth", "1",
+		"--agents-max", strconv.Itoa(c.slotCount()), "--agents-depth", "1",
 		"--review", "any", "--git", "local", "--sandbox", "docker="+image,
 		"--no-mcp", "--no-web", "--no-memory", "--mode", "plan",
 	)
@@ -120,4 +121,11 @@ func (c Config) runArgs(goal, model, effort string) []string {
 	}
 	// Sleipnir accepts interspersed flags. End flag parsing explicitly.
 	return append(args, "--", goal)
+}
+
+func (c Config) slotCount() int {
+	if c.Slots > 0 && c.EvidenceOnly && c.FileOnly {
+		return min(c.Team, c.Slots)
+	}
+	return c.Team
 }

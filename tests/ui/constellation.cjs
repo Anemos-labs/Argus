@@ -3,6 +3,17 @@ const assert = require('node:assert/strict');
 const {fixture,session,role,auditLayout} = require('./browser.cjs');
 const axe = require('axe-core');
 
+async function openMap(page) {
+  const summary=page.locator('details.live-map > summary').first();
+  await summary.waitFor();
+  await summary.click();
+  const scene=page.locator('.orbit');
+  await scene.waitFor();
+  await scene.scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>document.querySelector('.orbit-overlay')?.width>300);
+  return scene;
+}
+
 function active() {
   const state = fixture();
   const paths = ['queue','store','review','github','harness','codemap','console','webhook'].flatMap(dir =>
@@ -23,8 +34,7 @@ function active() {
 test('live topology updates without losing the selected dependency or map controls', async t=>{
   const state=active();
   const {page}=await session(t,{state});
-  const scene=page.locator('.orbit');
-  await scene.waitFor();
+  const scene=await openMap(page);
   // A visible DOM container alone is insufficient. Verify the renderer
   // painted visible labels even if initial visibility records coalesced.
   await page.waitForFunction(()=>{
@@ -56,9 +66,17 @@ test('live topology updates without losing the selected dependency or map contro
   }
   await role(scene,'Expand map').click();
   await role(scene,'Pause map motion').click();
+  await role(scene,'Browse clusters').click();
+  const panel=scene.locator('.orbit-info');
+  await panel.getByText('Dependency clusters').waitFor();
+  await panel.getByRole('button',{name:/· [0-9]+ files/}).first().click();
+  await panel.getByText(/internal links/).waitFor();
+  await role(scene,'Close clusters').click();
   await select.selectOption(live.targets[0]);
   await scene.getByText('→ internal/queue/cache.go · import').click();
   assert.equal(await select.inputValue(),live.targets[1]);
+  await panel.getByText('1 incoming · 1 outgoing').waitFor();
+  await scene.getByText('3 files · 2 links shown').waitFor();
   live.graph.paths.push('new.go');
   live.groups[0].events++;
   await page.waitForFunction(()=>document.querySelector('.orbit select')?.options.length===82);
@@ -66,6 +84,7 @@ test('live topology updates without losing the selected dependency or map contro
   await role(scene,'Play map motion').click();
   await role(scene,'Collapse map').click();
   await role(scene,'Clear file focus').click();
+  await scene.getByText('81 files · 80 links shown').waitFor();
   await page.evaluate(axe.source);
   for (const width of [1360,375,320]) {
     await page.setViewportSize({width,height:820});
@@ -84,7 +103,7 @@ test('authenticated activity feed patches counters and preserves the camera unti
     assert.equal(call.target,'/api/activity');
     return {json:{runs:closed?{}:{live}}};
   }});
-  const scene=page.locator('.orbit');
+  const scene=await openMap(page);
   await role(scene,'Expand map').click();
   const camera=await scene.locator('.orbit-overlay').elementHandle();
   const bounds=await camera.boundingBox();

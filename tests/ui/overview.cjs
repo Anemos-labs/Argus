@@ -316,3 +316,38 @@ test('activity bars align at every range and width, including dates without labe
   assert.doesNotMatch(await page.locator('#main').innerText(),/Lyra-Works/);
   assert.deepEqual(calls,[]);
 });
+
+test('latest interruption leads to the exact run and keeps provider output separate from input',async t=>{
+  const state=fixture();
+  const p=state.projects[0];
+  const now=new Date().toISOString();
+  const episode={repo:p.repo,projectId:p.id,id:'attempt/3',number:37,status:'failed',depth:'standard',
+    createdAt:now,finishedAt:now,message:'private-placeholder',inputTokens:238100,outputTokens:42500,
+    coverage:{paths:928,verified:0},teams:[{requested:48,responded:31,usable:27},{requested:16,responded:11,usable:5}]};
+  state.runs=[episode];
+  const {page,calls}=await session(t,{state});
+  const lead=page.getByRole('region',{name:'Latest PR review'});
+  const metrics=page.getByRole('region',{name:'Review metrics'});
+  await lead.getByText('0 of 928').waitFor();
+  await lead.getByText('42 of 64').waitFor();
+  await lead.getByText('32',{exact:true}).waitFor();
+  assert.equal(await link(lead,'Inspect failure').getAttribute('href'),'#/reviews/attempt%2F3');
+  assert.doesNotMatch(await lead.innerText(),/private-placeholder/);
+  assert.equal(await lead.getByRole('link').count(),1);
+  assert.equal(await metrics.getByTitle('238,100 input tokens').isVisible(),true);
+  assert.equal(await metrics.getByTitle('42,500 output tokens').isVisible(),true);
+  await metrics.getByText('No completed reviews').waitFor();
+  await page.evaluate(axe.source);
+  for (const width of [320,780,1360]) {
+    await page.setViewportSize({width,height:780});
+    assert.deepEqual(await auditLayout(page),[]);
+  }
+  await page.getByLabel('Organization').selectOption('Atlas');
+  assert.equal(await lead.count(),0);
+  await page.getByLabel('Organization').selectOption('Lyra');
+  await lead.waitFor();
+  state.runs.push({...episode,id:'attempt/4',createdAt:new Date(Date.now()+1000).toISOString(),status:'completed'});
+  await refresh(page);
+  assert.equal(await lead.count(),0);
+  assert.deepEqual(calls,[]);
+});
