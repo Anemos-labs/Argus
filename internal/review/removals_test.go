@@ -45,9 +45,9 @@ func TestRemovalContextKeepsAssignmentsSeparate(t *testing.T) {
 }
 
 func TestRemovalContextPreservesEvidenceLimits(t *testing.T) {
-	index := removalIndex{}
+	index := removalIndex{siblings: make(map[string][]string)}
 	for i := 0; i < 400; i++ {
-		index["ui"] = append(index["ui"], fmt.Sprintf("ui/%d.js", i))
+		index.siblings["ui"] = append(index.siblings["ui"], fmt.Sprintf("ui/%d.js", i))
 	}
 	d := changes.Diff{Files: []changes.File{{Path: "ui/home.js"}}}
 	for _, room := range []int{0, 16, 144, maxEvidenceSource} {
@@ -59,5 +59,68 @@ func TestRemovalContextPreservesEvidenceLimits(t *testing.T) {
 		if room >= 144 && (!strings.Contains(got, `"ui/0.js"`) || !strings.HasSuffix(got, `"]`)) {
 			t.Fatal("expected complete JSON names")
 		}
+	}
+}
+
+func TestWholeDeletionTradesOnlyOptionalExcerpts(t *testing.T) {
+	const path = "ui/retired.js"
+	before := replaySnapshot{
+		path:         strings.Repeat("//"+strings.Repeat("a", 128)+"\n", 205) + "end();\n",
+		"ui/menu.js": "import './retired.js';\nactive();\n",
+		"ui/link.js": "active();\n",
+	}
+	after := replaySnapshot{"ui/menu.js": "active();\n", "ui/link.js": "load(\"./retired.js\");\nactive();\n"}
+	dir, base, head := replayHistory(t, before, after)
+	d, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passes, c := planPasses(d, true, batchPathBytes)
+	if len(passes) != 2 || c.Paths != 3 || c.Excluded != 0 || !deletedPass(passes[1]) {
+		t.Fatalf("expected one intact deletion, got %+v", c)
+	}
+	del := passes[1]
+	if len(del.Context) <= maxEvidenceDiff || len(del.Context) > changes.MaxDeletionBytes ||
+		!strings.Contains(del.Context, "-1|//") || !strings.Contains(del.Context, "-206|end();") {
+		t.Fatal("incomplete deletion")
+	}
+	cfg := evidenceConfig(t.TempDir())
+	source, err := cfg.buildEvidence(t.Context(), dir, base, head, del, nil)
+	if err != nil || !strings.Contains(source, del.Context) || strings.Contains(source, "Optional HEAD excerpts") {
+		t.Fatal("unexpected evidence")
+	}
+	context := indexRemovals(passes).context(del, source)
+	if len(context) > maxEvidenceSource || !strings.Contains(context, `{"file":"ui/menu.js","side":"removed"}`) ||
+		!strings.Contains(context, `{"file":"ui/link.js","side":"added"}`) || strings.Contains(context, "active();") {
+		t.Fatal("missing reference direction or leaked caller source")
+	}
+	if _, ok := del.Quote(path, 1); ok {
+		t.Fatal("deletion gained a HEAD anchor")
+	}
+	del.Context = strings.Repeat("x", changes.MaxDeletionBytes+1)
+	if _, err = cfg.buildEvidence(t.Context(), dir, base, head, del, nil); err != ErrEvidenceDiff {
+		t.Fatal("deletion exceeded evidence budget")
+	}
+}
+
+func TestLargerDeletionStillUsesBoundedSections(t *testing.T) {
+	dir, base, head := replayHistory(t, replaySnapshot{"old.js": strings.Repeat("retired();\n", 4000)}, replaySnapshot{})
+	d, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passes, c := planPasses(d, true, batchPathBytes)
+	if len(passes) < 2 || c.Paths != 1 || c.Excluded != 0 {
+		t.Fatal("large deletion was not split")
+	}
+	lines := 0
+	for _, part := range passes {
+		if !deletedPass(part) || len(part.Context) > maxEvidenceDiff {
+			t.Fatal("invalid deletion fragment")
+		}
+		lines += strings.Count(part.Context, "|retired();")
+	}
+	if lines != 4000 {
+		t.Fatalf("expected 4000 removed lines, got %d", lines)
 	}
 }

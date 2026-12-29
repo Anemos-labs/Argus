@@ -111,8 +111,13 @@ func assignmentMap(m codemap.Report, d changes.Diff) string {
 func (cfg Config) buildEvidence(ctx context.Context, src, base, head string, d changes.Diff, out *Outcome) (string, error) {
 	// Partial concerns the verified objects and ranges. Truncated concerns
 	// their presentation. Neither can be recovered from the worker's cwd.
+	limit := maxEvidenceDiff
+	wholeDeletion := deletedPass(d) && len(d.Context) > limit
+	if wholeDeletion {
+		limit = changes.MaxDeletionBytes
+	}
 	if d.Partial || d.Truncated || len(d.Files) == 0 ||
-		len(d.Context) > maxEvidenceDiff || strings.TrimSpace(d.Context) == "" || !utf8.ValidString(d.Context) ||
+		len(d.Context) > limit || strings.TrimSpace(d.Context) == "" || !utf8.ValidString(d.Context) ||
 		strings.ContainsRune(d.Context, 0) || sensitive.MatchString(d.Context) {
 		return "", ErrEvidenceDiff
 	}
@@ -137,7 +142,7 @@ func (cfg Config) buildEvidence(ctx context.Context, src, base, head string, d c
 		guide = panelEvidenceGuide
 	}
 	excerpts := "Optional surrounding lines and source excerpts omitted. Line numbers refer to the original revisions."
-	if !d.OmitExcerpts {
+	if !d.OmitExcerpts && !wholeDeletion {
 		changed := make([]string, 0, len(d.Files))
 		for _, file := range d.Files {
 			changed = append(changed, file.Path)
