@@ -327,6 +327,7 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 			os.RemoveAll(input.parent)
 		}
 	}()
+	removals := indexRemovals(passes)
 	for cursor := 0; cursor < len(passes); {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -354,7 +355,7 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 			if err != nil {
 				return nil, err
 			}
-			work = append(work, batchPass{diff: d, evidence: text})
+			work = append(work, batchPass{diff: d, evidence: removals.context(d, text)})
 		}
 		if len(work) == 0 {
 			break
