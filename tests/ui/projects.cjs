@@ -137,6 +137,7 @@ test('adding a second organization keeps the first project policy and requires e
   assert.match(copy,/Only the App owner/i);
   assert.match(copy,/Advanced[\s\S]*Make public/i);
   assert.match(copy,/anyone/i);
+  assert.match(copy,/Only select repositories/i);
   assert.equal(await dialog.locator('input,textarea').count(),0);
   assert.deepEqual(calls,[installationLookup]);
 
@@ -218,6 +219,7 @@ test('unverified App identities expose no installation links and retry only on r
     {json:{...appIdentity,slug:'../sentinel-response'}},
     {json:{...appIdentity,slug:'https://fixture.invalid/sentinel-response'}},
     {json:{...appIdentity,owner:'org?sentinel-response'}},
+    {json:{...appIdentity,ownerType:'sentinel-response'}},
     {json:{...appIdentity,visibility:'sentinel-response'}}
   ];
   let next=0;
@@ -243,13 +245,13 @@ test('unverified App identities expose no installation links and retry only on r
   assert.deepEqual(calls,Array(responses.length+1).fill(installationLookup));
 });
 
-test('canceling installation lookup and leaving Projects discard delayed responses',async t=>{
-  let release;
-  const {page,calls}=await session(t,{respond:call=>{
-    if (call.target===installationLookup.target) return new Promise(resolve=>{release=resolve;});
-  }});
-  for (const leave of ['cancel','navigate']) {
+test('cancel, navigation and a changed App retire pending installation lookups',async t=>{
+  let pending;
+  const {page,calls,state}=await session(t,{respond:call=>call.target===installationLookup.target?pending:undefined});
+  for (const leave of ['cancel','navigate','changed']) {
     await navigate(page,'projects');
+    let release;
+    pending=new Promise(resolve=>{release=resolve;});
     const request=page.waitForRequest(r=>r.url().endsWith(installationLookup.target));
     const response=page.waitForResponse(r=>r.url().endsWith(installationLookup.target));
     await role(page,'Add organization').click();
@@ -257,15 +259,20 @@ test('canceling installation lookup and leaving Projects discard delayed respons
     const dialog=organizationDialog(page);
     await dialog.waitFor();
     if (leave==='cancel') await submit(page,'Close dialog');
-    else await navigate(page,'settings');
-    await dialog.waitFor({state:'hidden'});
+    else if (leave==='navigate') await navigate(page,'settings');
+    else {
+      state.system.appName='Replacement App';
+      await poll(page);
+    }
+    if (leave!=='changed') await dialog.waitFor({state:'hidden'});
     release({json:appIdentity});
     await (await response).finished();
+    await dialog.waitFor({state:'hidden'});
     await poll(page);
     assert.equal(await dialog.count(),0);
     assert.equal(await link(page,'Install on GitHub').count(),0);
   }
-  assert.deepEqual(calls,[installationLookup,installationLookup]);
+  assert.deepEqual(calls,Array(3).fill(installationLookup));
 });
 
 test('disconnected, offline and sample pages do not offer organization installation',async t=>{
