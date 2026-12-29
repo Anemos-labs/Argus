@@ -296,7 +296,115 @@ export function connectButton(ctx, cls = 'primary') {
   if (ctx.demo) return button('Exit sample data', ctx.toggleDemo, 'close', cls);
   if (!ctx.system.github && !ctx.system.setupLocked) return button('Connect GitHub', () => setup(ctx), 'plus', cls);
   if (ctx.system.offline || !ctx.system.github) return anchor('settings', 'View settings', 'button ' + cls, 'settings');
-  return button('Add project', () => discover(ctx), 'plus', cls);
+  return button('Add project', event => {
+    if (event.currentTarget.isConnected) discover(ctx);
+  }, 'plus', cls);
+}
+
+// Installing the connected App elsewhere does not require credential edits.
+// A state poll can replace the connection while a dialog is still open.
+function connectedApp(ctx) {
+  const current = ctx.currentSystem();
+  return !ctx.demo && current?.github === true && current.offline === false && current.runtime !== 'offline' &&
+    ['github','appName','bot','offline','runtime'].every(key => current[key] === ctx.system[key]);
+}
+
+function watchDiscovery(ctx, dialog) {
+  const route = location.hash;
+  let left = false;
+  const leave = () => {
+    left = true;
+    if (!dialog.hasAttribute('aria-busy')) dialog.close();
+  };
+  window.addEventListener('hashchange',leave);
+  window.addEventListener('pagehide',leave);
+  dialog.addEventListener('close',() => {
+    window.removeEventListener('hashchange',leave);
+    window.removeEventListener('pagehide',leave);
+  },{once:true});
+  return () => {
+    if (!dialog.isConnected || !dialog.open || left) return false;
+    if (location.hash === route && connectedApp(ctx)) return true;
+    leave();
+    return false;
+  };
+}
+
+export function organizationButton(ctx) {
+  if (!connectedApp(ctx)) return null;
+  const route = location.hash;
+  return button('Add organization', event => {
+    const trigger = event.currentTarget;
+    const source = trigger.closest('dialog');
+    if (!trigger.isConnected || source !== document.querySelector('dialog[open]') ||
+        source?.hasAttribute('aria-busy') || location.hash !== route || !connectedApp(ctx)) return;
+    source?.close();
+    installOrganization(ctx);
+  }, 'org');
+}
+
+function installOrganization(ctx) {
+  const content = h('div','dialog-content');
+  const cancel = button('Cancel',() => dialog.close());
+  const controls = h('div','dialog-actions',cancel);
+  const dialog = modal('Add organization',h('div','',content,controls));
+  const current = watchDiscovery(ctx,dialog);
+  function githubLink(label,path,primary) {
+    const guard = event => {
+      if (!event.currentTarget.isConnected || !current()) event.preventDefault();
+    };
+    return h('a',{href:'https://github.com'+path, target:'_blank', rel:'noopener noreferrer',
+      class:primary?'button primary':'button', onclick:guard, onauxclick:guard},label,icon('external',15));
+  }
+  async function load() {
+    if (!current()) return;
+    controls.replaceChildren(cancel);
+    content.replaceChildren(h('p',{role:'status',class:'inline'},icon('refresh'),'Checking the connected GitHub App…'));
+    let app, conflict = false;
+    try {
+      app = await ctx.post('github/install',{});
+    } catch (err) {
+      // Do not show raw GitHub responses or credential details.
+      conflict = err.status === 409;
+    }
+    if (!current()) return;
+    const {slug,owner,ownerType,visibility} = app || {};
+    const named = owner !== undefined && owner !== '';
+    if (typeof slug !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(slug) ||
+        !['private','public','unknown'].includes(visibility) ||
+        named && (typeof owner !== 'string' || owner.length>39 || !/^[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*$/.test(owner) ||
+          owner.toLowerCase()==='localhost' || !['Organization','User'].includes(ownerType))) {
+      const message = conflict ? 'Could not verify the connected GitHub App. Recheck Settings. For GitHub Enterprise Server, install the App there and return to Add project.' :
+        'Could not verify the connected GitHub App. Check GitHub access in Settings and try again.';
+      content.replaceChildren(h('div',{role:'alert'},note(message,'red')));
+      controls.append(button('Try again',event => {
+        if (event.currentTarget.isConnected) load();
+      },'refresh','primary'));
+      return;
+    }
+    const settings = ownerType==='Organization' ? '/organizations/'+owner+'/settings/apps/' : '/settings/apps/';
+    content.replaceChildren(
+      h('div','stack',h('strong','inline',icon('org',16),h('bdi','',slug),badge('Connected','green')),
+        h('small','',named ? ['Owned by ',h('bdi','',owner),' · '] : '', 'Use the same App for each organization.')),
+      visibility==='private' ?
+        note([h('strong','','This App appears private. '),'Only the App owner can install a private App. ',
+          'To allow other organizations, first check App settings and choose ',h('strong','','Advanced → Make public'),
+          '. Anyone can then install the App. Argus never changes visibility.'],'amber') :
+        visibility==='unknown' ?
+          note('GitHub App visibility is unknown. If the App is private, only the owner can install it. Check App settings before adding another organization.','amber') :
+          h('p','','This public App can be installed by other organizations.'),
+      actions(githubLink('Install on GitHub','/apps/'+slug+'/installations/new',true),
+        named && githubLink('App settings',settings+slug)),
+      h('div','run-info',h('strong','','On GitHub'),h('p','','Choose the organization, then ',h('strong','','Only select repositories'),
+        '. Pick the repositories you need and install the App or request approval from an organization owner.')),
+      h('p','','After installation, refresh repositories here and choose a project to add.'));
+    controls.append(button('Refresh repositories',event => {
+      if (!event.currentTarget.isConnected || !current()) return;
+      dialog.close();
+      discover(ctx);
+    },'refresh'));
+  }
+  load();
 }
 
 export function runControl(ctx, project, map = false, cls = 'primary') {
@@ -466,24 +574,33 @@ export function runDialog(ctx, project, map = false, number = null, previous = n
 }
 
 async function discover(ctx) {
-  const waiting = modal('Discover projects', h('div', 'dialog-content', h('p', 'inline', icon('refresh'), 'Reading GitHub App installations…')));
+  if (!connectedApp(ctx) || document.querySelector('dialog[open]')) return;
+  const waiting = modal('Discover projects', h('div', 'dialog-content',
+    h('p', {class:'inline',role:'status'}, icon('refresh'), 'Reading GitHub App installations…')));
+  const current = watchDiscovery(ctx,waiting);
   let found;
   try {
     found = (await ctx.post('discover', {})).projects || [];
-  } catch (err) {
-    if (!waiting.open) return;
+    if (!Array.isArray(found) || found.some(item => typeof item?.repo !== 'string' || !item.repo ||
+        !Number.isSafeInteger(item.installation) || item.installation < 1)) throw new Error();
+  } catch {
+    if (!current()) return;
     waiting.close();
-    modal('Discovery failed', h('div', 'dialog-content', note(err.message, 'red'),
-      anchor('settings', 'Review GitHub settings', 'button', 'settings'))).querySelector('a').addEventListener('click', event => event.target.closest('dialog').close());
+    const settings = anchor('settings', 'Review GitHub settings', 'button', 'settings');
+    const failed = modal('Discovery failed', h('div', 'dialog-content',
+      h('div',{role:'alert'},note('Could not read GitHub App installations. Check repository access or install the App in another organization.', 'red')),
+      actions(settings,organizationButton(ctx))));
+    watchDiscovery(ctx,failed);
+    settings.addEventListener('click',() => failed.close());
     return;
   }
-  if (!waiting.open) return;
+  if (!current()) return;
   waiting.close();
   const available = found.filter(item => !ctx.data.projects.some(p =>
     p.installation === item.installation && p.repo.toLowerCase() === item.repo.toLowerCase()));
   if (!available.length) {
-    modal('Add project', empty('projects', 'No new repositories',
-      'Check that the GitHub App is installed and has access to the repositories you want to add.'));
+    watchDiscovery(ctx,modal('Add project', empty('projects', 'No new repositories',
+      'Check that the GitHub App is installed and has access to the repositories you want to add.',organizationButton(ctx))));
     return;
   }
   available.sort((a,b) => a.repo.localeCompare(b.repo));
@@ -498,14 +615,17 @@ async function discover(ctx) {
   };
   search.addEventListener('input', filter);
   filter();
-  formDialog('Add project', [search, field('GitHub repositories', list), count,
+  const dialog = formDialog('Add project', [search, field('GitHub repositories', list), count,
+    actions(organizationButton(ctx)),
     h('p','policy-help','New projects start in Manual mode. You can keep choosing PRs yourself or use Edit settings to enable automatic reviews for a private project.')
   ], 'Add project', async data => {
+    if (!active()) throw new Error('GitHub access changed. Close this dialog and refresh the project list.');
     const project = available[Number(data.get('index'))];
     if (!project) throw new Error('Select a repository first.');
     await ctx.change('projects', {installation: project.installation, repo: project.repo}, 'Project added');
-    ctx.chooseScope(project.repo.split('/')[0], project.id ? projectPath(project) : 'projects');
+    if (active()) ctx.chooseScope(project.repo.split('/')[0], project.id ? projectPath(project) : 'projects');
   });
+  const active = watchDiscovery(ctx,dialog);
 }
 
 // Discovery supplies a preview only. A refresh can never register a replacement
@@ -996,7 +1116,8 @@ export function projects(ctx, id) {
   };
   render();
   return [
-    heading('Projects', 'Manage repositories and choose how each one is reviewed.', !ctx.demo && ctx.projects.length > 0 && connectButton(ctx)),
+    heading('Projects', 'Manage repositories and choose how each one is reviewed.',
+      organizationButton(ctx),!ctx.demo && ctx.projects.length > 0 && connectButton(ctx)),
     reviewNotice(ctx),
     ctx.projects.length ? panel('Repositories · ' + ctx.projects.length, search, list) :
       panel(null, null, empty('projects', 'Add your first project',

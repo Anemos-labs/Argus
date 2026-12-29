@@ -76,6 +76,7 @@ func pages[T any](ctx context.Context, get func(context.Context, int) ([]T, erro
 
 // AppInfo is the public identity GitHub resolves from the app's own JWT.
 type AppInfo struct {
+	Owner       *User             `json:"owner,omitempty"`
 	ID          int64             `json:"id"`
 	Slug        string            `json:"slug"`
 	Name        string            `json:"name"`

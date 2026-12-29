@@ -1014,3 +1014,82 @@ func TestGenerateInactiveWebhookSecret(t *testing.T) {
 		old = current
 	}
 }
+
+// Exercise the actual admin endpoint with a synthetic GitHub transport.
+// Neither lookup may request an installation token, configuration change
+// or a project listing.
+func TestConnectedAppInstallationGuide(t *testing.T) {
+	f := newGitHubConsole(t)
+	f.register(71, "Atlas/Beacon", 200)
+	prior := f.state().Projects
+	const endpoint = "/api/github/install"
+	f.call(endpoint, struct{}{}, 409) // a custom API cannot produce github.com links
+	f.call(endpoint, map[string]string{"slug": "unexpected"}, 400)
+	app := f.s.app
+	app.API = "https://api.github.com"
+	const identity = `{"id":37,"slug":"argus-test","owner":{"login":"Atlas","type":"Organization"},"html_url":"https://invalid.example","permissions":{"contents":"read"}}`
+	for _, tc := range []struct {
+		name                string
+		info                string
+		status              int
+		listing, visibility string
+	}{
+		{"public", identity, 200, identity, "public"},
+		{"private", identity, 404, "", "private"},
+		{"limited", identity, 429, "", "unknown"},
+		{"wrong App", identity, 200, `{"id":38,"slug":"argus-test"}`, "unknown"},
+		{"redirect", identity, 302, "", "unknown"},
+		{"bad owner", strings.Replace(identity, "Atlas", "../Atlas", 1), 200, identity, "public"},
+		{"bad slug", strings.Replace(identity, "argus-test", "../apps", 1), 200, identity, ""},
+		{"mismatched identity", strings.Replace(identity, "37", "38", 1), 200, identity, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requests := 0
+			app.HTTP.Transport = archiveTransport(func(r *http.Request) (*http.Response, error) {
+				requests++
+				if r.Method != "GET" || r.URL.Host != "api.github.com" || r.URL.RawQuery != "" {
+					t.Fatal("unexpected GitHub request")
+				}
+				status, data := 200, tc.info
+				h := make(http.Header)
+				switch r.URL.Path {
+				case "/app":
+					if r.Header.Get("Authorization") == "" || requests != 1 {
+						t.Fatal("unverified App lookup")
+					}
+				case "/apps/argus-test":
+					if requests != 2 || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+						t.Fatal("public lookup must be anonymous")
+					}
+					status, data = tc.status, tc.listing
+					if status == 302 {
+						h.Set("Location", "https://example.invalid/redirect")
+					}
+				default:
+					t.Fatal("unexpected installation action")
+				}
+				return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader(data))}, nil
+			})
+			if tc.visibility == "" {
+				f.call(endpoint, struct{}{}, 502)
+				if requests != 1 {
+					t.Fatal("unverified App used for public lookup")
+				}
+				return
+			}
+			b := f.call(endpoint, struct{}{}, 200)
+			var got map[string]string
+			want := map[string]string{"slug": "argus-test", "visibility": tc.visibility}
+			if tc.name != "bad owner" {
+				want["owner"] = "Atlas"
+				want["ownerType"] = "Organization"
+			}
+			if json.Unmarshal(b, &got) != nil || !maps.Equal(got, want) || requests != 2 {
+				t.Fatal("unexpected fields or visibility in installation guide")
+			}
+		})
+	}
+	if !reflect.DeepEqual(prior, f.state().Projects) || len(app.API) == 0 || f.s.app != app {
+		t.Fatal("installation guidance modified connected projects or credentials")
+	}
+}

@@ -56,6 +56,8 @@ On a managed installation, [connect ChatGPT through Sleipnir or add a Heimdallm 
 5. Choose **Check GitHub automatically** or **Signed webhooks** per project when ready. Only verified, private, same-repository PRs from eligible human contributors qualify. Command reviews also require the separate **Allow @argus review commands** setting and signed comment delivery. Each project defaults to four unattended starts per UTC day. Adjust **Daily start limit** before enabling a high-volume project.
 6. For a private project, **Check the code map daily** keeps the default branch and [project memory evidence](docs/memory.md) under observation even when PRs go unreviewed. [Daily checks](docs/codemap.md#daily-checks) work in manual mode, use no model allowance and leave human renewal dates intact.
 
+For a second organization, open [Projects → Add organization](docs/github-registration.md#add-another-organization), install the connected App on GitHub, then choose **Refresh repositories**. Keep the existing credentials.
+
 ### Untrusted pull requests
 
 **Public repositories, forks, bot authors and unverifiable origins require explicit review of each revision.** An operator confirms the current commits in the authenticated console. This permission expires in five minutes and works once. [Restricted reviews](docs/evidence.md) require the file-only worker. Their reviewers receive the checked diff and bounded source excerpts in an empty workspace, without a working tree or stored memories. Restricted findings stay in Argus by default.
