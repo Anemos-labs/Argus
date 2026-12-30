@@ -47,7 +47,9 @@ Argus compares the whole PR against its merge base. The service selects relevant
 
 <a name="will-argus-remember-a-developers-explanation"></a>
 
-**File history** shows earlier findings on the same file. Under **Edit context**, let reviewers [check maintainer replies](docs/briefing.md#resolved-discussions) on this PR or include merged PRs that discussed the exact line being replaced. [Earlier code](docs/briefing.md#earlier-versions) has a separate switch. Both start off.
+[**Seen before**](docs/finding-history.md#see-earlier-matches) shows earlier ratings and discussions on matching code in a PR. **File history** includes other PRs on that path. Ratings stay in Argus.
+
+Under **Edit context**, let reviewers [check maintainer replies](docs/briefing.md#resolved-discussions) on this PR or include merged PRs that discussed the exact line being replaced. [Earlier code](docs/briefing.md#earlier-versions) has a separate switch. Both start off.
 
 <a name="why-eight-reviewers-on-a-project-with-128-slots"></a>
 

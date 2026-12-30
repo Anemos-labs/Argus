@@ -64,16 +64,8 @@ func CompareFindings(runs []Run, currentID string) FindingDelta {
 			d.State = "unavailable"
 			return d
 		}
-		if !strings.EqualFold(r.Repo, current.Repo) || r.Restricted != current.Restricted ||
-			r.BaseRef != current.BaseRef || !strings.EqualFold(r.Base, current.Base) {
-			d.State = "scope_changed"
-			return d
-		}
-		if r.Team != current.Team || r.Depth != current.Depth || r.Panel != current.Panel ||
-			r.EarlierCode != current.EarlierCode || r.DiscussionContext != current.DiscussionContext ||
-			r.MergedDiscussions != current.MergedDiscussions ||
-			!slices.Equal(r.Models, current.Models) {
-			d.State = "profile_changed"
+		if state := comparisonScope(current, r); state != "" {
+			d.State = state
 			return d
 		}
 		if strings.EqualFold(r.Head, current.Head) {
@@ -106,6 +98,20 @@ func CompareFindings(runs []Run, currentID string) FindingDelta {
 }
 
 var summaryKey = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+func comparisonScope(current, prior *Run) string {
+	if prior.ProjectID != current.ProjectID || prior.Number != current.Number ||
+		!strings.EqualFold(prior.Repo, current.Repo) || prior.Restricted != current.Restricted ||
+		prior.BaseRef != current.BaseRef || !strings.EqualFold(prior.Base, current.Base) {
+		return "scope_changed"
+	}
+	if prior.Team != current.Team || prior.Depth != current.Depth || prior.Panel != current.Panel ||
+		prior.EarlierCode != current.EarlierCode || prior.DiscussionContext != current.DiscussionContext ||
+		prior.MergedDiscussions != current.MergedDiscussions || !slices.Equal(prior.Models, current.Models) {
+		return "profile_changed"
+	}
+	return ""
+}
 
 func comparisonBlock(r *Run) string {
 	if r.ID == "" || len(r.ID) > 128 || r.ProjectID == "" || r.Number <= 0 || !github.ValidRepo(r.Repo) {

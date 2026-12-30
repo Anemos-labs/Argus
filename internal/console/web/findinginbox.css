@@ -1,4 +1,7 @@
 .inbox-scopes {padding-top:10px}
+@media(max-width:550px) {
+  .inbox-scopes:has(button:nth-child(5)) button:first-child {grid-column:1/-1}
+}
 .filters.inbox-toolbar {padding-block:0 12px;gap:8px}
 .inbox-toolbar select {flex:1 1 130px;width:auto;max-width:220px;font-size:13px}
 .inbox-summary {display:flex;align-items:center;gap:12px;width:100%;grid-column:1/-1;color:var(--soft);font-size:13px}

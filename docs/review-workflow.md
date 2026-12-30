@@ -70,6 +70,8 @@ calls a model or resolves a discussion.
 
 Looking for one comment? In [**Reviews → Findings**](finding-history.md#find-a-saved-finding), search for the file and line, or choose **Open discussions** to see conversations still open at the last sync. Select a title to jump to the exact finding.
 
+For a recurring comment, choose [**Seen before**](finding-history.md#see-earlier-matches) to check earlier ratings, code and discussions on that PR. The history also tells you whether this review used discussion context when that information is available. A count cannot tell you which replies a reviewer saw.
+
 In **Reviews**, paste a GitHub PR link, enter `owner/repo#12` or search across projects with `#12`. Combine a repository name with a commit, finding or file. For example, `merchant #12` matches PR 12 in a project whose searchable text includes `merchant`. Search text stays in this view and clears on reload. If a match is on an older revision, choose **View all history**.
 
 Use **Status** for job progress and **Outcome** for the result. A completed job can have a failed check. **Unconfirmed concerns** finds reports with concerns even if the check passed. A dash in the findings column means the count is unavailable or doesn’t apply. On small screens, open **Filters** to change the options. Close the controls and select a filter tag to remove it.

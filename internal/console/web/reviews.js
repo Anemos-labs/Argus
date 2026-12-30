@@ -2,7 +2,8 @@ import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, se
   hash, capitalize, date, relative, fmt, validCount, duration, formDialog, modal, sourceURL, reportLink} from './ui.js';
 import {runControl, runDialog, reviewerAvailable, modelList, reviewNotice, teamSummary} from './projects.js';
 import {findingActions, followUpFindings} from './feedback.js';
-import {fileHistory} from './filehistory.js';
+import {fileHistory, matchButton} from './filehistory.js';
+import {earlierMatches} from './matches.js';
 import {findingFilters, findingLevel, severity, savedThreads} from './findings.js';
 import {findingsInbox} from './findinginbox.js';
 import {reviewToolbar, filters, reviewFilters, reviewsPath, reviewPeriod, inboxPath} from './reviewfilters.js';
@@ -520,6 +521,7 @@ export function reviewDetail(ctx, id, query) {
   const active = running(run);
   const comparison = active ? null : reviewDelta(ctx,run);
   const history = fileHistory(ctx,project,run);
+  const matches = earlierMatches(ctx.runs);
   const ordinal=new URLSearchParams(query).get('finding');
   const selected=/^[1-9][0-9]*$/.test(ordinal) ? Number(ordinal)-1 : -1;
   for (const item of findings) {
@@ -527,11 +529,12 @@ export function reviewDetail(ctx, id, query) {
     const thread=discussions.entries.get(index)?.content;
     const title=h('strong','',f.title || f.category || 'Finding');
     const location=h('small','',f.category && f.category + ' · ', f.path && h('code','',f.path+(f.line?':'+f.line:'')));
-    const feedback=findingActions(ctx,project,run,index,!run.restricted && projectNoteButton(ctx,project,f.path),history(f));
+    const earlier=matchButton(ctx,project,run,f,matches(run,index));
+    const feedback=findingActions(ctx,project,run,index,!run.restricted && projectNoteButton(ctx,project,f.path),!earlier && history(f));
     item.row=thread ?
       h('li','discussion-row',state(findingLevel(f)),
-        h('div','stack',title,location,comparison?.markers[index],findingEvidence(f)),thread,feedback) :
-      h('li','',state(findingLevel(f)),h('div','stack',title,location,comparison?.markers[index],findingEvidence(f),feedback));
+        h('div','stack',title,location,comparison?.markers[index],findingEvidence(f),earlier),thread,feedback) :
+      h('li','',state(findingLevel(f)),h('div','stack',title,location,comparison?.markers[index],findingEvidence(f),earlier,feedback));
     if (index===selected) {
       item.row.tabIndex=-1;
       item.row.dataset.focusedFinding='';
