@@ -243,3 +243,106 @@ test('performance joins unchanged reads, drops obsolete results and never fetche
   assert.deepEqual(await auditLayout(page),[]);
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length),0);
 });
+
+function attempt(number,id,minutes,extra={}) {
+  const time=delta=>new Date(Date.now()-(minutes*60+delta)*1000).toISOString();
+  return {number,id,repo:'Lyra/merchant',projectId:'p1',reason:'manual',team:8,depth:'standard',
+    createdAt:time(40),startedAt:time(30),finishedAt:time(0),status:'completed',
+    head:'a'.repeat(40),base:'b'.repeat(40),baseRef:'main',models:['heimdallm/example/demo'],
+    coverage:{parallel:true,paths:1,verified:1,planned:1,started:1,completed:1,binary:0,excluded:0},
+    inputTokens:900,outputTokens:100,reasoningTokens:50,providerTurns:10,costUsd:0.0000065,findings:[],
+    ...extra};
+}
+const usageRegion=page=>region(page,'PR usage');
+const usageDialog=page=>page.getByRole('dialog',{name:'PR usage',exact:true});
+const usageRow=(page,ref)=>role(usageRegion(page),'Compare attempts for '+ref);
+
+test('PR usage compares exact revisions within a single project and opens the right report',async t=>{
+  const state=workspace();
+  state.runs=[
+    attempt(31,'new',1,{base:'c'.repeat(40),status:'failed',providerTurns:0,costUsd:0}),
+    attempt(31,'rerun',2,{head:'A'.repeat(40)}),attempt(31,'first',3),
+    attempt(31,'unknown',4,{base:'',startedAt:null,status:'skipped',inputTokens:0,outputTokens:0,costUsd:0,providerTurns:0}),
+    attempt(31,'other',5,{repo:'Atlas/client',projectId:'p2',costUsd:0.25}),
+    attempt(31,'wrong-repo',6,{repo:'Atlas/client',costUsd:14}),
+    attempt(31,'active',7,{status:'running',finishedAt:null}),attempt(0,'index',8),
+    attempt(32,'develop',10,{baseRef:'develop'}),attempt(32,'main',11),
+    attempt(33,'subscription',12,{models:[],costUsd:4}),attempt(34,'zero',14,{costUsd:0})
+  ];
+  const {page,calls}=await session(t,{state,respond:()=>({json:report()})});
+  await navigate(page,'operations');
+  const row=usageRow(page,'Lyra/merchant #31');
+  await row.waitFor();
+  assert.match(await row.innerText(),/4 attempts · 1 rerun/);
+  assert.deepEqual(await row.locator('.pr-stat strong').allTextContents(),['1m 30s','20','3,000','$0.000013']);
+  assert.equal(await row.locator('.pr-stat small').count(),4);
+  const filter=page.getByLabel('Filter PR usage');
+  await filter.selectOption('repeat');
+  assert.equal(await page.locator('.pr-usage-row').count(),1);
+  await filter.selectOption('multiple');
+  assert.equal(await page.locator('.pr-usage-row').count(),2);
+  assert.doesNotMatch(await usageRow(page,'Lyra/merchant #32').innerText(),/rerun/);
+  await filter.selectOption('all');
+  await page.getByLabel('Sort PR usage').selectOption('cost');
+  assert.equal(await page.locator('.pr-usage-id strong').first().innerText(),'Atlas/client #31');
+  assert.equal(await usageRow(page,'Lyra/merchant #33').locator('.pr-stat strong').last().innerText(),'—');
+  assert.equal(await usageRow(page,'Lyra/merchant #34').locator('.pr-stat strong').last().innerText(),'$0.00');
+  await selectProject(page).selectOption('p2');
+  assert.equal(await row.count(),0);
+  await page.getByLabel('Organization').selectOption('Lyra');
+  await row.waitFor();
+  assert.equal(await usageRow(page,'Atlas/client #31').count(),0);
+  await row.click();
+  const dialog=usageDialog(page);
+  await dialog.getByText(/4 attempts · 2 known revisions · 1 rerun · 1 unknown/).waitFor();
+  assert.equal(await dialog.locator('.pr-attempts li').count(),4);
+  await dialog.locator('.pr-usage-summary').getByText('2 of 4 reported').first().waitFor();
+  const repeat=dialog.locator('li').filter({hasText:'Rerun'});
+  assert.equal(await repeat.count(),1);
+  assert.equal(await link(repeat,'Open report').getAttribute('href'),'#/reviews/rerun');
+  await link(repeat,'Open report').click();
+  await dialog.waitFor({state:'hidden'});
+  await role(page,'PR usage · 4 attempts').click();
+  await dialog.getByText('This report').waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(calls.filter(c=>c.method!=='GET').length,0);
+});
+
+test('PR usage ranks measured values and keeps small screens and keyboard paging usable',async t=>{
+  const state=workspace();
+  state.runs=Array.from({length:12},(_,i)=>attempt(i+1,'usage-'+i,i+1,{
+    repo:state.projects[2].repo,projectId:'p3',baseRef:'release'+'q'.repeat(220),
+    inputTokens:10+i,costUsd:i===11?0.0000001:0.001*(i+1),providerTurns:12-i
+  }));
+  const {page}=await session(t,{state,respond:()=>({json:report()})});
+  await page.evaluate(axe.source);
+  await navigate(page,'operations');
+  const usage=usageRegion(page);
+  await usage.waitFor();
+  const name=page.locator('.pr-usage-id strong').first();
+  const sort=page.getByLabel('Sort PR usage');
+  await sort.selectOption('turns');
+  assert.match(await name.innerText(),/ #1$/);
+  await sort.selectOption('tokens');
+  assert.match(await name.innerText(),/ #12$/);
+  assert.match(await usage.innerText(),/<\$0\.000001/);
+  await role(usage,'Next page').focus();
+  await page.keyboard.press('Enter');
+  assert.match(await page.locator(':focus .pr-usage-id strong').innerText(),/ #6$/);
+  await role(usage,'Previous page').click();
+  for(const width of [1360,770,420,320]) {
+    await page.setViewportSize({width,height:730});
+    assert.deepEqual(await auditLayout(page),[],String(width));
+    const row=page.locator('.pr-usage-row').first();
+    await row.click();
+    await usageDialog(page).waitFor();
+    assert.deepEqual(await auditLayout(page),[],String(width));
+    await page.keyboard.press('Escape');
+    await usageDialog(page).waitFor({state:'hidden'});
+  }
+  await page.getByLabel('Filter PR usage').selectOption('repeat');
+  await usage.getByText('No matching PRs').waitFor();
+  await page.getByLabel('Filter PR usage').selectOption('all');
+  assert.equal(await page.locator('.pr-usage-row').count(),6);
+});

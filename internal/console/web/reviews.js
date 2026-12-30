@@ -12,6 +12,8 @@ import {reviewSafety, replacementReport, pendingSupply, finishedWithGaps, covera
 import {latestReviews, queueNavigation} from './triage.js';
 import {queueTime, replacementPasses, runProgress} from './live.js';
 import {matchesRepo, pullReference} from './pullpicker.js';
+import {measuredTokens, reportedCost, dollars, observedCost} from './usage.js';
+import {attemptsButton} from './prusage.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
   critical:'red', high:'orange', medium:'amber', low:'blue'};
@@ -28,7 +30,7 @@ function runDuration(run,ctx) {
   return run.status==='running' && run.startedAt && !ctx?.demo ?
     h('time', {datetime:run.startedAt,'data-timer':true}, text) : text;
 }
-const cost = run => run.models?.length ? (run.costUsd > 0 ? '$' + run.costUsd.toFixed(4) : '—') : 'Subscription · no estimate';
+const cost = run => run.models?.length ? dollars(observedCost(run),true) : 'Subscription · no estimate';
 const runName = run => run.number ? '#' + run.number : 'Code map';
 const triggerNames = new Map([
   ['manual','Manual'],['poll','Automatic PR check'],['command','PR comment'],
@@ -51,10 +53,6 @@ export function reviewPeriod(days) {
   };
   return {until:end.getTime(),includes};
 }
-
-export const measuredTokens = run => Number.isSafeInteger(run.inputTokens) && Number.isSafeInteger(run.outputTokens) &&
-  run.inputTokens>=0 && run.outputTokens>=0 && run.inputTokens+run.outputTokens>0;
-export const reportedCost = run => run.models?.length && run.costUsd>0 && Number.isFinite(run.costUsd);
 
 // Only known filter choices belong in the fragment. Search text can include
 // private paths or findings and stays in the current view.
@@ -239,7 +237,7 @@ function teams(run) {
         h('div', 'stack', h('code','',team.model), h('small','',team.focus)),
         fmt(team.requested),fmt(team.responded),fmt(team.usable),fmt(team.nominated),fmt(team.corroborated),
         fmt(team.inputTokens),fmt(team.outputTokens),
-        team.model?.startsWith('heimdallm/') ? (team.costUsd > 0 ? '$' + team.costUsd.toFixed(4) : '—') : 'Plan'
+        team.model?.startsWith('heimdallm/') ? dollars(team.costUsd>0 ? team.costUsd : null,true) : 'Plan'
       ]), 'team-table'),
     h('p', 'panel-copy', 'Nominations are distinct suggestions before teams combine their results. Corroborated counts findings supported by a team member. Several teams can support the same finding. Plan usage has no dollar estimate.'));
 }
@@ -858,7 +856,8 @@ export function reviewDetail(ctx, id) {
         h('div', 'stack', h('strong','', rule.name), h('code','',rule.path), h('p','',rule.reason))))));
   const usage=[
     run.number > 0 && h('div', 'split',
-      panel('Sleipnir usage', active && muted(priorUsage ? 'Earlier passes' : 'Pending'), h('dl', 'settings-list',
+      panel('Sleipnir usage', active ? muted(priorUsage ? 'Earlier passes' : 'Pending') :
+        attemptsButton(ctx,project,run), h('dl', 'settings-list',
         item('Models', modelList(run)),
         (!active || priorUsage) && [item(run.coverage?.parallel?'Worker replies':'Workers observed', usageCount(run.workers)), item('Input tokens', usageCount(run.inputTokens)),
           item('Response tokens', usageCount(run.outputTokens)),

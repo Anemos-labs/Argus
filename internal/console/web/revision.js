@@ -1,5 +1,6 @@
 import {h, icon, anchor, sourceURL, button, badge, modal, note, panel, fmt, table, field, relative} from './ui.js';
 import {verificationChecklist, recordedChecks} from './supplyverify.js';
+import {changeSize, pastUsage, priorWorkload, reviewerPlan} from './workload.js';
 
 const commit = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
 const endpoint = project => 'projects/' + encodeURIComponent(project.id);
@@ -126,7 +127,8 @@ function reviewHistory(history,paid,dialog,leave) {
     });
     return h('div','',
       h('strong','inline',icon('clock',16),label,badge(result,'neutral',false)),
-      h('div','inline',link,relative(run.createdAt)));
+      h('div','inline',link,relative(run.createdAt)),
+      run.finishedAt && pastUsage(run));
   }
   return h('div','revision-history',
     history.map(entry),
@@ -440,6 +442,10 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
       h('div','inline',h('strong','inline',icon('reviews'),project.repo + ' #' + number),
         badge(preview.private ? 'Private' : 'Public','neutral',false),
         restricted && badge('Approval required','neutral',false),preview.draft && badge('Draft','neutral',false)),
+      changeSize(preview),
+      allowed && h('strong','inline revision-audience',icon(restricted?'shield':'eye',16),
+        restricted ? publish ? scope : 'Local findings' : 'GitHub comments',
+        publish && !preview.private && badge('Publicly visible','amber',false)),
       h('small','','Head commit'), h('code','',preview.head),
       h('small','inline','Base commit · ',h('bdi','',preview.baseRef)), h('code','',preview.base));
     const approve = h('input',{type:'checkbox',required:true,autocomplete:'off',onchange:update});
@@ -459,16 +465,14 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
           h('p','','Argus sends the changes and selected code, tests and documentation from this revision to the provider.'),
           preview.earlierCode && h('p','','Source history is on. The provider may also receive earlier versions of changed files, including deleted code.'),
           preview.discussionContext && h('p','','Discussion context is on. The provider may receive earlier Argus titles and short maintainer replies from resolved threads on this PR.'),
-          paid && ctx.system.runtime === 'file-only' && h('p','',
-            'A one-pass PR gets 8 reviewers and '+fmt(project.models.length)+(project.models.length===1?' final check.':' final checks.')+
-            ' Larger changes share up to '+fmt(project.team)+' concurrent reviewers, at most 8 per file. Each pass may use one extra model request to select context.'),
-          paid ? h('p','','Heimdallm receives source context and may charge for each pass. ' +
-            'Heimdallm automatically runs as many passes as needed. All passes share one budget. Requests in flight can exceed it.') :
+          paid && ctx.system.runtime === 'file-only' && reviewerPlan(project,preview),
+          paid ? h('p','','Heimdallm automatically runs as many passes as needed. All passes share one budget. Requests in flight can exceed it.') :
             field('Maximum review passes',limit,h('span',{id:'revision-pass-hint'},
-              '1–1,000 passes. Large changes may need more than one. Astra uses quota per pass and has no dollar limit.'))),
-        restricted ? h('div','',h('strong','inline',icon('shield',16),publish ? scope : 'Local findings'),
+              '1–1,000 passes. Large changes may need more than one. Astra uses quota per pass and has no dollar limit.')),
+          priorWorkload(ctx,project,preview)),
+        restricted ? h('div','',
           h('p','',restriction),h('p','',publish ? restrictedReportHelp(threads) : localFindings)) :
-          allowed && h('div','',h('strong','inline',icon('eye',16),'GitHub comments'),
+          allowed && h('div','',
             h('p','','Argus can publish comments on GitHub. Eligible project memories may be included.'))),
       allowed && restricted && fixtureNotice(preview.fixturePaths),
       replacement && note('A newer review of these commits confirmed the test deletions. The earlier checklist has been retired.'),

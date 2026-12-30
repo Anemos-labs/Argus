@@ -390,3 +390,92 @@ test('a withheld assignment links only a verified line on the reviewed commit',a
   assert.equal(await list.getByRole('link').count(),0);
   assert.deepEqual(posts(calls),[]);
 });
+
+function usageState() {
+  const state=fixture(),project=state.projects[0];
+  Object.assign(state.system,{heimdallm:true,runtime:'file-only'});
+  Object.assign(project,{models:['heimdallm/lyra/slot-1'],budget:7.25,timeoutMinutes:65,team:128});
+  const past=(number,ago,seconds,options={})=>{
+    const time=delta=>new Date(Date.now()-(ago*60+delta)*1000).toISOString();
+    return {id:'r'+ago,projectId:project.id,repo:project.repo,number,models:project.models,
+      createdAt:time(seconds+10),startedAt:time(seconds),finishedAt:time(0),status:'completed',
+      head:number.toString(16).padEnd(40,'a'),base:'b'.repeat(40),baseRef:'main',team:128,depth:'standard',
+      coverage:{parallel:true,paths:1,verified:1,planned:1,started:1,completed:1,binary:0,excluded:0},
+      inputTokens:10000,outputTokens:550,costUsd:0.0000065,providerTurns:10,workers:8,
+      findings:[],reason:'manual',...options};
+  };
+  const first=past(34,10,30);
+  state.runs=[first,past(34,20,900),past(32,30,54,{costUsd:0.000002,providerTurns:12}),
+    past(33,40,35,{costUsd:0.000004,inputTokens:15000})];
+  return {state,past};
+}
+
+const size={files:1,commits:3,additions:37,deletions:0};
+const previewSize=call=>call.target===preview ? {json:revision(31,{size})} : undefined;
+
+test('approval shows GitHub size, audience and matched recent evidence before spending credits',async t=>{
+  const {state,past}=usageState();
+  const invalid=[
+    {repo:'Atlas/client'},{projectId:'p2'},{models:[]},{models:['heimdallm/lyra/slot-3']},
+    {team:8},{depth:'deep'},{panel:true},{discussionContext:true},{earlierCode:true},{restricted:true},
+    {status:'partial'},{status:'failed'},{base:'broken'},{head:'0'.repeat(40)},{finishedAt:null},
+    {coverage:{paths:1,verified:0,started:1}},{coverage:{paths:2,verified:2,started:1}},
+    {number:31,head:'d'.repeat(40)},{number:0},{startedAt:null}
+  ];
+  state.runs.push(...invalid.map((extra,index)=>past(100+index,50+index,700,extra)));
+  const {page,calls}=await session(t,{state,respond:previewSize});
+  await page.evaluate(axe.source);
+  const dialog=await confirmReview(page);
+  const scope=dialog.getByRole('group',{name:'GitHub change size'});
+  assert.match(await scope.innerText(),/1 changed file\s*3 commits\s*\+37\s*−0/);
+  await dialog.getByText(/One pass uses 8 reviewers and 1 final check/).waitFor();
+  await dialog.getByText('3 similar PRs · 35s median active time').click();
+  const evidence=dialog.locator('.workload-evidence');
+  assert.deepEqual(await evidence.locator('dd').allTextContents(),['1','10','10,550','$0.000004']);
+  assert.match(await evidence.innerText(),/#34, #32, #33/);
+  assert.doesNotMatch(await evidence.innerText(),/#31|#10\d/);
+  assert.equal(await role(dialog,'Start review').isDisabled(),true);
+  for (const width of [1300,320]) {
+    await page.setViewportSize({width,height:760});
+    await dialog.evaluate(el=>el.scrollTo(0,0));
+    assert.deepEqual(await auditLayout(page),[]);
+    const audience=await dialog.getByText('GitHub comments',{exact:true}).boundingBox();
+    const footer=await dialog.locator('.revision-footer').boundingBox();
+    assert.ok(audience.y+audience.height<footer.y);
+  }
+  await dialog.getByLabel(/I approve reviewing PR/).check();
+  await role(dialog,'Start review').click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(posts(calls),[[preview,{number:31}],['/api/projects/p1/run',{permit:'synthetic-approval-31',number:31}]]);
+});
+
+test('approval can show one observation without implying a quote or a complete bill',async t=>{
+  const {state,past}=usageState();
+  state.runs=[past(99,2,1,{providerTurns:undefined,inputTokens:0,outputTokens:0,costUsd:0}),
+    past(31,1,20,{head:'a'.repeat(40)})];
+  const {page}=await session(t,{state,respond:previewSize});
+  const dialog=await confirmReview(page);
+  await dialog.getByText('1 similar PR · 1s active time').click();
+  assert.deepEqual(await dialog.locator('.workload-evidence dt').allTextContents(),['Passes started']);
+  const text=await dialog.locator('.attempt-usage').innerText();
+  assert.match(text,/20s active.*1 pass.*10 provider turns.*\$0.000007 reported/);
+  assert.doesNotMatch(text,/median|estimate/);
+});
+
+test('missing, zero or malformed file counts never imply planned coverage or price',async t=>{
+  const {state}=usageState();
+  const sizes=[undefined,{files:-1},{files:'1'},{files:0,commits:2},{files:2,commits:-1,additions:9}];
+  const {page,calls}=await session(t,{state,respond:call=>call.target===preview ?
+    {json:revision(31,{size:sizes.shift(),restricted:true,private:false,githubReports:true,githubThreads:true})}:undefined});
+  for(let i=0;i<5;i++) {
+    const dialog=await confirmReview(page);
+    assert.equal(await dialog.locator('.workload-history').count(),0);
+    assert.equal(await dialog.locator('.line-balance').count(),0);
+    assert.equal(await dialog.locator('.change-size').count(),i<3?0:1);
+    if(i===3) assert.match(await dialog.locator('.change-size').innerText(),/0 changed files/);
+    await dialog.getByText('Publicly visible',{exact:true}).waitFor();
+    await role(dialog,'Cancel').click();
+    await dialog.waitFor({state:'hidden'});
+  }
+  assert.equal(posts(calls).length,5);
+});

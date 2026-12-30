@@ -855,3 +855,57 @@ func TestReclassifiedTestRemovalsRetireOldChecklist(t *testing.T) {
 		})
 	}
 }
+
+func TestPreviewSizeUsesGitHubCountsWithoutChangingThePermit(t *testing.T) {
+	f := newGitHubConsole(t)
+	f.register(71, "Atlas/Beacon", 200)
+	first := f.preview(atlasAPI, 23)
+	if first.Size != nil || !first.Allowed {
+		t.Fatal("missing size changed the availability of a preview")
+	}
+	f.remote.mu.Lock()
+	f.remote.editPR = func(pr *github.PullRequest) {
+		// Exercise the GitHub wire names independently of the UI response.
+		if json.Unmarshal([]byte(`{"changed_files":29,"additions":0,"deletions":218,"commits":3}`), pr) != nil {
+			panic("bad fixture")
+		}
+	}
+	f.remote.mu.Unlock()
+	v := f.preview(atlasAPI, 23)
+	if v.Size == nil || v.Size.Files != 29 || v.Size.Commits == nil || *v.Size.Commits != 3 ||
+		v.Size.Additions == nil || *v.Size.Additions != 0 || v.Size.Deletions == nil || *v.Size.Deletions != 218 {
+		t.Fatalf("preview lost counts %#v", v.Size)
+	}
+	if v.Head != first.Head || v.Base != first.Base || v.PolicyRevision != first.PolicyRevision {
+		t.Fatal("counts changed the approved revision")
+	}
+	extra := approvedRun(v)
+	extra["size"] = v.Size
+	f.call(atlasAPI+"run", extra, 400)
+	f.call(atlasAPI+"run", approvedRun(v), 200)
+	work := f.next()
+	if work.job.Approval == nil || work.job.Approval.Head != v.Head || work.job.Approval.Base != v.Base {
+		t.Fatal("revision was not bound to the original commits")
+	}
+	work.result <- review.Outcome{Status: "completed"}
+	f.idle()
+}
+
+func TestPreviewSizeTreatsAbsentOrInvalidCountsAsUnknown(t *testing.T) {
+	zero, one, negative := 0, 1, -1
+	for _, tc := range []struct {
+		pr   github.PullRequest
+		want *revisionSize
+	}{
+		{github.PullRequest{Additions: &one, Commits: &one}, nil},
+		{github.PullRequest{ChangedFiles: &negative}, nil},
+		{github.PullRequest{ChangedFiles: &zero, Additions: &one, Deletions: &one}, &revisionSize{}},
+		{github.PullRequest{ChangedFiles: &one, Additions: &zero}, &revisionSize{Files: 1}},
+		{github.PullRequest{ChangedFiles: &one, Additions: &negative, Deletions: &one, Commits: &one}, &revisionSize{Files: 1, Commits: &one}},
+		{github.PullRequest{ChangedFiles: &one, Additions: &zero, Deletions: &zero, Commits: &zero}, &revisionSize{Files: 1, Additions: &zero, Deletions: &zero}},
+	} {
+		if got := previewSize(&tc.pr); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("previewSize() = %#v, want %#v", got, tc.want)
+		}
+	}
+}

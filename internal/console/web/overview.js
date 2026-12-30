@@ -3,7 +3,8 @@ import {connectButton, runControl, reviewNotice, reviewerAvailable} from './proj
 import {automaticUsage, projectDelivery, providerChanging} from './automation.js';
 import {registrationButton} from './registration.js';
 import {serviceStatus} from './readiness.js';
-import {reviewTable, reviewRanges, reviewPeriod, reviewsPath, measuredTokens, reportedCost} from './reviews.js';
+import {reviewTable, reviewRanges, reviewPeriod, reviewsPath} from './reviews.js';
+import {measuredTokens, reportedCost, dollars} from './usage.js';
 import {latestReviews, safeguardsOverview} from './triage.js';
 import {finishedWithGaps} from './revision.js';
 import {liveActivity} from './live.js';
@@ -173,7 +174,7 @@ function usage(reviews, pending) {
   if (!billed.length) return [tokens, measured.length ? 'Reported by ' + plural(measured.length,'run') :
     pending ? 'Awaiting usage' : 'No usage reported'];
   const cost = billed.reduce((sum,r)=>sum+r.costUsd,0);
-  return [tokens, (cost < 0.01 ? '<$0.01' : '$'+cost.toFixed(2)) +
+  return [tokens, dollars(cost) +
     ' from ' + plural(billed.length,'paid run')];
 }
 
