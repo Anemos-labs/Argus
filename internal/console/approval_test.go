@@ -174,6 +174,43 @@ func TestApprovalPreviewReflectsProviderChangeBeforePreview(t *testing.T) {
 	f.idle()
 }
 
+func TestEarlierCodeSavedOnceAndBoundToApproval(t *testing.T) {
+	f := newGitHubConsole(t)
+	f.register(71, "Atlas/Beacon", 200)
+	start := f.state().project(t, "71-701")
+	first := f.preview(atlasAPI, 31)
+	if start.EarlierCode || first.EarlierCode {
+		t.Fatal("history on by default")
+	}
+	edit := settingsEdit(start)
+	edit.EarlierCode = true
+	f.call(atlasSettings, edit, 200)
+	f.call(atlasAPI+"run", approvedRun(first), 409)
+	current := f.state().project(t, "71-701")
+	for _, number := range []int{31, 32} {
+		preview := f.preview(atlasAPI, number)
+		if !preview.EarlierCode || preview.PolicyRevision != current.PolicyRevision || preview.PolicyRevision == first.PolicyRevision {
+			t.Fatal("missing project choice")
+		}
+		f.call(atlasAPI+"run", approvedRun(preview), 200)
+		work := f.next()
+		if !work.cfg.EarlierCode || !f.s.currentPolicy(current.Project, work.job.ID) || f.s.currentPolicy(start.Project, work.job.ID) {
+			t.Fatal("wrong policy on dispatch")
+		}
+		work.result <- review.Outcome{Status: "completed"}
+		if !f.idle().Runs[0].EarlierCode {
+			t.Fatal("missing dispatched history setting in the saved review")
+		}
+	}
+	f.remote.mu.Lock()
+	f.remote.repos[0].Private = false
+	f.remote.mu.Unlock()
+	f.register(71, "Atlas/Beacon", 200)
+	if f.state().project(t, "71-701").EarlierCode {
+		t.Fatal("history opt-in survived a visibility change")
+	}
+}
+
 func TestApprovalExactRevisionSingleUse(t *testing.T) {
 	f := newGitHubConsole(t)
 	f.register(71, "Atlas/Beacon", 200)

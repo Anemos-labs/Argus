@@ -34,6 +34,7 @@ const (
 )
 
 type Policy struct {
+	EarlierCode   bool          `json:"earlierCode,omitempty"`
 	FixturePaths  []string      `json:"fixturePaths,omitempty"`
 	GitHubReports bool          `json:"githubReports,omitempty"`
 	Gate          string        `json:"gate"`
@@ -96,19 +97,20 @@ func (p Project) scope() memory.Scope {
 func projectID(installation, id int64) string { return fmt.Sprintf("%d-%d", installation, id) }
 
 type Run struct {
-	Feedback   []FindingFeedback `json:"feedback,omitempty"`
-	Models     []string          `json:"models"`
-	Panel      bool              `json:"panel,omitempty"`
-	ID         string            `json:"id"`
-	ProjectID  string            `json:"projectId"`
-	Repo       string            `json:"repo"`
-	Number     int               `json:"number"`
-	Reason     string            `json:"reason"`
-	CreatedAt  time.Time         `json:"createdAt"`
-	StartedAt  *time.Time        `json:"startedAt"`
-	FinishedAt *time.Time        `json:"finishedAt"`
-	Depth      string            `json:"depth"`
-	Team       int               `json:"team"`
+	EarlierCode bool              `json:"earlierCode,omitempty"`
+	Feedback    []FindingFeedback `json:"feedback,omitempty"`
+	Models      []string          `json:"models"`
+	Panel       bool              `json:"panel,omitempty"`
+	ID          string            `json:"id"`
+	ProjectID   string            `json:"projectId"`
+	Repo        string            `json:"repo"`
+	Number      int               `json:"number"`
+	Reason      string            `json:"reason"`
+	CreatedAt   time.Time         `json:"createdAt"`
+	StartedAt   *time.Time        `json:"startedAt"`
+	FinishedAt  *time.Time        `json:"finishedAt"`
+	Depth       string            `json:"depth"`
+	Team        int               `json:"team"`
 	review.Outcome
 }
 

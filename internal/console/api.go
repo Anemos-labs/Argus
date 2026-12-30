@@ -539,6 +539,7 @@ func (s *Service) saveRegistration(w http.ResponseWriter, r *http.Request, insta
 		}
 		if existing.Private != p.Private {
 			existing.GitHubReports = false
+			existing.EarlierCode = false
 		}
 		existing.Branch, existing.Private = p.Branch, p.Private
 		if !p.Private {

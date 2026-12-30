@@ -199,6 +199,25 @@ async function setup(t,project={},system={}) {
   return {...context,dialog,edit,watch:page.getByRole('region',{name:'Outbound PR checks'})};
 }
 
+test('source history is a saved choice and discloses deleted code before enabling it',async t=>{
+  const {page,edit,dialog,calls}=await setup(t);
+  const history=dialog.getByRole('checkbox',{name:/Include earlier versions of changed files/});
+  await edit();
+  assert.equal(await history.isChecked(),false);
+  await history.check();
+  await dialog.getByText('Source history on',{exact:true}).waitFor();
+  await dialog.getByText(/include code you deleted/).waitFor();
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved({earlierCode:true})]);
+  await page.getByText('Earlier versions included when available').waitFor();
+  await edit();
+  assert.equal(await history.isChecked(),true);
+  await history.uncheck();
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved({earlierCode:true}),saved({earlierCode:false})]);
+  await page.getByText('Current PR only',{exact:true}).waitFor();
+});
+
 async function discardPolicy(page) {
   const editor=page.getByRole('dialog',{name:'Review settings'});
   await role(editor,'Cancel').click();

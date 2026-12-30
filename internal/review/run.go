@@ -31,6 +31,7 @@ type Config struct {
 	Calibrated, Balanced                       bool
 	Restricted                                 bool
 	FileOnly                                   bool
+	EarlierCode                                bool
 	FixturePaths                               []string
 	GitHubReports, ReportPrivate               bool
 	RelatedPaths                               []string

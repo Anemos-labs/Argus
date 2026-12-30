@@ -440,9 +440,13 @@ function reviewSources({sources:s,number}) {
       groups.map(([label,n])=>h('div','',h('dt','',label),h('dd','',fmt(n||0))))),
     h('p','result-reasons',total>0 ?
       fmt(total)+(total===1?' excerpt prepared':' excerpts prepared')+' from the PR revision. Counts can repeat across passes. Only verified changes count toward coverage.' :
-      'Argus prepared no extra excerpts for this review.',
+      'Argus prepared no extra excerpts from the PR revision.',
       s.limited===true && ' Some files exceeded search limits.',
       s.clipped===true && ' Only a selection fit alongside the changes.'),
+    s.earlierEnabled===true && (s.earlier===undefined || validCount(s.earlier)) && h('p','result-reasons',
+      s.earlier>0 ? 'Source history added '+fmt(s.earlier)+(s.earlier===1?' earlier excerpt.':' earlier excerpts.') :
+        'Source history was on. No earlier excerpts were included.',
+      s.earlierLimited===true && ' The history search reached its limit.'),
     validCount(s.searchPlans) && s.searchPlans>0 && h('p','result-reasons',
       s.lookups>0 ? 'Model requests returned new excerpts for '+fmt(s.matched||0)+' of '+fmt(s.lookups)+' lookups.' :
         s.searchUnavailable===s.searchPlans ? 'Argus used the automatic selection alone.' : 'The model requested no additional excerpts.',
