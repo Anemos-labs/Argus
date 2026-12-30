@@ -3,6 +3,7 @@ package console
 import (
 	"bytes"
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -25,10 +26,15 @@ func TestScanProjectEndpoint(t *testing.T) {
 	in["base"] = req.Base
 	f.call("/api/projects/71-702/map/scan", in, 409)
 	f.call("/api/projects/71-799/map/scan", in, 404)
-	saved := f.cookie
-	f.cookie = nil
-	f.call(endpoint, in, 401)
-	f.cookie = saved
+	guest := httptest.NewRequestWithContext(t.Context(), "POST", "http://localhost:3700"+endpoint, strings.NewReader("{}"))
+	guest.Header.Set("Content-Type", "application/json")
+	guest.Header.Set("Origin", "http://localhost:3700")
+	guest.Header.Set("X-Argus", "1")
+	denied := httptest.NewRecorder()
+	f.api.ServeHTTP(denied, guest)
+	if denied.Code != 401 {
+		t.Fatal("unauthenticated scan returned", denied.Code)
+	}
 	f.call(endpoint, nil, 405)
 	for _, field := range []string{"repo", "dir", "paths", "cacheDir", "head", "installation", "fixturePaths"} {
 		in[field] = "other"
