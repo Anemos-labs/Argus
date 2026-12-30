@@ -45,12 +45,13 @@ func TestOptionalChecksAndReactionsUseSeparateTokens(t *testing.T) {
 			var body struct {
 				Name, Status string
 				Head         string `json:"head_sha"`
+				Reference    string `json:"external_id"`
 				Output       checkOutput
 			}
 			d := json.NewDecoder(r.Body)
 			d.DisallowUnknownFields()
 			if r.Method != http.MethodPost || auth != "Bearer checks" || d.Decode(&body) != nil ||
-				body.Name != CheckName || body.Head != sha || body.Status != "in_progress" || body.Output != checkStages["fetch"] {
+				!strings.HasPrefix(body.Reference, "argus-") || body.Name != CheckName || body.Head != sha || body.Status != "in_progress" || body.Output != checkStages["fetch"] {
 				t.Error("incorrect check creation")
 			}
 			w.WriteHeader(201)
@@ -89,7 +90,7 @@ func TestOptionalChecksAndReactionsUseSeparateTokens(t *testing.T) {
 	if _, err := c.StartCheck(ctx, repo, sha); !errors.Is(err, errScope) {
 		t.Error("publishing client could start a check")
 	}
-	if err := c.FinishCheck(ctx, repo, 1, CheckPassed, "ok"); !errors.Is(err, errScope) {
+	if err := (&CheckRun{client: c, repo: repo, id: 1}).Finish(ctx, CheckPassed, "ok"); !errors.Is(err, errScope) {
 		t.Error("publishing client could finish a check")
 	}
 	if tokens.Load() != 1 {
@@ -111,18 +112,18 @@ func TestOptionalChecksAndReactionsUseSeparateTokens(t *testing.T) {
 	if _, err := check.StartCheck(ctx, repo, "short"); !errors.Is(err, errInput) {
 		t.Error("check allowed abbreviated SHA")
 	}
-	if err := check.FinishCheck(ctx, repo, 1, "unknown", "ok"); !errors.Is(err, errInput) {
+	if err := (&CheckRun{client: check, repo: repo, id: 1}).Finish(ctx, "unknown", "ok"); !errors.Is(err, errInput) {
 		t.Error("unsupported conclusion accepted")
 	}
-	if err := check.FinishCheck(ctx, repo, 0, CheckPassed, "ok"); !errors.Is(err, errInput) {
+	if err := (&CheckRun{client: check, repo: repo}).Finish(ctx, CheckPassed, "ok"); !errors.Is(err, errInput) {
 		t.Error("zero ID accepted")
 	}
 	for i, summary := range []string{"0 blocking findings.", "![image](https://example.invalid/)", strings.Repeat("a ", 200), "@team\nsecond line", "bad#value"} {
-		id, err := check.StartCheck(ctx, repo, sha)
-		if err != nil || id != 314 {
+		run, err := check.StartCheck(ctx, repo, sha)
+		if err != nil || run == nil || run.id != 314 {
 			t.Fatalf("start check: %v", err)
 		}
-		if err := check.FinishCheck(ctx, repo, id, reasons[i], summary); err != nil {
+		if err := run.Finish(ctx, reasons[i], summary); err != nil {
 			t.Fatalf("finish check: %v", err)
 		}
 	}
@@ -143,6 +144,8 @@ func TestStartCheckRejectsWrongIdentity(t *testing.T) {
 		`{"id":1,"name":"unrelated"}`,
 		`{"id":2,"head_sha":"wrong"}`,
 		`{"id":3,"app":{"id":33}}`,
+		`{"id":3,"external_id":"other"}`,
+		`{"id":3,"status":"completed"}`,
 	}
 	var posts atomic.Int32
 	a := apiFixture(t, func(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +160,7 @@ func TestStartCheckRejectsWrongIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range responses {
-		if id, err := c.StartCheck(t.Context(), "org/repo", strings.Repeat("b", 40)); !errors.Is(err, errResponse) || id != 0 {
+		if run, err := c.StartCheck(t.Context(), "org/repo", strings.Repeat("b", 40)); !errors.Is(err, errResponse) || run != nil {
 			t.Error("mismatched check response accepted")
 		}
 	}
@@ -213,18 +216,19 @@ func TestProgressUpdatesOnlyExistingCheckOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	ordinary := Client{app: a, scope: scope{11, repo, publish}}
-	if !errors.Is(ordinary.UpdateCheck(ctx, repo, 314, "review"), errScope) ||
-		!errors.Is(c.UpdateCheck(ctx, "org/other", 314, "review"), errScope) ||
-		!errors.Is(c.UpdateCheck(ctx, repo, -1, "review"), errInput) {
+	if !errors.Is((&CheckRun{client: &ordinary, repo: repo, id: 314}).Update(ctx, "review"), errScope) ||
+		!errors.Is((&CheckRun{client: c, repo: "org/other", id: 314}).Update(ctx, "review"), errScope) ||
+		!errors.Is((&CheckRun{client: c, repo: repo, id: -1}).Update(ctx, "review"), errInput) {
 		t.Error("invalid check update permitted")
 	}
+	run := &CheckRun{client: c, repo: repo, id: 314}
 	for _, stage := range []string{"unknown", "review\nprivate.go", "publish", "finalize", "success", ""} {
-		if !errors.Is(c.UpdateCheck(ctx, repo, 314, stage), errInput) {
+		if !errors.Is(run.Update(ctx, stage), errInput) {
 			t.Error("accepted unknown stage")
 		}
 	}
 	for _, stage := range []string{"map", "inventory", "search", "review", "synthesis"} {
-		if err := c.UpdateCheck(ctx, repo, 314, stage); err != nil {
+		if err := run.Update(ctx, stage); err != nil {
 			t.Fatal(err)
 		}
 	}

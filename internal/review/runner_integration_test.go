@@ -116,6 +116,7 @@ func newPipelineHistory(t *testing.T) pipelineHistory {
 	write("label.py", "LABEL = 'current'")
 	write("ui.py", "from quota import available\nSTATUS = available(2)")
 	h.main = commit("Advance the target after the PR fork")
+	run("branch", "stable", h.main)
 	return h
 }
 
@@ -249,19 +250,25 @@ cat <<'EVENTS'
 const pipelineReply = "Intentional: The earlier minimum included two items."
 
 type pipelineAPI struct {
-	t                   *testing.T
-	h                   pipelineHistory
-	tc                  pipelineCase
-	mu                  sync.Mutex
-	branches, prs       int
-	scopes              []string
-	checkHead, finished string
-	reviews             []github.Review
-	walks               []string
+	t                                    *testing.T
+	h                                    pipelineHistory
+	tc                                   pipelineCase
+	mu                                   sync.Mutex
+	branches, prs                        int
+	scopes                               []string
+	checkHead, checkRef, finished        string
+	attempts, confirmations, targetReads int
+	reviews                              []github.Review
+	walks                                []string
 }
 
 func (a *pipelineAPI) target() (string, string) {
-	if a.tc.change == "release" {
+	switch a.tc.change {
+	case "target-ahead", "target-moved-again":
+		return "stable", a.h.fork
+	case "default-ahead":
+		return "main", a.h.fork
+	case "release":
 		return "release", a.h.fork
 	}
 	return "main", a.h.main
@@ -378,7 +385,7 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasPrefix(suffix, "/check-runs"):
 		want = "checks"
-	case suffix == "/branches/main" || a.tc.number == 0:
+	case suffix == "/branches/main" || suffix == "/branches/stable" || a.tc.number == 0:
 		want = "contents"
 	case history && r.Method == "GET" && suffix == "/pulls/4":
 		want = "inbox"
@@ -420,6 +427,13 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			name = "trunk"
 		}
 		respond(github.Repository{ID: 41, FullName: pipelineRepo, DefaultBranch: name, Private: a.tc.change != "public" && a.tc.change != "wrong-mode" && (a.tc.change != "late-public" || a.prs < 2)})
+	case "GET /branches/stable":
+		a.targetReads++
+		sha := a.h.main
+		if a.tc.change == "target-moved-again" && a.targetReads > 1 {
+			sha = a.h.fork
+		}
+		respond(map[string]any{"name": "stable", "commit": map[string]string{"sha": sha}})
 	case "GET /branches/main":
 		a.branches++
 		sha := a.h.main
@@ -474,14 +488,27 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var start struct {
 			Name, Status string
 			Head         string `json:"head_sha"`
+			Reference    string `json:"external_id"`
 			Output       struct{ Title, Summary string }
 		}
-		if json.Unmarshal(b, &start) != nil || start.Name != github.CheckName || start.Status != "in_progress" || a.checkHead != "" || start.Output.Title != "Preparing the review" {
+		if json.Unmarshal(b, &start) != nil || !strings.HasPrefix(start.Reference, "argus-") || start.Name != github.CheckName || start.Status != "in_progress" || a.checkHead != "" || start.Output.Title != "Preparing the review" {
 			a.t.Error("invalid check start")
 		}
-		a.checkHead = start.Head
+		a.checkHead, a.checkRef = start.Head, start.Reference
 		respond(map[string]any{"id": 79, "name": github.CheckName, "head_sha": a.checkHead, "app": map[string]int{"id": 3}})
+	case "GET /check-runs/79":
+		a.confirmations++
+		if a.tc.change != "finish-retry" || a.attempts != 1 || a.confirmations != 1 {
+			a.t.Error("unexpected check confirmation")
+		}
+		respond(map[string]any{"id": 79, "name": github.CheckName, "head_sha": a.checkHead, "app": map[string]int{"id": 3},
+			"external_id": a.checkRef, "status": "in_progress", "conclusion": nil, "completed_at": nil})
 	case "PATCH /check-runs/79":
+		a.attempts++
+		if a.tc.change == "finish-retry" && a.attempts == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		var finish struct {
 			Status, Conclusion string
 			Output             struct{ Title, Summary string }
@@ -664,6 +691,10 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 		t.Fatal("expected exactly one locally rewritten checkout with a scoped read token")
 	}
 	body, err := os.ReadFile(filepath.Join(dir, "prompt"))
+	targetRef, target := a.target()
+	if targetRef == "stable" && a.targetReads != 2 {
+		t.Fatalf("checked the target %d times, want before work and publication", a.targetReads)
+	}
 	usedCLI := tc.number != 0 && tc.change != "wrong-ref" && tc.change != "default-moved"
 	if usedCLI {
 		if err != nil {
@@ -685,7 +716,7 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 			line = "+2|    return 2 <= items"
 		}
 		if pipelinePrivate(text) || !strings.Contains(text, a.h.fork) || !strings.Contains(text, a.head()) || !strings.Contains(text, line) ||
-			!strings.Contains(text, "badge.py") || strings.Contains(text, pipelineNote) != (tc.change != "release") {
+			!strings.Contains(text, "badge.py") || strings.Contains(text, pipelineNote) != (targetRef == "main") {
 			t.Error("unexpected fork, evidence, dependency or memory in reviewer input")
 		}
 		args, err := os.ReadFile(filepath.Join(dir, "argv"))
@@ -699,13 +730,13 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 	} else if !os.IsNotExist(err) || out.Workers != 0 {
 		t.Error("unexpected reviewer invocation")
 	}
-	if tc.number == 0 || tc.change == "release" {
+	if tc.number == 0 || target != a.h.main {
 		// Reopen the cache in a different checkout. Only the default-branch
 		// refresh should have persisted an index for this project.
 		again, e := codemap.Analyze(t.Context(), codemap.Request{Dir: a.h.origin, CacheDir: cfg.CacheDir,
 			Installation: scope.Installation, RepositoryID: scope.RepositoryID, Repo: scope.Repo, Base: a.h.main})
 		want := 5
-		if tc.change == "release" {
+		if target != a.h.main {
 			want = 0
 		}
 		if e != nil || again.Reused != want {
@@ -732,13 +763,22 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 			t.Fatalf("wanted an initial walkthrough and final update, got %d", len(a.walks))
 		}
 		if usedCLI {
-			_, target := a.target()
 			if out.Map == nil || out.Head != a.head() || out.Base != target || out.Map.Head != a.head() || out.Map.Base != target ||
-				!slices.Contains(out.Map.ImpactedPaths, "badge.py") || slices.Contains(out.Map.ImpactedPaths, "ui.py") != (tc.change != "release") ||
+				!slices.Contains(out.Map.ImpactedPaths, "badge.py") || slices.Contains(out.Map.ImpactedPaths, "ui.py") != (target == a.h.main) ||
 				slices.Contains(out.Map.ChangedPaths, "label.py") || slices.Contains(out.Map.ChangedPaths, "ui.py") {
 				t.Error("PR context included target-only edits or missed relevant callers")
 			}
 		}
+	}
+	if tc.change == "finish-denied" {
+		if out.CheckProblem != "finish" || out.CheckDecision != nil || a.attempts != 1 || len(out.Findings) == 0 {
+			t.Error("failed delivery hid the report or claimed a decision")
+		}
+	} else if out.CheckProblem != "" {
+		t.Error("unexpected delivery problem")
+	}
+	if tc.change == "finish-retry" && (a.attempts != 2 || a.confirmations != 1) {
+		t.Error("lost update was not reconciled exactly once")
 	}
 	if tc.number == 11 && tc.status == "partial" {
 		c := out.Coverage
@@ -765,7 +805,7 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 		}
 	}
 	if tc.number == 0 || usedCLI {
-		if out.Memory.Stale != 1 || out.Memory.Active != 1 || (out.Memory.Included == 1) != (tc.change != "release") {
+		if out.Memory.Stale != 1 || out.Memory.Active != 1 || (out.Memory.Included == 1) != (targetRef == "main") {
 			t.Fatal("the review did not revalidate notes against the current default branch")
 		}
 	}
@@ -877,6 +917,9 @@ func TestRunnerLocalPipeline(t *testing.T) {
 		{"partial-with-open-thread", "high", 10, "", "partial", "action_required", true},
 		{"partial-superseded", "all", 10, "head-moved", "skipped", "cancelled", false},
 		{"non-default-target", "off", 7, "release", "completed", "", true},
+		{"target-advanced-after-fork", "all", 7, "target-ahead", "completed", "failure", true},
+		{"default-advanced-after-fork", "all", 7, "default-ahead", "completed", "failure", true},
+		{"target-advanced-during-review", "all", 7, "target-moved-again", "skipped", "cancelled", false},
 		{"visibility-changed", "high", 7, "late-public", "skipped", "cancelled", false},
 		{"provenance-changed", "high", 7, "late-fork", "skipped", "cancelled", false},
 		{"superseded-head", "high", 7, "head-moved", "skipped", "cancelled", false},
@@ -889,7 +932,8 @@ func TestRunnerLocalPipeline(t *testing.T) {
 		{"unexpected-fetched-head", "all", 7, "wrong-ref", "failed", "neutral", false},
 		{"unchanged-line", "high", 7, "invalid-anchor", "partial", "neutral", false},
 		{"malformed-worker", "high", 7, "malformed", "failed", "neutral", false},
-		{"completion-denied", "high", 7, "finish-denied", "failed", "", true},
+		{"partial-delivery-retry", "all", 10, "finish-retry", "partial", "failure", true},
+		{"completion-denied", "high", 7, "finish-denied", "completed", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := pipelineAPI{t: t, h: h, tc: tc}

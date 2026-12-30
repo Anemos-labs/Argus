@@ -140,7 +140,7 @@ func TestReleaseRequiresFreshRefsAndPolicy(t *testing.T) {
 	}
 }
 
-func TestCheckCompletionFailureIsNotReportedAsSuccess(t *testing.T) {
+func TestCompletedReviewDoesNotClaimAnUnconfirmedCheck(t *testing.T) {
 	h := generate(t)
 	for _, supply := range []bool{false, true} {
 		f := h.trial(t, supply, ballots{})
@@ -149,8 +149,10 @@ func TestCheckCompletionFailureIsNotReportedAsSuccess(t *testing.T) {
 		}
 		f.api.denyFinish = true
 		out := f.runner.Run(t.Context(), f.job)
-		f.api.verify(t, out, "failed", "", 0)
-
+		f.api.verify(t, out, "completed", "", 0)
+		if out.CheckProblem != "finish" || out.CheckDecision != nil || out.Coverage == nil || out.Coverage.Verified == 0 {
+			t.Fatal("check delivery failure must be visible without discarding verified work or claiming a decision")
+		}
 	}
 }
 

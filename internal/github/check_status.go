@@ -56,12 +56,12 @@ var checkStages = map[string]checkOutput{
 	"synthesis": {"Checking reviewer responses", "Argus is checking the reviewers' evidence. More passes may follow before the final check."},
 }
 
-// UpdateCheck changes only the display text on an existing check. Even a
+// Update changes only the display text on an existing check. Even a
 // delayed update cannot set a conclusion, reopen a check or create a new one.
-func (c *Client) UpdateCheck(ctx context.Context, repo string, id int64, stage string) error {
+func (r *CheckRun) Update(ctx context.Context, stage string) error {
 	output, ok := checkStages[stage]
-	if id <= 0 || !ok {
+	if r == nil || r.client == nil || r.id <= 0 || !ok {
 		return errInput
 	}
-	return c.request(ctx, repo, checks, http.MethodPatch, fmt.Sprintf("/check-runs/%d", id), map[string]checkOutput{"output": output}, nil)
+	return r.client.request(ctx, r.repo, checks, http.MethodPatch, fmt.Sprintf("/check-runs/%d", r.id), map[string]checkOutput{"output": output}, nil)
 }

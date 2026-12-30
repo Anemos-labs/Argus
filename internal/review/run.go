@@ -100,6 +100,7 @@ type Outcome struct {
 	BaseRef          string               `json:"baseRef,omitempty"`
 	CostUSD          float64              `json:"costUsd"`
 	GateConclusion   string               `json:"gateConclusion,omitempty"`
+	CheckProblem     string               `json:"checkProblem,omitempty"`
 	PolicyFailures   []policy.Failure     `json:"policyFailures"`
 
 	Status  string          `json:"status"`
@@ -210,12 +211,12 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 	var gh *github.Client
 	var walk int64
 	var report *Report
-	var check, metadata *github.Client
-	var checkID int64
+	var metadata *github.Client
+	var check *github.CheckRun
 	stage := rn.stage
 	var stopUpdates func()
 	defer func() {
-		if checkID == 0 {
+		if check == nil {
 			return
 		}
 		rn.stage("finalize")
@@ -230,9 +231,12 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 		finishCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer stop()
 		reason, summary := gateDecision(rn.Cfg.Gate, out)
-		if check.FinishCheck(finishCtx, j.Repo, checkID, reason, summary) != nil {
-			out.Status = "failed"
-			out.Message = "GitHub could not finalize the required check. Review the current revision again."
+		if check.Finish(finishCtx, reason, summary) != nil {
+			// Check delivery and review coverage are separate. Preserve the
+			// verified report and never claim a conclusion GitHub did not confirm.
+			if deliver {
+				out.CheckProblem = "finish"
+			}
 			return
 		}
 		out.GateConclusion = reason.Conclusion()
@@ -331,16 +335,15 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 	}
 	if pr != nil {
 		if rn.Cfg.Gate != "" && rn.Cfg.Gate != "off" {
-			check, err = rn.App.ChecksClientFor(ctx, j.Installation, j.Repo)
+			checks, err := rn.App.ChecksClientFor(ctx, j.Installation, j.Repo)
 			if err == nil {
-				checkID, err = check.StartCheck(ctx, j.Repo, pr.Head.SHA)
+				check, err = checks.StartCheck(ctx, j.Repo, pr.Head.SHA)
 			}
-			if err != nil || checkID == 0 {
-				return fail("Could not start the required check. Verify Checks write permission.")
+			if err != nil || check == nil {
+				out.CheckProblem = "start"
+				return fail("Argus could not confirm the check started. Check the GitHub App's Checks write permission and this commit on GitHub.")
 			}
-			stage, stopUpdates = rn.withCheckProgress(ctx, func(request context.Context, stage string) error {
-				return check.UpdateCheck(request, j.Repo, checkID, stage)
-			})
+			stage, stopUpdates = rn.withCheckProgress(ctx, check.Update)
 			defer stopUpdates()
 		}
 		if !out.Restricted {
@@ -372,10 +375,17 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 	}
 	// Keep the finer setup timings local. GitHub already shows preparation.
 	rn.stage("checkout")
-	mergeBase, err := checkout(ctx, token, j.Repo, defaultBranch, trusted, src, pr)
-	if err != nil {
-		return fail("The checkout could not be verified. The branch may have moved.")
+	revision, err := checkout(ctx, token, j.Repo, defaultBranch, trusted, src, pr)
+	if err == errTargetMismatch {
+		return fail("GitHub's PR base did not match the target branch or a single common ancestor. Refresh the PR before retrying.")
 	}
+	if err != nil {
+		return fail("Argus could not fetch and verify the selected commits. No AI review started.")
+	}
+	mergeBase := revision.mergeBase
+	// Keep the approved base, never substitute code from a later target tip.
+	// When the two differ, validate that extra ref before work and publication.
+	advanced := pr != nil && revision.target != pr.Base.SHA
 	stage("map")
 	progress("Mapping dependencies against verified Git objects.")
 	// Only default-branch objects can establish memory evidence. Project access
@@ -387,6 +397,15 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 	} else if current, e := reader.BranchSHA(ctx, j.Repo, defaultBranch); e != nil || current != trusted {
 		return finish("skipped", "The default branch changed during checkout. Refresh the map.")
 	}
+	if advanced && pr.Base.Ref != defaultBranch {
+		tip, e := reader.BranchSHA(ctx, j.Repo, pr.Base.Ref)
+		if e != nil {
+			return fail("Could not verify the target branch. No AI review started.")
+		}
+		if tip != revision.target {
+			return finish("skipped", "The target branch changed during checkout. Refresh the PR.")
+		}
+	}
 	scope := memory.Scope{Installation: j.Installation, RepositoryID: j.RepositoryID, Repo: j.Repo}
 	req := codemap.Request{Dir: src, CacheDir: rn.Cfg.CacheDir, RepositoryID: j.RepositoryID,
 		Repo: j.Repo, Installation: j.Installation, Base: trusted, Progress: rn.MapProgress}
@@ -397,7 +416,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 		req.RecentChanges = true
 		req.CaptureReviewLinks = func(g codemap.ReviewLinks) { reviewGraph = g }
 		req.ExcludePattern = func(p string) bool { return IsFixturePath(rn.Cfg.FixturePaths, p) }
-		if pr.Base.Ref != repo.DefaultBranch {
+		if pr.Base.Ref != repo.DefaultBranch || advanced {
 			req.CacheDir = filepath.Join(dir, "target-cache")
 		}
 	}
@@ -541,6 +560,15 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 	if currentRepo.ID != repo.ID || currentRepo.DefaultBranch != repo.DefaultBranch || currentRepo.Private != repo.Private ||
 		!admitted(j, latest, currentRepo, rn.Cfg.FileOnly) {
 		return finish("skipped", "Project access, visibility or review authorization changed. Preview the current revision again.")
+	}
+	if advanced {
+		tip, e := reader.BranchSHA(ctx, j.Repo, pr.Base.Ref)
+		if e != nil {
+			return fail("Could not recheck the target branch before publishing.")
+		}
+		if tip != revision.target {
+			return finish("skipped", "The target branch changed. Stale results were withheld.")
+		}
 	}
 	if out.Memory.Included > 0 {
 		target, e := reader.BranchSHA(ctx, j.Repo, currentRepo.DefaultBranch)

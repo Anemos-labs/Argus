@@ -12,7 +12,7 @@ import {discussionStatus, replyShortfall, reviewOutcome} from './outcome.js';
 import {checkThreads, replyHelp} from './threadcheck.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
-import {reviewSafety, recordedCheck, oldBuildCheck, finishedWithGaps, coverageOmissions} from './revision.js';
+import {reviewSafety, recordedCheck, oldBuildCheck, finishedWithGaps, coverageOmissions, checkProblem} from './revision.js';
 import {latestReviews, queueNavigation} from './triage.js';
 import {queueTime, replacementPasses, runProgress} from './live.js';
 import {stageBreakdown} from './stagetimes.js';
@@ -536,7 +536,10 @@ export function reviewDetail(ctx, id, query) {
   const canReport=!archived(run) && !ctx.demo && ctx.system.github && ctx.system.githubReports && !ctx.system.offline && project?.enabled &&
     run.restricted && run.number>0 && run.coverage?.verified>0 && run.reason==='manual' && ['completed','partial'].includes(run.status);
   const url = !ctx.demo && pullURL(run);
-  const gitLink = url && h('a', {href:url, target:'_blank', rel:'noopener noreferrer', class:'button'}, 'GitHub', icon('external'));
+  const openChecks = url && checkProblem(run) && !archived(run) && current.some(item=>item.run===run);
+  const gitLink = url && h('a', {href:openChecks?url+'/checks':url, target:'_blank', rel:'noopener noreferrer',
+    class:openChecks?'button primary':'button'},
+    openChecks?'Checks on GitHub':'GitHub', icon('external'));
   // Feedback addresses the stored finding index, even when display order differs.
   const findings = (run.findings || []).map((finding,index) => ({finding,index}))
     .sort((a,b) => severity.indexOf(findingLevel(a.finding)) - severity.indexOf(findingLevel(b.finding)));
@@ -688,7 +691,7 @@ export function reviewDetail(ctx, id, query) {
       canReport && button('Preview GitHub report',()=>previewReport(ctx,project,run),'eye'),
       !ctx.demo && running(run) && button('Cancel run', () => cancel(ctx, run), 'stop', 'danger'),
       !running(run) && canRerun && button(run.number ? 'Run again' : 'Rebuild map',
-        () => runDialog(ctx, project, !run.number, run.number, {head:run.head,base:run.base,baseRef:run.baseRef}), 'refresh', run.gateConclusion==='neutral'?'':'primary')),
+        () => runDialog(ctx, project, !run.number, run.number, {head:run.head,base:run.base,baseRef:run.baseRef}), 'refresh', openChecks || run.gateConclusion==='neutral'?'':'primary')),
     runProgress(ctx,run),
     sections
   ];

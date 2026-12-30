@@ -618,6 +618,38 @@ function checkedRun(state,mode,reason,gateConclusion,extra={}) {
     discussionGate:{total:1,open:1,missingReasons:0},...extra});
 }
 
+test('check delivery warnings respect earlier revisions, live results, and invalid repository names',async t=>{
+  const state=fixture();
+  const result=(id,number,extra={})=>checkedRun(state,'all','passed','',
+    {id,number,checkDecision:null,discussionGate:null,checkProblem:'finish',...extra});
+  state.runs=[
+    result('new',14,{gateConclusion:'success'}),
+    result('old',14,{createdAt:at(-480)}),
+    result('broken',15,{repo:'Lyra/..'}),
+    result('start',16,{status:'failed',checkProblem:'start'}),
+    result('partial',17,{status:'partial',coverage:{paths:3,verified:2,parallel:true,planned:2,started:2,completed:1}})
+  ];
+  const {page,calls}=await session(t,{state,width:320});
+  const outcome=region(page,'Review outcome');
+  await navigate(page,'reviews/old');
+  await heading(outcome,'Earlier review').waitFor();
+  assert.equal(await link(page,'Checks on GitHub').count(),0);
+  await navigate(page,'reviews/new');
+  await heading(outcome,'Merge check passed').waitFor();
+  assert.equal(await link(page,'Checks on GitHub').count(),0);
+  await navigate(page,'reviews/broken');
+  await heading(outcome,'GitHub check not confirmed').waitFor();
+  assert.equal(await link(page,'Checks on GitHub').count(),0);
+  await navigate(page,'reviews/start');
+  await heading(outcome,'Check start not confirmed').waitFor();
+  assert.match(await outcome.innerText(),/GitHub App can write checks/);
+  await navigate(page,'reviews/partial');
+  await heading(outcome,'GitHub check not confirmed').waitFor();
+  assert.match(await outcome.innerText(),/2 of 3 paths verified/);
+  assert.equal(await link(page,'Checks on GitHub').getAttribute('href'),'https://github.com/Lyra/merchant/pull/17/checks');
+  assert.deepEqual(calls,[]);
+});
+
 test('a neutral check shows the gap without calling it a pass or asking for a rerun',async t=>{
   const state=fixture();
   const coverage={paths:11,verified:10,planned:2,started:2,completed:2,parallel:true,excluded:1,

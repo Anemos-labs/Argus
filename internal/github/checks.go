@@ -2,7 +2,7 @@ package github
 
 import (
 	"context"
-	"fmt"
+	"crypto/rand"
 	"net/http"
 	"regexp"
 	"strings"
@@ -18,28 +18,31 @@ func (a *App) ChecksClientFor(ctx context.Context, installation int64, repo stri
 }
 
 // StartCheck creates one in-progress check attached to the verified head SHA.
-func (c *Client) StartCheck(ctx context.Context, repo, sha string) (int64, error) {
+func (c *Client) StartCheck(ctx context.Context, repo, sha string) (*CheckRun, error) {
 	if !validSHA(sha) {
-		return 0, errInput
+		return nil, errInput
 	}
-	var response struct {
-		ID   int64  `json:"id"`
-		Name string `json:"name"`
-		Head string `json:"head_sha"`
-		App  *struct {
-			ID int64 `json:"id"`
-		} `json:"app"`
-	}
-	in := map[string]any{"name": CheckName, "head_sha": sha, "status": "in_progress", "output": checkStages["fetch"]}
+	// The public identifier is new for each attempt. It contains no job,
+	// project, provider or user data, even on a restricted review.
+	r := &CheckRun{client: c, repo: repo, head: sha, reference: "argus-" + rand.Text()}
+	in := map[string]any{"name": CheckName, "head_sha": sha, "external_id": r.reference,
+		"status": "in_progress", "output": checkStages["fetch"]}
+	var response checkSnapshot
 	if err := c.request(ctx, repo, checks, http.MethodPost, "/check-runs", in, &response); err != nil {
-		return 0, err
+		if waitForCheck(ctx, err) && r.findStarted(ctx) {
+			return r, nil
+		}
+		return nil, err
 	}
 	if response.ID <= 0 || (response.App != nil && response.App.ID != c.app.ID) ||
 		(response.Name != "" && response.Name != CheckName) ||
-		(response.Head != "" && !strings.EqualFold(response.Head, sha)) {
-		return 0, errResponse
+		(response.Head != "" && !strings.EqualFold(response.Head, sha)) ||
+		(response.Status != "" && response.Status != "in_progress") ||
+		(response.Reference != "" && response.Reference != r.reference) {
+		return nil, errResponse
 	}
-	return response.ID, nil
+	r.id = response.ID
+	return r, nil
 }
 
 var (
@@ -47,22 +50,17 @@ var (
 	opaqueValue  = regexp.MustCompile(`[A-Za-z0-9]{24}|[A-Za-z0-9]\.[A-Za-z0-9]`)
 )
 
-// FinishCheck takes a short, service-authored status or count. Never supply
+// Finish takes a short, service-authored status or count. Never supply
 // source text, model output, API responses or diagnostic logs. Check summaries
 // support Markdown, so fall back to a fixed message for rich or long input.
-func (c *Client) FinishCheck(ctx context.Context, repo string, id int64, reason CheckReason, summary string) error {
+func (r *CheckRun) Finish(ctx context.Context, reason CheckReason, summary string) error {
 	result, ok := checkResult[reason]
-	if id <= 0 || !ok {
+	if r == nil || r.client == nil || r.id <= 0 || !ok {
 		return errInput
 	}
 	summary = strings.TrimSpace(summary)
 	if !plainSummary.MatchString(summary) || opaqueValue.MatchString(summary) {
 		summary = result.title + "."
 	}
-	in := map[string]any{
-		"status":     "completed",
-		"conclusion": result.conclusion,
-		"output":     checkOutput{result.title, summary},
-	}
-	return c.request(ctx, repo, checks, http.MethodPatch, fmt.Sprintf("/check-runs/%d", id), in, nil)
+	return r.deliver(ctx, result.conclusion, checkOutput{result.title, summary})
 }

@@ -1,5 +1,5 @@
 import {h, icon, iconButton, anchor, badge, select, relative} from './ui.js';
-import {oldBuildCheck, finishedWithGaps, recordedCheck} from './revision.js';
+import {oldBuildCheck, finishedWithGaps, recordedCheck, checkProblem} from './revision.js';
 import {discussionStatus} from './outcome.js';
 
 const baseFilters = [
@@ -98,6 +98,8 @@ export function reviewTasks({run,requested,previous,unknown}) {
     'Inspect the project rules and the changes they require.');
   const safeguard=reasons[0]?.action;
   const check=recordedCheck(run);
+  const problem=checkProblem(run);
+  if (problem) add('checks',problem.label,'amber',problem.action);
   if (run.gateConclusion === 'failure') add('checks',check?.reason==='finding'?check.label:'Check failed','red',safeguard ||
     (run.findings?.length ? 'Check the confirmed findings against this commit.' :
       'Review the failed check and confirm the branch rules.'));

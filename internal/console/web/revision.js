@@ -46,11 +46,26 @@ export function recordedCheck(run) {
   return {mode,reason,rule,strict,includes,label:result[1]};
 }
 
+// Keep GitHub delivery separate from the review's findings and coverage.
+// An actual conclusion always takes precedence over a delivery warning.
+export function checkProblem(run) {
+  if (!run.number || run.gateConclusion || !['completed','partial','failed'].includes(run.status)) return null;
+  if (run.checkProblem==='start' && run.status==='failed') return {
+    label:'Check start not confirmed',
+    action:'Look for Argus / review on GitHub. If it’s missing, check that the GitHub App can write checks.'
+  };
+  if (run.checkProblem==='finish') return {
+    label:'GitHub check not confirmed',
+    action:'Open Checks on GitHub before retrying. If Argus / review finished for this commit, follow that result.'
+  };
+  return null;
+}
+
 export function checkLabel(run) {
   const decision=recordedCheck(run);
   if (decision) return decision.label;
   const label = {success:'Check passed', neutral:'Not blocking', failure:'Check failed', action_required:'Action required', cancelled:'Check canceled'};
-  return label[run.gateConclusion] ||
+  return label[run.gateConclusion] || checkProblem(run)?.label ||
     (run.policyFailures?.length ? 'Safeguard failed' : '');
 }
 // A completed set of passes can still leave unsupplied files.
@@ -116,6 +131,8 @@ export function coverageOmissions(run) {
 export const validRunId = id => typeof id === 'string' && id && id.trim() === id && new TextEncoder().encode(id).length <= 128;
 
 function priorResult(run) {
+  const problem=checkProblem(run);
+  if (problem) return problem.label;
   if (run.status === 'completed') return checkLabel(run) || 'Completed';
   if (run.gateConclusion==='neutral') return (run.status==='partial'?'Partial review':'Review failed')+' · Not blocking';
   if (recordedCheck(run)) return checkLabel(run);

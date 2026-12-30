@@ -31,6 +31,14 @@ The [admission matrix](trust-matrix.md) shows how visibility, origin, author and
 Argus checks GitHub metadata before fetching and again before releasing
 findings. A closed PR or unverifiable base repository stops the review.
 
+If the target branch advances, GitHub can still show the commit where
+the PR branched off. Argus checks that commit against the actual branch
+and PR history. It accepts a difference only when Git finds that exact
+commit as the [single merge base](https://git-scm.com/docs/git-merge-base).
+The review covers the [PR changes](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/about-comparing-branches-in-pull-requests).
+Changes made only on the target branch stay out of the diff. If that
+branch moves again during this review, Argus withholds stale results.
+
 ## Daily review starts
 
 In **Edit settings**, enable an automatic mode or signed commands to set
@@ -251,6 +259,23 @@ Brief steps can pass between updates. A long review with multiple rounds
 can reach the update limit before it finishes. Argus stops optional updates
 on the first error and during the last 15 seconds of the job's time limit.
 The final decision uses a separate request. Turning the check off disables both.
+
+### If GitHub didn’t confirm the check
+
+Open **Review queue → Merge checks** and select the report. Choose
+**Checks on GitHub** and look for **Argus / review** on the same commit.
+If it finished, follow the result there. You can still read the saved
+findings and coverage in Argus.
+
+If the check is missing, confirm the App has **Checks write** access.
+If it’s still in progress after the review ended, check GitHub availability
+and App access before running the review again. A required check can keep
+a PR waiting until GitHub receives the result.
+
+When GitHub loses a reply, Argus uses a random [check reference](https://docs.github.com/en/rest/checks/runs#create-a-check-run)
+to look up that attempt. It can resend the same final result once, only
+when the matching check is still in progress. This does not start another
+review or repeat PR comments. Argus leaves a different result alone.
 
 ## Reading the result
 

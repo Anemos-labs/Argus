@@ -501,3 +501,35 @@ test('neutral reviews stay visible as incomplete and leave the merge check count
   assert.deepEqual(await ids(page),['issue','gap','worker']);
   assert.deepEqual(calls,[]);
 });
+
+test('unconfirmed GitHub delivery keeps the report, links the check and stays in the merge queue',async t=>{
+  const data=fixture();
+  data.system.pullStatus=true;
+  data.runs=[
+    run('saved',51,1,{checkProblem:'finish',findings:[{...high,severity:'medium',title:'Amount rounded early',line:3,confirms:4}],
+      coverage:{paths:2,verified:2,planned:1,started:1,completed:1}}),
+    run('start',52,2,{status:'failed',checkProblem:'start'}),
+    run('old',53,4,{checkProblem:'finish',pullState:'merged'}),
+    run('delivered',54,5,{checkProblem:'finish',gateConclusion:'success'}),
+    run('invalid',55,6,{checkProblem:raw})
+  ];
+  const {page,calls}=await session(t,{state:data,width:360});
+  await filter(page,'checks').click();
+  assert.deepEqual(await ids(page),['saved','start']);
+  await reports(page).first().getByText('GitHub check not confirmed').waitFor();
+  await reports(page).last().getByText('Check start not confirmed').waitFor();
+  assert.equal((await queue(page).textContent()).includes(raw),false);
+  await reports(page).first().click();
+  const result=page.getByRole('region',{name:'Review outcome'});
+  await result.getByRole('heading',{name:'GitHub check not confirmed'}).waitFor();
+  assert.match(await result.innerText(),/before retrying/);
+  assert.doesNotMatch(await result.innerText(),/Not blocking|Merge check passed|Review failed/);
+  await page.getByText('Amount rounded early',{exact:true}).first().waitFor();
+  const checks=link(page,'Checks on GitHub');
+  assert.equal(await checks.getAttribute('href'),'https://github.com/Lyra/merchant/pull/51/checks');
+  assert.equal(await checks.getAttribute('rel'),'noopener noreferrer');
+  assert.equal(await checks.evaluate(el=>el.classList.contains('primary')),true);
+  assert.equal(await role(page,'Run again').evaluate(el=>el.classList.contains('primary')),false);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.deepEqual(calls,[{method:'GET',target:'/api/projects/p1/pull-status',data:null}]);
+});
