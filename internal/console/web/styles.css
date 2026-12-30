@@ -276,12 +276,6 @@ body:has(dialog[open]) {overflow:hidden}
 .revision-details {display:grid;grid-template-columns:minmax(0,1fr);gap:5px}
 .revision-details>.inline {margin-bottom:3px}
 .revision-details code {border-radius:7px;border:1px solid var(--rule);padding:6px 9px;background:var(--canvas);user-select:all}
-.supply-approval {border:1px solid color-mix(in srgb,var(--gold) 35%,var(--border));background:var(--gold-bg);padding:14px;border-radius:9px}
-.supply-approval>strong {color:var(--gold)}
-.supply-approval .findings {padding:0}
-.supply-approval .findings li {font-size:13px;padding:11px 0;border-color:color-mix(in srgb,var(--gold) 35%,var(--border))}
-.supply-approval .findings .icon {color:var(--gold)}
-.supply-approval .check-field {border-top:1px solid color-mix(in srgb,var(--gold) 35%,var(--border));padding-top:11px}
 @media(max-width:405px) {
   .picker-item {padding:10px 7px}
   .pull-details {gap:6px 9px}
@@ -289,6 +283,7 @@ body:has(dialog[open]) {overflow:hidden}
   .catalog-actions .button {padding-inline:7px;font-size:12px}
   .catalog-actions .icon {display:none}
 }
+#stage-notice {position:fixed;top:0;left:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #notices {position:fixed;display:grid;justify-items:center;bottom:26px;left:15px;right:15px;pointer-events:none;z-index:40}
 .toast {display:flex;align-items:center;gap:10px;background:var(--raised);border:1px solid var(--control);color:var(--text);font-weight:540;padding:12px 16px;border-radius:10px;box-shadow:var(--shadow)}
 .toast .icon {color:var(--mint)}
@@ -787,7 +782,6 @@ select:not([size]) {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .delta-table { width: 100%; }
 .delta-table td { vertical-align: top; }
 .delta-table .badge { justify-self: start; }
-.supply-approval .dependency-delta { margin-top: .35rem; max-width: 100%; }
 
 /* Keep history and its local deletion control usable at phone widths. */
 .review-scopes {display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:0 var(--pad) 16px;border-bottom:1px solid var(--border)}

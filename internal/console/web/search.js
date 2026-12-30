@@ -3,7 +3,7 @@ import {blocked, editProject, runDialog} from './projects.js';
 import {checkLabel} from './revision.js';
 import {matchesRepo, pullReference} from './pullpicker.js';
 import {findingShortcuts} from './findinginbox.js';
-import {inboxPath} from './reviewfilters.js';
+import {inboxPath,openPath,canListPulls} from './reviewfilters.js';
 
 function report(run) {
   const check=run.status==='completed' && checkLabel(run);
@@ -41,6 +41,7 @@ export function searchConsole(context,pages) {
   const items=[
     ...Object.entries(pages).map(([key,[name]])=>({name,key,target:key,detail:'Page'})),
     {name:'Findings',key:'scan',target:inboxPath,detail:'Saved findings'},
+    ...(canListPulls(ctx)?[{name:'Open PRs',key:'reviews',target:openPath,detail:'GitHub',extras:'pull requests needs review'}]:[]),
     ...projects,...runs
   ];
   function review(p,number) {

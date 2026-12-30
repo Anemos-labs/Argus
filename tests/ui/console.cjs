@@ -154,6 +154,9 @@ test('file-only runtime is visible before starting work and the license opens on
   await role(picker,'Copy command').click();
   await picker.getByText(/Command selected/).waitFor();
   assert.equal(await page.evaluate(()=>getSelection().toString()),'argus check --html review.html');
+  await role(picker,'Copy test command').click();
+  await picker.getByText(/Command selected/).waitFor();
+  assert.equal(await page.evaluate(()=>getSelection().toString()),'argus check --tests');
   await role(page,'Cancel').click();
   assert.deepEqual(calls,[pullList()]);
 });
@@ -710,62 +713,38 @@ function supplyFixture() {
   return {state,preview};
 }
 
-test('supply verification is separate from approval, optional, and valid only for the exact prior revision', async t => {
+test('obsolete build check fields never become a second approval or get submitted', async t => {
   const {state,preview} = supplyFixture();
-  let count = 0;
   const {page,calls} = await session(t,{state,width:320,respond:call=>{
-    if (call.target.endsWith('/preview')) {
-      ++count;
-      const changes = [{base:'d'.repeat(40)},{baseRef:'release'},{private:true,restricted:false}];
-      return {json:{...preview,permit:'approval-'+count,...changes[count-3]}};
-    }
+    if (call.target.endsWith('/preview')) return {json:preview};
   }});
   await page.evaluate(axe.source);
-  for (const verify of [false,true]) {
-    const dialog = await previewDialog(page,81);
-    await dialog.getByText('Dependency manifests and locks').waitFor();
-    const approval = dialog.getByLabel(/I approve reviewing PR/);
-    const attestation = dialog.getByRole('group',{name:'Independent verification'}).getByRole('checkbox');
-    assert.equal(await attestation.count(),3);
-    assert.deepEqual(await attestation.evaluateAll(boxes=>boxes.map(b=>b.checked)),[false,false,false]);
-    assert.equal(await approval.isChecked(),false);
-    assert.deepEqual(await auditLayout(page),[]);
-    if (verify) for (const box of await attestation.all()) await box.check();
-    assert.equal(await role(dialog,'Start review').isDisabled(),true);
-    await approval.check();
-    await role(dialog,'Start review').click();
-    await dialog.waitFor({state:'hidden'});
-    assert.deepEqual(last(calls),{method:'POST',target:'/api/projects/p1/run',data:{
-      number:81,permit:'approval-'+count,...(verify ? {supplyRun:'prior',supplyChecks:preview.supplyChecks} : {})}});
-  }
-  for (let i=0;i<3;i++) {
-    const dialog = await previewDialog(page,81);
-    assert.equal(await dialog.getByRole('group',{name:'Independent verification'}).count(),0);
-    await dialog.getByText(/prior supply-chain report is unavailable/).waitFor();
-    await role(dialog,'Cancel').click();
-  }
+  const dialog = await previewDialog(page,81);
+  const approval = dialog.getByLabel(/I approve reviewing PR/);
+  assert.equal(await dialog.getByRole('checkbox').count(),1);
+  assert.equal(await approval.isChecked(),false);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.equal(await role(dialog,'Start review').isDisabled(),true);
+  await approval.check();
+  await role(dialog,'Start review').click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(last(calls),{method:'POST',target:'/api/projects/p1/run',data:{number:81,permit:preview.permit}});
 });
 
-test('supply alerts are independent of merge checks and restricted reviews omit memory shortcuts', async t => {
+test('dependency changes stay searchable without adding a queue task or a memory shortcut', async t => {
   const {state} = supplyFixture();
   const {page,calls} = await session(t,{state});
-  await link(page,'1 PR needs a merge check or safeguard review').click();
+  await page.getByText(/No queue entries/).waitFor();
+  await navigate(page,'reviews');
   await page.getByLabel('Outcome').selectOption('supply');
-  await page.getByText('Supply verification',{exact:true}).waitFor();
   await page.getByLabel('Search runs').fill('package-lock.json');
   await link(page,'Lyra/merchant #81').click();
-  await heading(page,'Review safeguards').waitFor();
+  await heading(page,'Dependencies and builds').waitFor();
   await page.getByText(/Findings stay local/).waitFor();
-  await page.getByText('Verify the publisher.').waitFor();
+  await page.getByText('Dependency manifests and locks').waitFor();
+  assert.equal(await page.getByText('Verify the publisher.').count(),0);
   assert.equal(await role(page,'Write project memory').count(),0);
   assert.equal(await role(page,'Rate finding').count(),1);
-  state.runs.unshift({...state.runs[0],id:'verified',createdAt:new Date(Date.now()+1000).toISOString(),supplyReviewed:'prior'});
-  await page.reload();
-  await navigate(page,'reviews/verified');
-  await link(page,'View prior review').click();
-  await page.waitForURL('**/#/reviews/prior');
-  await navigate(page,'overview');
-  assert.equal(await link(page,'1 PR needs a merge check or safeguard review').count(),0);
   assert.equal(calls.length,0);
 });
 
@@ -1086,7 +1065,7 @@ test('current-check alerts ignore superseded results and filters retain older sa
     {id:'recent',number:31,gateConclusion:'action_required'}
   ].map((r,i)=>({...r,status:'completed',createdAt:new Date(Date.now()-i*60000).toISOString(),projectId:'p1',repo:'Lyra/merchant'}));
   const {page} = await session(t,{state});
-  await link(page,'1 PR needs a merge check or safeguard review').click();
+  await link(page,'1 PR needs attention before merging').click();
   await page.getByLabel('Outcome').waitFor();
   assert.equal(await page.locator('tbody tr').count(),1);
   assert.equal(await link(page,'Lyra/merchant #31').count(),1);
@@ -1334,9 +1313,9 @@ test('dependency changes use text, distinguish partial results and stay separate
   assert.equal(await page.getByLabel('Pull request number').inputValue(),'81');
   await role(page,'Preview revision').click();
   const dialog = page.getByRole('dialog',{name:'Confirm review'});
-  await dialog.getByText('1.2.4',{exact:true}).waitFor();
-  const checks = dialog.getByRole('group',{name:'Independent verification'}).getByRole('checkbox');
-  assert.deepEqual(await checks.evaluateAll(boxes=>boxes.map(b=>b.checked)),[false,false,false]);
+  await dialog.getByLabel(/I approve reviewing PR/).waitFor();
+  assert.equal(await dialog.getByText('1.2.4',{exact:true}).count(),0);
+  assert.equal(await dialog.getByRole('checkbox').count(),1);
   assert.equal(await dialog.getByLabel(/I approve reviewing PR/).isChecked(),false);
   assert.deepEqual(await auditLayout(page),[]);
 });

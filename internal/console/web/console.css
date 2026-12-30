@@ -3,12 +3,12 @@
 @import "./scan.css";
 @import "./memoryhealth.css";
 @import "./reviewdelta.css";
-@import "./supplyverify.css";
 @import "./revision.css";
 @import "./operations.css";
 @import "./prusage.css";
 @import "./fixplan.css";
 @import "./findinginbox.css";
+@import "./pullqueue.css";
 @import "./triage.css";
 @import "./pause.css";
 @import "./providers.css";

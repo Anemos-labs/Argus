@@ -49,6 +49,9 @@ func TestPatternsUsePriorEditsWithoutInventingCoverage(t *testing.T) {
 	if err != nil || scan.Patterns == nil || !slices.Equal(scan.Patterns.Together, []EditedPair{want}) || scan.Tests != 1 || scan.Links != 0 {
 		t.Fatal(scan, err)
 	}
+	if len(scan.TestPriorities) != 1 || scan.Files[scan.TestPriorities[0]].Path != changed || scan.Files[scan.TestPriorities[0]].RecentEdits != 4 {
+		t.Fatal("priority should use only the current baseline and eligible source", scan.TestPriorities)
+	}
 	for _, f := range scan.Files {
 		if f.TestDistance != 0 || f.Path == "tests/added.cjs" {
 			t.Fatal("PR tainted saved baseline")

@@ -3,7 +3,7 @@ import {h, svg, icon, anchor, button, badge, table, muted, hash, capitalize, dat
 import {followUpFindings} from './feedback.js';
 import {findingLevel, severity} from './findings.js';
 import {reviewsPath} from './reviewfilters.js';
-import {pendingSupply, finishedWithGaps, checkLabel} from './revision.js';
+import {finishedWithGaps, checkLabel} from './revision.js';
 import {latestReviews} from './triage.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
@@ -24,7 +24,7 @@ export function runDuration(run,ctx) {
 export const runName = run => run.number ? '#' + run.number : 'Code map';
 export function needsAttention(run) {
   return run.gateConclusion === 'failure' || run.gateConclusion === 'action_required' ||
-    run.policyFailures?.length > 0 || pendingSupply(run);
+    run.policyFailures?.length > 0;
 }
 
 export const closedPR = run => run.number > 0 && ['merged','closed'].includes(run.pullState);
@@ -35,7 +35,7 @@ export const archived = run => closedPR(run) || (run.number > 0 && run.pullState
 export const latestSet = ctx => new Set(latestReviews(ctx).map(item=>item.run));
 export function pullLabel(run,latest) {
   if (!latest || !run.number) return null;
-  const label = {open:'PR open',closed:'PR closed',merged:'PR merged',outdated:'Outdated revision'};
+  const label = {open:'PR open',closed:'PR closed',merged:'PR merged',outdated:'Outdated revision',checking:'Checking GitHub…'};
   const earlier = !running(run) && !archived(run) && !latest.has(run);
   return h('span','pr-state',earlier && 'Earlier run · ',
     Object.hasOwn(label,run.pullState) ? label[run.pullState] : 'PR status unknown');

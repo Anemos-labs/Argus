@@ -256,6 +256,11 @@
 .live-map[open]>summary::after {content:'−'}
 .live-map>summary span {font-weight:400;color:var(--muted);font-size:12px}
 .live-map[open]>summary {margin-bottom:10px}
+.review-context .result-heading {flex-wrap:wrap;row-gap:4px}
+.lookup-summary ul {list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:14px;margin:14px 0}
+.lookup-summary li {display:flex;gap:10px;align-items:baseline;line-height:1.55}
+.lookup-summary li strong {min-width:26px;text-align:center;padding:2px 6px;border-radius:6px;background:var(--hover);font-variant-numeric:tabular-nums}
+.lookup-summary li b {font-weight:550;color:var(--soft)}
 .pool-status,.result-heading {display:flex;align-items:center;justify-content:space-between;gap:15px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 .pool-status progress,.review-result progress {accent-color:var(--blue);height:7px;flex:1;min-width:0;width:100%}
 .review-result {padding:18px var(--pad);display:grid;gap:15px}

@@ -1079,4 +1079,183 @@ test('findings inbox retains active mobile choices and recovers if a result is d
   await link(page,'Wrong label on mobile').waitFor();
   assert.deepEqual(calls,[action('current')]);
 });
+
+function matchingExample(){
+  const location=(title,line=12)=>inboxFinding(title,'medium','src/price.ts',line);
+  const fresh=inboxFinding('A new rounding error','critical','src/sums.ts',42);
+  const older=(id,prior)=>[{runId:id,pairs:[[0,prior]]}];
+  const observed=(id,minutes,sha,findings,fields={})=>run(id,77,minutes,{
+    head:sha.repeat(40),findings,summaryComplete:true,...fields
+  });
+  const prior=observed('earliest',45,'d',[fresh,location('Discount is applied before tax',9)],{
+    feedback:[{index:0,outcome:'helpful'},{index:1,outcome:'incorrect'}],
+    githubReport:{syncedAt:new Date().toISOString(),threads:[
+      {index:1,resolved:true,url:'https://github.com/Lyra/merchant/pull/77#discussion_r44'}]}
+  });
+  return history(
+    observed('current',1,'a',[location('Check the order of operations'),fresh],{earlierFindings:older('second',0)}),
+    observed('clean',6,'e',[]),
+    observed('second',20,'c',[location('Tax may be calculated too soon')],{earlierFindings:older('earliest',1)}),
+    run('other',78,30,{findings:[location('Another PR touched this path')]}),prior);
+}
+
+test('earlier matches use original finding indices and show ratings and discussions only on their own revision',async t=>{
+  const state=matchingExample();
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,inboxPath);
+  const seen=inboxTab(page,'Seen before');
+  await seen.click();
+  assert.equal(await inboxRows(page).count(),1);
+  const name='Seen in 2 earlier reviews Previously marked Incorrect';
+  const entry=role(page,name);
+  await entry.press('Enter');
+  const dialog=page.getByRole('dialog',{name:'File history'});
+  const list=dialog.getByRole('listitem');
+  const filter=dialog.getByRole('combobox',{name:'Filter earlier findings'});
+  assert.equal(await filter.inputValue(),'matching');
+  await dialog.getByText('Discussion context was off for this review.').waitFor();
+  assert.equal(await list.count(),2);
+  assert.match(await list.first().innerText(),/Tax may be calculated too soon/);
+  assert.match(await list.first().innerText(),/Same source line/);
+  assert.match(await list.last().innerText(),/Possible move/);
+  assert.match(await list.last().innerText(),/Incorrect/);
+  assert.match(await list.last().innerText(),/Resolved as of/);
+  assert.doesNotMatch(await dialog.innerText(),/Another PR|Helpful/);
+  assert.equal(await link(dialog,'Open discussion').getAttribute('href'),
+    'https://github.com/Lyra/merchant/pull/77#discussion_r44');
+  assert.equal(await link(list.last(),'PR #77').getAttribute('href'),'#/reviews/earliest?finding=2');
+  await filter.selectOption('file');
+  assert.equal(await list.count(),3);
+  assert.doesNotMatch(await dialog.innerText(),/context was off/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await page.keyboard.press('Escape');
+  assert.equal(await entry.evaluate(el=>el===document.activeElement),true);
+  await link(page,'Check the order of operations').click();
+  const focused=page.locator('#saved-findings li:focus');
+  await role(focused,name).waitFor();
+  assert.equal(await role(focused,'Rate finding').count(),1);
+  assert.equal(await role(focused,'Edit feedback').count(),0);
+  assert.equal(await page.locator('#saved-findings li').first().getByRole('button',{name:/Seen in/}).count(),0);
+  await role(focused,name).click();
+  await link(list.last(),'PR #77').click();
+  assert.match(await focused.innerText(),/Discount is applied before tax/);
+  assert.equal(await role(focused,'Edit feedback').count(),1);
+  assert.equal(calls.length,0);
+});
+
+test('earlier matches distinguish disagreeing ratings and refresh when a retained run disappears',async t=>{
+  const state=matchingExample();
+  state.runs.forEach(run=>{run.discussionContext=true});
+  state.runs[0].sources={discussionEnabled:true,decisions:1,searchable:5};
+  state.runs[2].feedback=[{index:0,outcome:'helpful'}];
+  const {page,calls}=await session(t,{state,width:1060});
+  await navigate(page,'reviews/current');
+  await role(page,'Seen in 2 earlier reviews Earlier ratings differ').click();
+  const dialog=page.getByRole('dialog',{name:'File history'});
+  assert.match(await dialog.innerText(),/included 1 maintainer reply.*without identifying which replies/);
+  assert.match(await dialog.innerText(),/Incorrect/);
+  assert.match(await dialog.innerText(),/Helpful/);
+  await role(dialog,'Done').click();
+  state.runs.pop();
+  await page.reload();
+  await role(page,'Seen in 1 earlier review Previously marked Helpful').waitFor();
+  assert.doesNotMatch(await page.locator('main').innerText(),/Earlier ratings differ|Previously marked Incorrect/);
+  state.runs[0].pullState='merged';
+  await page.reload();
+  await navigate(page,inboxPath);
+  assert.equal(await inboxTab(page,'Seen before').count(),0);
+  assert.equal(calls.length,0);
+});
+
+test('earlier matches never infer identity from locations and ignore incomplete or inconsistent links',async t=>{
+  const state=matchingExample();
+  const {page,calls}=await session(t,{state});
+  const initial=state.runs[0],prior=state.runs[2];
+  for(const patch of [{earlierFindings:undefined},{earlierFindings:[{runId:'second',pairs:[[0,0],[1,0]]}]},
+    {earlierFindings:[{runId:'other',pairs:[[0,0]]}]},{baseRef:'other'},{restricted:true},
+    {earlierFindings:[{runId:'second',pairs:[['0',0]]}]},
+    {head:prior.head.toUpperCase(),findings:[{...initial.findings[0],line:3}]},
+    {summaryComplete:false},{base:'d'.repeat(40)},{depth:'survey'},{head:prior.head,findings:[{...initial.findings[0],line:3}]},
+    {status:'partial'},{earlierFindings:[{runId:'current',pairs:[[0,0]]}]}]){
+    state.runs[0]={...initial,...patch};
+    await page.reload();
+    await navigate(page,'reviews/current');
+    assert.equal(await page.getByRole('button',{name:/Seen in/}).count(),0);
+  }
+  assert.equal(calls.length,0);
+});
+
+test('sample data demonstrates earlier matches without a live request',async t=>{
+  const {page,calls}=await session(t,{state:history()});
+  await role(page,'Explore sample data').click();
+  await navigate(page,inboxPath);
+  await inboxTab(page,'Seen before').click();
+  await role(page,'Seen in 1 earlier review Previously marked Incorrect').click();
+  const dialog=page.getByRole('dialog',{name:'File history'});
+  await dialog.getByText('Possible move',{exact:true}).waitFor();
+  assert.equal(await link(dialog,'Open discussion').count(),0);
+  assert.equal(await role(page,'Rate finding').count(),0);
+  assert.equal(calls.length,0);
+});
+
+test('earlier matches filter independently of current private ratings and keep conflicts visible',async t=>{
+  const state=matchingExample();
+  state.runs[2].feedback=[{index:0,outcome:'helpful'}];
+  const {page,calls}=await session(t,{state,width:1180});
+  await navigate(page,inboxPath);
+  const selector=page.getByLabel('Private rating',{exact:true});
+  await selector.selectOption('incorrect');
+  assert.equal(await inboxRows(page).count(),0);
+  for (const value of ['earlier_incorrect','earlier_helpful','earlier_mixed']){
+    await selector.selectOption(value);
+    assert.equal(await inboxRows(page).count(),1);
+    assert.match(await inboxRows(page).innerText(),/Earlier ratings differ/);
+  }
+  await inboxTab(page,'Seen before').click();
+  await link(page,'Check the order of operations').click();
+  await link(page,'Findings').click();
+  await link(page,'Check the order of operations').waitFor();
+  assert.equal(await selector.inputValue(),'earlier_mixed');
+  assert.equal(await inboxTab(page,'Seen before').getAttribute('aria-pressed'),'true');
+  await selector.selectOption('unrated');
+  assert.equal(await inboxRows(page).count(),1);
+  await selector.selectOption('earlier_duplicate');
+  assert.equal(await inboxRows(page).count(),0);
+  await role(page,'Clear filters').click();
+  assert.equal(await inboxRows(page).count(),1);
+  assert.equal(calls.length,0);
+});
+
+test('earlier matches offer a blank evidence note only for eligible private reviews',async t=>{
+  const state=matchingExample();
+  const {page,calls}=await session(t,{state,width:680});
+  await navigate(page,inboxPath);
+  const previous='Seen in 2 earlier reviews Previously marked Incorrect';
+  const dialog=page.getByRole('dialog',{name:'File history'});
+  const write=role(dialog,'Write project memory');
+  await role(page,previous).click();
+  await write.waitFor();
+  await dialog.getByLabel('Filter earlier findings').selectOption('file');
+  assert.equal(await write.isVisible(),false);
+  await dialog.getByLabel('Filter earlier findings').selectOption('matching');
+  await write.click();
+  const note=page.getByRole('dialog',{name:'Add memory'});
+  assert.equal(await note.getByLabel(/Review note/).inputValue(),'');
+  assert.equal(await note.getByLabel(/Evidence files/).inputValue(),'src/price.ts');
+  assert.equal(await note.getByLabel('Scope').count(),0);
+  assert.match(await note.innerText(),/provider can receive this note once verified/);
+  assert.doesNotMatch(await note.innerText(),/Incorrect|Tax may be|Discount is applied/);
+  assert.equal(await dialog.isVisible(),false);
+  await role(note,'Cancel').click();
+  for(const restricted of [true,false]){
+    state.projects[0].private=restricted;
+    state.runs.forEach(run=>{run.restricted=restricted});
+    await page.reload();
+    await role(page,previous).click();
+    assert.equal(await write.count(),0);
+    await role(dialog,'Done').click();
+  }
+  assert.deepEqual(calls,[]);
+});
 });

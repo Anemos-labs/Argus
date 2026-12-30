@@ -9,11 +9,9 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/anemos-labs/argus/internal/github"
-	"github.com/anemos-labs/argus/internal/policy"
 	"github.com/anemos-labs/argus/internal/webhook"
 )
 
@@ -55,8 +53,6 @@ type revisionPreview struct {
 	Draft          bool     `json:"draft"`
 	Allowed        bool     `json:"allowed"`
 	Permit         string   `json:"permit"`
-	SupplyRun      string   `json:"supplyRun,omitempty"`
-	SupplyChecks   []string `json:"supplyChecks,omitempty"`
 }
 
 // GitHub's counts are an aid for the person deciding whether to run.
@@ -85,11 +81,9 @@ func previewSize(pr *github.PullRequest) *revisionSize {
 }
 
 type approvalRequest struct {
-	number       int
-	passes       int
-	permit       string
-	supplyRun    string
-	supplyChecks []string
+	number int
+	passes int
+	permit string
 }
 
 // Reject repeated keys, aliases, nulls and missing numbers. Zero is an
@@ -118,19 +112,6 @@ func (v *approvalRequest) UnmarshalJSON(data []byte) error {
 		case "permit":
 			if in.permit != "" || d.Decode(&in.permit) != nil || in.permit == "" || len(in.permit) > 128 {
 				return invalid
-			}
-		case "supplyRun":
-			if in.supplyRun != "" || d.Decode(&in.supplyRun) != nil || in.supplyRun == "" || len(in.supplyRun) > 128 {
-				return invalid
-			}
-		case "supplyChecks":
-			if in.supplyChecks != nil || d.Decode(&in.supplyChecks) != nil || len(in.supplyChecks) < 2 || len(in.supplyChecks) > 7 {
-				return invalid
-			}
-			for _, check := range in.supplyChecks {
-				if check == "" || len(check) > 32 {
-					return invalid
-				}
 			}
 		default:
 			return invalid
@@ -173,60 +154,8 @@ func (s *Service) pruneApprovals(next catalog) {
 	}
 }
 
-// Runs are newest first. Choose the current classification before deciding
-// whether it supports a checklist. A completed review with no categories
-// retires old warnings, even when the project has no dependency manifest.
-func (a permit) supplySource(db *catalog) *Run {
-	var newer *Run
-	for i := range db.Runs {
-		r := &db.Runs[i]
-		if r.ProjectID != a.project.ID || r.Repo != a.project.Repo || r.Number != a.number ||
-			r.Restricted != a.approval.Restricted || r.Head != a.approval.Head ||
-			r.Base != a.approval.Base || r.BaseRef != a.approval.BaseRef ||
-			r.FinishedAt == nil || (r.Status != "completed" && r.Status != "partial") {
-			continue
-		}
-		// A partial model pass can restrict what older evidence is still
-		// applicable. It can never supply a checklist without a verified
-		// inventory. Ignore attempts that observed no classification.
-		verified := r.Status == "completed" || r.SupplyInventory
-		if !verified && len(r.SupplyChain) == 0 && r.RemovedTestCount == 0 && r.ScriptOnlyCount == 0 && r.Dependencies == nil {
-			continue
-		}
-		if newer != nil && (newer.RemovedTestCount != r.RemovedTestCount ||
-			newer.ScriptOnlyCount != r.ScriptOnlyCount || !slices.Equal(newer.SupplyChain, r.SupplyChain)) {
-			return nil
-		}
-		if !verified {
-			newer = r
-			continue
-		}
-		if len(r.SupplyChain) == 0 || r.ID == "" || len(r.ID) > 128 || strings.TrimSpace(r.ID) != r.ID ||
-			r.SupplyReviewed != "" || len(r.SupplyChecks) > 0 {
-			return nil
-		}
-		return r
-	}
-	return nil
-}
-
-// A checklist is optional as a whole. Validate both the answers the operator
-// was offered and the retained evidence, including at worker dispatch.
-func (a permit) acceptsSupply(db *catalog, id string, answers []string) bool {
-	if id == "" {
-		return len(answers) == 0
-	}
-	if id != a.approval.SupplyRun || !slices.Equal(answers, a.approval.SupplyChecks) {
-		return false
-	}
-	run := a.supplySource(db)
-	return run != nil && run.ID == id && policy.VerifiedSupply(run.SupplyChain, answers)
-}
-
-func (a permit) matchesJob(db *catalog, job webhook.Job) bool {
-	v := job.Approval
-	return v != nil && a.number == job.Number && reflect.DeepEqual(a.approval, *v) &&
-		a.acceptsSupply(db, v.SupplyRun, v.SupplyChecks)
+func (a permit) matchesJob(job webhook.Job) bool {
+	return job.Approval != nil && a.number == job.Number && a.approval == *job.Approval
 }
 
 func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
@@ -235,7 +164,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 	if !body(w, r, &req) {
 		return
 	}
-	if req.number == 0 || req.permit != "" || req.supplyRun != "" || req.supplyChecks != nil {
+	if req.number == 0 || req.permit != "" {
 		reject(w, 400, "Choose a positive pull request number.")
 		return
 	}
@@ -339,12 +268,6 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 	out.Allowed = out.Allowed && s.canStart(project, req.number)
 	if out.Allowed {
 		a.approval = webhook.Approval{Head: out.Head, Base: out.Base, BaseRef: out.BaseRef, Restricted: restricted, Passes: out.Passes}
-		if run := a.supplySource(&s.db); run != nil {
-			if checks := policy.SupplyChecklist(run.SupplyChain); len(checks) != 0 {
-				out.SupplyRun, out.SupplyChecks = run.ID, checks
-				a.approval.SupplyRun, a.approval.SupplyChecks = run.ID, slices.Clone(checks)
-			}
-		}
 		a.expires = time.Now().Add(permitLifetime)
 		s.approvals[key] = a
 		out.Permit, issued = token, true
@@ -363,7 +286,7 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request) {
 		reject(w, 400, "Choose the Astra pass limit when previewing the pull request.")
 		return
 	}
-	if req.number == 0 && (req.permit != "" || req.supplyRun != "" || req.supplyChecks != nil) || req.number > 0 && req.permit == "" {
+	if req.number == 0 && req.permit != "" || req.number > 0 && req.permit == "" {
 		reject(w, 400, "Preview a pull request before review, or send only zero for a map.")
 		return
 	}
@@ -386,16 +309,11 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request) {
 	job := webhook.Job{Installation: p.Installation, RepositoryID: p.RepositoryID, Repo: p.Repo, Number: req.number, Reason: "manual"}
 	if req.number > 0 {
 		if a.number != req.number || a.approval.Head == "" || !time.Now().Before(a.expires) ||
-			!approvalCurrent(*p, a, s.app, s.cfg.Review.FileOnly) || r.Context().Err() != nil ||
-			!a.acceptsSupply(&s.db, req.supplyRun, req.supplyChecks) {
+			!approvalCurrent(*p, a, s.app, s.cfg.Review.FileOnly) || r.Context().Err() != nil {
 			reject(w, 409, "This approval is no longer valid. Preview the pull request again.")
 			return
 		}
-		if req.supplyRun == "" {
-			a.approval.SupplyRun, a.approval.SupplyChecks = "", nil
-		}
 		approval := a.approval
-		approval.SupplyChecks = slices.Clone(a.approval.SupplyChecks)
 		job.Approval, job.Head = &approval, approval.Head
 	}
 	if !s.enqueue(*p, job) {

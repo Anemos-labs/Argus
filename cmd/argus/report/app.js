@@ -12,7 +12,6 @@ function overview(r,scan) {
   if (v && !v.inventoryComplete) notice('The change list is incomplete. A live review would stop before the first pass.');
   if (v && v.binary+v.excluded) notice('Inspect '+amount(v.binary+v.excluded,'omitted path')+' manually.');
   if (r.gaps && !r.filtered && v?.inventoryComplete && !v.excluded && !v.binary) notice('Review evidence is incomplete. Compare against the Git changes directly.');
-  if (v?.requirements?.length) notice('GitHub needs human verification. Select “To check” for affected paths.');
   if (m?.partial || m?.previousPartial || m?.importLimit) notice(r.comparison?
     'One or both maps are incomplete. Missing files or links can explain a difference.':
     'The static map is incomplete. Check unlisted dependencies manually.');
@@ -48,20 +47,22 @@ function checklist(data,rows,group,viewed) {
   for (const file of rows) {
     lines.push((viewed.has(file)?'[x] ':'[ ] ')+file.path);
     for (const g of file.gaps) lines.push('    '+data.reasons[g.reason]);
-    for (const item of file.requirements) lines.push('    Human verification · '+item.name);
+    for (const item of file.requirements) lines.push('    Dependency or build change · '+item.name);
     for (const item of file.findings) lines.push('    '+findingState(item));
     if (file.lost) lines.push('    Lost test link · Check whether a test still covers this behavior.');
     if (file.gained) lines.push('    Gained a test link · Run the test to verify coverage.');
     for (const g of file.departed||[]) lines.push('    Left group · '+checkNames[g.kind]);
     for (const c of file.checks) lines.push('    '+(c.status?scanStatus[c.status]+' · ':'')+c.message);
     if (file.measurement) lines.push(...coverageChecklist(file.measurement));
+    for (const item of file.recordedTests||[]) lines.push('    Recorded test · '+item.path+' · '+hitSummary(item.hit));
+    for (const item of file.reached||[]) lines.push('    Reached · '+item.path+' · '+hitSummary(item.hit));
     if (file.passes && (r.review.parallelPasses>1 || file.passes[0].reason)) {
       for (const pass of file.passes) lines.push('    Estimated '+pass.label.toLowerCase()+' · '+excerptStatus(pass));
       const across=file.relatedEdits?.filter(link=>link.across).length;
       if (across) lines.push('    Check '+amount(across,'direct link')+' to edits in other passes.');
     }
-    if (file.source?.testRoute) lines.push('    Nearest test · '+file.source.testRoute.join(' → '));
-    if (file.impact?.route.length>1) lines.push('    '+(file.impact.previous?'Previous route · ':'')+file.impact.route.join(' → '));
+    lines.push(...testChecklist(file,r));
+    if (!file.pick && file.impact?.route.length>1) lines.push('    '+(file.impact.previous?'Previous route · ':'')+file.impact.route.join(' → '));
   }
   return lines.join('\n')+'\n';
 }
@@ -104,7 +105,7 @@ function openReport(data) {
   remaining.checked=false;
   const singular={findings:'Plan file',all:'Indexed file',edited:'Changed file',shared:'Shared file',
     branch:'Affected file',lost:'Lost test link',gained:'Gained test link',
-    tests:scan?'Test file':'Test to try',callers:'Caller'};
+    tests:scan?'Test file':r.coverage?.testReports || r.testPlan?.viaEmbed?.length?'Static suggestion':'Test to try',callers:'Caller'};
   const keyGroups=r.comparison?['branch','lost','gained','all']:scan?['all','checks','shared','tests']:
     r.followUp?['findings','edited','tests','callers']:['edited','checks','tests','callers'];
   function choose(id) {
@@ -114,6 +115,7 @@ function openReport(data) {
     filter();
   }
   if (r.coverage) coverageOverview($('imported'),r.coverage,model,choose);
+  testOverview($('test-plan'),r,choose);
   comparisonOverview($('comparison'),r,model);
   passOverview($('passes'),r,model,choose);
   for (const id of keyGroups) {
@@ -150,11 +152,13 @@ function openReport(data) {
         slash===-1?null:element('span','folder',f.path.slice(0,slash+1)));
       const b=button(name,()=>select(i,wide.matches?'list':'detail'),'file');
       const done=viewed.has(f);
-      const flag=flagFor(f,done);
+      const flag=group.value==='priorities' && !done ? testSignal(f) : flagFor(f,done);
       b.setAttribute('aria-label',f.path+(flag?', '+flag:''));
       b.title=f.path;
       if (index===i) b.setAttribute('aria-current','true');
       if (flag) b.append(element('span',done?'mark done':'mark',flag));
+      else if (group.value==='observed') b.append(element('small','',amount(f.reached.length,'file')));
+      else if (f.pick) b.append(element('small','pick-label','#'+f.pick.rank));
       else if (scan && f.source?.consumers) b.append(element('small','',amount(f.source.consumers,'caller')));
       list.append(b);
     }
@@ -233,7 +237,11 @@ function openReport(data) {
   }
   function update(requested,focus) {
     const text=find.value.trim().toLowerCase();
-    rows=active().rows.filter(f=>f.key.includes(text) && (!remaining.checked || !viewed.has(f)));
+    const observed=group.value==='observed';
+    find.placeholder=observed?'Filter by test or source path':'Filter paths';
+    find.setAttribute('aria-label',find.placeholder);
+    rows=active().rows.filter(f=>(!remaining.checked || !viewed.has(f)) &&
+      (f.key.includes(text) || observed && f.reached.some(item=>files.get(item.path).key.includes(text))));
     select(requested?rows.indexOf(requested):0,focus);
   }
   function filter() {

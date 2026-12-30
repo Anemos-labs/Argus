@@ -120,6 +120,12 @@ type Run struct {
 	Depth             string            `json:"depth"`
 	Team              int               `json:"team"`
 	review.Outcome
+
+	// Keep historical operator decisions readable. New reviews do not
+	// produce or consult these fields, even when rerunning the same PR.
+	SupplyInventory bool     `json:"supplyInventory,omitempty"`
+	SupplyReviewed  string   `json:"supplyReviewed,omitempty"`
+	SupplyChecks    []string `json:"supplyChecks,omitempty"`
 }
 
 type catalog struct {
@@ -154,7 +160,7 @@ func (db *catalog) finish(id, status, message string) {
 		now := time.Now().UTC()
 		r.Status, r.Message, r.FinishedAt = status, message, &now
 		if status != "completed" {
-			r.SupplyReviewed, r.SupplyChecks = "", nil
+			r.SupplyInventory, r.SupplyReviewed, r.SupplyChecks = false, "", nil
 		}
 	}
 }
@@ -249,7 +255,7 @@ func load(dir string) (catalog, error) {
 			now := time.Now().UTC()
 			r.FinishedAt = &now
 			r.Status, r.Message = "canceled", "Service restarted before completion. Run again to review the current revision."
-			r.SupplyReviewed, r.SupplyChecks = "", nil
+			r.SupplyInventory, r.SupplyReviewed, r.SupplyChecks = false, "", nil
 		}
 	}
 	db.prune()

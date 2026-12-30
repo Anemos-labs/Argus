@@ -13,14 +13,12 @@ function coverageOverview(parent,c,model,choose) {
   const chooseView=(id,label)=>{
     const total=groups.get(id).rows.length;
     if (!total) return null;
-    const control=button(label+' · '+total.toLocaleString('en'),()=>choose(id));
-    control.dataset.group=id;
-    return control;
+    return viewTests(id,label+' · '+total.toLocaleString('en'),choose);
   };
   const heading=element('div','coverage-heading',
     element('strong','','Test coverage'),element('small','',amount(c.reports,'report')+' · '+c.formats.join(' + ')));
   const filters=element('div','coverage-filters',
-    chooseView('missed','Files with misses'),chooseView('unmeasured','Without data'));
+    chooseView('missed','Files with misses'),chooseView('unmeasured','Without data'),chooseView('observed','Recorded tests'));
   const counts=element('div','coverage-totals',
     coverageTotals(scan?'Recorded lines':'Recorded lines in edits',c.lines),
     coverageTotals(scan?'Go blocks':'Go blocks touching edits',c.blocks));
@@ -34,8 +32,15 @@ function coverageOverview(parent,c,model,choose) {
     'Skipped report paths · '+warnings.join(' · ')+'. Check repository paths and source roots.'));
   if (c.outOfRange) parent.append(element('small','coverage-warning',
     'Ignored measurements for '+amount(c.outOfRange,'file')+' with locations past the end. Rerun tests on this revision.'));
+  if (c.testReports) parent.append(element('small','coverage-note',c.testPaths?.length?
+    'Recorded tests are grouped by test file. Several tests can reach the same location.':
+    'No test files matched hits in this view. Check test paths and report settings.'));
   parent.append(element('small','coverage-note',
     'Only recorded measurements count. Test files are excluded. Argus cannot verify the report revision.'));
+}
+
+function hitSummary({first,lines,blocks}) {
+  return ['First hit at line '+first,lines && amount(lines,'line'),blocks && amount(blocks,'Go block')].filter(Boolean).join(' · ');
 }
 
 const coverageState={

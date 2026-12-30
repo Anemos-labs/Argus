@@ -1,11 +1,15 @@
 import {h, icon, anchor, button, iconButton, field, modal, toast, tick} from './ui.js';
 import {pages,pageLoader} from './pages.js';
-import {reviewFilters, reviewsPath, inboxPath} from './reviewfilters.js';
+import {reviewFilters, reviewsPath, inboxPath, openPath} from './reviewfilters.js';
 import {sample} from './sample.js';
 import {exampleFor, exampleGuide} from './examples.js';
 import {themeControl, sidebarControl} from './appearance.js';
 
 const root = document.querySelector('#app');
+// Keep a live region mounted across page refreshes. Only the open run's
+// stage can update it. Timers and model counters change every second.
+const stageNotice=h('div',{id:'stage-notice',role:'status','aria-atomic':'true'});
+document.body.append(stageNotice);
 const loader = pageLoader(loadingPage,render,missingPage);
 let live;
 
@@ -36,7 +40,7 @@ function pullState(run) {
   const pr=item?.repo===run.repo && item.pulls?.get(run.number);
   const stale=pr?.state==='open' && ((run.head && run.head!==pr.head) ||
     (run.base && run.base!==pr.base) || (run.baseRef && run.baseRef!==pr.baseRef));
-  return {...run,pullState:stale?'outdated':pr?.state||'unknown'};
+  return {...run,pullState:stale?'outdated':pr?.state || (item?.checking?'checking':'unknown')};
 }
 
 function syncPullStates() {
@@ -45,28 +49,40 @@ function syncPullStates() {
   if (current!=='overview' && current!=='reviews') return;
   const requested=new Map();
   for(const run of snapshot.runs){
-    if(run.number && !run.pullState && !requested.has(run.projectId)) requested.set(run.projectId,run.id);
+    if(!run.number || run.pullState) continue;
+    if(!requested.has(run.projectId)) requested.set(run.projectId,new Map());
+    const targets=requested.get(run.projectId);
+    if(!targets.has(run.number)) targets.set(run.number,run.id);
   }
   for(const id of pullViews.keys()) if(!requested.has(id)) pullViews.delete(id);
   for(const p of snapshot.projects) {
-    const newest=requested.get(p.id);
-    if(!newest || !p.enabled || (scope && owner(p.repo)!==scope)) continue;
+    if(!p.enabled) { pullViews.delete(p.id); continue; }
+    const targets=requested.get(p.id);
+    if(!targets || (scope && owner(p.repo)!==scope)) continue;
     const prior=pullViews.get(p.id);
     const revision=p.policyRevision;
-    const same=prior && prior.repo===p.repo && prior.revision===revision && prior.newest===newest;
+    const project=prior && prior.repo===p.repo && prior.revision===revision;
+    const same=project && prior.targets.size===targets.size &&
+      [...targets].every(([n,id])=>prior.targets.get(n)===id);
     if(same && (prior.pending || Date.now()<prior.refreshAt)) continue;
-    const record={repo:p.repo,revision,newest,pending:true,pulls:same?prior.pulls:undefined};
+    // A new attempt invalidates only its own PR. Keep other rows stable
+    // while refreshing. Never inherit an earlier attempt's observation.
+    const pulls=new Map();
+    if(project) for(const [n,row] of prior.pulls) {
+      if(targets.has(n) && prior.targets.get(n)===targets.get(n)) pulls.set(n,row);
+    }
+    const record={repo:p.repo,revision,targets,pending:true,checking:!same,pulls};
     pullViews.set(p.id,record);
     const epoch=sessionEpoch;
     request('projects/'+encodeURIComponent(p.id)+'/pull-status').then(data=>{
       if(!Array.isArray(data?.pulls)) return [];
-      return data.pulls.filter(pr=>Number.isSafeInteger(pr?.number) && pr.number>0 &&
+      return data.pulls.filter(pr=>targets.has(pr?.number) && Number.isSafeInteger(pr?.number) && pr.number>0 &&
         ['open','merged','closed'].includes(pr.state) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(pr.head) &&
         /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(pr.base) && typeof pr.baseRef==='string');
     }).catch(()=>[]).then(rows=>{
       if(epoch!==sessionEpoch || pullViews.get(p.id)!==record) return;
       const key=JSON.stringify(rows);
-      record.pending=false;
+      record.pending=record.checking=false;
       record.refreshAt=Date.now()+20000;
       record.pulls=new Map(rows.map(row=>[row.number,row]));
       record.key=key;
@@ -116,6 +132,12 @@ async function request(path, data, tag = '', cancel) {
   return res.json();
 }
 
+function resetView() {
+  view.openPulls?.job?.abort();
+  stageNotice.replaceChildren();
+  view = {};
+}
+
 // The access token is exchanged for an HttpOnly session through a same-origin
 // request. Neither the credential nor any review data goes to browser storage.
 function signIn(message = '') {
@@ -127,7 +149,7 @@ function signIn(message = '') {
   snapshot = demo = runtimeCheck = undefined;
   fetched = failure = scope = activityTag = stateTag = '';
   pending = updating = false;
-  view = {};
+  resetView();
   navigationState = {};
   drawer = undefined;
   document.querySelectorAll('dialog').forEach(el => el.close());
@@ -355,7 +377,7 @@ function chooseScope(org, target) {
   const current = location.hash.split('?')[0].split('/')[1] || 'overview';
   const list = current === 'reviews' ? reviewsPath(view) : current === 'overview' && view.days ?
     'overview?days=' + view.days : current;
-  view = {};
+  resetView();
   go(target || list);
 }
 
@@ -367,7 +389,7 @@ function toggleDemo() {
   updating = false;
   demo = !demo || standalone ? sample() : undefined;
   scope = '';
-  view = {};
+  resetView();
   if (!demo && !snapshot) return signIn();
   history.replaceState(null, '', '#/overview');
   render(true);
@@ -382,12 +404,13 @@ function context() {
   if (scope && !orgs.includes(scope)) {
     scope = '';
     navigationState = {};
-    view = {};
+    resetView();
   }
   const inScope = item => !scope || scope === owner(item.repo);
   const projects = data.projects.filter(inScope);
   const runs = data.runs.filter(inScope).map(run=>data.system.pullStatus && !demo ? pullState(run) : run).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  return {scope, orgs, projects, runs, data, system: data.system, demo: Boolean(demo), view, navigationState, go, get: path => access(path), post: access, change,
+  return {scope, orgs, projects, runs, data, system: data.system, demo: Boolean(demo), view, navigationState, go,
+    get: (path,cancel) => access(path,undefined,cancel), post: access, change,
     chooseScope, toggleDemo, standalone, runtimeCheck, recheckRuntime, failure, sessionEpoch,
     refreshState: () => epoch === sessionEpoch && refresh(true),
     currentSystem: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.system : null,
@@ -496,17 +519,18 @@ function missingPage(name) {
 }
 
 function render(navigated = false) {
+  syncPullStates();
   const ctx = context();
   if (!ctx) return;
   const [fragment, query] = location.hash.split('?');
   const [, requested, id] = fragment.split('/');
   const current = Object.hasOwn(pages, requested) ? requested : 'overview';
   if (requested && current !== requested) history.replaceState(null, '', '#/overview');
-  syncPullStates();
   pending = false;
   if (requested === 'reviews' && !id && view.focus === undefined) {
     Object.assign(view,reviewFilters(query));
     if (new URLSearchParams(query).get('view')==='findings') view.inbox ||= {};
+    if (requested+'?'+query===openPath) view.openPulls ||= {};
   } else if (requested === 'overview' && view.days === undefined) {
     view.days = reviewFilters(query).days;
   }
@@ -520,7 +544,7 @@ function render(navigated = false) {
   live=page.live;
   if (ctx.demo && !ctx.scope) ctx.example = exampleFor(current,detail,query);
   if (ctx.example) demo.exampleID=ctx.example.id;
-  document.title = (demo ? 'Sample · ' : '') + (view.inbox?'Findings':title) + ' · Argus';
+  document.title = (demo ? 'Sample · ' : '') + (view.openPulls?'Open PRs':view.inbox?'Findings':title) + ' · Argus';
   const focused = document.activeElement;
   const firstView = !root.querySelector('main[data-page]');
   const focusKey = focused?.getAttribute('aria-label') || focused?.id;
@@ -579,6 +603,8 @@ window.addEventListener('hashchange', event => {
   // Keep private searches in this tab for the direct round trip only.
   const priorInbox = view.inbox && event.oldURL?.endsWith('#/'+inboxPath) &&
     /^reviews\/[^/?]+\?finding=[1-9][0-9]*$/.test(path) && {to:path,options:view.inbox};
+  const priorOpen = view.openPulls && event.oldURL?.endsWith('#/'+openPath) &&
+    /^reviews\/[^/?]+$/.test(path) && {to:path,options:view.openPulls};
   const priorList = view.returnToRun && event.oldURL?.endsWith('#/'+reviewsPath(view)) &&
     location.hash==='#/reviews/'+encodeURIComponent(view.returnToRun) &&
     {id:view.returnToRun,path:reviewsPath(view),query:view.query,index:view.index,filtersOpen:view.filtersOpen};
@@ -588,25 +614,34 @@ window.addEventListener('hashchange', event => {
   const timing=ops && event.oldURL?.endsWith('#/operations') && /^reviews\/[^/?]+\?timing=stages$/.test(path) &&
     {to:path,group:ops.group,demo:ops.demo,scope:ops.scope,project:ops.project,
       expanded:ops.expanded,sourceStage:ops.sourceStage,stagesOpen:ops.stagesOpen};
-  view = {};
-  const {queue,list,directory,inbox} = navigationState;
+  resetView();
+  const {queue,list,directory,inbox,openPulls} = navigationState;
   const fromInbox = inbox && path===inboxPath && event.oldURL?.endsWith('#/'+inbox.to);
+  const fromOpen = openPulls && path===openPath && event.oldURL?.endsWith('#/'+openPulls.to);
   const fromQueue = path===queue?.origin;
   const fromList = path===list?.path;
   const fromDirectory = directory && path==='projects';
   if (fromDirectory) view.directory = directory.options;
   if (fromInbox) view.inbox = {...inbox.options,restore:inbox.to};
+  if (fromOpen) view.openPulls = openPulls.options;
   if (fromQueue) view.triage = {...queue.options,restore:queue.id};
   if (fromList) view = {query:list.query,index:list.index,restore:list.id,returnToRun:list.id,filtersOpen:list.filtersOpen};
   if (navigationState.timing && path==='operations' && event.oldURL?.endsWith('#/'+navigationState.timing.to)) {
     view.operations={...navigationState.timing,restoreTiming:true};
   }
   if (timing) navigationState={timing};
+  else if (priorOpen) navigationState={openPulls:priorOpen};
   else if (priorInbox) navigationState={inbox:priorInbox};
   else if (priorDirectory && /^projects\/[^/?]+$/.test(path)) navigationState = {directory:{path,options:priorDirectory}};
   else if (priorList) navigationState = {list:priorList};
-  else if (inbox || directory || navigationState.timing || !path.startsWith('reviews/') || (list && path!=='reviews/'+encodeURIComponent(list.id))) navigationState = {};
+  else if (inbox || openPulls || directory || navigationState.timing || !path.startsWith('reviews/') || (list && path!=='reviews/'+encodeURIComponent(list.id))) navigationState = {};
   render(true);
+  if (fromOpen) {
+    const destination = [...root.querySelectorAll('.pull-queue-row a')].find(el=>el.hash==='#/'+openPulls.to)
+      || root.querySelector('#open-search');
+    destination?.focus({preventScroll:true});
+    destination?.scrollIntoView({block:'nearest'});
+  }
   if (fromInbox) {
     const destination = [...root.querySelectorAll('.inbox-title')].find(el=>el.hash==='#/'+inbox.to)
       || root.querySelector('#inbox-search');

@@ -41,6 +41,7 @@ erasure of previously allocated disk blocks.
 | Data | Lifetime |
 | --- | --- |
 | Project registration and settings | Until removed, including while disabled. |
+| [Open PR lists](github-inbox.md#what-the-list-reads) | Titles and search text stay in the current browser view, including a direct trip to a saved report and back. Changing organizations or signing out clears the view. Argus saves no list in the catalog. |
 | [Local reports and checklists](local-check.md#open-an-offline-report) | Files remain on your device until you delete them. The console cannot remove them. Unsaved viewed marks reset when you reload the report. |
 | [Resolved discussion context](briefing.md#resolved-discussions) | Selected explanations are transient inputs to the configured provider when enabled. The run keeps counts and availability flags. Provider retention is separate. [File history](finding-history.md#see-earlier-findings-on-a-file) uses existing reviews and disappears with them. |
 | Review and map history | Up to 200 finished runs across all projects, newest admissions first. [Stage names, durations and round counts](operations.md#compare-review-stages) share the run’s lifetime. Unfinished jobs stay until completion or cancellation. Removing a project deletes all its runs. |
@@ -49,7 +50,7 @@ erasure of previously allocated disk blocks.
 | Daily map checks | One saved schedule per opted-in project with the latest check, last success, next due time, result and failure count. Turning off **Check the code map daily** or changing the default branch clears it. Disabling the project pauses checks while retaining the schedule. |
 | [Webhook delivery receipts](webhooks.md#receipts) | A shared store keeps up to 8,192 delivery digests for 24 hours by default. Project removal leaves these receipts to expire normally. |
 | Default-branch map | One reusable snapshot per installation and repository ID, replaced when reindexed. Removal deletes the cache and stored summary. |
-| [Repository scan](repository-scan.md) | The service derives the report from the saved map on demand. Selections live in the open page. Downloaded JSON files remain on your device after project removal. |
+| [Repository scan](repository-scan.md) | The service derives the report from the saved map on demand. Selections and [local test results](repository-scan.md#use-local-test-results) stay in the open page. Reload to clear them. Downloaded JSON files remain on your device after project removal. |
 | Project notes | Eligible for 1–90 days after human confirmation, with 30 days as the default. Stale and expired notes stay available for operator inspection until revoked or removed with the project. |
 | Organization policies | The same confirmation period applies. They stay stored until explicitly revoked. |
 | Review checkout | Each worker uses a temporary directory and requests cleanup on return. A host crash can interrupt cleanup. |

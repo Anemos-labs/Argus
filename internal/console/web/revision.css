@@ -6,14 +6,14 @@
 .revision-next,.revision-mode,.revision-changes {
   padding:13px var(--pad);border-top:1px solid var(--rule);
 }
-.revision-next>.stack {flex:1 1 440px}
+.revision-next>p {flex:1 1 440px;color:var(--muted)}
 .revision-next>.text-link {font-size:12.5px}
 .revision-categories {list-style:none;padding:0 var(--pad);font-size:13px}
 .revision-categories li {
   display:grid;grid-template-columns:minmax(165px,32%) minmax(0,1fr);
   gap:6px 22px;border-top:1px solid var(--rule);padding:11px 0;
 }
-.revision-categories code {color:var(--muted);font-size:12px}
+.revision-categories code {overflow-wrap:anywhere;color:var(--muted);font-size:12px}
 .coverage-omissions code {overflow-wrap:anywhere}
 .coverage-omissions .omission-link code {color:var(--blue);text-decoration:underline;text-underline-offset:3px}
 .revision-mode {color:var(--muted);justify-content:flex-start;font-size:12.5px}
@@ -185,6 +185,16 @@
 .file-history {width:650px}
 .file-history .dialog-content {gap:14px}
 .file-history code,.file-record {overflow-wrap:anywhere}
+.earlier-match {
+  display:inline-flex;align-items:center;flex-wrap:wrap;text-align:left;gap:4px 7px;
+  padding:5px 0;max-width:100%;width:fit-content;font:inherit;font-size:12.5px;line-height:1.45;
+  background:transparent;border:0;color:var(--blue);cursor:pointer
+}
+.earlier-match:hover>span:first-of-type {text-decoration:underline}
+.earlier-match .earlier-rating {
+  display:inline-flex;align-items:center;gap:5px;background:var(--hover);
+  color:var(--soft);padding:2px 7px;font-size:12px;border-radius:5px
+}
 .file-record-filter {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .file-record-filter select {width:auto;max-width:100%}
 .file-record-filter [role=status] {font-size:13px;color:var(--muted)}
@@ -222,4 +232,19 @@
 .workload-evidence small {font-size:12px}
 @media(max-width:540px) {
   .line-balance {margin-left:0}
+}
+
+.supply-record {list-style:none;display:flex;flex-wrap:wrap;gap:7px;margin:12px 0 0;padding:0}
+.supply-record li {display:inline-flex;align-items:center;gap:5px;color:var(--soft);background:var(--canvas);font-size:12px;
+  border-radius:6px;padding:5px 9px}
+.supply-record .icon {color:var(--mint)}
+.dependency-delta>.panel-copy {padding-inline:0;padding-block:10px}
+@media(max-width:620px) {
+  .delta-table,.delta-table tbody {display:block}
+  .delta-table thead {position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+  .delta-table tr {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;
+    padding:13px 0;border-top:1px solid var(--rule)}
+  .delta-table tbody tr td {min-width:0;padding:0;white-space:normal;border:0}
+  .delta-table td:first-child,.delta-table td:last-child {grid-column:1/-1}
+  .delta-table td:not(:first-child)::before {display:block;content:attr(data-label);font-size:12px;color:var(--muted);margin-bottom:2px}
 }

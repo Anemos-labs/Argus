@@ -65,7 +65,10 @@ func TestTimingCatalogReadsEarlierRunsAndRejectsInconsistentMeasurements(t *test
 	timed := old
 	timed.ID = "timed"
 	timed.StageTimes = []stageTime{{"access", 200, 1}, {"fetch", 1800, 1}, {"review", 8000, 2}}
-	db := catalog{Version: 1, Projects: []Project{p}, Runs: []Run{old, timed}}
+	split := old
+	split.ID = "split"
+	split.StageTimes = []stageTime{{"access", 200, 1}, {"github", 1100, 1}, {"checkout", 700, 1}, {"review", 8000, 2}}
+	db := catalog{Version: 1, Projects: []Project{p}, Runs: []Run{old, timed, split}}
 	for i, rows := range [][]stageTime{
 		{{"access", 10000, 1}, {"access", 0, 1}}, {{"access", 1, 1}, {"unknown", 9999, 1}}, {{"fetch", 10000, 1}},
 		{{"access", 10000, 0}}, {{"access", 9999, 1}}, {{"access", 10001, 1}},
@@ -91,12 +94,19 @@ func TestTimingCatalogReadsEarlierRunsAndRejectsInconsistentMeasurements(t *test
 		if r.GateConclusion != old.GateConclusion {
 			t.Fatal("timing data changed verdict")
 		}
-		if r.ID == timed.ID {
+		switch r.ID {
+		case split.ID:
+			if !slices.Equal(r.StageTimes, split.StageTimes) {
+				t.Fatal("lost separate GitHub and Git timings")
+			}
+		case timed.ID:
 			if !slices.Equal(r.StageTimes, timed.StageTimes) {
 				t.Fatal("lost timings")
 			}
-		} else if r.StageTimes != nil {
-			t.Error("incomplete times present", r.ID)
+		default:
+			if r.StageTimes != nil {
+				t.Error("incomplete times present", r.ID)
+			}
 		}
 	}
 }

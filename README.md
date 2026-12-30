@@ -22,11 +22,13 @@ Run `go install ./cmd/argus` from this checkout. Then run any of these commands 
 | --- | --- |
 | See affected tests, callers and [nearby guidance](docs/local-check.md#preview-review-context) for tracked edits | `argus check` |
 | Check exactly what you staged | `argus check --staged` |
-| Find [edits your tests missed](docs/test-coverage.md) using LCOV, Cobertura or Go results | `argus check --coverage coverage.xml` |
+| Choose [which tests to run first](docs/local-check.md#choose-tests-to-run-first) from their links to edited files | `argus check --tests` |
+| See [which tests reached edited code](docs/test-coverage.md#which-tests-reached-my-edits) and which lines the suite missed | `argus check --coverage coverage.json` |
 | Explore tests, callers and [edits reviewers may see together](docs/local-check.md#see-which-edits-reviewers-read-together) offline | `argus check --html review.html` |
 | Review committed changes since branching from main | `argus check --base main` |
 | [Recheck findings](docs/local-check.md#follow-up-on-review-findings) after a fix | `argus check --plan plan.json` |
 | Explore import loops, copies, test paths and [files often edited together](docs/repository-scan.md#find-files-that-change-together) | `argus scan --html scan.html` |
+| Decide [where to add tests first](docs/local-check.md#find-where-to-add-tests) across the repository | `argus scan --tests` |
 | [Compare scans](docs/local-check.md#compare-scans-across-a-branch) to see which groups changed and which files lost a test link | `argus scan --base main --html branch.html` |
 
 Open the HTML report in a browser. Choose a new filename for each snapshot. Keep it private because it includes paths and Git IDs.
@@ -46,19 +48,23 @@ Argus compares the whole PR against its merge base. The service selects relevant
 
 <a name="will-argus-remember-a-developers-explanation"></a>
 
-**File history** shows earlier findings on the same file. Under **Edit context**, let reviewers [check maintainer replies](docs/briefing.md#resolved-discussions) on this PR or include merged PRs that discussed the exact line being replaced. [Earlier code](docs/briefing.md#earlier-versions) has a separate switch. Both start off.
+[**Seen before**](docs/finding-history.md#see-earlier-matches) shows earlier ratings and discussions on matching code in a PR. **File history** includes other PRs on that path. Ratings stay in Argus.
+
+Under **Edit context**, let reviewers [check maintainer replies](docs/briefing.md#resolved-discussions) on this PR or include merged PRs that discussed the exact line being replaced. [Earlier code](docs/briefing.md#earlier-versions) has a separate switch. Both start off.
 
 <a name="why-eight-reviewers-on-a-project-with-128-slots"></a>
 
 ## Follow a review
 
-Press Ctrl+K or ⌘ K to find a PR or a file and line. [Reviews → Findings](docs/finding-history.md#find-a-saved-finding) brings together confirmed findings, open discussions and private follow-ups. Open a report to [inspect the evidence](docs/review-workflow.md#reading-a-report) or [compare stage times](docs/operations.md#compare-review-stages).
+- [**Open PRs**](docs/github-inbox.md#find-prs-that-need-a-review) shows open work across projects, including PRs Argus has never seen. Check what changed and preview a review.
+- **Ctrl+K** or **⌘ K** finds a PR, file or line. Open a report to [inspect the evidence](docs/review-workflow.md#reading-a-report) or [compare stage times](docs/operations.md#compare-review-stages).
+- [**Reviews → Findings**](docs/finding-history.md#find-a-saved-finding) brings together confirmed findings, open discussions and private follow-ups.
 
 <a name="try-a-policy-before-saving"></a>
 
 ## Decide what blocks a merge
 
-A completed review can still fail its GitHub check. Choose the severity of confirmed findings that should block. Unconfirmed concerns are advisory by default. Incomplete coverage, path rules, required verification and unresolved discussions can also block. [Try a policy](docs/review-workflow.md#trying-project-settings) before [requiring the check](docs/review-trust.md#enforcing-a-check-on-github).
+A completed review can still fail its GitHub check. Choose the severity of confirmed findings that should block. Unconfirmed concerns are advisory by default. Incomplete coverage, unmet path rules and unresolved discussions can also block. Argus automatically reviews [dependency and build changes](docs/supply-chain.md) under the same rules. [Try a policy](docs/review-workflow.md#trying-project-settings) before [requiring the check](docs/review-trust.md#enforcing-a-check-on-github).
 
 <a name="measure-the-tradeoffs"></a>
 <a name="upgrading-from-reviewer"></a>

@@ -1,7 +1,8 @@
 import {attemptsFor,completeCoverage,percentiles,queueMS,revisionID,sameReviewSettings} from './usage.js';
 
 export const stageNames={
-  access:'Checking access', fetch:'Fetching revisions', map:'Mapping code',
+  access:'Starting job', github:'GitHub setup', checkout:'Fetching commits',
+  fetch:'GitHub and Git combined', map:'Mapping code',
   inventory:'Planning review', search:'Selecting context', review:'Reviewing changes',
   synthesis:'Checking responses', verify:'Verifying results', publish:'Publishing results',
   finalize:'Finalizing the check'

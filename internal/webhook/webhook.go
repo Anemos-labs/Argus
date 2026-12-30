@@ -41,8 +41,6 @@ type Approval struct {
 	Head, Base, BaseRef string
 	Restricted          bool
 	Passes              int // Manual Astra limit. Zero uses the provider default.
-	SupplyRun           string
-	SupplyChecks        []string
 }
 
 // Handler serves the webhook endpoint. Use one instance for all requests and

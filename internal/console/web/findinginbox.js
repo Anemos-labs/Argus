@@ -2,6 +2,8 @@ import {h, icon, anchor, button, actions, heading, panel, badge, empty, select, 
   capitalize, date, relative, fmt, sourceURL, reportLink} from './ui.js';
 import {findingLevel, severity, findingPath, savedThreads} from './findings.js';
 import {canRate, findingActions, ratingChoice} from './feedback.js';
+import {matchButton} from './filehistory.js';
+import {earlierMatches} from './matches.js';
 import {resultSearch} from './pullpicker.js';
 import {latestReviews} from './triage.js';
 import {reviewToolbar} from './reviewfilters.js';
@@ -11,6 +13,7 @@ const tones={critical:'red',high:'orange',medium:'amber',low:'blue'};
 const closed=run=>['closed','merged'].includes(run.pullState);
 const views=[
   ['latest','Latest','Latest reviews of PRs that are open or have unknown status.'],
+  ['repeat','Seen before','Latest findings that match code cited in earlier reviews of the same PR. Check what changed before relying on a past rating.'],
   ['open','Open discussions','Unresolved at last sync, including earlier reviews. Open a review to sync with GitHub.'],
   ['followups','Follow-ups','Findings marked for private follow-up, including earlier runs and merged PRs.'],
   ['all','All saved','Every saved occurrence. The same issue can appear in several reviews.']
@@ -21,8 +24,10 @@ function records(ctx) {
   // Decide which reviews are current before dropping empty or incomplete
   // runs. A failed or clean rerun must never revive an earlier finding.
   const latest=new Set(latestReviews(ctx).map(item=>item.run));
-  const groups={latest:[],open:[],followups:[],all:[]};
+  const groups={latest:[],repeat:[],open:[],followups:[],all:[]};
+  const matches=earlierMatches(ctx.runs);
   const gaps={latest:[],all:[]};
+  gaps.repeat=gaps.latest;
   const links=new Map();
   for (const run of ctx.runs) {
     const project=projects.get(run.projectId);
@@ -42,10 +47,11 @@ function records(ctx) {
       const thread=entries.get(index);
       const choice=ratings.get(index);
       const rating=ratingChoice(choice) && canRate(run,index) ? choice : 'unrated';
-      const row={project,run,index,finding,current,thread,syncedAt,rating,requested,level:findingLevel(finding)};
+      const row={project,run,index,finding,current,thread,syncedAt,rating,requested,level:findingLevel(finding),match:matches(run,index)};
       groups.all.push(row);
       if (rating==='follow_up') groups.followups.push(row);
       if (current) groups.latest.push(row);
+      if (current && row.match) groups.repeat.push(row);
       // A single conversation can appear in several snapshots. Resolve its
       // status by sync time before filtering. Runs arrive newest first.
       if (thread && synced) {
@@ -123,7 +129,7 @@ function record(ctx,row) {
   const {project,run,index,finding,current,level}=row;
   const title=anchor(findingPath(run,index),finding.title || finding.category || 'Finding','inbox-title');
   const lifecycle=closed(run)?capitalize(run.pullState):!current?'Earlier':
-    ctx.system.pullStatus && run.pullState!=='open'?'PR status unknown':'';
+    run.pullState==='checking'?'Checking GitHub…':ctx.system.pullStatus && run.pullState!=='open'?'PR status unknown':'';
   return h('li','inbox-row',
     badge(capitalize(level),tones[level] || 'neutral'),
     h('div','inbox-body',
@@ -133,12 +139,37 @@ function record(ctx,row) {
         relative(run.createdAt),lifecycle && badge(lifecycle,'neutral',false),
         run.status==='partial' && badge('Partial','amber',false)),
       h('div','inline inbox-location',locationLink(ctx,run,finding),finding.category && h('small','',finding.category)),
+      matchButton(ctx,project,run,finding,row.match),
       discussion(ctx,row)),
     findingActions(ctx,project,run,index));
 }
 
+function ratingFilter(groups,saved,apply,attrs) {
+  const options=['follow_up','helpful','incorrect','duplicate'].map(ratingChoice);
+  const rating=select('Private rating',[['','All ratings']],undefined,()=>apply(),attrs);
+  function group(label,items) {
+    return h('optgroup',{label},items.map(([value,name])=>h('option',{value,selected:saved.rating===value},name)));
+  }
+  rating.append(group('This finding',[['unrated','Unrated'],...options]));
+  if (groups.all.some(row=>row.match?.ratings.length) || saved.rating?.startsWith('earlier_')) {
+    rating.append(group('Earlier matches in this PR',[
+      ...options.map(([value,name])=>['earlier_'+value,'Earlier · '+name]),
+      ['earlier_mixed','Earlier ratings differ']
+    ]));
+  }
+  return rating;
+}
+
+function matchesRating(row,value) {
+  if (!value || row.rating===value) return true;
+  if (!row.match) return false;
+  return value==='earlier_mixed' ? row.match.ratings.length>1 :
+    row.match.ratings.some(([key])=>value==='earlier_'+key);
+}
+
 function placeholder(view,filtered) {
   if (filtered) return empty('search','No matches','Try a different search or clear the filters.');
+  if (view==='repeat') return empty('clock','No earlier matches','Matches need comparable reviews of the same PR. Check All saved to see older findings.');
   if (view==='followups') return empty('lock','No follow-ups','Choose Rate finding and mark a finding for follow-up to keep it here.');
   if (view==='open') return empty('reviews','No saved open discussions','Only synced GitHub threads appear here. A review may still have unsynced discussions.');
   return empty('scan','No saved findings',view==='latest'?'Check All saved for earlier reviews or go to All runs to check coverage.':
@@ -153,7 +184,8 @@ export function findingsInbox(ctx,runControl) {
   const list=h('div',{id:'inbox-results'});
   const attrs={'aria-controls':list.id};
   const scope=h('div',{class:'review-scopes inbox-scopes',role:'group','aria-label':'Finding views'},
-    views.map(([key,name])=>h('button',{type:'button',value:key,id:'inbox-'+key,...attrs,
+    views.filter(([key])=>key!=='repeat'||groups.repeat.length||saved.view===key)
+    .map(([key,name])=>h('button',{type:'button',value:key,id:'inbox-'+key,...attrs,
       onclick:()=>{saved.view=key; apply();}},name,h('span',{class:'scope-count','aria-hidden':'true'}))));
   const search=h('input',{id:'inbox-search',type:'search','aria-label':'Search saved findings',...attrs,
     placeholder:'Title, file or PR',title:'Search titles, files, categories, commits, #numbers and PR links',
@@ -164,8 +196,7 @@ export function findingsInbox(ctx,runControl) {
   const project=select('Repository',[['','All repositories'],...repos],saved.project,()=>apply(),attrs);
   const level=select('Finding severity',[['','All severities'],...severity.map(key=>[key,capitalize(key)])],
     saved.level,()=>apply(),attrs);
-  const rating=select('Private rating',[['','All ratings'],['unrated','Unrated'],
-    ...['follow_up','helpful','incorrect','duplicate'].map(key=>ratingChoice(key))],saved.rating,()=>apply(),attrs);
+  const rating=ratingFilter(groups,saved,apply,attrs);
   const order=select('Sort findings',[['severity','Severity first'],['newest','Newest first'],['oldest','Oldest first']],
     saved.order,()=>apply(),attrs);
   const clear=button('Clear filters',()=>{
@@ -189,7 +220,7 @@ export function findingsInbox(ctx,runControl) {
     const active=update();
     clear.hidden=!filtered && !active;
     const match=row=>(!level.value || row.level===level.value) &&
-      (!project.value || row.project.id===project.value) && (!rating.value || row.rating===rating.value) &&
+      (!project.value || row.project.id===project.value) && matchesRating(row,rating.value) &&
       matches(row.run,row);
     let items;
     for (const tab of scope.children) {

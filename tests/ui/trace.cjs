@@ -396,7 +396,12 @@ test('repository scan filters leads and groups without turning a missing test li
   await navigate(page,'scan/p1');
   await page.getByText(/2 skipped entries, 3 unresolved imports/).waitFor();
   await role(page,'Check tests').click();
-  assert.deepEqual(await scanPaths(page),['lib/parser.ts']);
+  const priority=page.getByRole('article',{name:'lib/parser.ts'});
+  assert.equal(await page.locator('.scan-priority').count(),1);
+  assert.deepEqual(await priority.locator('.scan-path').allTextContents(),['lib/parser.ts','pages/details.ts']);
+  assert.equal(await selectScan(page,'pages/details.ts').count(),0);
+  assert.match(await priority.innerText(),/Caller to check/);
+  await page.getByLabel('Test list').selectOption('custom');
   await page.getByLabel('Search depth').selectOption('1');
   assert.deepEqual(await scanPaths(page),['lib/money.ts','lib/parser.ts']);
   await page.getByLabel('Minimum callers').selectOption('10');
@@ -628,4 +633,251 @@ test('repository scan pages a long test path on a phone and stops at missing lin
   await page.getByText(/missing part of the path/).waitFor();
   assert.equal(await codes.count(),0);
   assert.equal(calls.length,1);
+});
+
+function priorityScan() {
+  const report=patternScan();
+  for (const [id,n] of [[3,5],[6,7],[7,6]]) report.files[id].recentEdits=n;
+  report.files[8].recentEdits=3;
+  report.patterns.limited=true;
+  report.testPriorities=[7,8,4];
+  return report;
+}
+function localMeasurements() {
+  const row=(path,hit,missed,blocks=0)=>({path,state:'measured',lines:{hit,missed},blocks:{hit:0,missed:blocks},
+    regions:missed||blocks?[{start:12,end:13,hit:false}]:[]});
+  return {version:1,scope:'scan',head:base,coverage:{files:[
+    row('lib/money.ts',8,2,1),row('lib/orders.ts',3,1),row('web/checkout.ts',4,0),
+    row('tests/order.test.ts',3,1),row('fixture/omitted.ts',0,5),
+    {path:'web/receipt.ts',state:'out_of_range'}
+  ]}};
+}
+async function chooseMeasurements(page,data) {
+  const dialog=page.getByRole('dialog',{name:'Use local test results'});
+  await dialog.getByLabel('Local scan JSON').setInputFiles({name:'scan.json',mimeType:'application/json',
+    buffer:Buffer.from(typeof data==='string'?data:JSON.stringify(data))});
+  await role(dialog,'Show results').click();
+}
+const priorityPaths=page=>page.locator('.scan-priority').evaluateAll(rows=>rows.map(row=>row.getAttribute('aria-label')));
+
+test('test priorities separate frequent edits from callers and keep selected targets distinct from hints',async t=>{
+  const report=priorityScan();
+  const {page,calls}=await session(t,{state:scanState(),respond:()=>({json:report})});
+  await navigate(page,'scan/p1');
+  await role(page,'Check tests').click();
+  assert.deepEqual(await priorityPaths(page),['web/checkout.ts','web/receipt.ts','lib/parser.ts']);
+  const checkout=page.getByRole('article',{name:'web/checkout.ts'});
+  assert.match(await checkout.innerText(),/Test edited alongside this file 5 of 6 times/);
+  assert.equal(await checkout.getByRole('checkbox').count(),1);
+  await selectScan(page,'web/checkout.ts').press('Space');
+  await role(page,'View plan').click();
+  const plan=await downloadJSON(page,'Download plan');
+  assert.deepEqual(plan.selected,['web/checkout.ts']);
+  assert.deepEqual(plan.candidateTests,[]);
+  assert.equal(plan.historySuggestions[0].path,'tests/order.test.ts');
+  await role(page,'Often edited').click();
+  await selectScan(page,'web/receipt.ts').waitFor();
+  assert.equal(await page.locator('.scan-history').count(),4);
+  await role(page,'Check tests').click();
+  await page.getByLabel('Test list').selectOption('custom');
+  assert.equal(await selectScan(page,'web/checkout.ts').count(),0);
+  await page.getByLabel('Test list').selectOption('ranked');
+  assert.equal(await selectScan(page,'web/checkout.ts').isChecked(),true);
+  assert.equal(calls.length,1);
+});
+
+test('test priorities read local results for this exact scan without sending, exporting or carrying the file to a new policy',async t=>{
+  const state=scanState(),report=priorityScan();
+  const {page,calls}=await session(t,{state,respond:()=>({json:report}),width:320});
+  await navigate(page,'scan/p1');
+  await role(page,'Check tests').click();
+  await role(page,'Use local test results').click();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await chooseMeasurements(page,localMeasurements());
+  await role(page,'Remove results').waitFor();
+  assert.equal(await role(page,'Remove results').evaluate(e=>e===document.activeElement),true);
+  assert.deepEqual(await priorityPaths(page),['lib/orders.ts','lib/money.ts','web/receipt.ts','lib/parser.ts']);
+  assert.equal(await page.getByText(/fixture\/omitted/).count(),0);
+  const money=page.getByRole('article',{name:'lib/money.ts'});
+  assert.match(await money.innerText(),/Missed 2 lines and 1 block/);
+  assert.match(await money.getByRole('link',{name:'See line 12'}).getAttribute('href'),/\/blob\/a{40}\/lib\/money.ts#L12$/);
+  await role(page,'Test in 2 links for lib/money.ts').click();
+  await page.getByText('Nearest test path',{exact:true}).waitFor();
+  const receipt=page.getByRole('article',{name:'web/receipt.ts'});
+  assert.match(await receipt.innerText(),/No matching measurement/);
+  assert.doesNotMatch(await receipt.innerText(),/Missed/);
+  for (const width of [320,650,1240]){
+    await page.setViewportSize({width,height:820});
+    assert.deepEqual(await auditLayout(page),[]);
+  }
+  const downloaded=await downloadJSON(page,'Download JSON');
+  assert.deepEqual(downloaded.files,report.files);
+  assert.equal(downloaded.coverage,undefined);
+  assert.deepEqual(downloaded.testPriorities,report.testPriorities);
+  assert.equal(calls.length,1);
+  await role(page,'Refresh state').click();
+  await role(page,'Remove results').click();
+  assert.deepEqual(await priorityPaths(page),['web/checkout.ts','web/receipt.ts','lib/parser.ts']);
+  await role(page,'Use local test results').click();
+  await chooseMeasurements(page,localMeasurements());
+  await role(page,'Remove results').waitFor();
+  state.projects[0].policyRevision='next';
+  await role(page,'Refresh state').click();
+  await selectScan(page,'app/preview.ts').waitFor();
+  await role(page,'Check tests').click();
+  await role(page,'Use local test results').waitFor();
+  assert.deepEqual(await priorityPaths(page),['web/checkout.ts','web/receipt.ts','lib/parser.ts']);
+  assert.equal(calls.length,2);
+});
+
+test('test priorities reject stale or inconsistent measurements and leave the map intact',async t=>{
+  const {page,calls}=await session(t,{state:scanState(),respond:()=>({json:priorityScan()})});
+  await navigate(page,'scan/p1');
+  await role(page,'Check tests').click();
+  await role(page,'Use local test results').click();
+  const report=localMeasurements();
+  const row=report.coverage.files[0];
+  const single=(...files)=>({...report,coverage:{files}});
+  for (const [data,why] of [
+    ['{file','Couldn’t read'],
+    [{...report,scope:'tracked'},'Choose a JSON file'],
+    [{...report,head:'b'.repeat(40)},'Different revision'],
+    [single(row,row),'Unexpected measurements'],
+    [single({...row,lines:{missed:-1,hit:1}}),'Unexpected measurements'],
+    [single({...row,lines:{missed:500001,hit:0}}),'Unexpected measurements'],
+    [single({...row,regions:[{start:0,hit:false}]}),'Unexpected measurements'],
+    [single({...row,path:'fixture/omitted.ts'}),'No matching measurements']
+  ]) {
+    await chooseMeasurements(page,data);
+    await page.getByRole('alert').filter({hasText:why}).waitFor();
+  }
+  await role(page,'Cancel').click();
+  assert.deepEqual(await priorityPaths(page),['web/checkout.ts','web/receipt.ts','lib/parser.ts']);
+  assert.equal(calls.length,1);
+});
+
+test('test priorities in the sample are read only',async t=>{
+  const {page,calls}=await session(t);
+  await role(page,'Explore sample data').click();
+  await navigate(page,'scan');
+  await role(page,'Check tests').click();
+  assert.deepEqual(await priorityPaths(page),['src/receipts/render.go']);
+  assert.equal(await role(page,'Use local test results').count(),0);
+  assert.equal(calls.length,0);
+});
+
+test('test priorities discard local results if the map changes during the file read',async t=>{
+  const state=scanState();
+  const {page,calls}=await session(t,{state,respond:call=>({json:{...priorityScan(),base:call.data.base}})});
+  await page.evaluate(()=>{
+    const read=File.prototype.text;
+    File.prototype.text=async function(){
+      await new Promise(resolve=>{window.releaseLocalScan=resolve;});
+      return read.call(this);
+    };
+  });
+  await navigate(page,'scan/p1');
+  await role(page,'Check tests').click();
+  await role(page,'Use local test results').click();
+  await chooseMeasurements(page,localMeasurements());
+  await page.waitForFunction(()=>typeof window.releaseLocalScan==='function');
+  state.projects[0].map.base='f'.repeat(40);
+  // Simulate a background refresh while the modal owns focus.
+  await page.locator('#refresh').evaluate(node=>node.click());
+  await page.locator('.scan-rows a[href*="/blob/ffff"]').first().waitFor();
+  await page.getByRole('dialog',{name:'Use local test results'}).waitFor({state:'hidden'});
+  await page.evaluate(()=>window.releaseLocalScan());
+  await role(page,'Check tests').click();
+  await role(page,'Use local test results').waitFor();
+  assert.deepEqual(await priorityPaths(page),['web/checkout.ts','web/receipt.ts','lib/parser.ts']);
+  assert.equal(calls.length,2);
+});
+
+test('recorded tests link measured sources and known test paths in both directions and keep results local',async t=>{
+  const report=priorityScan();
+  report.files[2].testViaEmbed=true;
+  const {page,calls}=await session(t,{state:scanState(),respond:()=>({json:report}),width:320});
+  await navigate(page,'scan/p1');
+  await role(page,'Check tests').click();
+  await role(page,'Use local test results').click();
+  const local=localMeasurements();
+  local.coverage.testPaths=['tests/order.test.ts','ignored/hidden.test.ts','lib/parser.ts'];
+  const sample={test:0,first:6,lines:3,blocks:0};
+  local.coverage.files[0].tests=[sample,{...sample,test:1},{...sample,test:2}];
+  local.coverage.files[2].tests=[{...sample,first:15}];
+  await chooseMeasurements(page,local);
+  const money=page.getByRole('article',{name:'lib/money.ts'});
+  await money.getByText('Reached by 1 test file').press('Enter');
+  await money.getByRole('link',{name:'tests/order.test.ts'}).waitFor();
+  assert.match(await money.getByRole('link',{name:'First hit at line 6 in lib/money.ts'}).getAttribute('href'),/lib\/money.ts#L6$/);
+  await role(money,'Go embed only for lib/money.ts').click();
+  await money.getByText(/packaged file behaves at runtime/).waitFor();
+  await role(page,'Recorded tests').click();
+  const testFile=page.getByRole('article',{name:'tests/order.test.ts'});
+  await testFile.getByText('Reached 2 files').click();
+  assert.equal(await page.locator('.scan-rows article').count(),1);
+  assert.equal(await page.getByText('ignored/hidden.test.ts').count(),0);
+  await testFile.getByRole('link',{name:'web/checkout.ts',exact:true}).waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await page.getByLabel('Filter by path').fill('checkout');
+  await testFile.getByText('1 matching file of 2').click();
+  await testFile.getByRole('link',{name:'First hit at line 15'}).waitFor();
+  assert.equal(await testFile.getByText('lib/money.ts').count(),0);
+  await role(page,'All files').click();
+  await page.getByLabel('Filter by path').fill('web/checkout.ts');
+  await page.getByText('Reached by 1 test file').waitFor();
+  await page.getByLabel('Show',{exact:true}).selectOption('source');
+  await role(page,'Recorded tests').click();
+  await testFile.getByText('Reached 2 files').waitFor();
+  const saved=await downloadJSON(page,'Download JSON');
+  assert.equal(saved.coverage,undefined);
+  assert.equal(saved.testPaths,undefined);
+  await role(page,'Remove results').click();
+  assert.equal(await page.getByText(/Reached by/).count(),0);
+  assert.equal(calls.length,1);
+});
+
+test('recorded tests reject duplicate, out-of-bounds and impossible counts',async t=>{
+  const {page}=await session(t,{state:scanState(),respond:()=>({json:priorityScan()})});
+  await navigate(page,'scan/p1');
+  await role(page,'Check tests').click();
+  await role(page,'Use local test results').click();
+  const hit={test:0,lines:1,blocks:0,first:9};
+  const local=localMeasurements();
+  local.coverage.testPaths=['tests/order.test.ts','unmapped.test.ts'];
+  for (const tests of [[hit,hit],[{...hit,test:2}],[{...hit,first:0}],[{...hit,lines:9}],[{...hit,blocks:1}],[{...hit,lines:0}]]) {
+    local.coverage.files[0].tests=tests;
+    await chooseMeasurements(page,local);
+    await page.getByRole('alert').filter({hasText:'Unexpected measurements'}).waitFor();
+  }
+  await role(page,'Cancel').click();
+  assert.deepEqual(await priorityPaths(page),['web/checkout.ts','web/receipt.ts','lib/parser.ts']);
+});
+
+test('recorded tests page long lists only when expanded and keep their keyboard position',async t=>{
+  const report=priorityScan(),local=localMeasurements();
+  const tests=Array.from({length:10},(_,i)=>'integration/'+(i===8?'component-'.repeat(10):'')+'load-'+i+'.test.ts');
+  report.files.push(...tests.map(path=>({path,callers:[],dependencies:0,test:true,consumers:0})));
+  local.coverage.testPaths=tests;
+  local.coverage.files[0].tests=tests.map((_,test)=>({test,lines:1,blocks:0,first:6}));
+  const {page}=await session(t,{state:scanState(),respond:()=>({json:report}),width:320});
+  await navigate(page,'scan/p1');
+  await role(page,'Check tests').click();
+  await role(page,'Use local test results').click();
+  await chooseMeasurements(page,local);
+  const money=page.getByRole('article',{name:'lib/money.ts'});
+  const items=money.locator('.scan-hit-list .scan-pair');
+  assert.equal(await items.count(),0);
+  await money.getByText('Reached by 10 test files').press('Space');
+  await role(money,'Next hits').waitFor();
+  assert.equal(await items.count(),8);
+  await role(money,'Next hits').press('Enter');
+  assert.equal(await items.count(),2);
+  assert.equal(await money.getByRole('link',{name:tests[8]}).evaluate(el=>el===document.activeElement),true);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await role(money,'Previous hits').press('Enter');
+  assert.equal(await money.getByRole('link',{name:tests[0]}).evaluate(el=>el===document.activeElement),true);
 });

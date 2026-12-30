@@ -92,9 +92,26 @@ An excerpt follows the first assigned line number, which may have moved across r
 
 ## Additional lookups
 
-All live PRs use the automatic selection above. Parallel Heimdallm reviews can also ask for up to four exact identifiers or file locations per pass. One model sees the change and the first selection and can request missing evidence before the review begins. For example, a model can ask for the definition of `applyDiscount` after seeing it called in one of the supplied excerpts. Each request can return up to two additional ranges at the same revision. These ranges share the 24 KiB excerpt allowance and 48-record limit. A name like `cart.applyDiscount()` searches for the final identifier `applyDiscount`. A lexical match can refer to another type. The service searches its screened files in memory. Requests cannot invoke Git, read the working tree, contact other services or change the revision.
+All live PRs use the automatic selection above. On eligible parallel Heimdallm passes, one model sees the changes and the first excerpts. It can ask for up to four more locations before the reviewers start. Everyone on that pass shares the results.
 
-**Supporting context** reports how many requests added new excerpts. Already supplied lines, absent names and excluded paths can leave a query with no new results. Argus checks each request independently and skips unsupported entries. If a lookup pass adds nothing, Argus uses the reserved space for additional automatic excerpts when available. The report can give a reason for an unusable reply without saving any text. A failed provider process or uncertain spend stops new work. Search answers and requested names stay out of the catalog. Selection consumes provider budget and cannot verify a file.
+For example, if the change alters `applyDiscount`, one lookup can bring back its definition and the checkout code that calls it. Argus searches for the exact identifier. For similar matches it favors files linked to the edit, then familiar file types. It leaves room for callers when several names compete for space. A request can also specify an exact file and line.
+
+**Check the result.** Choose a run under **Reviews** and open **Supporting context**. The lookup total shows how many valid requests added excerpts. When some added none, expand the total to see why.
+
+| Reason | What happened |
+| --- | --- |
+| Already included | A matching line was in an excerpt from this pass. |
+| Repeated request | The model asked for the same name or location more than once. |
+| No eligible match | Argus couldn't find the name or line in the searchable files. A file may be absent, excluded or outside the search limits. |
+| No room | The remaining allowance couldn't fit an excerpt. |
+
+Older reviews may have only totals. The report separates unsupported requests from valid lookups. Argus keeps counts without saving the model’s search text, requested names or results. Only a verified change counts toward review coverage.
+
+**Limits.** Each request can return up to two ranges. All excerpts share the existing 24 KiB and 48 records per pass. If a request finds no usable match, an unused automatic excerpt can fill the gap. The model sees whole source lines.
+
+A name like `cart.applyDiscount()` searches for `applyDiscount`. Argus checks up to 64 new occurrences per file. It can miss indirect calls and confuse namesakes. A match alone cannot prove which function ran.
+
+The search stays in memory on the screened PR revision. Requests cannot invoke Git, read the working tree or contact outside services. Selection uses provider budget. A failed provider process or uncertain spend stops new work.
 
 ## Standalone measurement
 

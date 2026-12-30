@@ -697,7 +697,7 @@ function mergeCheck(project) {
     h('details','',
       h('summary','','What else can stop the check from passing?'),
       h('div','mode-detail',
-        h('p','','Both thresholds require a complete review, passing project rules and any required dependency or build verification.'),
+        h('p','','Both thresholds require a complete review and passing project rules. Argus reviews build and dependency files automatically.'),
         h('p','','Every Argus discussion, including those on earlier revisions, needs a maintainer reply explaining the decision. Start with ',
           h('code','','Fixed:'),', ',h('code','','Intentional:'),', ',h('code','','False positive:'),' or ',h('code','','Not applicable:'),
           ' and give at least three meaningful words. Mark the discussion resolved and run the review again.'))));
@@ -734,7 +734,7 @@ function fixtureEditor(project) {
     spellcheck:'false','aria-label':title,'aria-describedby':'fixture-help',placeholder:'benchmarks/*/*/head/**'},
     (project.fixturePaths || []).join('\n')),
     h('span',{id:'fixture-help',class:'stack'},
-      h('span','','Leave blank to exclude nothing. List only intentional examples. Matching files are excluded from model coverage only when the PR’s origin requires approval. The full inventory, project rules and supply-chain checks still apply.'),
+      h('span','','Leave blank to exclude nothing. List only intentional examples. Matching files are excluded from model coverage only when the PR’s origin requires approval. Argus still lists every changed file and applies project rules.'),
       h('span','','One pattern per line, up to 16. Start with a literal folder, use ',h('code','','*'),
         ' for one subfolder and end with ',h('code','','/**'),'. GitHub reports omit these patterns.')));
 }

@@ -29,7 +29,7 @@ NODE_OPTIONS=--test-shard=1/4 npm test
 ```
 
 Each group runs one file at a time. The console, live review, review
-history, project and supply suites can run two cases at once. Each case
+history, project and dependency suites can run two cases at once. Each case
 gets its own browser context and intercepted responses. Keep mutable
 fixtures, clocks and pending requests local to the case. Group membership
 can change when you add a file. Run `npm test` for all four groups.
@@ -50,7 +50,7 @@ cannot demonstrate real repeat-visit cache performance.
 
 First-install checks cover offline and live profiles, host-managed credentials, local provider status, manual GitHub App registration and webhook setup. Registration tests intercept navigation before any GitHub request. Runtime checks simulate a slow response, an overlapping check, isolation failure and expired sessions. They verify that provider and review controls follow the latest state after success or failure. The shared `browser.cjs` harness only serves synthetic responses.
 
-Revision checks use synthetic PR metadata. They verify that previews and queueing are separate actions, stale or consumed approvals require a fresh preview, and restricted reviews require the file-only runtime. The tests also cover opt-in supply verification for matching commits. Navigation checks verify that old evaluation bookmarks return to Overview and that the dashboard leaves benchmark APIs untouched, including on mobile and in the sample workspace.
+Revision checks use synthetic PR metadata. They verify that previews and queueing are separate actions, stale or consumed approvals require a fresh preview, and restricted reviews require the file-only runtime. They also check that dependency and build changes stay visible without a second approval and that older decisions stay readable. Navigation checks verify that old evaluation bookmarks return to Overview and that the dashboard leaves benchmark APIs untouched, including on mobile and in the sample workspace.
 
 The embedded suite builds the Go command once. Each test starts a fresh offline loopback server with a temporary state directory, throwaway credentials and a separate browser context. One test saves, changes and clears a private rating on a synthetic review and verifies that no memory was created. The suite needs no existing deployment, GitHub installation or model access.
 

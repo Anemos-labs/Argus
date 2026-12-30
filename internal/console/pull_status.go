@@ -4,8 +4,8 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 	"weak"
 
@@ -13,18 +13,11 @@ import (
 )
 
 const (
-	pullStatusLimit   = 30
 	pullStatusTTL     = 30 * time.Second
 	pullStatusTimeout = 8 * time.Second
 )
 
-type pullStatusRow struct {
-	Number  int    `json:"number"`
-	State   string `json:"state"`
-	Head    string `json:"head"`
-	Base    string `json:"base"`
-	BaseRef string `json:"baseRef"`
-}
+type pullStatusRow = github.PullState
 
 type pullStatusResponse struct {
 	Pulls []pullStatusRow `json:"pulls"`
@@ -47,9 +40,6 @@ func retainedPulls(db *catalog, p Project) []pullStatusTarget {
 		}
 		seen[r.Number] = true
 		targets = append(targets, pullStatusTarget{number: r.Number, runID: r.ID})
-		if len(targets) == pullStatusLimit {
-			break
-		}
 	}
 	return targets
 }
@@ -193,74 +183,52 @@ func (s *Service) pullStatus(w http.ResponseWriter, r *http.Request) {
 	response(w, 200, result)
 }
 
-// Up to four concurrent reads for this project and eight across the service.
-// A missing or inconsistent individual PR contributes no row. Briefly cache
-// these misses as well, so a failed request cannot amplify dashboard traffic.
+// One metadata read and one query per batch. Run batches serially per
+// project, with a shared bound across projects. The catalog already bounds
+// history. A PR must not lose its state just because 30 others were reviewed.
 func readPullStatuses(ctx context.Context, app *github.App, p Project, targets []pullStatusTarget, slots chan struct{}) ([]pullObservation, bool) {
 	select {
 	case slots <- struct{}{}:
 	case <-ctx.Done():
 		return nil, false
 	}
+	defer func() { <-slots }()
 	client, err := app.InboxClientFor(ctx, p.Installation, p.Repo)
 	if err != nil {
-		<-slots
 		return nil, false
 	}
 	meta, err := client.Repository(ctx, p.Repo)
-	<-slots
 	if err != nil || meta.Installation != p.Installation || meta.ID != p.RepositoryID || meta.Private != p.Private || meta.Disabled || meta.Archived {
 		return nil, false
 	}
 	rows := make([]pullObservation, len(targets))
-	next := make(chan int, len(targets))
-	for i := range targets {
-		next <- i
-	}
-	close(next)
-	var wg sync.WaitGroup
-	for range min(4, len(targets)) {
-		wg.Go(func() {
-			for i := range next {
-				select {
-				case slots <- struct{}{}:
-				case <-ctx.Done():
-					return
-				}
-				pr, err := client.ReadPR(ctx, p.Repo, targets[i].number)
-				<-slots
-				if err == nil && pr.Base.Repo.ID == p.RepositoryID && len(pr.Head.SHA) == len(pr.Base.SHA) {
-					rows[i] = observePull(pr)
-				}
-			}
-		})
-	}
-	wg.Wait()
-	missing := time.Now().Add(pullStatusTTL)
-	for i := range rows {
-		if rows[i].row.Number == 0 {
-			rows[i].expires = missing
+	offset := 0
+	for batch := range slices.Chunk(targets, github.PullStateBatch) {
+		numbers := make([]int, len(batch))
+		for i, target := range batch {
+			numbers[i] = target.number
 		}
+		states, err := client.PullStates(ctx, *meta, numbers)
+		if err != nil {
+			// Stop on a transport or repository failure. Retain verified
+			// batches and briefly cache missing rows to limit retries.
+			break
+		}
+		for i, state := range states {
+			rows[offset+i].row = state
+		}
+		offset += len(batch)
 	}
-	return rows, true
-}
-
-func observePull(pr *github.PullRequest) pullObservation {
-	ttl := pullStatusTTL
-	state := pr.State
-	switch {
-	case state == "open" && (pr.Merged == nil || !*pr.Merged):
-	case state == "closed" && pr.Merged != nil:
-		ttl = 2 * time.Minute
-		if *pr.Merged {
-			state = "merged"
+	now := time.Now()
+	for i := range rows {
+		ttl := pullStatusTTL
+		switch rows[i].row.State {
+		case "closed":
+			ttl = 2 * time.Minute
+		case "merged":
 			ttl = 15 * time.Minute
 		}
-	default:
-		return pullObservation{}
+		rows[i].expires = now.Add(ttl)
 	}
-	return pullObservation{
-		row:     pullStatusRow{Number: pr.Number, State: state, Head: pr.Head.SHA, Base: pr.Base.SHA, BaseRef: pr.Base.Ref},
-		expires: time.Now().Add(ttl),
-	}
+	return rows, true
 }

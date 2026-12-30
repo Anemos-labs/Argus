@@ -479,7 +479,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 	if j.Number > 0 && j.Reason == "manual" {
 		a, ok := s.approvedJobs[j.Approval]
 		delete(s.approvedJobs, j.Approval)
-		if !ok || !a.matchesJob(&s.db, j) || !approvalCurrent(p, a, s.app, s.cfg.Review.FileOnly) {
+		if !ok || !a.matchesJob(j) || !approvalCurrent(p, a, s.app, s.cfg.Review.FileOnly) {
 			s.db.finish(j.ID, "canceled", "Review authorization or project settings changed. Preview this revision again.")
 			s.persist()
 			s.mu.Unlock()
@@ -603,10 +603,8 @@ func withholdUnverifiedResults(o *review.Outcome) {
 	o.DiscussionGate = nil
 	o.Findings = nil
 	o.UnsavedFindings = 0
-	o.SupplyInventory = false
 	o.Unresolved, o.UnresolvedHigh, o.Unconfirmed = 0, 0, nil
 	o.SummaryComplete = false
-	o.SupplyReviewed, o.SupplyChecks = "", nil
 }
 
 // Cancellation closes the run immediately, while the worker can still be

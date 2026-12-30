@@ -13,15 +13,17 @@ Suppose a PR changes a rounding rule in `CalculatePrice`. The change may be one 
 | Do reviewers see related edits together? | Argus tries to put a changed function and its edited caller or test in the same pass. Large edits can still split. [Preview the groups](local-check.md#see-which-edits-reviewers-read-together) and follow links across passes. |
 | Can it find a test without an import? | [Files often edited together](repository-scan.md#find-files-that-change-together) can help Argus find a browser test or caller. It checks the current revision before including an excerpt. |
 | How does Argus know our conventions? | Looks for [project guidance](briefing.md#project-guidance) in the edited directory and its parents. Run [`argus check`](local-check.md#preview-review-context) to preview likely paths and line ranges locally. |
-| Can a model ask for more? | On eligible parallel Heimdallm passes, one model can ask for up to four additional identifiers or locations. Argus looks them up in the screened revision and shares the results with the reviewers. |
+| Can a model ask for more? | On eligible parallel Heimdallm passes, one model can request up to four names or locations. A [single lookup](briefing.md#additional-lookups) can bring the reviewers both a definition and a caller. |
 | What about older code? | Earlier versions are off by default. To include them on future reviews, enable [Include earlier versions of changed files](briefing.md#earlier-versions) once for the project. This can send deleted code to your provider. |
-| How do I check what happened? | In the report, **Supporting context** counts the excerpts Argus prepared. **Review coverage** shows what passed verification on parallel runs. A file on the dependency map may never have reached a reviewer. |
+| How do I check what happened? | In the report, **Supporting context** counts prepared excerpts and explains why some lookups added none. **Review coverage** shows what passed verification on parallel runs. A file on the dependency map may never have reached a reviewer. |
 
 [Public and private PR reviewers work in an empty workspace](#review-access-and-approval), without the checkout or Git credentials. The file-only worker also disables shell access. Approving a public revision starts a review with those limits in place.
 
 ### Will Argus remember a developer's explanation?
 
-On a finding, **[File history](finding-history.md#see-earlier-findings-on-a-file)** shows earlier findings and ratings on that file across retained PRs. It stays local. Under **Edit context → [Resolved discussions](briefing.md#resolved-discussions)**, choose whether reviewers can see short maintainer explanations from this PR or also from merged PRs that discussed the same line. For a convention that should last across private PRs, [write a project note](memory.md).
+**[Seen before](finding-history.md#see-earlier-matches)** shows ratings on matching code in this PR. **[File history](finding-history.md#see-earlier-findings-on-a-file)** includes other PRs on that path. Both stay local.
+
+Under **Edit context → [Resolved discussions](briefing.md#resolved-discussions)**, choose whether reviewers can see short maintainer explanations from this PR or also from merged PRs that discussed the same line. For a convention that should last across private PRs, [write a project note](memory.md).
 
 ## Why eight reviewers on a project with 128 slots?
 
@@ -37,13 +39,16 @@ To publish [a PR summary and inline discussions](review-trust.md#github-reports-
 
 Argus updates one summary in **Conversation** and groups new findings in one GitHub review. Open **Files changed** to reply to each screened finding or resolve its discussion. **Sync discussions** refreshes thread status in Argus. Closing a discussion cannot verify a fix or turn a partial review into a passing check.
 
-[Dependency, registry, build and workflow changes](supply-chain.md) require a separate human check, including updates proposed by Dependabot. Verify the source, publisher, release and lockfile before completing the [checklist for that revision](verification-checklist.md). Argus checks file names and Git submodule modes. A match cannot establish whether a package is trustworthy. Argus does not install changed dependencies. The [dependency comparison](dependency-delta.md) shows selected npm, Go and Python changes, [base image declarations](docker-declarations.md) and [literal action references](action-declarations.md). See [review approval and merge checks](review-trust.md) for GitHub permissions, operator steps and check conclusions.
+Argus reviews [dependencies, build files and workflows](supply-chain.md) automatically.
+Open **Dependencies and builds** for selected [version changes](dependency-delta.md),
+[base images](docker-declarations.md) and [GitHub Actions references](action-declarations.md).
+The AI checks how the change affects the project. It cannot verify an external publisher.
 
 ## Decide what blocks a merge
 
 **Off** sends no check. **Critical and high findings** fails the check on a confirmed critical or high finding. **Any confirmed finding** includes every severity. Unconfirmed concerns are advisory, including for [existing projects](review-trust.md#upgrading-an-existing-project). Select **Also block on unconfirmed concerns** to require action on them at the same severity.
 
-Both enabled thresholds require complete coverage, passing path rules, supply-chain verification when applicable and [a maintainer reply with a reason](review-trust.md#replying-to-a-finding) on each Argus thread, including outdated discussions. Resolve the threads and run a fresh review.
+Both enabled thresholds require complete coverage, passing path rules and [a maintainer reply with a reason](review-trust.md#replying-to-a-finding) on each Argus thread, including outdated discussions. Resolve the threads and run a fresh review.
 
 To enforce the result, configure [GitHub branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) to require resolved conversations and **Argus / review** from this App. Restricted revisions need an operator to start the review. Argus never approves, merges or rewrites a PR.
 

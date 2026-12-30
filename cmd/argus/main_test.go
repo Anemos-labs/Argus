@@ -40,12 +40,26 @@ func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 		{"check", "--html"}, {"check", "--html", "--staged"}, {"scan", "--html", "-", "--json"}, {"check", "--html="},
 		{"check", "--html", "one.html", "--html", "two.html"},
 		{"check", "--coverage"}, {"scan", "--coverage="}, {"check", "--coverage", "--html", "new.html"},
+		{"scan", "--test-coverage"}, {"scan", "--test-coverage="}, {"check", "--test-coverage", "test.py"},
+		{"check", "--test-coverage", "=file.info"}, {"check", "--test-coverage", "test.py="},
 		{"demo", "--json"}, {"demo", "--port", "9999"}, {"demo", "anything"},
+		{"scan", "--tests", "--json"}, {"scan", "--tests", "--html", "-"}, {"check", "--tests", "--json"}, {"check", "--tests", "--html", "-"},
 	} {
 		dir := t.TempDir()
 		if out := invoke(t, dir, 2, args...); strings.Contains(out, dir) {
 			t.Fatal("private path in error")
 		}
+	}
+	for _, args := range [][]string{
+		{"check", "--test-coverage=private-test.py"},
+		{"scan", "--coverage", "one", "--test-coverage", "--json"},
+	} {
+		if out := invoke(t, t.TempDir(), 2, args...); strings.Contains(out, "private") || !strings.Contains(out, "--test-coverage") {
+			t.Fatal("expected guidance for the missing test and report")
+		}
+	}
+	if out := invoke(t, t.TempDir(), 2, "check", "--test-coverage", "test.py=a", "--coverage"); !strings.Contains(out, "--coverage") {
+		t.Fatal("named the wrong option")
 	}
 }
 
@@ -97,11 +111,32 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 		t.Fatal(out)
 	}
 	write("local.info", "TN:unpublished-run\nSF:price.ts\nDA:1,0\nend_of_record\n")
+	if out := invoke(t, dir, 0, "scan", "--tests"); !strings.Contains(out, "No test priorities") || !strings.Contains(out, "--coverage FILE") {
+		t.Fatal(out)
+	}
+	testFocus := invoke(t, dir, 0, "scan", "--tests", "--coverage", "local.info")
+	if !strings.Contains(testFocus, "1. price.ts  ·  Missed line 1") || !strings.Contains(testFocus, "cart.test.ts → cart.ts → price.ts") ||
+		strings.Contains(testFocus, "Most shared files") || strings.Contains(testFocus, "unpublished") {
+		t.Fatal(testFocus)
+	}
 	if out := invoke(t, dir, 0, "check", "--coverage", "local.info"); !strings.Contains(out, "No changes") || strings.Contains(out, "Review estimate") {
 		t.Fatal(out)
 	}
 	write("price.ts", "export const amount = 4;\n")
 	write("local.xml", `<coverage><packages><package><classes><class filename="price.ts"><lines><line number="1" hits="1"/></lines></class></classes></package></packages></coverage>`)
+	write("only.info", "TN:private-run\nSF:price.ts\nDA:1,1\nend_of_record\n")
+	observed := invoke(t, dir, 0, "check", "--tests", "--test-coverage", "cart.test.ts=local.xml", "--test-coverage", "cart.test.ts=only.info")
+	for _, text := range []string{"Tests that reached edits (1)", "cart.test.ts  ·  1 file", "price.ts:1  ·  1 line", "Static test suggestions"} {
+		if !strings.Contains(observed, text) || strings.Contains(observed, "private-run") {
+			t.Fatal("missing test measurements or exposed report metadata", observed)
+		}
+	}
+	if out := invoke(t, dir, 0, "scan", "--tests", "--test-coverage", "cart.test.ts=only.info"); !strings.Contains(out, "Tests with recorded hits (1)") {
+		t.Fatal(out)
+	}
+	if out := invoke(t, dir, 2, "check", "--test-coverage", "private.ts=only.info"); strings.Contains(out, "private") || !strings.Contains(out, "tracked test") {
+		t.Fatal(out)
+	}
 	missed := invoke(t, dir, 0, "check", "--coverage", "local.info", "--fail-on-gaps")
 	if !strings.Contains(missed, "0 hit  ·  1 missed") || !strings.Contains(missed, "price.ts  ·  Missed line 1") {
 		t.Fatal(missed)
@@ -137,8 +172,14 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	}
 	var checked localcheck.Report
 	raw := invoke(t, dir, 0, "check", "--plan", filepath.Join(dir, "fix.json"), "--json")
-	if json.Unmarshal([]byte(raw), &checked) != nil || checked.FollowUp == nil || checked.FollowUp.Findings[0].Status != "edited" || strings.Contains(raw, "export const") {
+	if json.Unmarshal([]byte(raw), &checked) != nil || checked.FollowUp == nil || checked.FollowUp.Findings[0].Status != "edited" || strings.Contains(raw, "export const") ||
+		checked.TestPlan == nil || len(checked.TestPlan.First) != 1 || checked.TestPlan.First[0].Path != "cart.test.ts" || len(checked.TestPlan.Unlinked) != 0 {
 		t.Fatal(raw)
+	}
+	focused := invoke(t, dir, 0, "check", "--tests", "--coverage", "local.info")
+	if !strings.Contains(focused, "Tests to run first (1 of 1)") || !strings.Contains(focused, "cart.test.ts → cart.ts → price.ts") ||
+		!strings.Contains(focused, "Missed line 1") || !strings.Contains(focused, "No tests ran") || strings.Contains(focused, "Context preview") || strings.Contains(focused, "Callers to inspect") {
+		t.Fatal("unexpected test-only output", focused)
 	}
 	if out := invoke(t, dir, 0, "check"); !strings.Contains(out, "Context preview  ·  Parallel passes 1/1") ||
 		!strings.Contains(out, "AGENTS.md:1-2") || !strings.Contains(out, "Guidance") || strings.Contains(out, "Keep amounts") {
@@ -160,6 +201,12 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 			}
 		}
 		raw := invoke(t, dir, 1, append(args, "--json", "--fail-on-gaps")...)
+		focused := invoke(t, dir, 1, append(args, "--tests", "--fail-on-gaps")...)
+		for _, s := range []string{"evidence is incomplete", "image.bin  ·  Outside the map", "price.ts  ·  Removed or renamed", "previous revision"} {
+			if !strings.Contains(focused, s) || strings.Contains(focused, "Tests to run first") {
+				t.Fatal(s, focused)
+			}
+		}
 		gaps := invoke(t, dir, 1, append(args, "--html", "-", "--fail-on-gaps")...)
 		if !strings.Contains(gaps, "Binary or invalid text.") || !strings.Contains(gaps, "image.bin") || strings.Contains(gaps, "opaque") {
 			t.Fatal("missing review gap or included binary content")
@@ -183,6 +230,12 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	git("add", "price.ts")
 	git("commit", "-qm", "Link cart")
 	output := invoke(t, dir, 0, "scan", "--base", "HEAD~1", "--coverage", "local.info")
+	focus := invoke(t, dir, 0, "scan", "--tests", "--base", "HEAD~1", "--coverage", "local.info")
+	for _, phrase := range []string{"1. price.ts  ·  Missed line 1", "2. cart.ts  ·  Lost test link", "Earlier test path  ·  cart.test.ts → cart.ts → price.ts"} {
+		if !strings.Contains(focus, phrase) {
+			t.Fatal("expected", phrase, focus)
+		}
+	}
 	for _, phrase := range []string{"Branch scan · ", "1 newly seen", "Newly seen ·", "2 files lost a route", "cart.test.ts → cart.ts → price.ts", "only to HEAD"} {
 		if !strings.Contains(output, phrase) {
 			t.Fatal("expected", phrase, output)

@@ -354,7 +354,10 @@ test('review stages rank measured work, open the slowest attempts and restore pr
     return attempt(number,'stage-'+number,1,{
       createdAt:new Date(end-(seconds+8)*1000).toISOString(),
       startedAt:new Date(end-(seconds+2)*1000).toISOString(),finishedAt:new Date(end).toISOString(),
-      stageTimes:[{stage:'access',ms:2000,visits:1},{stage:'review',ms:seconds*1000,visits:2}],
+      stageTimes:[{stage:'access',ms:100,visits:1},
+        ...number===1?[{stage:'fetch',ms:1900,visits:1}]:
+          [{stage:'github',ms:800,visits:1},{stage:'checkout',ms:1100,visits:1}],
+        {stage:'review',ms:seconds*1000,visits:2}],
       ...extra});
   };
   const atlas={repo:'Atlas/client',projectId:'p2'};
@@ -377,6 +380,11 @@ test('review stages rank measured work, open the slowest attempts and restore pr
   const reviews=role(stages,'Reviews for Reviewing changes');
   await stages.getByText(/Reviewing changes · 10.5s · 20 reviews/).waitFor();
   assert.deepEqual(await table.locator('tr:visible').nth(1).locator('td').allTextContents(),['20','10.5s','19s']);
+  for (const [stage,count,median] of [['GitHub and Git combined','1','1.9s'],['GitHub setup','19','800 ms'],['Fetching commits','19','1.1s']]) {
+    const row=table.getByRole('row').filter({has:role(page,'Reviews for '+stage)});
+    assert.deepEqual(await row.locator('td').allTextContents(),[count,median,median]);
+  }
+  await stages.getByText(/Older reviews keep one combined time/).waitFor();
   await reviews.press('Enter');
   const list=stages.getByRole('list',{name:'Longest times for Reviewing changes'});
   assert.equal(await list.getByRole('link').count(),5);

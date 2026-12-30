@@ -68,8 +68,7 @@ func (o Outcome) CompareChecks() map[string]string {
 	if o.Status != "completed" || o.DiscussionGate == nil ||
 		(o.GateConclusion != "success" && o.GateConclusion != "failure" && o.GateConclusion != "action_required") ||
 		o.UnresolvedHigh < 0 || o.Unresolved < o.UnresolvedHigh || o.UnsavedFindings != 0 ||
-		(len(o.Findings) >= MaxFindingSummaries && !o.SummaryComplete) ||
-		(o.SupplyReviewed != "" && !o.validSupplyEvidence(o.SupplyReviewed, o.SupplyChecks)) {
+		(len(o.Findings) >= MaxFindingSummaries && !o.SummaryComplete) {
 		return nil
 	}
 	for _, f := range o.Findings {
@@ -108,9 +107,6 @@ func gateDecision(mode string, out Outcome) (github.CheckReason, string) {
 	}
 	if len(out.PolicyFailures) > 0 {
 		return github.CheckRules, fmt.Sprintf("%d required project rules need attention. See Argus for details.", len(out.PolicyFailures))
-	}
-	if out.supplyPending() {
-		return github.CheckSupply, "Independent verification of dependency or build inputs is required in Argus for this revision."
 	}
 	anySeverity := mode == "all" || mode == "all-strict"
 	for _, f := range out.Findings {

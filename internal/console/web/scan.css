@@ -29,6 +29,19 @@
 .scan-filters>.field {flex:1}
 .scan-filters:empty {display:none}
 .scan-tools select,.scan-tools input {width:100%}
+.scan-coverage {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:2px var(--pad) 10px}
+.scan-coverage small {flex:1 1 270px;color:var(--soft);line-height:1.5}
+.scan-coverage small:empty {display:none}
+.scan-hits {font-size:12.5px;color:var(--soft);overflow-wrap:anywhere}
+.scan-hits summary {width:fit-content;max-width:100%;padding:5px 0;color:var(--mint);cursor:pointer}
+.scan-hit-list {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:7px 0}
+.scan-hit-list .scan-pair {display:flex;flex-wrap:wrap;align-items:center;gap:0 18px;border-color:var(--mint)}
+.scan-hit-list a {display:inline-block;min-height:26px;padding:3px 0}
+.scan-hit-list .inline {gap:4px 12px;font-size:13px}
+.scan-hit-list .text-link {color:var(--blue)}
+.scan-missed {color:var(--gold);flex-wrap:wrap;font-size:13px;gap:10px}
+.scan-priority .scan-record {gap:7px}
+.scan-priority .scan-pair {overflow-wrap:anywhere}
 .scan-status {padding:6px var(--pad) 12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .scan-row,.scan-pager {padding:13px var(--pad);border-top:1px solid var(--rule)}
 .scan-file {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:5px 14px;align-items:center}
@@ -70,22 +83,28 @@
   .scan-cards button {padding:11px}
 }
 @media (max-width:760px) {
-  .scan-cards {grid-template-columns:repeat(2,minmax(0,1fr))}
-  .scan-cards button {align-items:center;justify-content:space-between;font-size:12.5px;gap:4px}
+  .scan-title p {display:none}
+  .scan-body {gap:10px}
+  .scan-cards {grid-template-columns:repeat(2,minmax(0,1fr));scroll-margin-top:10px}
+  .scan-cards button {align-items:center;align-content:center;justify-content:space-between;font-size:12px;gap:4px;min-height:42px;padding:8px 9px}
   .scan-cards button span {width:auto}
-  .scan-cards button strong {font-size:18px}
+  .scan-cards button strong {font-size:14px}
+  .scan-cards button small {display:none}
   .scan-cards button:last-child {grid-column:span 2}
+  .scan-description {padding-block:12px}
+  .scan-tools {gap:8px}
+  .scan-tools>.field {flex:1 1 116px}
   .scan-file {grid-template-columns:auto minmax(0,1fr);align-items:start}
   .scan-file>:nth-child(3) {grid-column:2;justify-self:start}
   .scan-nearest .scan-route {display:grid;gap:8px}
   .scan-nearest .scan-route li:not(:first-child)>.icon {transform:rotate(90deg)}
   .scan-nearest .scan-route li:first-child {padding-left:20px}
-  .scan-filters {flex:1 1 100%;gap:9px}
+  .scan-filters {flex:1 1 120px;gap:8px}
+  .scan-filters:has(.field+.field) {flex-basis:100%}
+  .scan-filters>.field {flex:1 1 115px}
   .scan-selection>.actions {margin-left:0}
 }
 @media (max-width:400px) {
-  .scan-cards button {flex-direction:column;align-items:start}
-  .scan-cards button:last-child {flex-direction:row;align-items:center}
   .scan-filters>.field {flex:1 1 128px}
 }
 
@@ -125,7 +144,6 @@
 .paired-detail small {display:flex;align-items:center}
 @media (max-width:760px) {
   .scan-cards.with-history button:last-child {grid-column:span 1}
-  .scan-cards.with-history button {flex-direction:column;align-items:start}
   .scan-edits {display:flex;align-items:center;gap:10px}
   .paired-paths li {grid-template-columns:minmax(0,1fr);gap:6px}
   .paired-detail+.paired-detail {border-left:2px solid var(--border);padding-left:10px}

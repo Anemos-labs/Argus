@@ -171,7 +171,7 @@ export function reviewDelta(ctx, run) {
           ['Prior run ',hash(prior.head)],'text-link','commit'),
           icon('arrow',15), h('span','inline','This run ',hash(run.head)))),
       h('p','delta-info','Compared with the review completed ',date(prior.finishedAt),
-        '. A matching line can describe a different issue. “New” findings appear only in this report and may predate the change.'),
+        '. A matching line can describe a different issue. “New” means absent from that review. The finding may appear in older reviews and may predate the change.'),
       markers.length > 0 ? h('div',{class:'delta-counts',role:'group','aria-label':'Filter current findings'},controls) :
         h('p','delta-info','No current findings to compare.'),
       status, earlierFindings(prior,saved) || '');

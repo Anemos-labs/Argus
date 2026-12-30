@@ -322,9 +322,9 @@ test('a refreshed preview must still match the displayed project settings', asyn
   assert.deepEqual(posts(calls),[[preview,{number:31}],[preview,{number:31,passes:3}]]);
 });
 
-test('editing Astra passes retires the approval and checklist until a matching preview', async t => {
+test('editing Astra passes retires the approval until a matching preview', async t => {
   const state = fixture();
-  const prior = revision(31,{supplyRun:'prior',supplyChecks:['full_diff','publishers','versions_integrity']});
+  const prior = revision(31);
   state.runs = [{id:'prior',number:31,projectId:'p1',repo:state.projects[0].repo,status:'completed',
     createdAt:new Date().toISOString(),finishedAt:new Date().toISOString(),depth:'standard',team:8,
     head:prior.head,base:prior.base,baseRef:prior.baseRef,
@@ -337,12 +337,11 @@ test('editing Astra passes retires the approval and checklist until a matching p
   const dialog = await confirmReview(page);
   const limit = dialog.getByRole('spinbutton',{name:'Maximum review passes'});
   const approval = dialog.getByLabel(/I approve reviewing PR/);
-  const checks = dialog.getByRole('group',{name:'Independent verification'}).getByRole('checkbox');
+  const checks = dialog.getByRole('checkbox');
   const start = role(dialog,'Start review');
   const refresh = role(dialog,'Refresh preview');
   assert.equal(await limit.inputValue(),'1');
-  assert.equal(await checks.count(),3);
-  for (const box of await checks.all()) await box.check();
+  assert.equal(await checks.count(),1);
   await approval.check();
   assert.equal(await start.isEnabled(),true);
   for (const invalid of ['','0','1.5','1001']) {
@@ -360,7 +359,7 @@ test('editing Astra passes retires the approval and checklist until a matching p
   assert.equal(await limit.inputValue(),'1000');
   assert.equal(await start.isDisabled(),true);
   assert.equal(await approval.isChecked(),false);
-  assert.deepEqual(await checks.evaluateAll(boxes => boxes.map(b => b.checked)),[false,false,false]);
+  assert.deepEqual(await checks.evaluateAll(boxes => boxes.map(b => b.checked)),[false]);
   await approval.check();
   await start.click();
   await dialog.waitFor({state:'hidden'});
@@ -537,4 +536,46 @@ test('change history shows prior edit counts apart from current excerpts on the 
     assert.equal(await section.locator('.review-patterns').count(),0);
   }
   assert.doesNotMatch(await section.innerText(),/12 excerpts from files often edited/);
+});
+
+test('lookup reasons explain new excerpts without guessing about older or inconsistent runs',async t=>{
+  const state=fixture();
+  const data={searchable:521,source:11,tests:7,docs:3,changed:4,earlierEnabled:true,earlier:4,
+    searchPlans:4,lookups:12,matched:6,includedLookups:3,repeatedLookups:1,unavailableLookups:1,limitedLookups:1,
+    searchUnavailable:1,searchIssue:'format'};
+  const legacy={searchable:18,source:1,searchPlans:2,lookups:4,matched:1};
+  state.runs=[
+    ['measured',data],['legacy',legacy],['bad',{...legacy,includedLookups:-1,unavailableLookups:4}],
+    ['total',{...legacy,limitedLookups:4}],['text',{...legacy,includedLookups:'model-text'}],
+    ['one',{searchable:1,searchPlans:1,lookups:1,includedLookups:1}],
+    ['complete',{...legacy,matched:4}]
+  ].map(([id,sources])=>previousReview(state,{id,findings:[],sources}));
+  const {page,calls}=await session(t,{state,width:320});
+  const context=page.getByRole('region',{name:'Supporting context'});
+  const list=context.getByRole('list',{name:'Lookups without new excerpts'});
+  await navigate(page,'reviews/measured');
+  const summary=context.getByText('6 of 12 lookups added new excerpts');
+  await summary.waitFor();
+  await context.getByText(/No usable search response for 1 pass/).waitFor();
+  assert.equal(await list.isVisible(),false);
+  await summary.press('Enter');
+  await list.waitFor();
+  assert.deepEqual(await list.locator('li strong').allTextContents(),['3','1','1','1']);
+  assert.deepEqual(await list.locator('li b').allTextContents(),
+    ['Already included','Repeated request','No eligible match','No room']);
+  await context.getByText(/without the requested names/).waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await summary.press('Space');
+  assert.equal(await list.isVisible(),false);
+  for (const id of ['legacy','bad','total','text','complete']){
+    await navigate(page,'reviews/'+id);
+    await context.getByText(/of 4 lookups added new excerpts/).waitFor();
+    assert.equal(await context.locator('details.lookup-summary').count(),0);
+    assert.doesNotMatch(await context.textContent(),/Already included|model-text|No room/);
+  }
+  await navigate(page,'reviews/one');
+  await context.getByText('One lookup added no new context').click();
+  assert.equal(await list.getByRole('listitem').count(),1);
+  assert.equal(calls.length,0);
 });

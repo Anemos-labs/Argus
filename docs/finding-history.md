@@ -14,6 +14,7 @@ narrow the list. On a phone, open **Filters**. The counts follow the filters.
 | View | What it includes |
 | --- | --- |
 | Latest | The newest review of each PR still open or of unknown status. A clean, failed or pending rerun keeps earlier findings out of this view. |
+| Seen before | Findings in **Latest** that [match earlier reviews](#see-earlier-matches) of the same PR. Appears when there are matches. |
 | Open discussions | GitHub conversations still unresolved at the last sync, including earlier reviews and outdated lines. Closed and merged PRs are excluded. |
 | Follow-ups | Individual findings marked for [private follow-up](feedback.md#return-to-a-finding), even after a merge. |
 | All saved | Each saved occurrence, including repeated findings across reviews. |
@@ -33,9 +34,41 @@ Only confirmed findings saved in completed and partial reviews appear
 here. Check the [review report](review-workflow.md#reading-a-report) for
 coverage, unconfirmed concerns, rules and the actual merge check.
 
+## See earlier matches
+
+Already explained why a finding was incorrect? Open **Reviews → Findings →
+Seen before** and choose **Earlier · Incorrect** under **Private rating**.
+The latest finding can still be **Unrated**. Choose **Seen in 2 earlier
+reviews** on a finding to see the matching reports, ratings and links to
+any saved discussions. **Earlier ratings differ** means administrators
+recorded more than one outcome across those reviews.
+
+For a worked example, open **Explore sample data → Reviews → Findings →
+Seen before** and check where the line moved in PR #824.
+
+The history starts at **Matching code in this PR**. Compare each location
+on GitHub before deciding whether the earlier answer still applies. Switch
+to **Entire file** to see what else came up on that path. For private,
+unrestricted reviews with an earlier rating, **Write project memory** can
+start a [project note](memory.md) with the current file path. You write
+the claim yourself. An active, verified note can reach the review provider.
+Ratings stay in Argus.
+
+Each link needs a unique match on the exact source line, file and category.
+The code can move between commits. A rerun on the same commit must cite
+the same line number. A complete review with no matching finding can sit
+between two matches. Overlapping or incomplete reviews, changes to the
+[review scope or settings](#selecting-the-earlier-review), or competing
+observations at either location break the link.
+
+Use **Compare revisions** to see what changed since the previous comparable
+commit, including findings that disappeared. The earlier matches list can
+span more reviews. Neither view proves the underlying behavior is the same.
+
 ## See earlier findings on a file
 
-Choose **File history** on a confirmed finding to see earlier reports for
+Choose **File history** on a confirmed finding (or **Entire file** from an
+earlier match) to see earlier reports for
 the same path in this project, including other PRs. The button appears when
 there is at least one eligible earlier finding. Filter by line number, PR or
 rated findings. Open a PR number to jump to the saved finding, the line to see
@@ -92,6 +125,13 @@ completeness metadata cannot. Older runs remain readable.
 
 ## Local API
 
+In authenticated `GET /api/state` responses, a run with earlier matches
+has `earlierFindings`. For example, `[{"runId":"prior","pairs":[[1,3]]}]`
+links the second finding to the fourth in run `prior`. Both indices are
+zero-based. Each pair points to the most recent match. Follow that run's
+links to see older occurrences. Argus builds them from the retained snapshot
+without storing another copy of the history or returning the source keys.
+
 The authenticated console uses `GET /api/runs/{id}/comparison`. The underlying
 function is `console.CompareFindings(runs []Run, currentID string) FindingDelta`.
 Its indices are zero-based positions in the original saved lists, before any
@@ -146,6 +186,6 @@ For offline verification with generated examples, run these commands from
 the repository root.
 
 ```sh
-go test -race ./internal/console ./internal/review -run '^(TestFindingDelta|TestSummary)'
-go test ./internal/console -run '^$' -bench '^BenchmarkCompareFindings$' -benchmem
+go test -race ./internal/console ./internal/review -run '^(TestFindingDelta|TestSummary|TestEarlierFindings)'
+go test ./internal/console -run '^$' -bench '^Benchmark(CompareFindings|EarlierFindings)$' -benchmem
 ```

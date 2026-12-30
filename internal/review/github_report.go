@@ -143,17 +143,11 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 	} else {
 		write("Path coverage was not recorded.\n\n")
 	}
-	out.retainCompletedSupply()
 	if n := out.RemovedTestCount; n > 0 {
 		write("- The npm test command dropped references to **%d** deleted test %s. Review the change in test coverage.\n", n, plural(n, "file", "files"))
 	}
-	if out.supplyPending() {
-		write("- Pending dependency or build checks · **%d**\n", len(out.SupplyChain))
-		if out.Status == "partial" {
-			write("- These checks are separate from model coverage. Completing them cannot clear missing file coverage.\n")
-		}
-	} else if len(out.SupplyChain) > 0 && out.SupplyReviewed != "" {
-		write("- Operator verification recorded for the reviewed commits.\n")
+	if n := len(out.SupplyChain); n > 0 {
+		write("- Dependency and build changes · **%d** %s. Standard review rules apply.\n", n, plural(n, "category", "categories"))
 	}
 	if n := len(out.PolicyFailures); n > 0 {
 		write("- Project rules requiring attention · **%d**\n", n)

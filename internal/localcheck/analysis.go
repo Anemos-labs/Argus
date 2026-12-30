@@ -44,6 +44,7 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff, changeset, 
 			r.Map.PreviousPartial = before.Partial
 			r.Comparison = compareTests(maps)
 		}
+		r.TestPriorities = codemap.TestPriorities(r.Files, r.testEvidence())
 		r.groups(maps)
 		return
 	}
@@ -52,20 +53,21 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff, changeset, 
 	r.Map.ImportLimit = maps.ImportLimit
 	r.Map.PreviousPartial = before.Partial
 	r.Depth = 3
-	steps := map[string]int{}
 	for _, f := range diff.Files {
 		file, ok := now[f.Path]
-		var route []string
 		if f.Deleted {
 			file, ok = old[f.Path]
 			deleted[f.Path] = true
-		} else if ok && targets[f.Path] {
-			route = nearestTest(after.Files, file, r.Depth, steps)
 		}
 		r.Changes = append(r.Changes, Change{
 			Path: f.Path, Deleted: f.Deleted, Test: file.Test, Mapped: ok,
-			TestDistance: file.TestDistance, Consumers: file.Consumers, TestRoute: route,
+			TestDistance: file.TestDistance, TestViaEmbed: file.TestViaEmbed, Consumers: file.Consumers,
 		})
+	}
+	r.TestPlan = planTests(after.Files, targets, deleted, r.Depth, maxTestChoices)
+	routes := r.TestPlan.byTarget()
+	for i, f := range r.Changes {
+		r.Changes[i].TestRoute = routes[f.Path]
 	}
 	for _, lost := range maps.LostImports {
 		// A missing map entry alone is insufficient to infer removal.
@@ -81,6 +83,14 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff, changeset, 
 	}
 	r.impact(before, after, now, targets)
 	r.groups(maps)
+	hits := map[string]bool{}
+	if r.Coverage != nil {
+		for _, source := range r.Coverage.Files {
+			if source.Lines.Hit+source.Blocks.Hit > 0 {
+				hits[source.Path] = true
+			}
+		}
+	}
 	for _, f := range after.Files {
 		if f.Test {
 			continue
@@ -88,9 +98,17 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff, changeset, 
 		prior := old[f.Path]
 		switch {
 		case prior.TestDistance > 0 && f.TestDistance == 0:
-			r.Checks = append(r.Checks, Check{Kind: "test_link_lost", Path: f.Path, Message: "A test used to reach this file. Check whether another test still exercises it."})
+			message := "A static test link disappeared. Check whether a test still exercises this file."
+			if hits[f.Path] {
+				message = "A static test link disappeared. The suite still reached edits here. Verify that the earlier scenarios still run."
+			}
+			r.Checks = append(r.Checks, Check{Kind: "test_link_lost", Path: f.Path, Message: message})
 		case changeset[f.Path] && f.TestDistance == 0:
-			r.Checks = append(r.Checks, Check{Kind: "check_tests", Path: f.Path, Message: "No static path from a test. Check behavior in a targeted test."})
+			message := "No static path from a test. Check behavior in a targeted test."
+			if hits[f.Path] {
+				message = "The suite reached edits here without a static test path. Check the assertions for this behavior."
+			}
+			r.Checks = append(r.Checks, Check{Kind: "check_tests", Path: f.Path, Message: message})
 		}
 	}
 	for _, f := range r.Changes {

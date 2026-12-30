@@ -22,6 +22,8 @@ GitHub discussion.
 
 Already reviewing another change to the same file? Choose [**File history**](finding-history.md#see-earlier-findings-on-a-file) and filter by **Rated findings** to revisit earlier decisions without opening a separate search.
 
+If a finding comes back on the same PR, choose [**Seen before**](finding-history.md#see-earlier-matches). In **Private rating**, **Incorrect** filters the selected findings themselves. **Earlier · Incorrect** finds those with at least one match previously rated incorrect. **Earlier ratings differ** helps you review conflicting outcomes. None of these filters changes a rating.
+
 1. Choose **Rate finding → Follow-up → Save feedback**. This rating is shared with the other Argus administrators.
 2. Choose [**Reviews → Findings → Follow-ups**](finding-history.md#find-a-saved-finding) for a list of individual findings. Older revisions and closed PRs stay available while Argus retains those runs.
 3. Search by PR, repository, commit, title or file. Use **Edit feedback** to change or clear a rating when you finish.

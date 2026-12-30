@@ -1,16 +1,18 @@
 import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table, muted,
-  hash, capitalize, date, relative, fmt, duration, formDialog, modal, sourceURL, reportLink} from './ui.js';
+  hash, capitalize, date, relative, fmt, validCount, duration, formDialog, modal, sourceURL, reportLink, pullURL} from './ui.js';
 import {runControl, runDialog, reviewerAvailable, modelList, reviewNotice, teamSummary} from './projects.js';
 import {findingActions, followUpFindings} from './feedback.js';
-import {fileHistory} from './filehistory.js';
+import {fileHistory, matchButton} from './filehistory.js';
+import {earlierMatches} from './matches.js';
 import {findingFilters, findingLevel, severity, savedThreads} from './findings.js';
 import {findingsInbox} from './findinginbox.js';
-import {reviewToolbar, filters, reviewFilters, reviewsPath, reviewPeriod, inboxPath} from './reviewfilters.js';
+import {reviewToolbar, filters, reviewFilters, reviewsPath, reviewPeriod, inboxPath, openPath, openLink} from './reviewfilters.js';
+import {pullQueue} from './pullqueue.js';
 import {discussionStatus, replyShortfall, reviewOutcome} from './outcome.js';
 import {checkThreads, replyHelp} from './threadcheck.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
-import {reviewSafety, replacementReport, pendingSupply, finishedWithGaps, coverageOmissions} from './revision.js';
+import {reviewSafety, oldBuildCheck, finishedWithGaps, coverageOmissions} from './revision.js';
 import {latestReviews, queueNavigation} from './triage.js';
 import {queueTime, replacementPasses, runProgress} from './live.js';
 import {stageBreakdown} from './stagetimes.js';
@@ -18,7 +20,7 @@ import {resultSearch} from './pullpicker.js';
 import {measuredTokens, reportedCost, dollars, observedCost} from './usage.js';
 import {attemptsButton} from './prusage.js';
 import {fixPlan} from './fixplan.js';
-import {relatedEdits} from './patterns.js';
+import {reviewSources} from './reviewcontext.js';
 import {state, running, elapsed, runDuration, runName, needsAttention, closedPR, archived, latestSet,
   pullLabel, canDelete, deleteRun, runBadge, reviewTable} from './reviewtable.js';
 
@@ -43,7 +45,7 @@ function unconfirmedLocations(run,url) {
     const href=url && sourceURL(run.repo,run.head,path,line ?? 0);
     return href ? h('a',{class:'text-link',target:'_blank',rel:'noopener noreferrer',href},text,icon('external',13)) : text;
   }
-  return h('details',{class:'panel discussion-details unconfirmed',open:run.gateConclusion==='action_required' && !pendingSupply(run)},
+  return h('details',{class:'panel discussion-details unconfirmed',open:run.gateConclusion==='action_required'},
     h('summary','',rows.length?'Unconfirmed locations · '+fmt(rows.length)+' shown':'Unconfirmed concerns · '+fmt(run.unresolved)),
     h('p','panel-copy','Reviewers lacked independent agreement. These are separate from GitHub discussions. ',
       rows.length ? 'Check the cited lines in the reviewed revision.' : 'No locations were retained. Check the full diff for this revision.',
@@ -88,6 +90,7 @@ function searchText(run,marked) {
 export function reviews(ctx) {
   const view = ctx.view;
   if (view.inbox) return findingsInbox(ctx,runControl(ctx));
+  if (view.openPulls) return pullQueue(ctx,runControl(ctx));
   const historyEnabled = ctx.system.pullStatus === true;
   if (!historyEnabled && view.scope!=='followups') view.scope='';
   const followUps=new Map();
@@ -131,8 +134,8 @@ export function reviews(ctx) {
       case 'passed': return run.gateConclusion==='success';
       case 'failed': return run.gateConclusion==='failure';
       case 'action': return run.gateConclusion==='action_required';
-      case 'rules': return run.policyFailures?.length > 0 || pendingSupply(run);
-      case 'supply': return failed.has(run) && pendingSupply(run);
+      case 'rules': return run.policyFailures?.length > 0;
+      case 'supply': return run.supplyChain?.length > 0;
       case 'critical': return findings?.some(f => ['high','critical'].includes(f.severity));
       case 'findings': return run.findings?.length > 0 || run.unsavedFindings>0;
       case 'unconfirmed': return run.unresolved>0;
@@ -208,7 +211,7 @@ export function reviews(ctx) {
   search.addEventListener('input', () => filter());
   filter(view.index);
   return [
-    heading('Reviews',description,anchor(inboxPath,'Findings','button','scan'),runControl(ctx)),
+    heading('Reviews',description,openLink(ctx),anchor(inboxPath,'Findings','button','scan'),runControl(ctx)),
     reviewNotice(ctx),
     panel(null, null, scopes, toolbar, list)
   ];
@@ -218,81 +221,6 @@ function cancel(ctx, run) {
   formDialog('Cancel run?', h('p', '', 'Stop the current run for ', h('strong', '', run.repo + ' ' + runName(run)),
     '? Any comments already published on GitHub will remain.'), 'Cancel run',
     () => ctx.change('runs/' + encodeURIComponent(run.id) + '/cancel', {}, 'Cancellation requested'), {danger:true});
-}
-
-// Use fixed explanations for known categories. The raw response and the
-// names requested by the model are never part of this report.
-const searchIssues=new Map([
-  ['format','The reply did not fit the required format or size.'],
-  ['shape','The reply used unsupported fields.'],
-  ['review','Argus ignored review votes submitted during search.'],
-  ['missing','The reply had no lookup list.'],
-  ['limit','The model requested more than four lookups in a pass.'],
-  ['provider','The provider did not complete the search.']
-]);
-
-function searchSummary({searchPlans:plans,searchUnavailable:failed=0,searchIssue:issue,lookups=0,matched=0,skippedLookups:skipped=0}) {
-  if (![plans,failed,lookups,matched,skipped].every(validCount) || !plans || failed>plans ||
-      matched>lookups || lookups+skipped>4*plans) return null;
-  const result=lookups ? 'Model requests returned new excerpts for '+fmt(matched)+' of '+fmt(lookups)+(lookups===1?' lookup.':' lookups.') :
-    failed===plans || skipped ? 'Argus used the automatic selection alone.' : 'The model requested no additional excerpts.';
-  return h('p','result-reasons',result,
-    failed>0 && ' No usable search response for '+fmt(failed)+(failed===1?' pass.':' passes.'),
-    failed>0 && searchIssues.has(issue) && ' '+searchIssues.get(issue),
-    skipped>0 && ' Argus skipped '+fmt(skipped)+(skipped===1?' unsupported request.':' unsupported requests.'));
-}
-
-function earlierDiscussions(s) {
-  if (s.mergedEnabled!==true || s.discussionEnabled!==true || s.discussionUnavailable) return null;
-  const {priorPRsChecked:checked=0,mergedDecisions:used=0}=s;
-  if (!validCount(checked) || !validCount(used) || (!checked && used)) return null;
-  return h('p','result-reasons',s.mergedUnavailable ?
-    'Argus couldn’t verify older discussions. No replies from merged PRs were included.' :
-    !checked ? 'No earlier PRs were checked for matching lines.' :
-    'Argus checked '+fmt(checked)+(checked===1?' earlier PR':' earlier PRs')+' for matching lines. '+
-      (used ? fmt(used)+(used===1?' reply from a merged PR was included.':' replies from merged PRs were included.') :
-        'No replies from merged PRs were included.'),
-    s.priorPRLimit===true && ' The earlier PR search reached its limit.');
-}
-
-// Only saved counts can describe the context prepared for this revision.
-// The map can include many more files and says nothing about provider input.
-function reviewSources(run) {
-  const {sources:s,number}=run;
-  if (!number || !s || !validCount(s.searchable)) return null;
-  if ([s.changed,s.source,s.tests,s.docs,s.guidance].some(n=>n!==undefined && !validCount(n))) return null;
-  const groups=[['Edited code',s.changed],['Related code',s.source],['Tests',s.tests],['Documentation',(s.docs||0)+(s.guidance||0)]];
-  const total=groups.reduce((sum,[,n])=>sum+(n||0),0);
-  if (!validCount(total)) return null;
-  return h('section',{class:'review-result panel','aria-label':'Supporting context'},
-    h('div','result-heading',h('h2','','Supporting context'),
-      h('span','',fmt(s.searchable)+(s.searchable===1?' searchable file':' searchable files'))),
-    total>0 && h('dl',{'class':'result-numbers','aria-label':'Excerpts by source'},
-      groups.map(([label,n])=>h('div','',h('dt','',label),h('dd','',fmt(n||0))))),
-    h('p','result-reasons',total>0 ?
-      fmt(total)+(total===1?' excerpt prepared':' excerpts prepared')+' from the PR revision. Counts can repeat across passes. Only verified changes count toward coverage.' :
-      'Argus prepared no extra excerpts from the PR revision.',
-      s.limited===true && ' Some files exceeded search limits.',
-      s.clipped===true && ' Only a selection fit alongside the changes.'),
-    validCount(s.together) && s.together>0 && s.together<=(s.source||0)+(s.tests||0) && h('p','result-reasons',
-      'Current code includes '+fmt(s.together)+(s.together===1?' excerpt':' excerpts')+
-      ' from files often edited alongside this change.'),
-    relatedEdits(run),
-    s.guidance>0 && h('p','result-reasons',
-      'Documentation includes '+fmt(s.guidance)+(s.guidance===1?' excerpt':' excerpts')+
-      ' from project guidance near the edits. These describe expected behavior. They cannot change the merge rules.'),
-    s.earlierEnabled===true && (s.earlier===undefined || validCount(s.earlier)) && h('p','result-reasons',
-      s.earlier>0 ? 'Source history added '+fmt(s.earlier)+(s.earlier===1?' earlier excerpt.':' earlier excerpts.') :
-        'Source history was on. No earlier excerpts were included.',
-      s.earlierLimited===true && ' The history search reached its limit.'),
-    s.discussionEnabled===true && (s.decisions===undefined || validCount(s.decisions)) &&
-      h('p','result-reasons',s.discussionUnavailable===true ?
-        'Argus couldn’t check previous discussions. The review continued without them.' :
-        s.decisions>0 ? 'Argus included '+fmt(s.decisions)+(s.decisions===1?' maintainer reply':' maintainer replies')+' from resolved discussions on this PR.' :
-        s.mergedEnabled===true ? 'No replies from this PR were included.' : 'Discussion context was on. No replies were included.',
-        s.discussionLimited===true && ' Some replies exceeded the context limit.'),
-    earlierDiscussions(s),
-    searchSummary(s));
 }
 
 function reviewProgressSummary(run) {
@@ -335,14 +263,7 @@ function reviewProgressSummary(run) {
 }
 
 const reportModes = [['findings','Findings and counts'],['summary','Counts only']];
-const validCount = value => Number.isSafeInteger(value) && value >= 0;
 const validRevision = sha => typeof sha === 'string' && /^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(sha);
-
-function pullURL({repo,number}) {
-  if (typeof repo!=='string' || !/^[a-z0-9_-]+\/[a-z0-9_.-]+$/i.test(repo) ||
-      ['.','..'].includes(repo.split('/')[1]) || !validCount(number) || number===0) return null;
-  return 'https://github.com/'+repo+'/pull/'+number;
-}
 
 // This check covers the whole PR at review time. Syncing the individual
 // discussions linked to this run's findings cannot update its verdict.
@@ -577,11 +498,12 @@ export function reviewDetail(ctx, id, query) {
   const queue = queueNavigation(ctx,id,current);
   const listOrigin = ctx.navigationState?.list;
   const fromInbox=ctx.navigationState?.inbox?.to===location.hash.slice(2);
+  const fromOpen=ctx.navigationState?.openPulls?.to===location.hash.slice(2);
   const fromTiming=ctx.navigationState?.timing?.to===location.hash.slice(2);
-  const origin = fromTiming ? 'operations' : fromInbox ? inboxPath : queue ? ctx.navigationState.queue.origin : listOrigin?.id===id ? listOrigin.path :
+  const origin = fromTiming ? 'operations' : fromOpen ? openPath : fromInbox ? inboxPath : queue ? ctx.navigationState.queue.origin : listOrigin?.id===id ? listOrigin.path :
     latest && run?.number && !latest.has(run) && !running(run) ? 'reviews?scope=all' : 'reviews';
   const fromFollowUps=listOrigin?.id===id && reviewFilters(origin.split('?')[1]).scope==='followups';
-  const back = queue || anchor(origin,fromTiming?'Performance':fromInbox?'Findings':fromFollowUps?'Follow-ups':'All runs','back','left');
+  const back = queue || anchor(origin,fromTiming?'Performance':fromOpen?'Open PRs':fromInbox?'Findings':fromFollowUps?'Follow-ups':'All runs','back','left');
   if (!run) return [back, empty('search', 'Run unavailable', 'Check the selected organization and refresh the review list.')];
   const project = ctx.projects.find(p => p.id === run.projectId);
   const canRerun = !closedPR(run) && !ctx.demo && ctx.system.github && !ctx.system.offline && project?.enabled && (!run.number || reviewerAvailable(ctx.system,project));
@@ -596,6 +518,7 @@ export function reviewDetail(ctx, id, query) {
   const active = running(run);
   const comparison = active ? null : reviewDelta(ctx,run);
   const history = fileHistory(ctx,project,run);
+  const matches = earlierMatches(ctx.runs);
   const ordinal=new URLSearchParams(query).get('finding');
   const selected=/^[1-9][0-9]*$/.test(ordinal) ? Number(ordinal)-1 : -1;
   for (const item of findings) {
@@ -603,11 +526,12 @@ export function reviewDetail(ctx, id, query) {
     const thread=discussions.entries.get(index)?.content;
     const title=h('strong','',f.title || f.category || 'Finding');
     const location=h('small','',f.category && f.category + ' · ', f.path && h('code','',f.path+(f.line?':'+f.line:'')));
-    const feedback=findingActions(ctx,project,run,index,!run.restricted && projectNoteButton(ctx,project,f.path),history(f));
+    const earlier=matchButton(ctx,project,run,f,matches(run,index));
+    const feedback=findingActions(ctx,project,run,index,!run.restricted && projectNoteButton(ctx,project,f.path),!earlier && history(f));
     item.row=thread ?
       h('li','discussion-row',state(findingLevel(f)),
-        h('div','stack',title,location,comparison?.markers[index],findingEvidence(f)),thread,feedback) :
-      h('li','',state(findingLevel(f)),h('div','stack',title,location,comparison?.markers[index],findingEvidence(f),feedback));
+        h('div','stack',title,location,comparison?.markers[index],findingEvidence(f),earlier),thread,feedback) :
+      h('li','',state(findingLevel(f)),h('div','stack',title,location,comparison?.markers[index],findingEvidence(f),earlier,feedback));
     if (index===selected) {
       item.row.tabIndex=-1;
       item.row.dataset.focusedFinding='';
@@ -626,7 +550,7 @@ export function reviewDetail(ctx, id, query) {
   const item = (name, value) => h('div', 'setting', h('dt', '', name), h('dd', '', value));
   const shortfall=run.number>0 && replyShortfall(run);
   const queuedHint=run.status==='queued' && run.message==='Waiting for an available worker.';
-  const message=run.message && !shortfall && !queuedHint && !(active && run.coverage?.parallel) &&
+  const message=run.message && !oldBuildCheck(run) && !shortfall && !queuedHint && !(active && run.coverage?.parallel) &&
     note(run.message, run.status === 'failed' ? 'red' : run.status === 'partial' ? 'amber' : 'blue');
   const waited=queueTime(run);
   const seconds=elapsed(run,ctx);
@@ -657,8 +581,7 @@ export function reviewDetail(ctx, id, query) {
   const check=run.gateConclusion && panel('Merge check', badge(capitalize(run.gateConclusion.replaceAll('_', ' ')),
       run.gateConclusion === 'success' ? 'green' : run.gateConclusion === 'failure' ? 'red' : 'amber'),
       h('p', 'panel-copy', 'GitHub enforces this result only when Argus / review is required by branch rules.'));
-  const replacement=replacementReport(ctx.runs,run);
-  const safety=run.number > 0 && reviewSafety(ctx,run,replacement);
+  const safety=run.number > 0 && reviewSafety(ctx,run);
   const rules=run.policyFailures?.length > 0 && panel('Safeguard failures', badge(fmt(run.policyFailures.length),'red'),
       h('ul', 'findings', run.policyFailures.map(rule => h('li','', icon('warning'),
         h('div', 'stack', h('strong','', rule.name), h('code','',rule.path), h('p','',rule.reason))))));
@@ -707,8 +630,8 @@ export function reviewDetail(ctx, id, query) {
   const gate=run.number>0 && discussionRequirements(ctx,project,run,url);
   const delivery=run.number>0 && reportDelivery(ctx,run,discussions,filter.jump);
   const newer = !active && run.number>0 && !closedPR(run) &&
-    (current.find(({run:item})=>item.id!==run.id && item.repo===run.repo &&
-      item.projectId===run.projectId && item.number===run.number)?.run || replacement);
+    current.find(({run:item})=>item.id!==run.id && item.repo===run.repo &&
+      item.projectId===run.projectId && item.number===run.number)?.run;
   const disclosure = discussions.entries.size>0 && h('details','panel discussion-details',
     h('summary','', 'Review details, code context and usage'),details,usage);
   const outcome = !active && run.number>0 && reviewOutcome(run,newer,{

@@ -13,7 +13,11 @@ function indexReport(report) {
   }
   const scan=report.scope==='scan';
   const inventory=report.files || [];
-  for (const f of inventory) file(f.path).source=f;
+  for (const f of inventory) {
+    const row=file(f.path);
+    row.source=f;
+    row.edits=f.recentEdits;
+  }
   for (const f of inventory) {
     const target=file(f.path);
     for (const i of f.callers || []) {
@@ -55,14 +59,23 @@ function indexReport(report) {
     const row=file(c.path);
     row.measurement=c;
     row.missed=c.lines.missed+c.blocks.missed>0;
+    // A measured test need not have a route in the static map. Link
+    // only the mapped paths in the report, never the raw test IDs.
+    for (const hit of c.tests || []) {
+      const test=file(report.coverage.testPaths[hit.test]);
+      (row.recordedTests ||= []).push({path:test.path,hit});
+      (test.reached ||= []).push({path:row.path,hit});
+    }
   }
   const comparison=indexComparison(report,files);
+  indexTests(report.testPlan,files);
   const all=[...files.values()];
   for (const f of all) {
+    if (f.source?.testViaEmbed) f.viaEmbed=true;
     const route=f.source?.testRoute;
     if (route && !f.tests.some(t=>t.path===route[0])) f.tests.unshift({path:route[0],route});
-    f.needsCheck=Boolean(f.checks.length || f.requirements.length || f.gaps.length || f.missed || f.lost);
-    f.priority=f.gaps.length?0:f.requirements.length?1:f.missed?2:f.checks.length?3:f.changed?4:5;
+    f.needsCheck=Boolean(f.checks.length || f.gaps.length || f.missed || f.lost);
+    f.priority=f.gaps.length?0:f.missed?1:f.checks.length?2:f.changed?3:4;
   }
   // Do not sort the original file array. Callers are indices into it.
   const order=(a,b)=>a.path<b.path?-1:a.path>b.path?1:0;
@@ -80,14 +93,26 @@ function indexReport(report) {
   if (report.coverage) {
     group('missed','Files with misses',all.filter(f=>f.missed));
     group('unmeasured','Without data',all.filter(f=>f.measurement && f.measurement.state!=='measured'));
+    group('observed','Recorded tests',all.filter(f=>f.reached).sort((a,b)=>b.reached.length-a.reached.length||order(a,b)));
   }
   if (scan) {
+    const priorities=(report.testPriorities || []).map((i,rank)=>{
+      const row=file(inventory[i].path);
+      row.testRank=rank+1;
+      return row;
+    });
+    group('priorities','Test priorities',priorities);
     group('shared','Shared files',all.filter(f=>f.source?.consumers).sort(shared));
     group('tests','Test files',all.filter(f=>f.source?.test));
     group('loops','Import loops',all.filter(f=>f.checks.some(c=>c.kind==='import_cycle')));
     group('copies','Identical files',all.filter(f=>f.checks.some(c=>c.kind==='identical_files')));
   } else {
-    group('tests','Tests to try',report.tests.map(i=>files.get(i.path)));
+    const first=report.testPlan?.first.map(p=>files.get(p.path)) || [];
+    const more=report.tests.map(i=>files.get(i.path)).filter(f=>!f.pick);
+    const distinguish=report.coverage?.testReports || report.testPlan?.viaEmbed?.length;
+    group('tests',distinguish?'Static suggestions':'Tests to try',[...first,...more]);
+    if (first.length) group('first',distinguish?'First static suggestions':'Tests to run first',first);
+    if (report.testPlan?.unlinked.length) group('unlinked','No nearby static test',report.testPlan.unlinked.map(g=>files.get(g.path)));
     group('callers','Callers',report.callers.map(i=>files.get(i.path)));
     group('gaps','Review gaps',all.filter(f=>f.gaps.length));
     group('context','Review input',all.filter(f=>f.context.length));

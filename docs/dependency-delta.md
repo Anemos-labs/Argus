@@ -1,9 +1,9 @@
 # Reading dependency changes
 
-Argus compares selected declarations in two file versions. Use the rows to
-locate changes for human review. A result with zero rows says nothing about
-publisher identity, provenance, policy, or the safety of an update. The
-[manual review requirement](supply-chain.md) applies independently.
+Open **Dependencies and builds** to see which declarations changed between the
+two revisions. The [same review rules](supply-chain.md) apply with or without
+a version table. An empty table says nothing about who published a package
+or whether the update is safe.
 
 ## What a row means
 

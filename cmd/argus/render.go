@@ -79,7 +79,7 @@ func preview(b *strings.Builder, r localcheck.Report) {
 		more(b, len(c.Omissions))
 	}
 	if len(c.Requirements) > 0 {
-		b.WriteString("\nRequires human verification on GitHub\n")
+		b.WriteString("\nDependency and build changes  ·  One example per category\n")
 		for _, item := range c.Requirements {
 			fmt.Fprintf(b, "  %s  ·  %s\n", item.Path, item.Name)
 		}
@@ -190,25 +190,25 @@ func contextPreview(b *strings.Builder, c *review.ChangePreview) {
 	b.WriteString("  Local selection only. Project settings and model requests can change it.\n")
 }
 
-func impacts(b *strings.Builder, title string, items []localcheck.Impact, plan bool) {
+func impacts(b *strings.Builder, title string, items []localcheck.Impact, full bool) {
 	if len(items) == 0 {
 		return
 	}
 	fmt.Fprintf(b, "\n%s (%d)\n", title, len(items))
-	for _, item := range items[:min(rows, len(items))] {
+	shown := len(items)
+	if !full {
+		shown = min(rows, shown)
+	}
+	for _, item := range items[:shown] {
 		where := ""
 		if item.Previous {
 			where = "  ·  previous revision"
 		}
-		if len(item.Route) == 1 {
-			where = "  ·  changed test"
-			if plan {
-				where = "  ·  test in plan"
-			}
-		}
 		fmt.Fprintf(b, "  %s%s\n", strings.Join(item.Route, " → "), where)
 	}
-	more(b, len(items))
+	if !full {
+		more(b, len(items))
+	}
 }
 
 func recentChanges(b *strings.Builder, p *codemap.ChangePatterns, scan bool) {
@@ -246,6 +246,10 @@ func recentChanges(b *strings.Builder, p *codemap.ChangePatterns, scan bool) {
 }
 
 func render(r localcheck.Report) string {
+	return renderText(r, false)
+}
+
+func renderText(r localcheck.Report, testsOnly bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Argus  ·  %s", label(r))
 	if r.Review != nil {
@@ -261,15 +265,32 @@ func render(r localcheck.Report) string {
 		if r.Review == nil {
 			return b.String() + "\nNo changes in this comparison. Untracked files stay outside the review.\n"
 		}
+		if testsOnly {
+			if r.Gaps {
+				b.WriteString("\nReview evidence is incomplete. Run the same check without --tests to inspect the gaps.\n")
+			}
+			measurements(&b, r.Coverage, false)
+			testExecutions(&b, r.Coverage, false, true)
+			testOrder(&b, r, true)
+			return b.String()
+		}
 		preview(&b, r)
 	} else {
 		fmt.Fprintf(&b, "  ·  %s  ·  %s\n", count(r.Map.Files, "file"), count(r.Map.Tests, "test file"))
+		if testsOnly {
+			measurementTotals(&b, r.Coverage, true)
+			testExecutions(&b, r.Coverage, true, true)
+			testPriorities(&b, r, true)
+			return b.String()
+		}
+		testPriorities(&b, r, false)
 	}
 	checks := r.Checks
 	if r.Comparison != nil {
 		checks = branchChecks(&b, r)
 	}
 	measurements(&b, r.Coverage, r.Scope == localcheck.Scan)
+	testExecutions(&b, r.Coverage, r.Scope == localcheck.Scan, false)
 	if len(checks) > 0 {
 		fmt.Fprintf(&b, "\nWhat to check (%d)\n", len(checks))
 		for _, c := range checks[:min(rows, len(checks))] {
@@ -321,15 +342,12 @@ func render(r localcheck.Report) string {
 			}
 		}
 	} else {
-		testLabel, callerLabel := "Tests to consider", "Callers to inspect"
+		testOrder(&b, r, false)
+		callerLabel := "Callers to inspect"
 		if r.FollowUp != nil {
-			testLabel, callerLabel = "Tests near the findings", "Callers near the findings"
+			callerLabel = "Callers near the findings"
 		}
-		impacts(&b, testLabel, r.Tests, r.FollowUp != nil)
-		impacts(&b, callerLabel, r.Callers, r.FollowUp != nil)
-		if len(r.Tests) == 0 && !slices.ContainsFunc(r.Checks, func(c localcheck.Check) bool { return c.Kind == "check_tests" }) {
-			fmt.Fprintf(&b, "\nNo static route to a test within %d links. Check coverage manually.\n", r.Depth)
-		}
+		impacts(&b, callerLabel, r.Callers, false)
 	}
 	recentChanges(&b, r.Patterns, r.Scope == localcheck.Scan)
 	if r.Review != nil {

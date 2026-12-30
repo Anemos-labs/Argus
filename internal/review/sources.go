@@ -39,6 +39,10 @@ type ReviewSources struct {
 	Lookups               int    `json:"lookups,omitempty"`
 	SkippedLookups        int    `json:"skippedLookups,omitempty"`
 	Matched               int    `json:"matched,omitempty"`
+	IncludedLookups       int    `json:"includedLookups,omitempty"`
+	RepeatedLookups       int    `json:"repeatedLookups,omitempty"`
+	UnavailableLookups    int    `json:"unavailableLookups,omitempty"`
+	LimitedLookups        int    `json:"limitedLookups,omitempty"`
 }
 
 // Only fixed categories enter the report. Never retain a parser error or model text.

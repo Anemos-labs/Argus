@@ -53,7 +53,7 @@ func TestCanceledReviewSettlesFinalUsage(t *testing.T) {
 				final := review.Outcome{
 					Head: job.Head, Status: "completed", Message: "late message", GateConclusion: "success",
 					Posted: 2, Findings: []review.Summary{{Title: "late finding"}}, SummaryComplete: true,
-					Unresolved: 4, UnresolvedHigh: 3, SupplyReviewed: "late approval", SupplyChecks: []string{"late check"},
+					Unresolved: 4, UnresolvedHigh: 3,
 					GitHubReport: &review.GitHubReport{URL: "late link"}, Teams: []review.TeamEvidence{{Focus: "late team"}},
 					Workers: 12, InputTokens: 90, OutputTokens: 42, ReasoningTokens: 20, ProviderTurns: 17, Cutoffs: 3, CostUSD: .25,
 				}

@@ -22,6 +22,7 @@ Run one command from anywhere in the project worktree.
 | What I would open a PR for | `argus check --base origin/main` | Local merge base to HEAD, excluding uncommitted edits |
 | What changed since a finding | `argus check --plan plan.json` | Reviewed commit to tracked working files, including later commits |
 | Existing maintenance work | `argus scan` | The whole committed HEAD tree |
+| Where to extend tests | `argus scan --tests` | Test priorities for committed HEAD, including available edit history |
 | Test links and maintenance groups that changed on my branch | `argus scan --base main` | Full scans of the common ancestor and HEAD |
 
 New files appear after `git add`. A file marked with `git add -N` appears
@@ -31,7 +32,102 @@ outside Git stay out of scope. A local branch or commit works in place of
 
 If you have test results for the selected snapshot, add
 `--coverage coverage.xml` to either command. [Import test coverage](test-coverage.md)
-explains how to combine LCOV, Cobertura and Go reports and inspect missed lines.
+explains how to combine LCOV, Cobertura, coverage.py JSON and Go reports.
+To find [tests that reached an edit](test-coverage.md#which-tests-reached-my-edits),
+use a report with pytest-cov contexts or a separate report per test file.
+
+## Choose tests to run first
+
+`argus check` suggests a starting order. For just the test plan, use
+`--tests` with any change scope. The focused view skips history and
+reviewer excerpts. It keeps the same review gap detection.
+
+```sh
+argus check --tests
+argus check --staged --tests
+argus check --plan plan.json --tests
+```
+
+Suppose you changed three checkout calculations and updated a tax test.
+The tax test reaches one calculation. The checkout test reaches both of
+the others. Start with those two, then use the remaining suggestions to
+check scenarios the first tests might miss.
+
+```text
+Tests to run first (2 of 3)
+  1. tests/tax.test.ts  ·  changed test  ·  1 linked file
+     tests/tax.test.ts → src/amount.ts
+  2. tests/checkout.test.ts  ·  2 linked files
+     tests/checkout.test.ts → src/delivery.ts
+     tests/checkout.test.ts → src/total.ts
+
+Other tests to consider (1)
+  tests/amount.test.ts → src/amount.ts
+```
+
+1. Run the suggested files with your project's test runner. Changed tests
+   come first. With `--plan`, Argus targets the selected finding locations,
+   even when the files are unchanged.
+2. Check any unmatched paths. Argus distinguishes removed files, files
+   outside the map, paths with no known test and paths more than three
+   links from a test. A previous route can still suggest a useful test
+   after a deletion. Only tests present in the current map appear.
+3. Run your usual full suite before merging. Static routes cannot tell
+   whether an assertion covers the changed behavior. To see which lines
+   ran, add [your coverage report](test-coverage.md).
+
+**How the order works.** Argus looks for the nearest tests within three
+static links. Among those it favors the test that reaches the most files
+still waiting for a match, breaking ties by path. Each matched file appears
+once in the first group. A test may reach other files too. This heuristic
+doesn't predict failures, runtimes or the smallest possible set. After
+100,000 link visits Argus keeps a nearest test per file and flags the
+limited search for alternatives.
+
+In an [offline report](#open-an-offline-report), choose **View test order**.
+Open a test to follow its links, then **Save checklist** for a copy in that
+order. The file picker keeps all candidates. **No nearby static test** shows
+unmatched paths. The order panel usually stays hidden for a single match
+with no alternatives or a change entirely outside the map.
+
+**Go embed only** means every mapped test path passes through Go's
+compile-time packaging step. For example, a Go test may load a script
+without running it. Look under **Recorded tests** for browser tests
+that reached the script, if your results identify them.
+
+## Find where to add tests
+
+Use `argus scan --tests` to find files that deserve a closer look across
+the repository. Add a [coverage report](test-coverage.md) from the same
+commit to see where the suite missed code. Add `--base main` to include
+files that lost a test link since your branch split from main.
+
+```sh
+argus scan --tests
+argus scan --tests --base main --coverage coverage.xml
+argus scan --base main --coverage coverage.xml --html testing.html
+```
+
+For example, suppose an order test imports the tax calculation, but
+never reaches its rounding branch. A second file lost a test when the PR
+deleted a checkout test. The scan can show both.
+
+```text
+Where to check tests first (2)
+  1. tax.ts  ·  Missed line 17  ·  3 recent edits
+     Check assertions  ·  order.test.ts → tax.ts
+  2. price.ts  ·  Lost test link  ·  No matching measurement
+     Earlier test path  ·  checkout.test.ts → price.ts
+```
+
+Try the rounding case first. Then check whether a replacement test still
+exercises the price calculation. A lost link alone cannot answer that.
+
+A regular scan previews three priorities. `--tests` shows the first eight
+with suggested next steps. Open **Test priorities** in the HTML report
+to inspect the [full order](repository-scan.md#where-to-add-tests-first)
+and **Save checklist** to keep the filtered list in that order. The scan
+uses edit history when available. Neither command runs tests.
 
 ## Open an offline report
 
@@ -230,7 +326,7 @@ project settings, a different target branch or retries. See
   Parallel passes account for the file list in the model response budget.
   The standard count uses the shared change size limit. Project exclusions,
   approval limits, regrouping, provider availability and budget can change
-  the actual run. The preview cannot approve a merge or record human verification.
+  the actual run. The preview cannot approve a merge.
 - **What to check** flags a relative import or [web reference](codemap.md#coverage-and-limits)
   when the caller keeps the same path and the target was deleted with no
   remaining match. It also checks literal filenames in `//go:embed`.
@@ -260,7 +356,10 @@ argus scan --json
 ```
 
 `--json` writes one versioned object to standard output. Errors go to
-standard error. The text view limits long sections to eight entries.
+standard error. The default text view limits long sections to eight entries.
+`check --tests` shows the complete candidate test list. `scan --tests`
+focuses on the first eight files to check. Use these options separately
+from `--html` or `--json`, which include the full suggested order.
 JSON includes all results within the [analysis limits](briefing.md).
 Treat reports as project data. They include paths and Git IDs.
 
@@ -270,14 +369,17 @@ Treat reports as project data. They include paths and Git IDs.
 | `coverage` | Optional [imported measurements](test-coverage.md#data-and-limits), with separate counts for recorded lines and Go blocks. |
 | `head`, `mergeBase` | Real commit IDs when available |
 | `beforeTree`, `afterTree` | Compared tree IDs. Temporary trees can disappear when the command exits. |
-| `review` | Inventory, pass estimates, up to 100 named omissions and any supply checks. Absent for a scan or empty comparison. |
+| `review` | Inventory, pass estimates, up to 100 named omissions and examples of dependency or build changes. The `requirements` key keeps its existing name for compatibility. Absent for a scan or empty comparison. |
 | `review.groups` | Optional parallel plan. Each `passes[].changes` list contains zero-based indices into `changes`. The optional `noExcerpts` reason is `screened` or `size`. Each `links` pair gives caller and dependency indices. `across` counts links crossing passes. `limited` flags an incomplete map or link sample. |
 | `review.context` | Optional search count, limits and sampled passes. Each `excerpts` entry contains a kind, path and line range. Source text stays out of the report. |
 | `followUp` | For `--plan`, the reviewed commit and findings in plan order. The `current` line appears only for `unchanged` and `shifted`. Other states are `edited`, `line_removed`, `path_removed` and `unknown`. |
 | `changes` | Edited paths. For mapped files, `consumers` counts direct callers outside tests. `testDistance` counts links to the nearest test. Absent values mean zero or no known link. Deleted paths use the earlier map. |
 | `changes[].testRoute` | One current route from a test to that edit within three links, when available. In plan mode, only selected targets qualify. A test may reach multiple edits. |
 | `tests`, `callers`, `checks` | Each test or caller appears once with one route. A route marked `previous` comes from the earlier tree. Checks identify paths that need attention. |
+| `testPlan.first` | Ordered subset of current tests. Each entry has a `path` and one of the shortest `routes` to each assigned file. A one-element route marks a targeted test itself. |
+| `testPlan.unlinked`, `testPlan.limited` | Unmatched paths with a reason of `removed`, `outside_map`, `no_link` or `too_far` (with `distance`). The optional limit flag indicates reduced choice between nearest tests. |
 | `map`, `files` | Map coverage and limits. A full scan includes eligible files. Each `callers` index in a file points to a zero-based position in that list. |
+| `testPriorities`, `files[].recentEdits` | A scan's ranked list of zero-based `files` indices, omitted when empty. An edit count is present for files with at least three edits in the sample. |
 | `checks[].members` | For scan loops, every member as a zero-based `files` index. The example route uses `path` and `related`. |
 | `checks[].status` | In `scan --base`, `new`, `changed` or `same` for each current group. |
 | `comparison.before`, `comparison.earlier` | Branch point map counts and any changed or missing groups. Each group's `current` indices point into `checks`, starting at zero. An absent list means earlier only. |
@@ -288,7 +390,7 @@ Treat reports as project data. They include paths and Git IDs.
 The default exit code is 0 for a report. With `check --fail-on-gaps`, code 1
 means an incomplete inventory, binary or withheld work, a filtered working
 path or an unverifiable line in a fix plan. History hints, test suggestions
-and human verification reminders stay advisory.
+and dependency or build labels stay advisory.
 Code 2 means invalid arguments or a failed command.
 
 ## Local data and limits
@@ -308,5 +410,5 @@ a working comparison. Git metadata is bounded at 32 MiB per command.
 `--base` requires locally available commits with one unambiguous merge base.
 
 This tool makes no semantic AI judgment. A live PR review checks project
-rules, revision authorization, provider findings, human requirements and
+rules, revision authorization, provider findings and
 GitHub discussions separately.

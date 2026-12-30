@@ -1,6 +1,7 @@
 package review
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -147,7 +148,12 @@ func supplyGit(t *testing.T, git, dir string) func(...string) string {
 	}
 }
 
-func TestSupplyChainRequiresIndependentConfirmation(t *testing.T) {
+func (rn *Runner) requirements(ctx context.Context, src, base string, out *Outcome) bool {
+	d, err := changes.Read(ctx, src, base, out.Head)
+	return err == nil && rn.checkRequirements(ctx, src, base, out, d)
+}
+
+func TestDependencyChangesFollowProjectThresholds(t *testing.T) {
 	h := newPipelineHistory(t)
 	run := supplyGit(t, h.git, h.origin)
 	pipelineWrite(t, filepath.Join(h.origin, "package.json"), "{\"dependencies\":{\"example\":\"1.2.3\"}}\n", 0600)
@@ -162,9 +168,8 @@ func TestSupplyChainRequiresIndependentConfirmation(t *testing.T) {
 		base, head := pair[0], pair[1]
 		r := Runner{}
 		out := Outcome{Head: head, Base: base, BaseRef: "main", Status: "completed"}
-		j := webhook.Job{Reason: "synchronize", Head: head}
-		if !r.requirements(t.Context(), h.origin, base, j, &out) || !out.supplyPending() || len(out.SupplyChain) != 1 || out.SupplyChain[0].Path != "package.json" {
-			t.Fatal("missing built-in supply rule for add or rename")
+		if !r.requirements(t.Context(), h.origin, base, &out) || len(out.SupplyChain) != 1 || out.SupplyChain[0].Path != "package.json" {
+			t.Fatal("missing dependency category for add or rename")
 		}
 		if out.Dependencies == nil || out.Dependencies.Partial || out.Dependencies.Total != 1 || len(out.Dependencies.Changes) != 1 {
 			t.Fatal("missing version change evidence")
@@ -176,31 +181,9 @@ func TestSupplyChainRequiresIndependentConfirmation(t *testing.T) {
 		}
 		check := func(want string) {
 			t.Helper()
-			if got, text := gateResult("high", out); got != want || strings.Contains(text, "package.json") || strings.Contains(text, "independent-run") {
+			if got, text := gateResult("high", out); got != want || strings.Contains(text, "package.json") {
 				t.Fatalf("unexpected result %s or private details", got)
 			}
-		}
-		check("action_required")
-		j.Approval = &webhook.Approval{Head: head, Base: base, BaseRef: "main", SupplyRun: "independent-run"}
-		if !r.requirements(t.Context(), h.origin, base, j, &out) {
-			t.Fatal("unreadable change")
-		}
-		check("action_required")
-		j.Reason = "manual"
-		if !r.requirements(t.Context(), h.origin, base, j, &out) || out.SupplyReviewed != "" || len(out.SupplyChecks) != 0 {
-			t.Fatal("a run ID alone was accepted")
-		}
-		check("action_required")
-		j.Approval.SupplyChecks = policy.SupplyChecklist(out.SupplyChain)
-		j.Approval.BaseRef = "release"
-		if !r.requirements(t.Context(), h.origin, base, j, &out) {
-			t.Fatal("unreadable change")
-		}
-		check("action_required")
-		j.Approval.BaseRef = "main"
-		if !r.requirements(t.Context(), h.origin, base, j, &out) || out.SupplyReviewed != "independent-run" ||
-			!slices.Equal(out.SupplyChecks, j.Approval.SupplyChecks) {
-			t.Fatal("missing attestation")
 		}
 		check("success")
 		out.PolicyFailures = []policy.Failure{{Name: "Other requirement"}}
@@ -214,7 +197,7 @@ func TestSupplyChainRequiresIndependentConfirmation(t *testing.T) {
 	}
 }
 
-func TestGitlinkAdmissionRequiresCurrentManualVerification(t *testing.T) {
+func TestGitlinkReviewOnlyCoversThePointer(t *testing.T) {
 	const name = "runtime/engine.go"
 	dir := t.TempDir()
 	run := supplyGit(t, "git", dir)
@@ -256,45 +239,24 @@ func TestGitlinkAdmissionRequiresCurrentManualVerification(t *testing.T) {
 		for _, revs := range [][2]string{{empty, first}, {first, current}, {current, empty}} {
 			base, head := revs[0], revs[1]
 			out := Outcome{Head: head, Base: base, BaseRef: "main", Status: "completed", Restricted: restricted}
-			a := &webhook.Approval{Head: head, Base: base, BaseRef: "main", Restricted: restricted}
-			job := webhook.Job{Reason: "manual", Head: head, Approval: a}
-			check := func(want string) {
-				t.Helper()
-				if !r.requirements(t.Context(), dir, base, job, &out) || len(out.SupplyChain) != 1 ||
-					out.SupplyChain[0].Path != name || !strings.Contains(out.SupplyChain[0].Reason, "were not inspected") ||
-					out.Dependencies != nil || out.supplyPending() != (want == "action_required") {
-					t.Fatal("missing independent verification for custom gitlink path")
-				}
-				for _, mode := range []string{"all", "high"} {
-					if got, msg := gateResult(mode, out); got != want || strings.Contains(msg, name) {
-						t.Fatalf("unexpected %s gate: %s", mode, got)
-					}
+			if !r.requirements(t.Context(), dir, base, &out) || len(out.SupplyChain) != 1 ||
+				out.SupplyChain[0].Path != name || !strings.Contains(out.SupplyChain[0].Reason, "cannot read its external files") || out.Dependencies != nil {
+				t.Fatal("missing scope for custom gitlink path")
+			}
+			for _, mode := range []string{"all", "high"} {
+				if got, msg := gateResult(mode, out); got != "success" || strings.Contains(msg, name) {
+					t.Fatalf("unexpected %s gate: %s", mode, got)
 				}
 			}
-			check("action_required")
-			a.SupplyRun = "verified-run"
-			check("action_required")
-			a.SupplyChecks = policy.SupplyChecklist(out.SupplyChain)
-			a.BaseRef = "release"
-			check("action_required")
-			a.BaseRef = "main"
-			check("success")
-			job.Reason = "synchronize"
-			check("action_required")
 		}
 	}
-	// A pointer beside an unsupported type is still a manual check, but
-	// the incomplete review can never consume an operator attestation.
+	// An unsupported type still blocks incomplete reviews.
 	blob := run("hash-object", "-w", "--stdin")
 	run("update-index", "--add", "--cacheinfo", "120000,"+blob+","+name)
 	head := tree()
 	out := Outcome{Head: head, Base: current, BaseRef: "main", Status: "partial"}
-	job := webhook.Job{Reason: "manual", Head: head, Approval: &webhook.Approval{
-		Head: head, Base: current, BaseRef: "main", SupplyRun: "verified-run",
-		SupplyChecks: policy.SupplyChecklist(policy.SupplyChainWithGitlinks(nil, []string{name})),
-	}}
-	if r.requirements(t.Context(), dir, current, job, &out) || !out.supplyPending() || out.SupplyReviewed != "" || len(out.SupplyChecks) != 0 {
-		t.Fatal("manual verification hid incomplete source coverage")
+	if r.requirements(t.Context(), dir, current, &out) || len(out.SupplyChain) == 0 {
+		t.Fatal("missing incomplete source coverage or pointer classification")
 	}
 	if got, _ := gateResult("high", out); got != "action_required" {
 		t.Fatal("partial gitlink transition passed the gate")
@@ -302,12 +264,8 @@ func TestGitlinkAdmissionRequiresCurrentManualVerification(t *testing.T) {
 	run("update-index", "--force-remove", "--", name)
 	run("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("c", 40)+",hidden\nname")
 	out = Outcome{Head: tree(), Base: empty, BaseRef: "main", Status: "partial"}
-	job = webhook.Job{Reason: "manual", Head: out.Head, Approval: &webhook.Approval{
-		Head: out.Head, Base: empty, BaseRef: "main", SupplyRun: "verified-run",
-		SupplyChecks: policy.SupplyChecklist(policy.SupplyChainWithGitlinks(nil, []string{""})),
-	}}
-	if r.requirements(t.Context(), dir, empty, job, &out) || !out.supplyPending() || len(out.SupplyChain) != 1 ||
-		out.SupplyChain[0].Path != "" || !strings.Contains(out.SupplyChain[0].Reason, "were not inspected") {
-		t.Fatal("unsafe path leaked or omitted gitlink skipped mandatory verification")
+	if r.requirements(t.Context(), dir, empty, &out) || len(out.SupplyChain) != 1 ||
+		out.SupplyChain[0].Path != "" || !strings.Contains(out.SupplyChain[0].Reason, "cannot read its external files") {
+		t.Fatal("unsafe path leaked or gitlink category omitted")
 	}
 }

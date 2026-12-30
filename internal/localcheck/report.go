@@ -17,26 +17,28 @@ import (
 // Report is a stable, source-free local result. Head and MergeBase identify
 // real commits. BeforeTree and AfterTree can be ephemeral Git tree IDs.
 type Report struct {
-	Version    int                     `json:"version"`
-	Scope      Scope                   `json:"scope"`
-	Head       string                  `json:"head,omitempty"`
-	MergeBase  string                  `json:"mergeBase,omitempty"`
-	BeforeTree string                  `json:"beforeTree"`
-	AfterTree  string                  `json:"afterTree"`
-	Review     *review.ChangePreview   `json:"review,omitempty"`
-	FollowUp   *FollowUpReport         `json:"followUp,omitempty"`
-	Coverage   *testcoverage.Report    `json:"coverage,omitempty"`
-	Gaps       bool                    `json:"gaps"`
-	Filtered   int                     `json:"filtered,omitempty"`
-	Changes    []Change                `json:"changes"`
-	Map        *MapStats               `json:"map,omitempty"`
-	Files      []codemap.ScanFile      `json:"files,omitempty"`
-	Patterns   *codemap.ChangePatterns `json:"patterns,omitempty"`
-	Depth      int                     `json:"depth,omitempty"`
-	Tests      []Impact                `json:"tests"`
-	Callers    []Impact                `json:"callers"`
-	Checks     []Check                 `json:"checks"`
-	Comparison *Comparison             `json:"comparison,omitempty"`
+	Version        int                     `json:"version"`
+	Scope          Scope                   `json:"scope"`
+	Head           string                  `json:"head,omitempty"`
+	MergeBase      string                  `json:"mergeBase,omitempty"`
+	BeforeTree     string                  `json:"beforeTree"`
+	AfterTree      string                  `json:"afterTree"`
+	Review         *review.ChangePreview   `json:"review,omitempty"`
+	FollowUp       *FollowUpReport         `json:"followUp,omitempty"`
+	Coverage       *testcoverage.Report    `json:"coverage,omitempty"`
+	Gaps           bool                    `json:"gaps"`
+	Filtered       int                     `json:"filtered,omitempty"`
+	Changes        []Change                `json:"changes"`
+	Map            *MapStats               `json:"map,omitempty"`
+	Files          []codemap.ScanFile      `json:"files,omitempty"`
+	TestPriorities []int                   `json:"testPriorities,omitempty"`
+	Patterns       *codemap.ChangePatterns `json:"patterns,omitempty"`
+	Depth          int                     `json:"depth,omitempty"`
+	Tests          []Impact                `json:"tests"`
+	TestPlan       *TestPlan               `json:"testPlan,omitempty"`
+	Callers        []Impact                `json:"callers"`
+	Checks         []Check                 `json:"checks"`
+	Comparison     *Comparison             `json:"comparison,omitempty"`
 }
 
 type MapStats struct {
@@ -58,8 +60,9 @@ type Change struct {
 	Mapped  bool   `json:"mapped,omitempty"`
 	// As in ScanFile, zero means no known route or a test itself. For a
 	// deletion these counts describe the file before the change.
-	TestDistance int `json:"testDistance,omitempty"`
-	Consumers    int `json:"consumers,omitempty"`
+	TestDistance int  `json:"testDistance,omitempty"`
+	TestViaEmbed bool `json:"testViaEmbed,omitempty"`
+	Consumers    int  `json:"consumers,omitempty"`
 	// One current route per eligible edit. A single test can exercise
 	// several edits even though Report.Tests lists each test just once.
 	TestRoute []string `json:"testRoute,omitempty"`
@@ -184,7 +187,7 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 			return r, nil
 		}
 	}
-	if anchor != "" && (targets == nil || len(targets) > 0 && diff.InventoryComplete) {
+	if (!req.TestsOnly || req.Scope == Scan) && anchor != "" && (targets == nil || len(targets) > 0 && diff.InventoryComplete) {
 		// Only the original checkout knows the shallow boundary. Even
 		// shared object stores can hold commits hidden from this branch.
 		history, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -202,7 +205,7 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 		maps.After.Patterns = r.Patterns
 	}
 	if req.Scope != Scan {
-		preview := review.PreviewChange(ctx, s.private.dir, s.base, s.target, diff, maps.After)
+		preview := review.PreviewChange(ctx, s.private.dir, s.base, s.target, diff, maps.After, !req.TestsOnly)
 		r.Review = &preview
 		r.Gaps = r.Gaps || !preview.InventoryComplete || preview.Binary != 0 || preview.Excluded != 0 || preview.Paths == 0 && s.before != s.after
 	}

@@ -36,7 +36,7 @@ func (v *deleteRunRequest) UnmarshalJSON(raw []byte) error {
 }
 
 // Service.mu excludes new admissions and report claims. A canceled worker
-// can still be settling usage, or using a prior run's supply evidence.
+// can still be settling usage.
 func (s *Service) runInUse(run *Run) bool {
 	if run.FinishedAt == nil || s.activity[run.ID] != nil || s.postingReports[run.ID] > 0 {
 		return true
@@ -48,14 +48,13 @@ func (s *Service) runInUse(run *Run) bool {
 	}
 	waiting, running := s.q.Snapshot()
 	uses := func(j webhook.Job) bool {
-		return j.ID == run.ID || j.Approval != nil && j.Approval.SupplyRun == run.ID
+		return j.ID == run.ID
 	}
 	return slices.ContainsFunc(waiting, uses) || slices.ContainsFunc(running, uses)
 }
 
-// Delete only the local history row and its feedback. As with history
-// rotation, completed attestations keep their recorded evidence ID. Project
-// maps, memory, quotas, watch receipts and GitHub discussions are independent.
+// Delete only the local history row and its feedback. Project maps,
+// memory, quotas, watch receipts and GitHub discussions are independent.
 func (s *Service) deleteRun(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var req deleteRunRequest
@@ -94,16 +93,6 @@ func (s *Service) deleteRun(w http.ResponseWriter, r *http.Request) {
 	for key, a := range s.reportPermits {
 		if a.runID == id {
 			delete(s.reportPermits, key)
-		}
-	}
-	for key, a := range s.approvals {
-		if a.approval.SupplyRun == id {
-			delete(s.approvals, key)
-		}
-	}
-	for key, a := range s.approvedJobs {
-		if a.approval.SupplyRun == id {
-			delete(s.approvedJobs, key)
 		}
 	}
 	ok(w)

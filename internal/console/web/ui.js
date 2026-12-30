@@ -81,6 +81,12 @@ export function sourceURL(repo,commit,path,line) {
       line!==undefined && (!Number.isSafeInteger(line) || line<1)) return null;
   return 'https://github.com/'+repo+'/blob/'+commit+'/'+path.split('/').map(encodeURIComponent).join('/')+(line?'#L'+line:'');
 }
+export function pullURL({repo,number}) {
+  if (typeof repo!=='string' || !/^[a-z0-9_-]+\/[a-z0-9_.-]+$/i.test(repo) ||
+      ['.','..'].includes(repo.split('/')[1]) || !validCount(number) || number===0) return null;
+  return 'https://github.com/'+repo+'/pull/'+number;
+}
+
 export function reportURL(run,url,discussion=false) {
   if (typeof url!=='string' || typeof run?.repo!=='string') return null;
   const match=/^https:\/\/github\.com\/([a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+)\/pull\/([1-9][0-9]*)#(issuecomment-|discussion_r)[1-9][0-9]*$/.exec(url);
@@ -125,6 +131,7 @@ export function table(headers, rows, cls = '') {
     h('tbody', '', rows.map(row => h('tr', '', row.map((cell, i) => h('td', {'data-label':headers[i]}, cell)))))));
 }
 
+export const validCount = value => Number.isSafeInteger(value) && value >= 0;
 export const fmt = num => Number.isFinite(num) ? num.toLocaleString('en-US', {maximumFractionDigits: 2}) : '—';
 export const pct = value => Number.isFinite(value) ? fmt(Math.round(value * 1000) / 10) + '%' : '—';
 export const hash = sha => sha ? h('code', {title: sha}, sha.slice(0, 8)) : '—';

@@ -1,0 +1,33 @@
+.pull-queue-banner {display:grid;gap:8px;padding:14px var(--pad) 0;font-size:13px;color:var(--soft);overflow-wrap:anywhere}
+.pull-queue-summary,.pull-queue-issue {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 14px}
+.pull-queue-issue+.pull-queue-issue {margin-top:6px}
+.pull-queue-issue button {max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.pull-queue-scopes {padding-top:8px}
+#open-results {scroll-margin-block:100px;container:open-pulls / inline-size}
+.pull-queue-list {padding:0;list-style:none}
+.pull-queue-row {display:grid;align-items:center;gap:10px 20px;grid-template-columns:minmax(0,1fr) minmax(125px,21%) minmax(143px,18%);border-top:1px solid var(--rule);padding:16px var(--pad);overflow-wrap:anywhere}
+.pull-queue-row:hover,.pull-queue-row:focus-within {background:color-mix(in srgb,var(--raised) 52%,transparent)}
+.pull-queue-info,.pull-queue-state,.pull-queue-actions {display:flex;align-items:flex-start;flex-direction:column;gap:6px;min-width:0}
+.pull-queue-info {font-size:12px;color:var(--muted)}
+.pull-queue-info .inline {column-gap:8px;max-width:100%}
+.pull-queue-info strong {font-size:15px;color:var(--text);line-height:1.4;font-weight:620}
+.pull-queue-ref {display:inline-flex;align-items:center;gap:6px;color:var(--soft);font-weight:580}
+a.pull-queue-ref:hover {color:var(--gold);text-decoration:underline;text-underline-offset:3px}
+.pull-queue-state .badge {max-width:100%;white-space:normal}
+.pull-queue-actions {align-items:flex-end;font-size:13px}
+.pull-queue-state small {font-size:12px;color:var(--soft)}
+.pull-queue-actions a.text-link {white-space:normal}
+.pull-queue-actions a {scroll-margin-block:110px}
+@container open-pulls (max-width:700px) {
+  .pull-queue-row {grid-template-columns:minmax(0,1fr) minmax(0,auto)}
+  .pull-queue-info {grid-column:1/-1}
+  .pull-queue-state {flex-direction:row;flex-wrap:wrap}
+}
+@container open-pulls (max-width:410px) {
+  .pull-queue-row {display:flex;flex-direction:column;align-items:stretch;padding-block:14px}
+  .pull-queue-actions {flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px 14px}
+}
+@media(max-width:550px) {
+  .pull-queue-scopes button {white-space:normal}
+  .pull-queue-scopes button .scope-count {padding:2px 4px}
+}

@@ -223,7 +223,45 @@ test('sample snapshot shows an eight-reader review and one job slot without simu
   assert.deepEqual(calls,[]);
 });
 
-test('dispatch before the first group is pending and explicit zeros stay distinct from missing counters',async t=>{
+test('setup distinguishes GitHub from Git and announces stage changes without reading clocks',async t=>{
+  const state=fixture(),now=Date.now(),iso=ms=>new Date(now+ms).toISOString();
+  const access={stage:'access',ms:100,visits:1};
+  const run=running(state.projects[0],{startedAt:iso(-6000),coverage:null,
+    live:{stage:'github',since:iso(-5900),stageTimes:[access,{stage:'github',ms:0,visits:1}]}});
+  state.runs=[run];
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/active?timing=stages');
+  const detail=progress(page);
+  await detail.locator('.live-stage').filter({hasText:'GitHub setup'}).waitFor();
+  assert.match(await detail.innerText(),/checks repository access/);
+  assert.equal(await detail.locator('.live-stats').count(),0);
+  const notice=page.locator('#stage-notice[role=status][aria-atomic=true]');
+  assert.equal(await notice.textContent(),'');
+  await notice.evaluate(el=>{
+    window.stageChanges=[];
+    new MutationObserver(()=>window.stageChanges.push(el.textContent)).observe(el,{childList:true});
+  });
+  run.live={stage:'checkout',since:iso(-4100),stageTimes:[access,{stage:'github',ms:1800,visits:1},{stage:'checkout',ms:0,visits:1}]};
+  await detail.locator('.live-stage').filter({hasText:'Fetching commits'}).waitFor();
+  await detail.locator('[data-stage=github]').getByText('1.8s').waitFor();
+  await detail.locator('[data-stage=checkout]').getByText('Now').waitFor();
+  assert.match(await detail.innerText(),/temporary workspace/);
+  assert.equal(await detail.locator('.live-stats').count(),0);
+  assert.equal(await notice.textContent(),'Review · Fetching commits');
+  // A fresh snapshot of the same stage should not retrigger the live region.
+  run.live.deadline=iso(60000);
+  await detail.getByText(/Deadline · /).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.stageChanges),['Review · Fetching commits']);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  Object.assign(run,{status:'failed',finishedAt:iso(0),live:null});
+  await notice.filter({hasText:'Finished. Check the outcome.'}).waitFor({state:'attached'});
+  await navigate(page,'overview');
+  assert.equal(await notice.textContent(),'');
+  assert.deepEqual(calls,[]);
+});
+
+test('preparation explains the work before dispatch and explicit zeros stay distinct from missing counters',async t=>{
   const state=fixture();
   const run=running(state.projects[0],{coverage:{parallel:true,batch:0,started:0,planned:4,verified:0,paths:3},
     live:{stage:'map',since:at(-2),groups:null,events:0,responses:0}});
@@ -232,15 +270,18 @@ test('dispatch before the first group is pending and explicit zeros stay distinc
   const live=activity(page);
   await live.locator('.live-stage').filter({hasText:'Mapping code'}).waitFor();
   const preflight=live.locator('.live-job').filter({hasText:'Planning review'});
-  assert.match(await preflight.innerText(),/Review activity is pending/);
-  assert.equal(await preflight.locator('.live-dispatch').count(),0);
+  assert.match(await preflight.innerText(),/checks the full change list/);
+  assert.match(await live.innerText(),/find related files and tests/);
+  assert.equal(await live.locator('.live-dispatch').count(),0);
   assert.equal(await live.locator('.live-wave').count(),0);
   assert.equal(await live.locator('.live-pass').innerText(),'Passes started 0 of 4');
+  assert.equal(await metric(live,'Paths verified').innerText(),'0 of 3');
+  assert.match(await live.locator('.live-verification').innerText(),/every piece has had a complete independent review/);
+  run.live.stage='review';
+  await live.locator('.live-dispatch').waitFor();
   for(const label of ['Active workers','Workers dispatched','Worker replies']) {
     assert.equal(await metric(live,label).innerText(),'Pending');
   }
-  assert.equal(await metric(live,'Paths verified').innerText(),'0 of 3');
-  assert.match(await live.locator('.live-verification').innerText(),/every piece has had a complete independent review/);
   Object.assign(run.coverage,{batch:1,started:1});
   Object.assign(run.live,{stage:'review',groups:[
     {label:'Snapshot',expected:3,started:0,active:0,workers:0,responses:0,events:0,done:false}
@@ -595,6 +636,7 @@ test('stage times sum repeated rounds and keep the keyboard selection through fi
   assert.equal(await timesButton.getAttribute('aria-expanded'),'false');
   await timesButton.press('Enter');
   await review.getByText('45s',{exact:true}).waitFor();
+  await table.locator('[data-stage=fetch]').getByText('GitHub and Git combined').waitFor();
   assert.match(await progress(page).innerText(),/This round 31s/);
   assert.match(await progress(page).innerText(),/Waited 15s/);
   assert.match(await timesButton.innerText(),/Longest so far · Reviewing changes · 45s/);

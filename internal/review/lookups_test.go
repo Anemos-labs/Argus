@@ -25,6 +25,7 @@ func TestLookupNeverVotesOrPublishesModelText(t *testing.T) {
 		{"source only", `{"checked":[],"findings":[],"lookups":[{"path":"core/units.go","line":801},{"symbol":"MissingName"}]}`, 1, 0, false},
 		{"partial request", `{"lookups":[{"path":"core/units.go","line":801},{"symbol":"MissingName","line":1}]}`, 1, 0, false},
 		{"qualified call", `{"lookups":[{"symbol":"units.ConvertMeasure()"}]}`, 1, 0, false},
+		{"four requests", `{"lookups":[{"symbol":"ConvertMeasure"},{"symbol":"units.ConvertMeasure()"},{"path":"core/units.go","line":801},{"symbol":"MissingName"}]}`, 1, 0, false},
 		{"nothing needed", `{"lookups":[]}`, 0, 0, false},
 		{"invalid vote", `{"checked":["docs/guide.md"],"findings":[],"lookups":[{"symbol":"MissingName"}]}`, 0, 1, false},
 		{"malformed", `{"lookups":[],"extra":"MissingName"}`, 0, 1, false},
@@ -33,7 +34,8 @@ func TestLookupNeverVotesOrPublishesModelText(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const path = "docs/guide.md"
 			const content = "func ConvertMeasure() int { return 14 }"
-			other := strings.Repeat("// units\n", 800) + content + "\n"
+			const call = "result := ConvertMeasure()"
+			other := call + "\n" + strings.Repeat("// units\n", 799) + content + "\n"
 			dir, base, head := replayHistory(t, replaySnapshot{path: "Earlier guidance.\n", "core/units.go": other}, replaySnapshot{path: "Updated instructions.\n", "core/units.go": other})
 			d, err := changes.ReadReview(t.Context(), dir, base, head)
 			if err != nil {
@@ -64,6 +66,9 @@ func TestLookupNeverVotesOrPublishesModelText(t *testing.T) {
 					if strings.Contains(goal, content) != (tc.matched > 0) || strings.Contains(goal, "MissingName") || !strings.Contains(goal, d.Context) || len(goal) > maxEvidencePrompt {
 						t.Error("review did not receive only approved evidence")
 					}
+					if tc.name == "four requests" && (strings.Count(goal, call) != 1 || strings.Count(goal, content) != 1) {
+						t.Error("did not share one definition and one caller")
+					}
 					answers[i] = `{"checked":["docs/guide.md"],"findings":[]}`
 				}
 				return answers, stats, nil
@@ -72,6 +77,10 @@ func TestLookupNeverVotesOrPublishesModelText(t *testing.T) {
 			s := out.Sources
 			if s == nil || s.SearchPlans != 1 || s.Matched != tc.matched || s.SearchUnavailable != tc.unavailable {
 				t.Fatalf("lost search diagnostics %+v", s)
+			}
+			if s.Matched+s.IncludedLookups+s.RepeatedLookups+s.UnavailableLookups+s.LimitedLookups != s.Lookups ||
+				tc.name == "four requests" && (s.IncludedLookups != 1 || s.RepeatedLookups != 1 || s.UnavailableLookups != 1 || s.Source != 2) {
+				t.Fatalf("lookup counts did not match source records %+v", s)
 			}
 			expected := map[string]string{"invalid vote": "review", "malformed": "shape", "stopped before voting": "provider"}[tc.name]
 			if s.SearchIssue != expected {
@@ -145,7 +154,7 @@ func TestLookupFallbackKeepsWholeRecords(t *testing.T) {
 		r := reviewContext{}
 		job := batchPass{evidence: strings.Repeat(" ", maxEvidenceSource-len(extraHeader)-tc.room),
 			search: searchRoom{prior: make([]briefing.Span, tc.count), budget: 1024, spare: s, recurring: []string{"b.go"}}}
-		r.supplement(&job, briefing.Selection{})
+		r.supplement(&job, briefing.Selection{}, 0)
 		if r.counts.Together != max(0, tc.added-1) {
 			t.Fatal("only count the recurring test if its excerpt fit")
 		}
@@ -260,6 +269,36 @@ func TestSharedLookupFanoutAndPolicy(t *testing.T) {
 			if strings.Contains(w.evidence, fmt.Sprintf("value = %d", i)) != (i != 2) || strings.Count(w.evidence, "value = ") > 1 {
 				t.Error("crossed pass boundary")
 			}
+		}
+	}
+}
+
+func TestPartialLookupsUseRemainingSpaceForIndependentEvidence(t *testing.T) {
+	t.Parallel()
+	const found = "{\"text\":\"existing\"}\n"
+	const overlap = "{\"text\":\"repeated\"}\n"
+	const extra = "{\"text\":\"additional test\"}\n"
+	const other = "{\"text\":\"caller\"}\n"
+	spare := briefing.Selection{
+		Context: overlap + extra + other,
+		Spans: []briefing.Span{
+			{Path: "price.go", Start: 15, End: 24, Kind: "source"},
+			{Path: "price_test.go", Start: 1, End: 10, Kind: "test"},
+			{Path: "checkout.go", Start: 10, End: 22, Kind: "source"},
+		},
+	}
+	for _, tc := range []struct {
+		missing, room, records int
+		want                   string
+	}{
+		{0, 1024, 4, found}, {1, 1024, 4, found + extra}, {2, 1024, 4, found + extra + other},
+		{2, 1024, 1, found}, {2, 1024, 2, found + extra}, {2, len(found + extra), 3, found + extra},
+		{2, len(found+extra) - 1, 3, found + other},
+	} {
+		pack := briefing.Selection{Context: found, Spans: []briefing.Span{{Path: "price.go", Start: 10, End: 15, Kind: "source"}}}
+		fillMissing(&pack, spare, tc.missing, tc.room, tc.records)
+		if pack.Context != tc.want || len(pack.Spans) != strings.Count(tc.want, "\n") || !pack.Limited {
+			t.Fatalf("unexpected partial selection %v for %#v", pack, tc)
 		}
 	}
 }

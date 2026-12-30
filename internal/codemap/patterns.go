@@ -118,9 +118,29 @@ func (w *changeWindow) selectPatterns(paths []string, eligible func(string) (tes
 	return out
 }
 
+// Keep edit counts on every eligible scan row, including paths beyond the
+// navigation sample. Only the scan gets this metadata. The review context
+// retains its smaller, independently selected set of suggestions.
+func (w *changeWindow) scanPatterns(paths []string, index map[string]int, files []ScanFile) *ChangePatterns {
+	p := w.selectPatterns(paths, func(path string) (bool, bool) {
+		i, ok := index[path]
+		return ok && files[i].Test, ok
+	}, nil, nil)
+	// selectPatterns first validates the entire window and its dimensions.
+	if p != nil {
+		for i, n := range w.Edits {
+			if j, ok := index[paths[i]]; ok && n >= minShared {
+				files[j].RecentEdits = n
+			}
+		}
+	}
+	return p
+}
+
 // LocalPatterns works in the CLI's private Git directory. Restrict names
 // to visible sources in both scans so a new file cannot inherit the history
-// of a removed namesake. Use a real commit, never an index snapshot.
+// of a removed namesake. Use a real commit, never an index snapshot. For
+// whole scans (nil focus) populate RecentEdits on the current scan rows.
 func LocalPatterns(ctx context.Context, dir, base string, list []byte, revisions Revisions, focus, edited map[string]bool) *ChangePatterns {
 	if base == "" || ctx.Err() != nil {
 		return nil
@@ -129,9 +149,9 @@ func LocalPatterns(ctx context.Context, dir, base string, list []byte, revisions
 	if err != nil {
 		return nil
 	}
-	current := make(map[string]bool, len(revisions.After.Files))
-	for _, f := range revisions.After.Files {
-		current[f.Path] = f.Test
+	current := make(map[string]int, len(revisions.After.Files))
+	for i, f := range revisions.After.Files {
+		current[f.Path] = i
 	}
 	var paths []string
 	for _, f := range revisions.Before.Files {
@@ -139,9 +159,13 @@ func LocalPatterns(ctx context.Context, dir, base string, list []byte, revisions
 			paths = append(paths, f.Path)
 		}
 	}
-	return g.recentCommits(ctx, base, list, paths).selectPatterns(paths, func(p string) (bool, bool) {
-		t, ok := current[p]
-		return t, ok
+	w := g.recentCommits(ctx, base, list, paths)
+	if focus == nil {
+		return w.scanPatterns(paths, current, revisions.After.Files)
+	}
+	return w.selectPatterns(paths, func(p string) (bool, bool) {
+		i, ok := current[p]
+		return ok && revisions.After.Files[i].Test, ok
 	}, focus, edited)
 }
 

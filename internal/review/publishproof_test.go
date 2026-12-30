@@ -78,16 +78,16 @@ func TestPublicationProofRestrictedConclusions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, mode, status, severity    string
-		rule, pending, unresolved, high bool
-		want                            string
+		name, mode, status, severity  string
+		rule, build, unresolved, high bool
+		want                          string
 	}{
 		{"cancel takes precedence", "high", "canceled", "critical", true, true, true, true, "cancelled"},
 		{"revision superseded", "all", "skipped", "critical", true, true, true, true, "cancelled"},
 		{"partial before rule", "all", "partial", "high", true, true, true, true, "action_required"},
 		{"worker failed", "high", "failed", "high", true, true, true, true, "action_required"},
-		{"rule before supply", "all", "completed", "high", true, true, true, true, "failure"},
-		{"pending before finding", "high", "completed", "critical", false, true, true, true, "action_required"},
+		{"rule for build change", "all", "completed", "high", true, true, true, true, "failure"},
+		{"build finding", "high", "completed", "critical", false, true, true, true, "failure"},
 		{"confirmed before unresolved", "high", "completed", "high", false, false, true, true, "failure"},
 		{"critical", "high", "completed", "critical", false, false, false, false, "failure"},
 		{"explicit lower threshold", "all", "completed", "low", false, false, false, false, "failure"},
@@ -95,7 +95,9 @@ func TestPublicationProofRestrictedConclusions(t *testing.T) {
 		{"unconfirmed any is advisory", "all", "completed", "", false, false, true, false, "success"},
 		{"strict high", "high-strict", "completed", "medium", false, false, true, true, "action_required"},
 		{"strict any", "all-strict", "completed", "", false, false, true, false, "action_required"},
-		{"strict pending before confirmed", "all-strict", "completed", "critical", false, true, true, true, "action_required"},
+		{"strict build finding", "all-strict", "completed", "critical", false, true, true, true, "failure"},
+		{"clean dependency", "high", "completed", "", false, true, false, false, "success"},
+		{"strict unconfirmed dependency", "all-strict", "completed", "", false, true, true, true, "action_required"},
 		{"below threshold", "high", "completed", "medium", false, false, true, false, "success"},
 		{"clear", "all", "completed", "", false, false, false, false, "success"},
 	} {
@@ -107,10 +109,8 @@ func TestPublicationProofRestrictedConclusions(t *testing.T) {
 				if tc.rule {
 					out.PolicyFailures = []policy.Failure{issue}
 				}
-				out.SupplyChain = policy.SupplyChain([]string{private + "/package.json"})
-				if !tc.pending {
-					out.SupplyReviewed = private
-					out.SupplyChecks = policy.SupplyChecklist(out.SupplyChain)
+				if tc.build {
+					out.SupplyChain = policy.SupplyChain([]string{private + "/package.json"})
 				}
 				if tc.unresolved {
 					out.Unresolved = 1
@@ -139,11 +139,6 @@ func TestPublicationProofRestrictedConclusions(t *testing.T) {
 				if decoder.Decode(&sent) != nil || sent.Status != "completed" || sent.Conclusion != tc.want ||
 					len(sent.Output) != 2 || sent.Output["title"] == "" || sent.Output["summary"] == "" || bytes.Contains(body, []byte(private)) {
 					t.Fatal("unexpected private check shape or content")
-				}
-				for _, id := range out.SupplyChecks {
-					if bytes.Contains(body, []byte(id)) {
-						t.Fatal("private supply checklist reached GitHub")
-					}
 				}
 				if first != nil && !bytes.Equal(first, body) {
 					t.Fatal("changing private details changed the public check")

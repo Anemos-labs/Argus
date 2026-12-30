@@ -364,6 +364,18 @@ async function reportFixture(t) {
     button:name=>page.getByRole('button',{name,exact:true})};
 }
 
+test('offline build changes give context without adding a manual task',async t=>{
+  const {page,git,open,write,group,details}=await reportFixture(t);
+  write('Makefile','test:\n\tnode --test\n');
+  git('add','Makefile');
+  await open('check','--staged','--fail-on-gaps');
+  await details.getByRole('heading',{name:'Makefile',exact:true}).waitFor();
+  await details.getByText('Build and release automation',{exact:true}).waitFor();
+  assert.equal(await group.inputValue(),'edited');
+  assert.doesNotMatch(await page.locator('#report').innerText(),/human verification|requires approval|requires manual/i);
+  assert.equal(await group.locator('option[value="checks"]').count(),0);
+});
+
 test('the offline HTML report links tests to edits, preserves navigation and downloads just the filtered checklist',async t=>{
   const {page,git,open,write,button,group,details}=await reportFixture(t);
   await open('check');
@@ -630,4 +642,195 @@ test('branch scan compares complete loop membership and keeps a prior-only repor
   await page.locator('#comparison>summary').click();
   await page.getByText('Import loop · 3 files at the branch point').click();
   assert.deepEqual(await page.locator('#comparison .prior-group code').allTextContents(),['a.ts','b.ts','c.ts']);
+});
+
+test('suggested test order explains shared changes, other tests and unmatched paths offline',async t=>{
+  const {page,git,open,write,button,group,details}=await reportFixture(t);
+  write('fee.ts','export const fee = 0;\n');
+  write('tax.ts','export const tax = 0;\n');
+  write('extra.ts','export const extra = 0;\n');
+  write('a.test.ts',"import './fee';\n");
+  write('b.test.ts',"import './fee';\nimport './tax';\n");
+  write('z.test.ts',"import './price';\n");
+  git('add','.');
+  git('commit','-qm','Add checkout tests');
+  for(const path of ['fee','price','tax','extra']) write(path+'.ts','export const '+path+' = 50;\n');
+  write('z.test.ts',"import './price';\n// Check the new price\n");
+  git('add','.');
+  await open('check','--staged');
+  const card=page.getByRole('region',{name:'Suggested test order'});
+  await card.getByRole('heading',{name:'Start with 2 of 4 tests'}).waitFor();
+  await card.getByText(/4 of 5 paths matched/).waitFor();
+  await button('View test order').press('Enter');
+  assert.equal(await group.inputValue(),'first');
+  assert.equal(await page.evaluate(()=>document.activeElement.title),'z.test.ts');
+  assert.equal(await button('View test order').getAttribute('aria-pressed'),'true');
+  await details.getByText('This test changed.').waitFor();
+  await page.keyboard.press('ArrowDown');
+  await details.getByRole('heading',{name:'Suggested order · 2 of 2'}).waitFor();
+  const changes=details.locator('section').filter({has:page.getByRole('heading',{name:'Linked changes · 2'})});
+  assert.deepEqual(await changes.getByRole('button').allTextContents(),['fee.ts','tax.ts']);
+  await changes.getByRole('button',{name:'tax.ts'}).click();
+  assert.equal(await group.inputValue(),'all');
+  await details.getByRole('heading',{name:'tax.ts'}).waitFor();
+  await details.getByText('Suggested test 2',{exact:true}).waitFor();
+  await button('Back to b.test.ts').click();
+  assert.equal(await group.inputValue(),'first');
+  const download=page.waitForEvent('download');
+  await button('Save checklist').click();
+  const saved=readFileSync(await (await download).path(),'utf8');
+  assert.deepEqual(saved.split('\n').filter(row=>row.startsWith('[')),['[ ] z.test.ts','[ ] b.test.ts']);
+  assert.match(saved,/Suggested order · 1 of 2 · Changed test/);
+  assert.match(saved,/b\.test\.ts → fee\.ts\n    b\.test\.ts → tax\.ts/);
+  assert.doesNotMatch(saved,/a\.test\.ts|export const|extra\.ts/);
+  await group.selectOption('tests');
+  assert.deepEqual(await page.locator('#list .file').evaluateAll(rows=>rows.map(r=>r.title)),
+    ['z.test.ts','b.test.ts','a.test.ts','cart.test.ts']);
+  for (const width of [1040,920,860,720,360,320]) {
+    await page.setViewportSize({width,height:700});
+    await page.emulateMedia({colorScheme:width>800?'light':'dark'});
+    assert.equal(await page.evaluate(()=>[...document.querySelectorAll('body,#list,#test-plan,#detail,button')]
+      .some(e=>e.scrollWidth>e.clientWidth+2)),false,'Overflow at '+width);
+  }
+  await button('1 unmatched path').click();
+  assert.equal(await group.inputValue(),'unlinked');
+  await details.getByRole('heading',{name:'extra.ts'}).waitFor();
+  await details.getByText(/No static path from a test/).waitFor();
+  await open('scan');
+  assert.equal(await card.count(),0);
+});
+
+test('test order distinguishes edits outside the map from old routes and supports unchanged fix plan files',async t=>{
+  const {page,git,open,write,button,group,details}=await reportFixture(t);
+  write('AGENTS.md','# New guidance\n');
+  await open('check');
+  assert.equal(await page.locator('#test-plan').isVisible(),false);
+  await group.selectOption('unlinked');
+  await details.getByText('Outside the code map. Check this path manually.').waitFor();
+  const fix={format:'argus-plan-v1',repo:'team/demo',number:3,head:git('rev-parse','HEAD'),
+    findings:['price.ts','cart.ts'].map(path=>({path,line:1,severity:'medium'}))};
+  write('follow.json',JSON.stringify(fix));
+  await open('check','--plan','follow.json');
+  await button('View test order').click();
+  await details.getByRole('heading',{name:'Linked files in the fix plan · 2'}).waitFor();
+  await details.getByRole('button',{name:'price.ts',exact:true}).click();
+  await details.getByText('Suggested test 1',{exact:true}).waitFor();
+  git('rm','-q','price.ts');
+  await open('check','--staged');
+  await page.getByRole('heading',{name:'No static test path within 3 links'}).waitFor();
+  assert.equal(await button('View test order').count(),0);
+  await button('1 unmatched path').click();
+  await details.getByText(/Removed or renamed/).waitFor();
+  await group.selectOption('tests');
+  await details.getByRole('heading',{name:'Route in the previous revision'}).waitFor();
+});
+
+test('repository test priorities put execution before history and carry focused next steps into the offline checklist',async t=>{
+  const {page,git,open,write,group,button,details}=await reportFixture(t);
+  write('order.ts','export const order=0\n');
+  write('order.test.ts',"import './order'\n");
+  git('add','.');git('commit','-qm','Test order');
+  for(const value of [1,2,3]) {
+    write('badge.ts','export const number='+value+'\n');
+    write('theme.test.ts','export const current='+value+'\n');
+    write('status.ts','export const code='+value+'\n');
+    git('add','.');git('commit','-qm','Change display');
+  }
+  git('rm','order.test.ts');git('commit','-qm','Drop a test link');
+  write('coverage.info','SF:price.ts\nDA:1,0\nend_of_record\nSF:status.ts\nDA:1,2\nend_of_record\n');
+  await open('scan','--base','HEAD~1','--coverage','coverage.info');
+  await button('Test priorities · 3').press('Enter');
+  assert.equal(await group.inputValue(),'priorities');
+  assert.deepEqual(await page.locator('#list .filename').allTextContents(),['price.ts','order.ts','badge.ts']);
+  assert.match(await details.innerText(),/Test priority 1 of 3/i);
+  await details.getByText(/Extend a linked test/).waitFor();
+  await details.getByRole('button',{name:'cart.test.ts'}).click();
+  await button('Back to price.ts').click();
+  assert.equal(await group.inputValue(),'priorities');
+  await button('order.ts, Lost test link').click();
+  await details.getByText(/Check the earlier test path/).waitFor();
+  await button('badge.ts, No test link').click();
+  await details.getByText(/It changed alongside this file 3 times/).waitFor();
+  await details.locator('.test-advice').getByRole('button',{name:'theme.test.ts'}).click();
+  await button('Back to badge.ts').click();
+  const download=page.waitForEvent('download');
+  await button('Save checklist').click();
+  const text=readFileSync(await (await download).path(),'utf8');
+  for (const phrase of ['Test priority 1 of 3 · Missed','Nearest test · cart.test.ts → cart.ts → price.ts',
+    'Test priority 2 of 3 · Lost test link','Test priority 3 of 3 · No test link · 3 recent edits','theme.test.ts']) {
+    assert.ok(text.includes(phrase),phrase+' missing from '+text);
+  }
+  assert.doesNotMatch(text,/status\.ts/);
+  for (const width of [1150,830,450,320]) {
+    await page.setViewportSize({width,height:740});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  }
+  await page.getByLabel('Filter paths').fill('order');
+  assert.equal(await page.locator('#list .file').count(),1);
+  await details.getByText(/Test priority 2 of 3/).waitFor();
+});
+
+test('recorded tests in the offline report follow runtime links in both directions without exposing test IDs',async t=>{
+  const {page,git,open,write,button,group,details}=await reportFixture(t);
+  write('test_credit.py','def test_credit(): pass\n');
+  write('test_discount.py','def test_discount(): pass\n');
+  write('cost.py','cost = 4\n');
+  write('saving.py','saving = 0\n');
+  git('add','.');
+  git('commit','-qm','Synthetic runtime imports');
+  write('cost.py','cost = 9\n');
+  write('saving.py','saving = 2\n');
+  const hit=tests=>({executed_lines:[1],missing_lines:[],contexts:{'1':tests.map(name=>name+'.py::test[keep this sample out]|run')}});
+  write('result.json',JSON.stringify({meta:{format:3,version:'7.18',show_contexts:true},files:{
+    'cost.py':hit(['test_discount','test_credit']),'saving.py':hit(['test_discount'])
+  }}));
+  await open('check','--coverage','result.json');
+  await button('Recorded tests · 2').press('Enter');
+  assert.equal(await group.inputValue(),'observed');
+  assert.equal(await page.evaluate(()=>document.activeElement.title),'test_discount.py');
+  await details.getByRole('heading',{name:'Edited files reached · 2'}).waitFor();
+  const find=page.getByLabel('Filter by test or source path');
+  await find.fill('saving');
+  assert.equal(await page.locator('#list .file').count(),1);
+  await details.getByRole('button',{name:'saving.py'}).click();
+  await details.getByRole('heading',{name:'Tests that reached this code · 1'}).waitFor();
+  await details.getByText(/suite reached edits here without a static test path/).waitFor();
+  await details.getByText('First hit at line 1 · 1 line',{exact:true}).waitFor();
+  await details.getByRole('button',{name:'test_discount.py',exact:true}).click();
+  await button('Back to saving.py').click();
+  await button('Back to test_discount.py').click();
+  assert.equal(await find.inputValue(),'saving');
+  const download=page.waitForEvent('download');
+  await button('Save checklist').click();
+  const text=readFileSync(await (await download).path(),'utf8');
+  assert.match(text,/Reached · saving\.py · First hit at line 1/);
+  assert.match(text,/Reached · cost\.py/);
+  assert.doesNotMatch(text,/test_credit|sample out/);
+  await page.setViewportSize({width:320,height:650});
+  await open('scan','--coverage','result.json');
+  await button('Recorded tests · 2').click();
+  await details.getByRole('heading',{name:'Files reached · 2'}).waitFor();
+  await details.getByRole('button',{name:'cost.py'}).click();
+  await details.getByRole('heading',{name:'Tests that reached this code · 2'}).waitFor();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+});
+
+test('offline report separates packaging links from browser test execution',async t=>{
+  const {page,git,open,write,button,details}=await reportFixture(t);
+  write('assets.go','package site\nimport "embed"\n//go:embed detail.js\nvar Site embed.FS\n');
+  write('assets_test.go','package site\nfunc TestAssets(){_,_=Site.ReadFile("detail.js")}\n');
+  write('detail.js','export const display = false;\n');
+  git('add','.');
+  git('commit','-qm','Package script');
+  write('detail.js','export const display = true;\n');
+  write('stats.info','SF:detail.js\nDA:1,1\nend_of_record\n');
+  await open('check','--test-coverage','cart.test.ts=stats.info');
+  await page.getByRole('heading',{name:/Static test suggestions/}).waitFor();
+  await details.getByText(/All mapped test paths go through Go embedding/).waitFor();
+  await details.getByRole('heading',{name:'Tests that reached this code · 1'}).waitFor();
+  await details.getByRole('button',{name:'cart.test.ts'}).click();
+  await details.getByRole('heading',{name:'Edited files reached · 1'}).waitFor();
+  await button('View test order').click();
+  await details.getByRole('heading',{name:'assets_test.go'}).waitFor();
+  await details.getByText('Go embed only',{exact:true}).waitFor();
 });

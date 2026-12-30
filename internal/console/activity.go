@@ -22,6 +22,7 @@ type runView struct {
 	*Run
 	Live            *liveActivity     `json:"live,omitempty"`
 	CheckComparison map[string]string `json:"checkComparison,omitempty"`
+	EarlierFindings []earlierFindings `json:"earlierFindings,omitempty"`
 }
 
 type liveActivity struct {

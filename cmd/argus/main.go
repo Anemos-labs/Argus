@@ -11,33 +11,36 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 
 	"github.com/anemos-labs/argus/internal/localcheck"
+	"github.com/anemos-labs/argus/internal/testcoverage"
 )
 
 const help = `Argus  ·  Local review tools
 
   argus check                  Staged and unstaged edits to tracked files
+  argus check --tests          Which tests to run first and which files to check by hand
   argus check --staged         Changes ready to commit
   argus check --unstaged       Edits since staging
   argus check --base main      Commits on this branch since it split from main
   argus check --plan plan.json Follow selected findings from a saved fix plan
   argus scan                   Maintenance checks on the entire HEAD revision
+  argus scan --tests           Where to check or extend tests first
   argus scan --base main       Compare the full scan with the branch point
   argus demo                   Explore a sample review in your browser
 
 Run check and scan in a Git worktree. New files enter scope after git add.
-Check previews relevant tests, callers and project guidance. Both commands
-use static links without running tests or editing the repository.
+Check suggests a test order, callers and project guidance. Both commands
+read static links and optional test reports without running tests or editing the repository.
 Demo opens a loopback server and needs no repository.
 None of these commands requires a provider.
 
   --json                       Print the complete report as JSON (check, scan)
   --html review.html           Save an offline report to a new file (check, scan)
-  --coverage FILE              Match LCOV, Cobertura XML or Go results (repeatable)
+  --coverage FILE              Read LCOV, Cobertura, coverage.py JSON or Go results
+  --test-coverage TEST=FILE    Link a report from one test file to its repository path
   --fail-on-gaps               Exit 1 for incomplete review evidence (check only)
   --help                       Show this help
 
@@ -80,36 +83,53 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 	options := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	options.SetOutput(io.Discard)
 	asJSON := options.Bool("json", false, "")
-	var reports []string
-	options.Func("coverage", "", func(name string) error {
+	var reports []testcoverage.Input
+	var invalidOption string
+	addReport := func(test, name string) error {
 		if name == "" || strings.HasPrefix(name, "-") {
+			invalidOption = "coverage"
+			if test != "" {
+				invalidOption = "test-coverage"
+			}
 			return fmt.Errorf("expected a report filename")
 		}
 		if !filepath.IsAbs(name) {
 			name = filepath.Join(dir, name)
 		}
-		reports = append(reports, name)
+		reports = append(reports, testcoverage.Input{File: name, Test: test})
 		return nil
+	}
+	options.Func("coverage", "", func(name string) error {
+		return addReport("", name)
+	})
+	options.Func("test-coverage", "", func(spec string) error {
+		test, name, ok := strings.Cut(spec, "=")
+		if !ok || test == "" || strings.HasPrefix(test, "-") {
+			invalidOption = "test-coverage"
+			return fmt.Errorf("expected test=report")
+		}
+		return addReport(test, name)
 	})
 	var htmlFile string
 	options.Func("html", "", func(s string) error {
 		if htmlFile != "" || s == "" || (strings.HasPrefix(s, "-") && s != "-") {
+			invalidOption = "html"
 			return fmt.Errorf("expected one report filename")
 		}
 		htmlFile = s
 		return nil
 	})
-	var staged, unstaged, failGaps bool
+	var staged, unstaged, failGaps, testsOnly bool
 	var base, plan string
-	var invalidBase bool
 	options.Func("base", "", func(s string) error {
 		if base != "" || s == "" || strings.HasPrefix(s, "-") {
-			invalidBase = true
+			invalidOption = "base"
 			return fmt.Errorf("expected one local revision")
 		}
 		base = s
 		return nil
 	})
+	options.BoolVar(&testsOnly, "tests", false, "")
 	if args[0] == "check" {
 		options.BoolVar(&staged, "staged", false, "")
 		options.BoolVar(&unstaged, "unstaged", false, "")
@@ -122,21 +142,30 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		return 0
 	}
 	if err != nil || options.NArg() > 0 {
-		if invalidBase || slices.Contains(args, "--base") && base == "" {
+		// A missing final argument never invokes its validation callback.
+		// Do not echo flag errors, which can contain local filenames.
+		if invalidOption == "" && err != nil && options.NArg() == 0 {
+			invalidOption = strings.TrimLeft(args[len(args)-1], "-")
+		}
+		switch invalidOption {
+		case "base":
 			return fail("Choose one local branch or commit, such as --base main.")
-		}
-		if slices.Contains(args, "--coverage") && len(reports) == 0 {
+		case "test-coverage":
+			return fail("Use --test-coverage with the tracked test path and its own report, such as tests/cart.test.js=cart.info.")
+		case "coverage":
 			return fail("Choose a file after --coverage, such as --coverage coverage.xml.")
-		}
-		if slices.Contains(args, "--html") {
+		case "html":
 			return fail("Check your options. Use --html with a new filename, such as --html review.html.")
 		}
 		return fail("Invalid options. Run argus --help for examples.")
 	}
+	if testsOnly && (*asJSON || htmlFile != "") {
+		return fail("Use --tests for terminal output. HTML and JSON already include test suggestions.")
+	}
 	if *asJSON && htmlFile != "" {
 		return fail("Choose one output format, --html or --json.")
 	}
-	req := localcheck.Request{Dir: dir, Scope: localcheck.Tracked, Coverage: reports}
+	req := localcheck.Request{Dir: dir, Scope: localcheck.Tracked, Coverage: reports, TestsOnly: testsOnly}
 	var selected int
 	options.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -193,7 +222,7 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 			_, err = fmt.Fprintln(out, "Review evidence is incomplete. Check the gaps in the report.")
 		}
 	} else {
-		_, err = io.WriteString(out, render(report))
+		_, err = io.WriteString(out, renderText(report, testsOnly))
 	}
 	if err != nil {
 		return fail("Could not write the report.")

@@ -1,9 +1,9 @@
 import {h, icon, iconButton, anchor, badge, select, relative} from './ui.js';
-import {pendingSupply, finishedWithGaps} from './revision.js';
+import {oldBuildCheck, finishedWithGaps} from './revision.js';
 import {discussionStatus} from './outcome.js';
 
 const baseFilters = [
-  ['all','All'], ['supply','Verification'], ['rules','Rules'], ['checks','Merge checks'],
+  ['all','All'], ['rules','Rules'], ['checks','Merge checks'],
   ['high','High / critical'], ['incomplete','Incomplete'], ['active','Active']
 ];
 const orders = [['priority','Priority'],['newest','Newest first'],['oldest','Oldest first']];
@@ -28,7 +28,7 @@ export function latestReviews(ctx) {
     const requested = Date.parse(run.createdAt);
     const newer = prior => !prior || Number.isFinite(requested) && (!Number.isFinite(prior.requested) || requested > prior.requested);
     if ((!tracked || run.pullState !== 'outdated') && newer(latest.get(key))) {
-      latest.set(key,{run,requested,unknown:tracked && run.pullState !== 'open'});
+      latest.set(key,{run,requested,unknown:tracked && run.pullState!=='open' && run.pullState!=='checking'});
     }
     // An older revision can still have open discussions on the current PR.
     const threads = run.githubReport?.threads;
@@ -89,12 +89,10 @@ function discussionRequirement(gate) {
 
 // Only fixed labels and counts enter the queue. Details such as filenames,
 // provider messages and review text belong in the individual report.
-function classify({run,requested,previous,unknown}) {
+export function reviewTasks({run,requested,previous,unknown}) {
   const reasons = [];
   const add = (key,label,tone,action) => reasons.push({key,label,tone,action});
   const active = run.status === 'running' || run.status === 'queued';
-  if (pendingSupply(run)) add('supply','Supply verification pending','amber',
-    'Check the full diff and verify sources independently.');
   const rules = run.policyFailures?.length;
   if (rules) add('rules',fmt(rules) + (rules === 1 ? ' unmet rule' : ' unmet rules'),'orange',
     'Inspect the project rules and the changes they require.');
@@ -108,6 +106,10 @@ function classify({run,requested,previous,unknown}) {
     let action=safeguard || requirement?.action;
     if (run.status==='partial') action='Check coverage before retrying this revision.';
     else if (run.status==='failed') action='Check the run error before retrying.';
+    else if (!action && oldBuildCheck(run)) {
+      label='Earlier check';
+      action='Run the review again. Argus now checks dependency and build files automatically.';
+    }
     else if (!action && run.status==='completed' && Number.isSafeInteger(run.unresolved) && run.unresolved>0) {
       label+=' · '+fmt(run.unresolved)+' unconfirmed';
       action='Resolving discussions alone cannot clear this check. Inspect the unconfirmed concerns.';
@@ -130,13 +132,26 @@ function classify({run,requested,previous,unknown}) {
     'Confirm whether the revision needs another check.');
   if (active) add('active',run.status === 'running' ? 'Running' : 'Queued','blue',
     'Wait for this run to finish before acting on its results.');
-  if (unknown) add('unknown','PR status unknown','neutral','Check the PR status and latest commit on GitHub.');
   if (requirement) add('discussions',requirement.label,'amber',requirement.action);
   reasons.push(...discussionReasons(run.githubReport,reasons.length>0));
   if (previous && !reasons.length) add('latest','Latest review completed','neutral',
     'This review recorded no inline discussions. Check the earlier review below.');
+  // A missing GitHub status does not create work on an otherwise clean PR.
+  if (unknown && reasons.length) add('unknown','PR status unknown','neutral','Check the latest commit on GitHub.');
   const priority = active ? 4 : critical ? 0 : attention ? 1 : high ? 2 : 3;
   return {run,requested,reasons,attention,priority,previous};
+}
+
+function queuedTasks(latest) {
+  return latest.filter(({run})=>run.pullState!=='checking' || ['running','queued'].includes(run.status))
+    .map(reviewTasks).filter(item=>item.reasons.length);
+}
+
+function statusMessage(latest) {
+  const checking=latest.some(({run})=>run.pullState==='checking');
+  const n=latest.filter(item=>item.unknown).length;
+  return [checking && 'Checking GitHub…', n>0 && 'GitHub status unavailable for '+fmt(n)+(n===1?' PR.':' PRs.')+
+    ' Saved issues stay visible until Argus can check again.'].filter(Boolean).join(' ');
 }
 
 function reportLink({run,reasons,priority},filter,remember,previous=false) {
@@ -176,7 +191,7 @@ export function queueNavigation(ctx,id,latest) {
   const queue = ctx.navigationState?.queue;
   if (!queue?.visited.has(id)) return null;
   queue.id=id;
-  const items = ordered(latest.map(classify).filter(item=>item.reasons.length),queue.options);
+  const items = ordered(queuedTasks(latest),queue.options);
   const index = position(items,id);
   const step = (offset,label,glyph) => {
     const item = items[index+offset];
@@ -197,11 +212,17 @@ export function queueNavigation(ctx,id,latest) {
 export function safeguardsOverview(ctx,latest = latestReviews(ctx)) {
   const tracked = ctx.system?.pullStatus === true;
   if (!ctx.projects.length || (!latest.length && (!tracked || !ctx.runs.some(run => run.number > 0)))) return null;
-  const rows = latest.map(classify).filter(item => item.reasons.length);
+  const rows = queuedTasks(latest);
   const section = h('section',{class:'panel triage','aria-labelledby':'triage-title'});
   const title = h('h2',{id:'triage-title'},'Review queue');
   const count = fmt(latest.length) + (latest.length === 1 ? ' PR' : ' PRs');
   if (!rows.length) {
+    const status=statusMessage(latest);
+    if(status) {
+      section.append(h('div','panel-top',title,anchor('reviews?scope=all','Review history','text-link')),
+        h('p',{class:'panel-copy',role:'status'},status));
+      return section;
+    }
     const summary = latest.length ? 'No queue entries · ' + count : 'No current PR reviews';
     const detail = !latest.length ? ['Open ',anchor('reviews?scope=all','review history','text-link'),
       ' for merged or closed PRs and earlier revisions.'] :
@@ -242,7 +263,7 @@ export function safeguardsOverview(ctx,latest = latestReviews(ctx)) {
   const next = iconButton('right','Next queue page',() => draw(view.page+1));
   const attention = rows.filter(item => item.attention).length;
   const link = attention > 0 && anchor('reviews?focus=attention',fmt(attention) +
-    (attention === 1 ? ' PR needs' : ' PRs need') + ' a merge check or safeguard review','text-link');
+    (attention === 1 ? ' PR needs' : ' PRs need') + ' attention before merging','text-link');
   const explanation = h('p',{id:'triage-scope',class:'triage-scope',hidden:!view.help},
     'Latest review per PR across all dates. Categories overlap. ',
     tracked ? 'Find merged and closed PRs and earlier revisions in review history.' :
@@ -255,20 +276,22 @@ export function safeguardsOverview(ctx,latest = latestReviews(ctx)) {
   });
   help.setAttribute('aria-expanded',String(Boolean(view.help)));
   help.setAttribute('aria-controls',explanation.id);
-  const unknown = h('p','triage-scope','Unknown means Argus could not confirm the PR status or latest commit on GitHub.');
+  const status = h('p',{class:'triage-scope',role:'status'});
   section.append(
     h('div','panel-top',h('div','inline',title,showing,help),h('div','queue-tools',project,sort)),
-    explanation,unknown,
+    explanation,status,
     h('div',{role:'group','aria-label':'Filter review queue',class:'triage-filters'},controls),
     list,empty,h('div','triage-footer',link,h('div','triage-pager',info,previous,next)));
 
   function draw(page) {
     const scoped = view.project ? rows.filter(row=>row.run.projectId===view.project) : rows;
-    const total = view.project ? latest.filter(item=>item.run.projectId===view.project).length : latest.length;
+    const selected = view.project ? latest.filter(item=>item.run.projectId===view.project) : latest;
+    const total = selected.length;
     showing.textContent = fmt(scoped.length)+' of '+fmt(total)+(total===1?' PR':' PRs');
     if (link) link.hidden=Boolean(view.project);
     const matches = ordered(scoped,view);
-    unknown.hidden=!matches.some(row=>row.reasons.some(reason=>reason.key==='unknown'));
+    status.textContent=statusMessage(selected);
+    status.hidden=!status.textContent;
     controls.forEach((control,i) => {
       const key = filters[i][0];
       const n = key==='all' ? scoped.length : scoped.filter(row=>

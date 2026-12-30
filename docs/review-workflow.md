@@ -1,12 +1,13 @@
 # Follow a review
 
-1. **Find the PR.** Paste its GitHub link into **Search** (Ctrl+K or ⌘ K). **Run review** also accepts `42`, `#42` or `owner/repo#42`. [Preview the commits](review-workflow.md#finding-a-pull-request) before approving the review.
+1. **Find the PR.** Use [Open PRs](github-inbox.md#find-prs-that-need-a-review) to see what still needs a review across projects. If you know the PR, [find it by link or number](#finding-a-pull-request) and preview the commits before approving.
 2. **Check progress.** Open **Overview → Live activity** and select the run. Expand [Stage times](operations.md#why-is-my-review-taking-so-long) to see where the time went. You can close the dashboard and follow the [GitHub check](review-trust.md#when-github-is-waiting) if enabled.
 3. **Read the result.** The [report](review-workflow.md#reading-a-report) separates review completion from the GitHub check. A completed review can still block a merge. A failed review with zero findings can leave files unverified. Open the coverage count to inspect any recorded gaps.
 4. **Work through the queue.** Filter **Overview → Review queue** by project and category. **Previous PR** and **Next PR** keep those filters. Use **Reviews** for earlier attempts and [Performance](operations.md) for timing, outcomes and reported usage.
 
 ## Finding a pull request
 
+- **Looking for unreviewed work?** Choose **Reviews → Open PRs → Needs review**. Search the loaded GitHub titles and target branches. Choose **Preview review** to verify the revision. Opening a saved report and returning to **Open PRs** keeps your filters.
 - **Have a link?** Open **Search** with Ctrl+K or ⌘ K and paste a GitHub PR link. A matching saved report appears first, with the reviewed commit and result. **Open picker** lets you request another review. Search stays inside the selected organization.
 - **Know the number?** Choose **Run review** and enter `42`, `#42`, `owner/repo#42` or the GitHub link. If the link identifies another available project, choose the named project to switch. You can also find an open PR by title, branch or commit. Enter or the arrow keys move you to a result. A partial list still allows direct number entry.
 - **Need to change settings?** In Search choose **Actions** or type `>`. Add part of the repository name to narrow the list. Opening a project editor leaves saved settings unchanged.
@@ -19,7 +20,7 @@ Pasted links are parsed locally. Opening the picker requests the selected projec
 
 Queued and running jobs appear separately for the PR. They can still be checking the commits. Another manual request replaces a waiting review of this PR and waits for any running review to finish.
 
-Before starting, check the time limit, provider and GitHub audience. Heimdallm shares one budget across the passes in each review. Requests in flight can exceed it. Astra uses subscription quota for each pass. To run again, approve a new preview. The displayed expiry uses your local clock. Changing the pass limit requires a fresh preview. Closing the dialog or leaving the page clears the selection, including any optional verification.
+Before starting, check the time limit, provider and GitHub audience. Heimdallm shares one budget across the passes in each review. Requests in flight can exceed it. Astra uses subscription quota for each pass. To run again, approve a new preview. The displayed expiry uses your local clock. Changing the pass limit requires a fresh preview. Closing the dialog or leaving the page clears the selection.
 
 ## Reading a report
 
@@ -56,8 +57,10 @@ changed. A line can be outdated while the issue is still open.
 - **Save plan** downloads a small JSON file for [`argus check --plan`](local-check.md#follow-up-on-review-findings).
   The file contains the repository, PR number, reviewed commit and the
   selected paths, lines and severities. Expand **Open the plan as an offline
-  report** for a command to [recheck those locations](local-check.md#open-an-offline-report)
-  in the browser. Adjust the plan path to match your download.
+  report** to [recheck those locations](local-check.md#open-an-offline-report)
+  in the browser or choose **Copy test command** to see
+  [which tests to run first](local-check.md#choose-tests-to-run-first).
+  Adjust the plan path to match your download.
 
 Preview the text before copying it. Keep private project details with
 authorized readers and tools. Ratings and replies stay out of both formats
@@ -67,6 +70,8 @@ calls a model or resolves a discussion.
 ## Finding a previous review
 
 Looking for one comment? In [**Reviews → Findings**](finding-history.md#find-a-saved-finding), search for the file and line, or choose **Open discussions** to see conversations still open at the last sync. Select a title to jump to the exact finding.
+
+For a recurring comment, choose [**Seen before**](finding-history.md#see-earlier-matches) to check earlier ratings, code and discussions on that PR. The history also tells you whether this review used discussion context when that information is available. A count cannot tell you which replies a reviewer saw.
 
 In **Reviews**, paste a GitHub PR link, enter `owner/repo#12` or search across projects with `#12`. Combine a repository name with a commit, finding or file. For example, `merchant #12` matches PR 12 in a project whose searchable text includes `merchant`. Search text stays in this view and clears on reload. If a match is on an older revision, choose **View all history**.
 
@@ -105,7 +110,7 @@ The dashboard should answer three questions in order.
 
 1. **What needs my attention?** Lead with the live run or latest outcome. Keep one queue entry per pull request. Link to the exact run. Separate an execution failure from a pending human decision.
 2. **Is work advancing?** Show active requests, waiting assignments and returned replies while the model runs. Verification starts after readers finish. Mark a path verified only once every piece qualifies. Keep the map optional, preserve the camera during updates and show the scope of the visible graph.
-3. **Can I rely on the result?** Show verified paths, rejected passes, independent votes and usage. Explain missing measurements on older jobs. Keep human checks for dependencies and build changes separate from the approval to run a review. Never infer an attestation from a rerun.
+3. **Can I rely on the result?** Show verified paths, rejected passes, independent votes and usage. Explain missing measurements on older jobs. Show dependency and build changes in the report. Their presence alone never creates a queue task.
 
 These references describe other products and individual experiences. They suggest tasks to test in Argus. They do not measure success for Argus users.
 

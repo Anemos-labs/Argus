@@ -167,21 +167,3 @@ func TestPollAdmissionPublicationRecheck(t *testing.T) {
 		}
 	}
 }
-
-func TestPollAdmissionCannotCarrySupplyVerification(t *testing.T) {
-	job, result := supplyEvidenceExample(false)
-	result.applySupplyApproval(job)
-	if result.supplyPending() {
-		t.Fatal("manual verification control failed")
-	}
-	job.Reason = "poll"
-	result.applySupplyApproval(job)
-	if !result.supplyPending() || result.SupplyReviewed != "" || result.SupplyChecks != nil {
-		t.Fatal("poll reused manual supply verification")
-	}
-	for _, mode := range []string{"high", "all"} {
-		if conclusion, _ := gateResult(mode, result); conclusion != "action_required" {
-			t.Fatal("poll incorrectly cleared independent verification")
-		}
-	}
-}
