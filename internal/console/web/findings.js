@@ -1,0 +1,75 @@
+import {h, button, select, fmt, capitalize} from './ui.js';
+
+export const severity = ['critical','high','medium','low','other'];
+export const findingLevel = finding => severity.includes(finding.severity) ? finding.severity : 'other';
+
+// Rows are sorted by severity but the server, ratings, comparisons and GitHub
+// threads all use the original index. Filtering must never renumber a finding.
+export function findingFilters(ctx, run, findings, discussions, comparison) {
+  const {entries,synced,open,resolved,outdated} = discussions;
+  if (!entries.size && findings.length < 2) return {};
+  const saved = ctx.view.findingFilters ||= {};
+  const attrs = {'aria-controls':'saved-findings'};
+  const search = h('input',{type:'search','aria-label':'Search findings',...attrs,
+    placeholder:'Find a title, file or category',value:saved.query || '',oninput:apply});
+  const levels = severity.map(key => [key,capitalize(key),findings.filter(item => findingLevel(item.finding)===key).length]);
+  const options = items => items.filter(([, ,count]) => count > 0)
+    .map(([value,label,count]) => [value,label+' · '+fmt(count)]);
+  const level = select('Finding severity',[['','All severities'], ...options(levels)],saved.level,apply,attrs);
+  const ratings = new Map((run.feedback || []).map(entry => [entry.index,entry.outcome]));
+  const rating = select('Private rating', [['','All ratings'],['unrated','Unrated'],
+    ['follow_up','Follow-up'],['helpful','Helpful'],['incorrect','Incorrect'],['duplicate','Duplicate']],saved.rating,apply,attrs);
+  const choices = [['all','All findings',findings.length],['linked','All discussions',entries.size]];
+  if (synced) choices.push(['open','Open',open],['resolved','Resolved',resolved],['outdated','Outdated',outdated]);
+  const selector = select('Filter findings by GitHub discussions',options(choices),saved.discussion,apply,
+    {id:'discussion-state',...attrs});
+  const hint = h('small','finding-hint');
+  const count = h('small',{role:'status','aria-atomic':'true'});
+  const clear = button('Clear finding filters',() => {
+    search.value = level.value = rating.value = '';
+    selector.value = 'all';
+    comparison?.reset();
+    apply();
+    (findings.length > 1 ? search : selector).focus();
+  },'close','quiet small');
+  const empty = h('p','panel-copy');
+  const control = h('div',{class:'finding-filters',role:'group','aria-label':'Filter saved findings'},
+    findings.length > 1 && [search,level,ratings.size>0 && rating],
+    entries.size>0 && h('div','github-filter',h('label',{for:selector.id},'GitHub discussions'),selector),
+    count,clear,hint);
+
+  function apply() {
+    const discussion = selector.value;
+    Object.assign(saved,{query:search.value,level:level.value,rating:rating.value,discussion});
+    const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    let visible = 0;
+    const comparing = comparison?.filtered();
+    for (const {row,index,finding} of findings) {
+      const thread = entries.get(index);
+      const skipThread = discussion!=='all' && (!thread || (discussion==='open' && thread.resolved) ||
+        (discussion==='resolved' && !thread.resolved) || (discussion==='outdated' && !thread.outdated));
+      const text = [finding.title,finding.path,finding.category,finding.line].join(' ').toLowerCase();
+      const skipComparison = comparison?.markers[index]?.classList.contains('delta-filtered');
+      row.hidden = Boolean(skipThread || skipComparison ||
+        (level.value && findingLevel(finding)!==level.value) ||
+        (rating.value && (ratings.get(index)||'unrated')!==rating.value) || !terms.every(term => text.includes(term)));
+      if (!row.hidden) visible++;
+    }
+    const active = [comparing,terms.length,level.value,rating.value,discussion!=='all'].filter(Boolean).length;
+    clear.hidden = !active;
+    count.textContent = active ? fmt(visible)+' of '+fmt(findings.length)+' shown' : '';
+    empty.hidden = visible>0;
+    empty.textContent = active===2 ? 'No findings match both filters.' : 'No findings match these filters.';
+    hint.textContent = discussion==='outdated' ? 'These lines changed after the comment. A discussion can still be open.' :
+      discussion==='open' ? 'Includes unresolved discussions on outdated lines.' : '';
+  }
+  comparison?.content.addEventListener('filterchange',apply);
+  apply();
+  const jump = entries.size>0 && button(open ? 'View open findings' : 'View discussions',() => {
+    selector.value = open ? 'open' : 'linked';
+    apply();
+    selector.focus({preventScroll:true});
+    control.scrollIntoView({block:'start'});
+  },'down','small');
+  return {control,jump,empty};
+}

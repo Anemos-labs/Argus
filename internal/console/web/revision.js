@@ -73,7 +73,7 @@ function supplyReport(runs,id,project,revision) {
 
 // The latest report must itself explain why no categories remain. A partial
 // review can establish deleted tests without offering a supply checklist.
-function replacementReport(runs,run) {
+export function replacementReport(runs,run) {
   if (!pendingSupply(run) || !run.projectId || !run.repo || !run.baseRef || !Number.isSafeInteger(run.number) ||
       run.number < 1 || !commit.test(run.base) || !commit.test(run.head) || typeof run.finishedAt !== 'string') return null;
   const project = {id:run.projectId,repo:run.repo};
@@ -241,11 +241,10 @@ function reportNotice(report) {
   return localFindings;
 }
 
-export function reviewSafety(ctx, run) {
+export function reviewSafety(ctx, run, replacement) {
   const rows = run.supplyChain || [];
   if (!run.restricted && !run.supplyReviewed && !rows.length && !hasRemovedTests(run)) return null;
   const previous = supplyReport(ctx.runs,run.supplyReviewed,{id:run.projectId,repo:run.repo},run);
-  const replacement = replacementReport(ctx.runs,run);
   const pending = pendingSupply(run) && !replacement;
   const history = archived.get(run.pullState) || (replacement && 'Checklist retired');
   const status=history ? badge('Historical · '+history,'neutral',false) :

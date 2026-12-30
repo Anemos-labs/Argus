@@ -253,6 +253,7 @@ test('a newer test-removal report retires the old checklist and preserves the or
   await navigate(page,'reviews/prior');
   const panel=page.locator('section.panel').filter({has:heading(page,'Review safeguards')});
   await panel.getByText('Historical · Checklist retired').waitFor();
+  assert.equal(await role(page,'Verify changes').count(),0);
   const newer=link(panel,'View newer review');
   assert.equal(await newer.getAttribute('href'),'#/reviews/latest');
   await panel.getByText('Original categories and examples').click();

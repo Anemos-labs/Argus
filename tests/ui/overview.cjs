@@ -83,7 +83,7 @@ test('discovery keeps a new project manual until the operator chooses and saves 
   await submit(page,'Add project');
   await heading(page,selected.repo).waitFor();
   await link(page,'Overview').click();
-  await heading(page,'Security overview').waitFor();
+  await heading(page,'Review overview').waitFor();
   await delivery(page).getByText('Manual',{exact:true}).waitFor();
   assert.equal(await page.getByRole('progressbar').count(),0);
   assert.equal(await link(page,'Configure reviews').getAttribute('href'),'#/projects/p1');
@@ -221,7 +221,7 @@ test('overview links preserve calendar window, organization and relevant outcome
     assert.deepEqual(await reports(),expected);
     if(title!=='Findings') {
       await page.goBack();
-      await heading(page,'Security overview').waitFor();
+      await heading(page,'Review overview').waitFor();
       assert.equal(await page.getByLabel('Date range').inputValue(),'7');
       assert.equal(await page.getByLabel('Organization').inputValue(),'Lyra');
     }
@@ -283,7 +283,7 @@ test('an unchanged server snapshot still ages a check and advances the local rev
     assert.equal(response.request().headers()['if-none-match'],tag);
     assert.equal(response.status(),webkit?200:304);
   };
-  await heading(page,'Security overview').click();
+  await heading(page,'Review overview').click();
   await poll(new Date(2030,3,10,23,56));
   await delivery(page).getByText('Check overdue').waitFor();
   await page.getByRole('region',{name:'Review metrics'}).getByRole('link').filter({hasText:'PR reviews'}).click();

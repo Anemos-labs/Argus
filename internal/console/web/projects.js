@@ -271,11 +271,12 @@ function blocked(ctx, action, project) {
   if (ctx.system.offline) return 'This deployment is offline. GitHub actions are unavailable.';
   if (!ctx.system.github) return ctx.system.setupLocked ? 'GitHub access is managed externally. See Settings.' :
     'Connect a GitHub App in Settings first.';
+  if (project && !project.enabled) return 'Enable this project in its review settings first.';
+  if (!project && !ctx.projects.some(p => p.enabled)) return 'Enable a project in Projects first.';
   if (action === 'review' && !(project ? reviewerAvailable(ctx.system, project) :
       ctx.projects.some(p => p.enabled && reviewerAvailable(ctx.system, p)))) {
     return 'The configured provider is unavailable. Check the service status in Settings.';
   }
-  if (project && !project.enabled) return 'Enable this project in its review settings first.';
   return '';
 }
 
@@ -410,8 +411,7 @@ function installOrganization(ctx) {
 export function runControl(ctx, project, map = false, cls = 'primary') {
   if (!ctx.projects.length) return connectButton(ctx, cls);
   if (ctx.demo) return null;
-  const disabled = blocked(ctx, map ? 'map' : 'review', project) ||
-    (!ctx.projects.some(p => p.enabled) ? 'Enable a project in Projects first.' : '');
+  const disabled = blocked(ctx, map ? 'map' : 'review', project);
   return guarded(map ? 'Build code map' : 'Run review', map ? 'map' : 'play',
     () => runDialog(ctx, project, map), disabled, cls);
 }

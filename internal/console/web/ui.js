@@ -21,6 +21,8 @@ export function svg(name, attrs, ...children) {
 
 // Small line icons use a common stroke and inherit the text color.
 const paths = {
+  sidebar: 'M3 4h18v16H3zM9 4v16m7-11-3 3 3 3',
+  theme: 'M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20ZM12 2v20m3-19v18m3-16v14',
   overview: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   reviews: 'M6 8v8 M4 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M4 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M16 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M18 16v-6q0-5-5-5h-1m3-3-3 3 3 3',
   projects: 'M6 3h14v18H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z M3 18a3 3 0 0 1 3-3h14 M8 3v7l2.6-2 2.5 2V3',

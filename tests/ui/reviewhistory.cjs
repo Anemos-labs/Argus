@@ -39,8 +39,8 @@ test('current PRs keep active jobs and maps, history keeps older results without
   assert.equal(await role(page,'Current').getAttribute('aria-pressed'),'true');
   assert.deepEqual(await ids(page),['latest','unconfirmed','other','queued','map','active','failed']);
   await row(page,'unconfirmed').getByText('PR status unknown').waitFor();
-  for (const id of ['queued','active','map']) assert.equal(await row(page,id).locator('td').nth(2).innerText(),'—');
-  for (const id of ['latest','failed']) assert.equal(await row(page,id).locator('td').nth(2).innerText(),'0');
+  for (const id of ['queued','active','map','failed']) assert.equal(await row(page,id).locator('td').nth(2).innerText(),'—');
+  assert.equal(await row(page,'latest').locator('td').nth(2).innerText(),'0');
   for (const id of ['queued','active']) assert.equal(await remove(row(page,id)).count(),0);
   await role(page,'All history').click();
   assert.equal(new URL(page.url()).hash,'#/reviews?scope=all');
@@ -111,7 +111,7 @@ test('overview deletion confirms the exact run, retains errors and never changes
   assert.deepEqual(calls,[action(target.id)]);
   await role(dialog,'Delete run').click();
   await dialog.waitFor({state:'hidden'});
-  await heading(page,'Security overview').waitFor();
+  await heading(page,'Review overview').waitFor();
   assert.deepEqual(await ids(page),['unrelated']);
   assert.deepEqual(calls,[action(target.id),action(target.id)]);
 });

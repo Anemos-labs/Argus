@@ -223,7 +223,7 @@ test('performance joins unchanged reads, drops obsolete results and never fetche
   assert.equal(await summary(page).count(),0);
   await page.getByLabel('Console access token').fill('synthetic-token');
   await role(page,'Sign in').click();
-  await heading(page,'Security overview').waitFor();
+  await heading(page,'Review overview').waitFor();
   await role(page,'Explore sample data').click();
   await navigate(page,'operations');
   await page.getByText('Sample measurements',{exact:true}).waitFor();

@@ -8,6 +8,12 @@ Use **Overview** for setup progress, project status and recent activity. Once a 
 
 ### Follow a review
 
+**Overview → Review queue** groups work by pull request. Choose a project and a category, then open a report. **Previous PR** and **Next PR** move through the matching reports. **Review queue** takes you back to your place. Use **Reviews** to find a specific run or earlier revision.
+
+The report separates the run status from the merge check. A completed review can still fail a check. Jump to the findings, unmet rules, coverage or usage from the result. Search findings by title, file or category and narrow them by severity, private rating, GitHub discussion or [revision comparison](docs/review-workflow.md#reading-a-report).
+
+Use the theme menu for Light, Dark or System. On a small screen, open the navigation menu to find it. Only your theme and sidebar choices persist in browser storage. **Explore sample data** opens a read-only workspace where you can try these controls.
+
 **Overview → Live activity** shows the active pass, elapsed time, and verified paths. Open a running job for its deadline and full team breakdown. While the page is visible, the console checks a small authenticated activity feed every second. Closing the page leaves the review running.
 
 * Open **Dependency map** when you want to inspect relationships. Drag to orbit or tilt, use the wheel or trackpad to zoom, and select the percentage to reset the camera. Incoming events leave the camera in place. **Expand** fills the window.

@@ -115,6 +115,8 @@ export function reviewDelta(ctx, run) {
   toggle.id = 'review-delta-toggle';
   toggle.setAttribute('aria-controls',content.id);
   let request = 0;
+  let clearFilter;
+  const changed = () => content.dispatchEvent(new Event('filterchange'));
   function expand(open) {
     toggle.setAttribute('aria-expanded',String(open));
     toggle.replaceChildren(icon(open ? 'close' : 'branch',15), open ? 'Hide comparison' : 'Compare revisions');
@@ -122,6 +124,7 @@ export function reviewDelta(ctx, run) {
   }
   function close() {
     request++;
+    clearFilter = undefined;
     delete ctx.view.reviewDelta;
     expand(false);
     content.replaceChildren();
@@ -130,6 +133,7 @@ export function reviewDelta(ctx, run) {
       marker.replaceChildren();
       marker.classList.remove('delta-filtered');
     }
+    changed();
   }
   function show(saved, {prior,current}) {
     const status = h('small',{class:'delta-status',role:'status'});
@@ -150,7 +154,9 @@ export function reviewDelta(ctx, run) {
       markers.forEach((el,i) => el.classList.toggle('delta-filtered', Boolean(active) && current.get(i).state !== active));
       status.textContent = active ? 'Showing ' + counts[active] + ' of ' + markers.length + ' current findings. ' +
         labels[active][2] + ' Select again to show all.' : 'Select a count to filter current findings.';
+      changed();
     }
+    clearFilter = () => { saved.filter = undefined; filter(); };
     markers.forEach((el,index) => {
       el.replaceChildren(...comparisonTag(current.get(index),run.findings[index],prior).filter(Boolean));
       el.hidden = false;
@@ -183,8 +189,8 @@ export function reviewDelta(ctx, run) {
       const matched = delta?.state === 'available' && resolveDelta(ctx,run,delta);
       if (!matched) throw new Error();
       const comparison = {id:run.id,head:run.head,priorHead:matched.prior.head,delta};
-      show(comparison,matched);
       ctx.view.reviewDelta = comparison;
+      show(comparison,matched);
     } catch {
       if (!current()) return;
       content.replaceChildren(h('div','delta-error',
@@ -205,5 +211,5 @@ export function reviewDelta(ctx, run) {
     if (matched && matched.prior.head === saved.priorHead) show(saved,matched);
     else delete ctx.view.reviewDelta;
   }
-  return {toggle,content,markers};
+  return {toggle,content,markers,reset:() => clearFilter?.(),filtered:() => Boolean(ctx.view.reviewDelta?.filter)};
 }

@@ -18,6 +18,7 @@ function onboarding(ctx) {
   const provider = !s.offline && Boolean(s.engine || s.heimdallm);
   const github = Boolean(s.github);
   const available = !s.offline && github;
+  const register = !github && registrationButton(ctx);
   const setup = s.providerSetup;
   const signingIn = setup?.managed && ['starting','authorize','exchanging','saving','confirm'].includes(setup.phase);
   const count = Number(github) + Number(provider);
@@ -30,7 +31,8 @@ function onboarding(ctx) {
   const appInfo = !github ?
     (s.setupLocked ? 'GitHub credentials are managed externally. View the connection in Settings.' :
       s.offline ? 'Save App credentials now. Repository discovery is unavailable offline.' :
-        'Connect an existing App or register one for your organization. Choose which repositories it can access on GitHub.') :
+        register ? 'Have an App ID and private key? Use Connect GitHub. To create a new GitHub App, choose Register App.' :
+          'Use your GitHub App ID and private key. Choose which repositories the App can access on GitHub.') :
     available ? s.appName || 'App credentials saved.' : 'Repository discovery is unavailable offline.';
   return [
     heading('Set up Argus','Connect your accounts and add a project. Choose automatic reviews separately for each repository.',
@@ -40,7 +42,7 @@ function onboarding(ctx) {
         h('div','setup-progress', h('strong','', 'Getting started'), h('span','inline',muted(count + ' of 3 complete'),
           h('progress',{max:3,value:count,'aria-label':'Setup progress'}))),
         h('ol','steps',
-          step(1,github,app,appInfo,!github && connectButton(ctx),!github && registrationButton(ctx)),
+          step(1,github,app,appInfo,!github && connectButton(ctx),register),
           step(2,provider,signingIn ? 'Finish connecting ChatGPT' : provider ? 'Review provider configured' : 'Choose a review provider',
             s.offline ? 'Live reviews are unavailable offline.' :
             signingIn ? 'Return to Settings to finish or cancel this sign-in.' :
@@ -239,8 +241,29 @@ function interruptedReview(ctx,runs) {
     anchor('reviews/'+encodeURIComponent(latest.id), [failed ? 'Inspect failure' : 'Inspect coverage',icon('arrow',15)],'button primary'));
 }
 
-function workQueue(ctx,latest) {
-  const queue = safeguardsOverview(ctx,latest);
+function firstReview(ctx) {
+  const {offline, github, modelPause} = ctx.system;
+  const enabled = ctx.projects.some(p=>p.enabled);
+  const help = offline || !github ? 'Check the GitHub connection in Settings to load open pull requests.' :
+    !enabled ? ['All projects are paused. Enable a project in ',anchor('projects','Projects','text-link'),' to review a pull request.'] :
+    modelPause?.paused ? 'Review requests are on hold while model work is paused.' :
+    !ctx.projects.some(p=>p.enabled && reviewerAvailable(ctx.system,p)) ?
+      'Connect the provider selected in your project settings to start a review.' :
+      'Pick an open PR and check the commits before you start. Eligible private reviews can post comments on GitHub.';
+  return h('section',{class:'panel first-review','aria-labelledby':'first-title'},
+    h('div','first-copy',h('h2',{id:'first-title'},'Review a pull request'),h('p','',help),
+      actions(runControl(ctx))),
+    svg('svg',{viewBox:'0 0 190 150','aria-hidden':true,fill:'none',stroke:'currentColor','stroke-width':2},
+      svg('path',{d:'M0 106h190M35 106C70 106 58 44 94 44h96',stroke:'var(--control)'}),
+      svg('path',{d:'M117 44c35 0 21 62 58 62',stroke:'var(--mint)','stroke-dasharray':'5 5'}),
+      [35,89,157].map(cx=>svg('circle',{cx,cy:106,r:6,fill:'var(--panel)',stroke:'var(--muted)'})),
+      svg('circle',{cx:110,cy:44,r:32,fill:'var(--gold-bg)',stroke:'var(--border)'}),
+      svg('path',{d:'M90 44q20-28 40 0-20 28-40 0ZM110 23v4m-15 1 3 3m27-3-3 3'}),
+      svg('circle',{cx:110,cy:44,r:7})));
+}
+
+function workQueue(ctx,latest,first) {
+  const queue = first ? firstReview(ctx) : safeguardsOverview(ctx,latest);
   const projects = h('div','overview-projects',delivery(ctx),memoryAttention(ctx));
   if (queue) return h('div','work-queue',queue,projects);
   return projects;
@@ -253,6 +276,7 @@ export function overview(ctx) {
   ctx.view.revalidateAt = period.until;
   const latest = latestReviews(ctx);
   const current = ctx.system.pullStatus === true && new Set(latest.map(item=>item.run));
+  const first = !ctx.demo && ctx.projects.length>0 && !ctx.runs.some(run=>run.number);
   // The snapshot is newest first. Keep maps and a single review per current
   // PR here, but count every review in the selected activity period.
   const recent = current ? ctx.runs.filter(run=>!run.number || current.has(run)) : ctx.runs;
@@ -284,12 +308,12 @@ export function overview(ctx) {
     ctx.update({days});
   });
   return [
-    heading('Security overview',(ctx.scope || 'All organizations')+' · '+plural(ctx.projects.length,'project'),
-      runControl(ctx,undefined,false,stopped || live ? 'outline' : 'primary')),
+    heading('Review overview',(ctx.scope || 'All organizations')+' · '+plural(ctx.projects.length,'project'),
+      !first && runControl(ctx,undefined,false,stopped || live ? 'outline' : 'primary')),
     reviewNotice(ctx),
     live || stopped,
-    workQueue(ctx,latest),
-    h('section',{class:'panel review-activity','aria-label':'Review activity'},
+    workQueue(ctx,latest,first),
+    !first && h('section',{class:'panel review-activity','aria-label':'Review activity'},
       h('div','panel-top',h('div','stack',h('h2','','Review activity'),
         current && h('small','','Includes closed PRs and earlier revisions.')),h('div','actions',
         anchor('operations','View performance','text-link','operations'),range)),

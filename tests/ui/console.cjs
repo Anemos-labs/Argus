@@ -14,7 +14,7 @@ test('same-origin login, failed attempt, session expiry and sign out leave no br
   assert.equal(await password.inputValue(), '');
   await password.fill('synthetic-token');
   await role(page,'Sign in').click();
-  await heading(page,'Security overview').waitFor();
+  await heading(page,'Review overview').waitFor();
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
   assert.equal(page.url().includes('token'), false);
   await navigate(page,'projects');
@@ -950,11 +950,11 @@ test('conditional polling sends a previous ETag and clears it across sessions', 
   const updated = page.waitForResponse(r => r.url().endsWith('/api/state'));
   await role(page,'Refresh state').click();
   await updated;
-  await heading(page,'Security overview').waitFor();
+  await heading(page,'Review overview').waitFor();
   await role(page,'Sign out').click();
   await page.getByLabel('Console access token').fill('synthetic-token');
   await role(page,'Sign in').click();
-  await heading(page,'Security overview').waitFor();
+  await heading(page,'Review overview').waitFor();
   assert.deepEqual(tags,[undefined,'"one"',undefined]);
 });
 

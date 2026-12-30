@@ -270,7 +270,7 @@ test('an organization switch, a closed session and a late 401 cannot restore or 
   async function signIn() {
     await page.getByLabel('Console access token').fill('synthetic-token');
     await role(page,'Sign in').click();
-    await heading(page,'Security overview').waitFor();
+    await heading(page,'Review overview').waitFor();
   }
   await start();
   await page.getByLabel('Organization').selectOption('Atlas');
@@ -289,7 +289,7 @@ test('an organization switch, a closed session and a late 401 cannot restore or 
   await heading(page,'Sign in to Argus').waitFor();
   await signIn();
   await finish(page,late401,{status:401,json:{error:'Earlier session expired'}});
-  assert.equal(await heading(page,'Security overview').count(),1);
+  assert.equal(await heading(page,'Review overview').count(),1);
   await navigate(page,'reviews/current');
   expire();
   await compare(page).click();
@@ -329,6 +329,8 @@ test('a full current report can filter against an empty prior report without cha
   const available = metric(page,'New to comparison');
   await available.press('Enter');
   assert.match(await view(page).innerText(),/Showing 100 of 100/);
+  await role(page,'Clear finding filters').click();
+  assert.equal(await available.getAttribute('aria-pressed'),'false');
   assert.equal(await view(page).locator('details').count(),0);
   assert.equal(await view(page).locator('button:disabled').count(),3);
   const rows = page.locator('.findings li:visible');

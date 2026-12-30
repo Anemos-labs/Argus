@@ -289,7 +289,7 @@ test('empty installs, code maps and unrelated projects make no claims about PRs'
   state.runs = [run('map',0,1,{status:'failed'}),run('other',24,3,{projectId:'removed',gateConclusion:'failure'}),
     run('wrongRepo',42,2,{repo:'Lyra/renamed',findings:[critical]})];
   await role(page,'Refresh state').click();
-  await heading(page,'Security overview').waitFor();
+  await heading(page,'Review overview').waitFor();
   assert.equal(await queue(page).count(),0);
   state.runs.push(run('done',25,6,{findings:[],gateConclusion:''}));
   await role(page,'Refresh state').click();
@@ -363,5 +363,41 @@ test('large unsorted history keeps one queue entry per PR and builds only the cu
   assert.equal(await queue(page).evaluate(item=>item.clientWidth >= item.scrollWidth),true);
   await queue(page).getByLabel('Sort review queue').selectOption('oldest');
   assert.deepEqual(await ids(page),['job-1000','job-1001','job-1002','job-1003']);
+  assert.deepEqual(calls,[]);
+});
+
+test('project and category filters follow the operator across reports and return to the right page',async t=>{
+  const state=history();
+  const {page,calls}=await session(t,{state});
+  const selector=page.getByLabel('Filter queue by project');
+  const sort=page.getByLabel('Sort review queue');
+  await selector.selectOption('p1');
+  assert.equal(await filter(page,'all').locator('span').textContent(),'6');
+  await queue(page).getByText('6 of 7 PRs').waitFor();
+  await sort.selectOption('newest');
+  await filter(page,'high').click();
+  assert.deepEqual(await ids(page),['rules/old?report','risk']);
+  await reports(page).first().click();
+  const nav=page.getByRole('group',{name:'Queue navigation'});
+  await nav.getByText('1 of 2').waitFor();
+  await link(nav,'Next PR').click();
+  await nav.getByText('2 of 2').waitFor();
+  await heading(page,'Lyra/merchant #24').waitFor();
+  await page.goBack();
+  await nav.getByText('1 of 2').waitFor();
+  await link(nav,'Review queue').click();
+  assert.equal(await filter(page,'high').getAttribute('aria-pressed'),'true');
+  assert.equal(await selector.inputValue(),'p1');
+  assert.equal(await sort.inputValue(),'newest');
+  await filter(page,'all').click();
+  await reports(page).last().click();
+  await link(nav,'Next PR').click();
+  await nav.getByText('5 of 6').waitFor();
+  await link(nav,'Review queue').click();
+  await queue(page).getByText('5–6 of 6 PRs').waitFor();
+  assert.equal(await reports(page).first().evaluate(el=>el===document.activeElement),true);
+  await page.getByLabel('Organization').selectOption('Atlas');
+  assert.deepEqual(await ids(page),['independent']);
+  assert.equal(await selector.count(),0);
   assert.deepEqual(calls,[]);
 });

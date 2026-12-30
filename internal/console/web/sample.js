@@ -10,7 +10,7 @@ export function sample() {
     links:[[1,0],[3,1],[0,2],[0,4],[5,0],[0,7],[6,0],[3,8],[6,7],[2,4]].map(([from,to], i) =>
       ({from:paths[from], to:paths[to], kind:i === 7 ? 'module' : 'uses'}))
   };
-  const snapshot = {...map, head:'c1f24ba3', head_parsed:1, changed:1, impacted:4,
+  const snapshot = {...map, head_parsed:1, changed:1, impacted:4,
     changed_paths:[paths[0]], test_paths:[paths[5]], impacted_paths:[paths[1],paths[3],paths[5],paths[6]]};
   const memory = (id,text,path,status,org = false) => ({
     id,text,paths:org ? [] : [path],org,ttlDays:30,status,
@@ -40,14 +40,18 @@ export function sample() {
     const i = seq++;
     const p = projects[i%4];
     const status = i === 0 ? 'running' : i === 1 ? 'queued' : i%10 === 4 ? 'partial' : i%12 === 5 ? 'failed' : 'completed';
-    const minutes = day*1440 + index * 61 + 5;
+    const minutes = i===1 ? 6 : day*1440 + index * 61 + 5;
+    const head = (Math.imul(i+1,0x9e3779b1)>>>0).toString(16).padStart(8,'0')+'0'.repeat(32);
     const finding = entries[i%4];
     const number = i % 13 === 3 ? 0 : 832 - i;
-    const findings = number && status === 'completed' && i%3 !== 0 ?
-      [{severity:finding[0], category:finding[1], title:finding[2],path:paths[i%6],line:20 + i,confirms:p.depth === 'deep' ? 3 : 2,supportingModels:['Example model']}] : [];
+    const issue = ([severity,category,title],line) => ({severity,category,title,path:paths[0],line,
+      confirms:p.depth === 'deep' ? 3 : 2,supportingModels:['Example model']});
+    const findings = number && status === 'completed' && i%3 !== 0 ? [issue(finding,20+i)] : [];
+    if (i===2) findings.push(issue(entries[3],64),
+      issue(['low','Validation','An empty receipt number produces a blank link'],85));
     const feedback = [];
     if (findings.length) {
-      p.feedbackSummary.eligible++;
+      p.feedbackSummary.eligible+=findings.length;
       const outcome = ['helpful','duplicate','helpful','follow_up','incorrect',null][Math.floor(i/4)%6];
       if (outcome) {
         feedback.push({index:0,outcome,updatedAt:since(minutes-20)});
@@ -59,8 +63,9 @@ export function sample() {
     return {
       id:'run-' + i, projectId:p.id, repo:p.repo, number, reason:number ? 'synchronize' : 'push', status,
       createdAt:since(minutes), startedAt:status === 'queued' ? null : since(minutes-1),
-      finishedAt:i < 2 ? null : since(minutes-8-i%12), head:'c1f24ba3'+String(i).padStart(32,'0'), base:map.base, feedback,
-      depth:p.depth, team:p.team, findings, map:number ? snapshot : map, posted:findings.length,
+      finishedAt:i < 2 ? null : since(minutes-8-i%12), head, base:map.base, feedback,
+      depth:p.depth, team:p.team, findings, map:number ? {...snapshot,head} : map, posted:findings.length,
+      coverage:completed && number ? {paths:1,verified:1,planned:1,started:1,completed:1} : undefined,
       teams:completed && number ? [{model:'Example model',focus:'Code behavior',requested:p.team,responded:p.team,
         usable:p.team,nominated:findings.length,corroborated:findings.length,inputTokens:23211,outputTokens:4238}] : [],
       gateConclusion:completed && number ? (i === 2 || findings[0]?.severity === 'high' ? 'failure' : 'success') : '',
