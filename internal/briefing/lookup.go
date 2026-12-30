@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"slices"
+	"strings"
 )
 
 // A Lookup is a location or identifier, never a command, expression,
@@ -15,6 +16,23 @@ type Lookup struct {
 }
 
 const MaxLookups = 4
+
+// AsIdentifier accepts a dotted or namespace-qualified name with optional
+// empty parentheses. Our lexical search can only match the final identifier.
+// No part of a symbol can supply a path, expression or pattern.
+func (q Lookup) AsIdentifier() (Lookup, bool) {
+	if q.Path != "" || q.Line != 0 || q.Symbol == "" || len(q.Symbol) > 96 {
+		return Lookup{}, false
+	}
+	name := strings.ReplaceAll(strings.TrimSuffix(q.Symbol, "()"), "::", ".")
+	for part := range strings.SplitSeq(name, ".") {
+		if !identifierName(part) {
+			return Lookup{}, false
+		}
+		q.Symbol = part
+	}
+	return q, q.Valid()
+}
 
 func (q Lookup) Valid() bool {
 	if q.Symbol != "" {

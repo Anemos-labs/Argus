@@ -11,20 +11,32 @@ import (
 // ReviewSources measures what Argus assembled. Only aggregate counts are
 // retained. An excerpt is neither proof of model attention nor coverage.
 type ReviewSources struct {
-	EarlierEnabled    bool `json:"earlierEnabled,omitempty"`
-	Earlier           int  `json:"earlier,omitempty"`
-	EarlierLimited    bool `json:"earlierLimited,omitempty"`
-	Searchable        int  `json:"searchable"`
-	Limited           bool `json:"limited,omitempty"`
-	Changed           int  `json:"changed,omitempty"`
-	Source            int  `json:"source,omitempty"`
-	Tests             int  `json:"tests,omitempty"`
-	Docs              int  `json:"docs,omitempty"`
-	Clipped           bool `json:"clipped,omitempty"`
-	SearchPlans       int  `json:"searchPlans,omitempty"`
-	SearchUnavailable int  `json:"searchUnavailable,omitempty"`
-	Lookups           int  `json:"lookups,omitempty"`
-	Matched           int  `json:"matched,omitempty"`
+	EarlierEnabled    bool   `json:"earlierEnabled,omitempty"`
+	Earlier           int    `json:"earlier,omitempty"`
+	EarlierLimited    bool   `json:"earlierLimited,omitempty"`
+	Searchable        int    `json:"searchable"`
+	Limited           bool   `json:"limited,omitempty"`
+	Changed           int    `json:"changed,omitempty"`
+	Source            int    `json:"source,omitempty"`
+	Tests             int    `json:"tests,omitempty"`
+	Docs              int    `json:"docs,omitempty"`
+	Clipped           bool   `json:"clipped,omitempty"`
+	SearchPlans       int    `json:"searchPlans,omitempty"`
+	SearchIssue       string `json:"searchIssue,omitempty"`
+	SearchUnavailable int    `json:"searchUnavailable,omitempty"`
+	Lookups           int    `json:"lookups,omitempty"`
+	SkippedLookups    int    `json:"skippedLookups,omitempty"`
+	Matched           int    `json:"matched,omitempty"`
+}
+
+// Only fixed categories enter the report. Never retain a parser error or model text.
+func (s *ReviewSources) searchFailure(issue string, n int) {
+	if s.SearchUnavailable == 0 {
+		s.SearchIssue = issue
+	} else if s.SearchIssue != issue {
+		s.SearchIssue = "mixed"
+	}
+	s.SearchUnavailable += n
 }
 
 type reviewContext struct {

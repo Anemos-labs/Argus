@@ -23,6 +23,8 @@ func TestLookupNeverVotesOrPublishesModelText(t *testing.T) {
 		failed               bool
 	}{
 		{"source only", `{"checked":[],"findings":[],"lookups":[{"path":"core/units.go","line":801},{"symbol":"MissingName"}]}`, 1, 0, false},
+		{"partial request", `{"lookups":[{"path":"core/units.go","line":801},{"symbol":"MissingName","line":1}]}`, 1, 0, false},
+		{"qualified call", `{"lookups":[{"symbol":"units.ConvertMeasure()"}]}`, 1, 0, false},
 		{"nothing needed", `{"lookups":[]}`, 0, 0, false},
 		{"invalid vote", `{"checked":["docs/guide.md"],"findings":[],"lookups":[{"symbol":"MissingName"}]}`, 0, 1, false},
 		{"malformed", `{"lookups":[],"extra":"MissingName"}`, 0, 1, false},
@@ -71,6 +73,13 @@ func TestLookupNeverVotesOrPublishesModelText(t *testing.T) {
 			if s == nil || s.SearchPlans != 1 || s.Matched != tc.matched || s.SearchUnavailable != tc.unavailable {
 				t.Fatalf("lost search diagnostics %+v", s)
 			}
+			expected := map[string]string{"invalid vote": "review", "malformed": "shape", "stopped before voting": "provider"}[tc.name]
+			if s.SearchIssue != expected {
+				t.Fatal("unexpected search failure category")
+			}
+			if (tc.name == "partial request") != (s.SkippedLookups == 1) {
+				t.Fatal("invalid lookup count")
+			}
 			if tc.failed {
 				if err == nil || out.CostUSD != .125 || out.Workers != 0 || len(phases) != 1 || out.Coverage.Verified != 0 {
 					t.Error("dispatched after incomplete billing")
@@ -89,6 +98,108 @@ func TestLookupNeverVotesOrPublishesModelText(t *testing.T) {
 				t.Error("transient text or query in outcome")
 			}
 		})
+	}
+}
+
+func TestLookupForm(t *testing.T) {
+	t.Parallel()
+	const accepted = `{"lookups":[{"symbol":"q.Snapshot()"},{"symbol":"cart::Rate"},{"path":"src/price.go","line":7}]}`
+	want := []briefing.Lookup{{Symbol: "Snapshot"}, {Symbol: "Rate"}, {Path: "src/price.go", Line: 7}}
+	for _, s := range []string{accepted, "```json\n" + accepted + "\n```", "  ```\r\n" + accepted + "\r\n```  "} {
+		got, skipped, issue := parseSearch(s)
+		if issue != "" || skipped != 0 || !slices.Equal(got, want) {
+			t.Fatal("whole structured request rejected")
+		}
+	}
+	for _, bad := range []string{`{"symbol":"Name","reason":"untrusted"}`, `{"symbol":"q..Snapshot"}`,
+		`{"symbol":"f(x)"}`, `{"path":"../guide.md","line":1}`, `{"symbol":"folder/Rates"}`, `{"symbol":"7cart.Rate"}`,
+		`{"symbol":"Rate","path":"p.go"}`, `{"path":"p.go","line":"1"}`, `{"symbol":"a.b"}`, `null`, `"value"`} {
+		good, skipped, issue := parseSearch(`{"lookups":[` + bad + `,{"symbol":"Price"}]}`)
+		if issue != "" || skipped != 1 || !slices.Equal(good, []briefing.Lookup{{Symbol: "Price"}}) {
+			t.Fatal("one invalid location invalidated another or entered the result")
+		}
+		if _, n, issue := parseSearch(`{"lookups":[` + bad + `]}`); issue != "locations" || n != 1 {
+			t.Fatal("wholly invalid request counted as usable")
+		}
+	}
+	for _, bad := range []string{accepted + accepted, "prefix " + accepted, "```js\n" + accepted + "\n```",
+		`{"lookups":null}`, `{"lookups":[],"findings":[{}]}`, `{"lookups":[{},{},{},{},{}]}`, strings.Repeat(" ", 4096) + accepted} {
+		if got, _, issue := parseSearch(bad); issue == "" || len(got) != 0 {
+			t.Fatal("accepted an invalid envelope")
+		}
+	}
+}
+
+func TestLookupFallbackKeepsWholeRecords(t *testing.T) {
+	t.Parallel()
+	const row = "{\"text\":\"tea\\ncoffee\"}\n"
+	s := briefing.Selection{Context: row + row, Spans: []briefing.Span{{Path: "a.go", Kind: "source"}, {Path: "b.go", Kind: "test"}}}
+	first, next := splitSelection(s, len(row)+1, maxPanelRecords)
+	first.Spans = append(first.Spans, briefing.Span{Path: "earlier.go", Kind: "earlier"})
+	if next.Context != row || len(next.Spans) != 1 || next.Spans[0].Path != "b.go" || first.Context != row {
+		t.Fatal("lost fallback or changed its revision")
+	}
+	for _, tc := range []struct{ count, room, added int }{
+		{maxPanelRecords, 512, 0}, {maxPanelRecords - 1, 512, 1}, {0, len(row) - 1, 0}, {0, len(row), 1}, {0, 512, 2},
+	} {
+		r := reviewContext{}
+		job := batchPass{evidence: strings.Repeat(" ", maxEvidenceSource-len(extraHeader)-tc.room),
+			search: searchRoom{prior: make([]briefing.Span, tc.count), budget: 1024, spare: s}}
+		r.supplement(&job, briefing.Selection{})
+		if len(job.evidence) > maxEvidenceSource || strings.Count(job.evidence, row) != tc.added ||
+			r.counts.Source+r.counts.Tests != tc.added || r.counts.Clipped != (tc.added < 2) {
+			t.Fatal("invalid filler accounting", tc)
+		}
+	}
+}
+
+func TestLookupFallbackUsesReservedSpace(t *testing.T) {
+	t.Parallel()
+	before := replaySnapshot{"price.go": "func CalculatePrice() int { return 4 }\n"}
+	after := replaySnapshot{"price.go": "func CalculatePrice() int { return 5 }\n"}
+	for i := range 18 {
+		path := fmt.Sprintf("callers/cart%d.go", i)
+		body := strings.Repeat("// item in the basket\n", 100) + fmt.Sprintf("var cart%d = CalculatePrice()\n", i) + strings.Repeat("// item in the basket\n", 100)
+		before[path], after[path] = body, body
+	}
+	dir, base, head := replayHistory(t, before, after)
+	diff, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passes, _ := planPasses(diff, batchPathBytes)
+	if len(passes) != 1 {
+		t.Fatal("expected one pass")
+	}
+	for _, answer := range []string{"", `{"lookups":[]}`, `{"lookups":[{"symbol":"UnknownRate"}]}`, "invalid"} {
+		out := &Outcome{Base: base, Head: head}
+		cfg := Config{Team: 128, Models: []string{"heimdallm/example/a"}, FileOnly: true, Depth: "deep", Budget: 4}
+		rn := Runner{Cfg: cfg.forReview(out)}
+		rn.Cfg.live.scope(diff, passes)
+		work := []batchPass{{diff: passes[0]}}
+		job := &work[0]
+		job.evidence, err = rn.Cfg.prepareEvidence(t.Context(), dir, base, head, job.diff, out, &job.search)
+		if err != nil || len(job.search.spare.Spans) == 0 || job.search.spare.Context == "" {
+			t.Fatal("missing automatic selection", err)
+		}
+		initial := job.evidence
+		if answer == "" {
+			rn.Cfg.Budget = 0.000001
+		}
+		launch := func(_ context.Context, h harness.Config, _, _, _, _, _ string, tasks []string) ([]string, harness.Stats, error) {
+			if answer == "" || len(tasks) != 1 || !strings.HasSuffix(tasks[0], searchResponse) || strings.Contains(tasks[0], job.search.spare.Context) {
+				return nil, harness.Stats{}, errors.New("unexpected search dispatch")
+			}
+			return []string{answer}, harness.Stats{Workers: 1, CostUSD: .01}, nil
+		}
+		if err := rn.prepareLookups(t.Context(), workerInput{}, work, 9, out, func(string) {}, launch); err != nil {
+			t.Fatal(err)
+		}
+		if job.evidence != initial+extraHeader+job.search.spare.Context || len(job.evidence) > maxEvidenceSource ||
+			out.Sources.Source+out.Sources.Changed != len(job.search.prior)+len(job.search.spare.Spans) ||
+			(answer == "") != (out.Sources.SearchPlans == 0) || (answer == "invalid") != (out.Sources.SearchUnavailable == 1 && out.Sources.SearchIssue == "format") {
+			t.Fatal("lost or double-counted automatic fallback")
+		}
 	}
 }
 

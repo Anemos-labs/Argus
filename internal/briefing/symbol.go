@@ -24,7 +24,11 @@ func identifier(r rune) bool {
 }
 
 func validSymbol(s string) bool {
-	if len(s) < 2 || len(s) > 96 || !utf8.ValidString(s) {
+	return len(s) >= 2 && identifierName(s)
+}
+
+func identifierName(s string) bool {
+	if s == "" || len(s) > 96 || !utf8.ValidString(s) {
 		return false
 	}
 	for i, r := range s {
