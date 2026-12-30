@@ -60,8 +60,8 @@ test('coverage advice distinguishes binary changes, missing evidence and an inte
 
 test('a matching review can be opened from approval without spending another review or reusing consent',async t=>{
   const state=fixture();
-  state.system.heimdallm=true;
-  Object.assign(state.projects[0],{models:['heimdallm/lyra/slot-1'],budget:7.25,timeoutMinutes:65});
+  Object.assign(state.system,{heimdallm:true,runtime:'file-only'});
+  Object.assign(state.projects[0],{models:['heimdallm/lyra/slot-1'],budget:7.25,timeoutMinutes:65,team:128});
   const older=previousReview(state,{id:'older',createdAt:new Date(Date.now()-60000).toISOString()});
   state.runs=[older,previousReview(state,{gateConclusion:'action_required'})];
   const {page,calls}=await session(t,{state,width:360,respond:call=>{
@@ -74,6 +74,7 @@ test('a matching review can be opened from approval without spending another rev
   await role(page,'Preview revision').click();
   const dialog=page.getByRole('dialog',{name:'Confirm review'});
   await dialog.getByText(/Heimdallm · \$7.25 budget · 65 min limit/).waitFor();
+  await dialog.getByText(/8 reviewers and 1 final check.*128 concurrent reviewers, at most 8 per file/).waitFor();
   await dialog.getByText(/Another review can incur new charges/).waitFor();
   await dialog.getByText(/Requests in flight can exceed it/).waitFor();
   await dialog.getByText('Action required',{exact:true}).waitFor();

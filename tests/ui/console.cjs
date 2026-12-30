@@ -333,7 +333,7 @@ test('project review settings validate duplicate rules, preserve models and send
   await role(page,'Edit settings').click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('GitHub merge check').selectOption('high');
-  await dialog.getByLabel('Workers per review').fill('12');
+  await dialog.getByLabel('Timeout (minutes)').fill('12');
   await dialog.getByLabel('Review depth').selectOption('deep');
   await dialog.getByRole('radio',{name:'Signed webhooks',exact:true}).check();
   for (const name of ['Tests','tests']) {
@@ -348,7 +348,7 @@ test('project review settings validate duplicate rules, preserve models and send
   await role(dialog,'Remove').last().click();
   await submit(page,'Save settings');
   assert.deepEqual(last(calls), {target:'/api/projects/p1/settings', method:'POST', data:{
-    enabled:true,automatic:true,depth:'deep',team:12,budget:4,timeoutMinutes:90,memoryDays:30,
+    enabled:true,automatic:true,depth:'deep',team:8,budget:4,timeoutMinutes:12,memoryDays:30,
     gate:'high',rules:[{name:'Tests',when:'service/**',require:'tests/**'}],models:[]
   }});
 });
@@ -866,6 +866,7 @@ test('a missing Heimdallm configuration cannot be silently activated or used', a
 test('provider selection validates model IDs, shows the split and scopes readiness per project', async t => {
   const state = fixture();
   state.system.engine = false;
+  state.system.runtime = 'file-only';
   state.system.heimdallm = true;
   const {page,calls} = await session(t,{state,respond: call => {
     if (call.target.endsWith('/settings')) Object.assign(state.projects[0],call.data);
@@ -886,9 +887,9 @@ test('provider selection validates model IDs, shows the split and scopes readine
   await dialog.getByRole('alert').waitFor();
   assert.equal(calls.length,0);
   await models.last().fill('heimdallm/example/beta');
-  await dialog.getByLabel('Workers per review').fill('9');
-  await dialog.getByText('5 workers',{exact:true}).waitFor();
-  await dialog.getByText('4 workers',{exact:true}).waitFor();
+  await dialog.getByLabel('Concurrent reviewers').fill('9');
+  await dialog.getByText('5 slots',{exact:true}).waitFor();
+  await dialog.getByText('4 slots',{exact:true}).waitFor();
   await submit(page,'Save settings');
   assert.deepEqual(last(calls).data.models,['heimdallm/example/alpha-1','heimdallm/example/beta']);
   await role(page,'Run review').click();
@@ -1034,10 +1035,10 @@ test('a rejected write displays the server reason and preserves non-secret input
   await navigate(page,'projects/p1');
   await role(page,'Edit settings').click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Workers per review').fill('13');
+  await dialog.getByLabel('Timeout (minutes)').fill('13');
   await role(dialog,'Save settings').click();
   await dialog.getByText('Project settings unavailable').waitFor();
-  assert.equal(await dialog.getByLabel('Workers per review').inputValue(),'13');
+  assert.equal(await dialog.getByLabel('Timeout (minutes)').inputValue(),'13');
   assert.equal(await role(dialog,'Save settings').isEnabled(),true);
   assert.equal(calls.length,1);
 });

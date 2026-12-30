@@ -56,6 +56,7 @@ type reviewContext struct {
 // Repository visibility determines admission, posting and which project
 // notes may be used. It never grants the model access to the checkout.
 func (cfg Config) forReview(out *Outcome) Config {
+	cfg.Team = cfg.PRWorkerLimit()
 	cfg.live = &reviewContext{}
 	if !out.Restricted && !cfg.Restricted {
 		cfg.live.notes = out.Memory.Context

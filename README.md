@@ -20,7 +20,7 @@ Use the theme menu for Light, Dark or System. On a small screen, open the naviga
 
 * Open **Dependency map** when you want to inspect relationships. Drag to orbit or tilt, use the wheel or trackpad to zoom, and select the percentage to reset the camera. Incoming events leave the camera in place. **Expand** fills the window.
 * Use **Clusters** to inspect connected files or select a file to follow its immediate links. The map shows a bounded sample of static relationships. Missing links can reflect sampling or unsupported imports. A target marks assigned work and cannot establish which files an individual agent read.
-* In file-only Heimdallm reviews, the concurrent worker limit controls a rolling queue. Replies and active requests come from the runner. A verified path needs a complete set of independent answers and a final check for every piece. [How to read the counters](docs/harness.md#interpreting-evidence).
+* Argus assigns at most eight independent reviewers to a file at once. On file-only Heimdallm reviews, **Concurrent reviewers** limits parallel work across files. With one model, a small, one-pass PR gets eight independent reviews and one final check, even with a limit of 128. Replies and active requests come from the runner. A verified path needs a complete set of independent answers and a final check for every piece. [How to read the counters](docs/harness.md#interpreting-evidence).
 * The service discards the live feed when the job ends. The saved run includes coverage, results and reported usage. [Review dashboard design](docs/review-workflow.md).
 
 ## Try the console

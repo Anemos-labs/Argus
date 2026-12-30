@@ -89,13 +89,14 @@ function describe(system,project,p,example) {
   const share = !restricted ? 'Argus can post a walkthrough and confirmed findings on GitHub.' :
     !p.githubReports ? 'Findings stay in Argus unless you approve a separate report.' :
       system.githubThreads ? 'Approval allows a summary and eligible inline discussions.' : 'Approval allows a summary on GitHub.';
+  const readers = p.external && system.runtime==='file-only' ? 'Up to '+fmt(Number(p.team))+' at once · 8 max per file' : '8 workers per pass';
   const spending = p.external ? 'Heimdallm · $'+Number(p.budget).toFixed(2)+' budget per review. In-flight requests can exceed it.' :
     'Uses your ChatGPT plan. No dollar cap applies.';
   return [
     h('div','preview-verdict',badge(reserved?'No free starts at last check':result.title,result.held || reserved?'amber':result.unattended?'blue':'neutral'),
       h('p','',result.detail),cap),
     !result.held && h('ol','preview-steps',
-      step('engine',capitalize(p.depth)+' · '+fmt(Number(p.team))+' workers · '+fmt(Number(p.timeoutMinutes))+' min',spending),
+      step('engine',capitalize(p.depth)+' · '+readers+' · '+fmt(Number(p.timeoutMinutes))+' min',spending),
       step(restricted && !p.githubReports ? 'lock':'reviews',restricted && !p.githubReports ? 'No automatic PR comments':'GitHub comments',share),
       step('shield',p.gate==='off'?'Merge check off':p.strict?'Strict merge check':'Merge check on',check+
         (p.gate==='off'?'':concerns+' Coverage, rules and discussion requirements still apply.'))),

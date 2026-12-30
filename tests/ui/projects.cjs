@@ -432,7 +432,8 @@ test('adding a second organization keeps the first project policy and requires e
   await page.getByRole('heading',{name:existing.repo,exact:true}).waitFor();
   await role(page,'Edit settings').click();
   assert.equal(await option(policy,signed).isChecked(),true);
-  assert.equal(await policy.getByLabel('Workers per review').inputValue(),'12');
+  assert.equal(await policy.getByLabel('Concurrent reviewers').inputValue(),'12');
+  assert.equal(await policy.getByLabel('Concurrent reviewers').isVisible(),false);
   assert.equal(await policy.getByLabel('GitHub merge check').inputValue(),'high');
   assert.deepEqual(state.projects,[existing,second]);
   assert.deepEqual(calls,[installationLookup,discovery,
@@ -1204,34 +1205,32 @@ test('an existing watch preserves provider and worker settings when the project 
 test('large Heimdallm teams share a total and switching to Astra never silently resizes it', async t => {
   const models=['heimdallm/synthetic/a','heimdallm/synthetic/b','heimdallm/synthetic/c'];
   const {page,dialog,edit,calls}=await setup(t,{},{heimdallm:true});
-  const team=dialog.getByRole('spinbutton',{name:'Workers per review',exact:true});
+  const team=dialog.getByRole('spinbutton',{name:'Concurrent reviewers',exact:true});
   const provider=dialog.getByLabel('Review provider');
   const panel=dialog.getByRole('checkbox',{name:/Independent reviewer sessions/});
   const save=role(dialog,'Save settings');
   await edit();
-  assert.equal(await team.getAttribute('max'),'32');
+  assert.equal(await team.count(),0);
+  await dialog.getByText(/8 reviewers per pass/).waitFor();
   await panel.check();
-  await team.fill('33');
-  await save.click();
-  assert.deepEqual(calls,[]);
-  assert.equal(await team.getAttribute('aria-invalid'),'true');
   await provider.selectOption('heimdallm');
   assert.equal(await panel.isDisabled(),true);
-  assert.equal(await team.inputValue(),'33');
+  assert.equal(await team.inputValue(),'8');
+  await dialog.getByText(/Up to 8 reviewers per file at a time/).waitFor();
   assert.equal(await team.getAttribute('max'),'256');
   assert.equal(await team.getAttribute('min'),'8');
   const ids=dialog.getByLabel('Heimdallm model ID');
   await ids.first().fill(models[0]);
   await team.fill('256');
-  await dialog.getByText('256 workers',{exact:true}).waitFor();
+  await dialog.getByText('256 slots',{exact:true}).waitFor();
   for (const model of models.slice(1)) {
     await role(dialog,'Add model').click();
     await ids.last().fill(model);
   }
-  await dialog.getByText('256 workers across 3 models',{exact:true}).waitFor();
+  await dialog.getByText('256 slots across 3 models',{exact:true}).waitFor();
   await dialog.getByText(/All models share one timeout and one budget/).waitFor();
-  assert.equal(await dialog.getByText('86 workers',{exact:true}).count(),1);
-  assert.equal(await dialog.getByText('85 workers',{exact:true}).count(),2);
+  assert.equal(await dialog.getByText('86 slots',{exact:true}).count(),1);
+  assert.equal(await dialog.getByText('85 slots',{exact:true}).count(),2);
   for (const invalid of ['7','257','8.5']) {
     await team.fill(invalid);
     await save.click();
@@ -1245,20 +1244,17 @@ test('large Heimdallm teams share a total and switching to Astra never silently 
   assert.equal(await team.inputValue(),'256');
   assert.equal(await team.getAttribute('max'),'256');
   await provider.selectOption('astra');
-  await dialog.getByText(/Astra supports 8–32 workers/).waitFor();
-  assert.equal(await team.getAttribute('max'),'32');
-  assert.equal(await team.inputValue(),'256');
-  await save.click();
+  await dialog.getByText(/Saving with Astra replaces the 256 limit with 8/).waitFor();
+  assert.equal(await team.count(),0);
   assert.equal(calls.length,1);
   await provider.selectOption('heimdallm');
   assert.equal(await team.inputValue(),'256');
   assert.equal(await team.evaluate(input=>input.validity.valid),true);
   assert.deepEqual(await ids.evaluateAll(fields=>fields.map(field=>field.value)),models);
   await provider.selectOption('astra');
-  await team.fill('32');
   await panel.check();
   await submit(page,'Save settings');
-  assert.deepEqual(calls,[saved({models,team:256}),saved({team:32,panel:true})]);
+  assert.deepEqual(calls,[saved({models,team:256}),saved({team:8,panel:true})]);
 });
 
 test('a disconnected provider permits pausing with saved models but cannot accept a new model', async t => {
@@ -1571,11 +1567,11 @@ test('edited sections track unsaved inputs and protect against accidental dismis
   await submit(page,'Cancel');
   await edit();
   await page.setViewportSize({width:320,height:640});
-  await dialog.getByLabel('Workers per review').fill('16');
+  await dialog.getByLabel('Timeout (minutes)').fill('16');
   assert.deepEqual(await edits.allTextContents(),['Models']);
   await discardPolicy(page);
   await edit();
-  assert.equal(await dialog.getByLabel('Workers per review').inputValue(),'8');
+  assert.equal(await dialog.getByLabel('Timeout (minutes)').inputValue(),'90');
   assert.deepEqual(calls,[]);
 });
 

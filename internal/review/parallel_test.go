@@ -14,6 +14,66 @@ import (
 	"github.com/anemos-labs/argus/internal/harness"
 )
 
+func TestFileLimitAcrossPrivateAndPublicReviews(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		lines      int
+		manualOnly bool
+	}{
+		{"private automatic", 37, false},
+		{"public manual", 37, true},
+		{"multiple sections of one file", 2100, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const path = "docs/guide.md"
+			dir, base, head := replayHistory(t, replaySnapshot{path: strings.Repeat("Earlier guidance.\n", 18)}, replaySnapshot{path: strings.Repeat("Updated guidance.\n", tc.lines)})
+			d, err := changes.ReadReview(t.Context(), dir, base, head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			passes, c := planPasses(d, batchPathBytes)
+			if len(passes) == 0 || (len(passes) == 1) != (tc.lines == 37) {
+				t.Fatal("wrong fixture size")
+			}
+			out := Outcome{Head: head, Base: base, Restricted: tc.manualOnly}
+			cfg := Config{Team: 128, Models: []string{"heimdallm/example/a"}, FileOnly: true, Work: t.TempDir(), Depth: "deep", Budget: 4, Timeout: time.Minute}
+			rn := Runner{Cfg: cfg.forReview(&out)}
+			if !rn.Cfg.nativeBatch() || rn.Cfg.Team != 128 {
+				t.Fatal("wrong scheduling mode or lost project limit")
+			}
+			var calls []int
+			launch := func(_ context.Context, h harness.Config, _, _, src, _, _ string, goals []string) ([]string, harness.Stats, error) {
+				if len(goals) > 8 || h.Slots > 8 || !h.EvidenceOnly || src == dir {
+					t.Error("excessive or unconfined review work")
+				}
+				calls = append(calls, len(goals))
+				answers := make([]string, len(goals))
+				for i := range answers {
+					answers[i] = `{"checked":["docs/guide.md"],"findings":[]}`
+				}
+				return answers, harness.Stats{Workers: len(goals)}, nil
+			}
+			result, err := rn.parallelPasses(t.Context(), dir, base, &out, passes, c, &Report{Base: base, Commit: head, Phase: "done"},
+				map[string]int{path: len(passes)}, false, func(string) {}, launch)
+			if err != nil || !complete(result) || out.Coverage.Verified != 1 || out.Restricted != tc.manualOnly ||
+				len(calls) != len(passes)*2 || out.Workers != len(passes)*8 {
+				t.Fatalf("unexpected coverage or roster: %v, %v", calls, err)
+			}
+			for i, n := range calls {
+				if i%2 == 0 && n != 8 || i%2 == 1 && n != 1 {
+					t.Fatal("expected eight independent readers then one verifier")
+				}
+			}
+		})
+	}
+	for _, cfg := range []Config{{Team: 32, FileOnly: true}, {Team: 32, FileOnly: true, Panel: true}, {Team: 128, Models: []string{"heimdallm/example/a"}}} {
+		if cfg.forReview(&Outcome{}).Team != 8 || cfg.Team == 8 {
+			t.Fatal("serial pass amplified work or changed project policy")
+		}
+	}
+}
+
 func TestBatchAllocation(t *testing.T) {
 	for team := 8; team <= 256; team++ {
 		for models := 1; models <= 8; models++ {

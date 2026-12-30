@@ -79,18 +79,28 @@ function workerError(total, external) {
     ' workers. Enter a whole number in this range before saving.';
 }
 
-function readWorkers(data) {
+function readWorkers(data,project) {
+  // Keep existing limits on unrelated edits. A switch from a large
+  // Heimdallm roster to Astra has its own visible notice below.
+  if (!data.has('team')) return data.get('provider')==='astra' && project.team>32 ? 8 : project.team;
   const total = Number(data.get('team'));
   const error = workerError(total,data.get('provider') === 'heimdallm');
   if (error) throw new Error(error);
   return total;
 }
 
-export function modelList(p) {
+const parallelReview = (system,p) => system.runtime==='file-only' && p.models?.length>0;
+const teamSummary = (system,p) => parallelReview(system,p) ?
+  'Up to 8 reviewers per file · '+fmt(p.team)+' total at once' : '8 reviewers per pass';
+const allocationLabel = (count,parallel) => fmt(count)+(parallel ? count===1?' slot':' slots' : count===1?' worker':' workers');
+
+export function modelList(p,system) {
   if (!p.models?.length) return h('span', '', 'Astra 6.3 · Medium');
   return h('ul', 'model-list', p.models.map((id, i) => {
-    const count = workersAt(p.team, p.models.length, i);
-    return h('li', '', h('code', '', id), muted(count + (count === 1 ? ' worker' : ' workers')));
+    const parallel = system ? parallelReview(system,p) : p.coverage?.parallel;
+    if (!parallel && !system) return h('li', '', h('code', '', id));
+    const count = workersAt(parallel ? p.team : 8, p.models.length, i);
+    return h('li', '', h('code', '', id), muted(allocationLabel(count,parallel)));
   }));
 }
 
@@ -206,12 +216,13 @@ function providers(ctx, project, team, range) {
   const allocation = h('small', {id:'worker-allocation',role:'status','aria-atomic':'true'});
   const subscription = h('div', 'model-settings',
     (!ctx.system.engine || ctx.system.offline) && note(providerHelp(ctx,'astra',true),'amber'),
-    h('small', '', 'All workers use Astra 6.3 at medium effort. The timeout limits subscription use. Dollar caps do not apply.'));
+    h('small', '', 'Eight reviewers use Astra 6.3 at medium effort. The timeout limits subscription use. Dollar caps do not apply.'),
+    project.team>32 && note('Saving with Astra replaces the '+fmt(project.team)+' limit with 8. Switch back before saving to keep your draft.','amber'));
   const external = h('div', 'model-settings',
     (!ctx.system.heimdallm || ctx.system.offline) && note(providerHelp(ctx,'heimdallm',true),'amber'),
     note('Heimdallm receives review context, including code and eligible memories. Model usage can incur external charges.', 'amber'),
-    h('small', '', 'Add 1–8 unique model IDs. Each model uses its default effort. Workers split evenly, with extras assigned from the top.'),
-    h('small', '', 'On file-only deployments, this limits simultaneous assignments. Each free slot takes the next assignment. Small changes may need fewer workers. All models share one timeout and one budget per review. Larger teams can spend the budget faster.'),
+    h('small', '', 'Add 1–8 unique models. Each uses its default effort. Argus divides work evenly, starting at the top.'),
+    h('small', '', 'All models share one timeout and one budget per review. Each model checks the results separately.'),
     rows, actions(add,browse));
   const input = team.querySelector('input');
   input.setAttribute('aria-describedby',range.id+' '+allocation.id);
@@ -221,15 +232,15 @@ function providers(ctx, project, team, range) {
     external.hidden = !selected;
     if (selected && !rows.childElementCount) append('');
     const size = rows.childElementCount;
-    const total = input.valueAsNumber;
-    // Changing provider changes validity only. Keep the operator's requested
-    // total intact until they explicitly edit it or restore the roster.
-    input.max = String(workerLimit(selected));
+    const parallel = selected && ctx.system.runtime==='file-only';
+    input.disabled = team.hidden = !parallel;
+    const total = parallel ? input.valueAsNumber : 8;
+    input.max = '256';
     const error = workerError(total,selected);
     input.setAttribute('aria-invalid',String(Boolean(error)));
-    range.textContent = (selected ? 'Heimdallm' : 'Astra') + ' · 8–' + input.max + ' total';
+    range.textContent = parallel ? '8–256 across files. Up to 8 reviewers per file at a time. A higher limit helps larger PRs and can spend the budget faster.' : '8 reviewers per pass. One pass at a time.';
     range.className = allocation.className = error ? 'red' : '';
-    const description = error || (selected ? fmt(total)+' workers '+
+    const description = error || (selected ? allocationLabel(total,parallel)+' '+
       (size === 1 ? 'on one model' : 'across '+size+' models') : '');
     allocation.hidden = !error && !selected;
     // Editing an ID also updates availability. Announce only a changed split.
@@ -238,7 +249,7 @@ function providers(ctx, project, team, range) {
       row.querySelector('input').disabled = !selected;
       row.querySelector('button').disabled = size === 1;
       const count = workersAt(total,size,index);
-      row.querySelector('small').textContent = input.validity.valid ? count + (count === 1 ? ' worker' : ' workers') : '—';
+      row.querySelector('small').textContent = input.validity.valid ? allocationLabel(count,parallel) : '—';
     }
     add.disabled = size >= 8;
     if (browse) browse.disabled = size >= 8 && [...rows.querySelectorAll('input')].every(id => id.value.trim());
@@ -454,8 +465,8 @@ export function runDialog(ctx, project, map = false, number = null, previous = n
     summary.replaceChildren(
       h('strong', 'inline', icon(map ? 'branch' : 'engine'), map ? selected.branch : selected.panel ? 'Independent panel review' : capitalize(selected.depth) + ' review'),
       h('p', '', map ? 'Index the default branch and check memory evidence at its current commit. No PR comments are posted.' :
-        selected.team + ' workers · ' + selected.timeoutMinutes + ' min timeout'));
-    if (!map) summary.append(modelList(selected), h('small', '', selected.models?.length ?
+        teamSummary(ctx.system,selected) + ' · ' + selected.timeoutMinutes + ' min timeout'));
+    if (!map) summary.append(modelList(selected,ctx.system), h('small', '', selected.models?.length ?
       'External processing through Heimdallm · All models share the timeout and $' + fmt(selected.budget) + ' budget.' :
       'ChatGPT subscription · dollar caps do not apply'));
     if (!map && ctx.system.runtime === 'file-only') summary.append(h('small','', 'File-only · ',fileOnlyInfo));
@@ -866,7 +877,7 @@ function modeCell(ctx, project, warning, overdue) {
 }
 
 export function editProject(ctx, project, startAt) {
-  const team = numberField('Workers per review', 'team', project.team, 8, workerLimit(Boolean(project.models?.length)));
+  const team = numberField('Concurrent reviewers', 'team', project.team, 8, 256);
   const range = h('small',{id:'worker-range'});
   const depth = select('Review depth', [['survey','Survey'],['standard','Standard'],['deep','Deep']],
     project.depth, null, {name:'depth'});
@@ -888,7 +899,7 @@ export function editProject(ctx, project, startAt) {
     if (!eligible) panelToggle.checked = false;
     sessionHelp.textContent = eligible
       ? 'Experimental. Run up to eight sessions at once, then a separate coordinator. Each worker gets its own review focus and selected code excerpts.'
-      : 'Available only with Astra at standard depth. The current settings use delegated workers.';
+      : 'Available only with Astra at standard depth.';
   }
   depth.addEventListener('change', explainSessions);
   provider.addEventListener('change', explainSessions);
@@ -925,7 +936,7 @@ export function editProject(ctx, project, startAt) {
   const layout=h('div','policy-layout',h('div','policy-fields',identity,review,limits,safeguards,rules));
   const dialog = formDialog('Review settings', layout, 'Save settings', data => ctx.change(projectPath(project) + '/settings', {
     enabled: data.has('enabled'), ...readMode(ctx,project,data), ...readAutomation(ctx,project,data), depth: data.get('depth'),
-    team: readWorkers(data), budget: data.has('budget') ? Number(data.get('budget')) : project.budget,
+    team: readWorkers(data,project), budget: data.has('budget') ? Number(data.get('budget')) : project.budget,
     timeoutMinutes: Number(data.get('timeoutMinutes')), memoryDays: Number(data.get('memoryDays')),
     gate: readGate(data), rules: readRules(data), models:readModels(ctx,project,data),
     ...readFixturePaths(ctx,project,data),
@@ -1012,8 +1023,8 @@ function projectDetail(ctx, p) {
           setting('Review mode', reviewModes[savedMode(p)]),
           setting('Signed commands', commandStatus(ctx.system,p))),
         group('Models','engine','Models and limits','Edit models',
-          setting('Models', modelList(p)),
-          setting('Review depth', capitalize(p.depth)), setting('Workers', fmt(p.team)),
+          setting('Models', modelList(p,ctx.system)),
+          setting('Review depth', capitalize(p.depth)), setting('Reviewers', teamSummary(ctx.system,p)),
           setting('Sessions', p.panel ? 'Independent panel' : p.models?.length && ctx.system.runtime==='file-only' ? 'Parallel reviews' : 'Delegated'),
           p.models?.length ? setting('Budget per review', '$' + fmt(p.budget)) : setting('Billing', 'ChatGPT subscription'),
           setting('Timeout', p.timeoutMinutes + ' min')),
@@ -1058,7 +1069,7 @@ function directoryRow(ctx,{p,provider,warning,overdue,states}) {
     h('div','stack',modeCell(ctx,p,warning,overdue),
       review && states.includes('capped') && h('small','','Manual reviews are outside this daily limit.')),
     h('div','stack',capitalize(p.depth)+' · '+provider,
-      h('small','',fmt(p.team)+' workers · '+fmt(p.timeoutMinutes)+' min'),
+      h('small','',teamSummary(ctx.system,p)+' · '+fmt(p.timeoutMinutes)+' min'),
       h('small','','Merge check · '+gateLabel(p.gate)),
       strictGate(p.gate) && h('small','amber','Unconfirmed concerns at this level also block.')),
     h('div','stack',h('small','','Code map · ',p.mapAt ? relative(p.mapAt) : 'Not built'),

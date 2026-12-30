@@ -770,7 +770,7 @@ export function reviewDetail(ctx, id) {
       panel('Run details', null, h('dl', 'settings-list',
         item('Trigger', run.reason || '—'), item('Started', date(run.startedAt)), item('Finished', date(run.finishedAt)),
         item('Duration', runDuration(run)), run.number > 0 && item('Review policy', (run.panel ? 'Independent panel' : capitalize(run.depth)) +
-          (run.team>0 ? ' · ' + fmt(run.team) + ' workers' : '')))),
+          (run.team>0 ? ' · '+fmt(run.team)+(run.coverage?.parallel ? ' concurrent slots' : ' worker limit') : '')))),
       panel('Code context', run.map && anchor('map/' + encodeURIComponent('run:' + run.id), 'Explore map', 'text-link'),
         h('dl', 'settings-list', run.baseRef && item('Base branch', h('bdi','',run.baseRef)),
           item('Base', hash(run.base || run.map?.base)), item('Head', hash(run.head || run.map?.head)),

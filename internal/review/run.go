@@ -315,7 +315,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 			if j.CommentID != 0 {
 				_ = gh.React(ctx, j.Repo, j.CommentID, "eyes")
 			}
-			walk = rn.walkthrough(ctx, gh, j, nil, fmt.Sprintf("Reviewing %s with %d agents at %s depth.", short(pr.Head.SHA), rn.Cfg.Team, rn.Cfg.Depth))
+			walk = rn.walkthrough(ctx, gh, j, nil, fmt.Sprintf("Reviewing %s at %s depth with up to %d independent reviewers per file.", short(pr.Head.SHA), rn.Cfg.Depth, readersPerFile))
 		}
 	} else {
 		out.Head, out.Base = trusted, trusted

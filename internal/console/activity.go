@@ -57,17 +57,22 @@ type liveGroup struct {
 // Service.mu protects membership only. Worker callbacks never take it.
 // A state request can copy the small live view while holding Service.mu.
 type runActivity struct {
-	mu   sync.Mutex
-	team int
-	view liveActivity
+	mu       sync.Mutex
+	team     int
+	parallel bool
+	view     liveActivity
 }
 
 func newRunActivity(ctx context.Context, cfg review.Config, pr bool, start time.Time) *runActivity {
+	// History retains the original project limit. Display only the
+	// effective live roster for this dispatch.
+	cfg.Team = cfg.PRWorkerLimit()
 	deadline := start.Add(cfg.Timeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d.UTC()
 	}
 	groups := []liveGroup{}
+	parallel := cfg.FileOnly && len(cfg.Models) > 0 && !cfg.Panel
 	switch {
 	case !pr:
 		// Index-only jobs never start model sessions.
@@ -79,12 +84,16 @@ func newRunActivity(ctx context.Context, cfg review.Config, pr bool, start time.
 		groups = append(groups, liveGroup{Label: "Coordinator"})
 	case len(cfg.Models) > 0:
 		for i, model := range cfg.Models {
-			groups = append(groups, liveGroup{Label: model, Expected: harness.GroupSize(cfg.Team, len(cfg.Models), i)})
+			expected := 0
+			if !parallel {
+				expected = harness.GroupSize(cfg.Team, len(cfg.Models), i)
+			}
+			groups = append(groups, liveGroup{Label: model, Expected: expected})
 		}
 	default:
 		groups = append(groups, liveGroup{Label: "Astra 6.3", Expected: cfg.Team})
 	}
-	return &runActivity{team: cfg.Team, view: liveActivity{Stage: "access", Since: start, Deadline: deadline, Groups: groups}}
+	return &runActivity{team: cfg.Team, parallel: parallel, view: liveActivity{Stage: "access", Since: start, Deadline: deadline, Groups: groups}}
 }
 
 func (a *runActivity) stage(stage string) {
@@ -104,7 +113,9 @@ func (a *runActivity) stage(stage string) {
 			if v.Stage == "synthesis" {
 				expected = harness.GroupSize(a.team, len(v.Groups), i)
 			}
-			if stage == "synthesis" {
+			// Parallel assignments are reported by the dispatcher. The
+			// project's concurrency ceiling cannot predict their count.
+			if a.parallel || stage == "synthesis" {
 				expected = 0
 			}
 			v.Groups[i] = liveGroup{Label: g.Label, Expected: expected}
