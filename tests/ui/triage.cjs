@@ -533,3 +533,224 @@ test('unconfirmed GitHub delivery keeps the report, links the check and stays in
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.deepEqual(calls,[{method:'GET',target:'/api/projects/p1/pull-status',data:null}]);
 });
+
+function titledQueue() {
+  const state=fixture();
+  state.system.pullStatus=true;
+  const finding={severity:'high',title:'Guest orders lose the address',line:21,confirms:2,path:'src/address.ts'};
+  const charge={severity:'critical',title:'A refund goes to the wrong account',line:9,confirms:4,path:'src/refund.ts'};
+  const failed={gateConclusion:'failure',checkDecision:{mode:'high',reason:'finding'}};
+  state.runs=[
+    run('guest',32,1,{...failed,findings:[finding]}),
+    run('card',320,3,{...failed,findings:[finding,charge],baseRef:'release-7'}),
+    run('other',32,4,{projectId:'p2',repo:state.projects[1].repo,status:'partial',
+      gateConclusion:'neutral',checkDecision:{mode:'all',reason:'incomplete'},
+      coverage:{paths:3,verified:2,omissions:[{path:'src/ship.ts',reason:'unverified',cause:'readers'}]}}),
+    run('archive',77,5,{gateConclusion:'success',findings:[]}),
+    run('older',32,6,{...failed,findings:[{...charge,title:'Earlier issue'}],head:'f'.repeat(40)})
+  ];
+  const titles={guest:'Guest checkout',card:'Save a card at checkout',other:'Schedule delivery',archive:'Print receipts'};
+  const respond=({target})=>({json:{pulls:state.runs.filter(r=>titles[r.id] && target==='/api/projects/'+r.projectId+'/pull-status')
+    .map(({id,number,head,base,baseRef})=>({number,head,base,baseRef,title:titles[id],state:id==='archive'?'merged':'open'}))}});
+  return {state,titles,respond};
+}
+
+test('queue search combines exact PR links, titles and evidence and keeps keyboard navigation scoped',async t=>{
+  const {page,calls}=await session(t,titledQueue());
+  const panel=queue(page);
+  await panel.getByText('Schedule delivery').waitFor();
+  await panel.getByText('Guest checkout').waitFor();
+  assert.deepEqual(await ids(page),['card','guest','other']);
+  assert.match(await reports(page).first().innerText(),/refund goes to the wrong account/);
+  assert.match(await reports(page).last().innerText(),/src\/ship.ts .*Too few independent/);
+  assert.doesNotMatch(await panel.innerText(),/Earlier issue|Print receipts/);
+  const input=panel.getByRole('searchbox',{name:'Search review queue'});
+  for (const [term,expected] of [
+    ['#32',['guest','other']],['LYRA/merchant#032',['guest']],
+    ['https://github.com/Atlas/client/pull/32/files?x=foo#bar',['other']],
+    ['checkout addrEss.ts:21',['card','guest']],['release-7 refund',['card']],
+    ['guest orders',['card','guest']],['ship.ts',['other']],['earlier issue',[]]
+  ]) {
+    await input.fill(term);
+    assert.deepEqual(await ids(page),expected,term);
+    assert.equal(await filter(page,'all').locator('span').textContent(),String(expected.length));
+    assert.equal(await input.evaluate(el=>el===document.activeElement),true);
+  }
+  await input.press('Escape');
+  assert.equal(await input.inputValue(),'');
+  await input.fill('checkout');
+  await filter(page,'incomplete').click();
+  await panel.getByText(/Matches found in other categories/).waitFor();
+  await role(panel,'Clear queue filters').click();
+  assert.equal(await input.inputValue(),'');
+  assert.deepEqual(await ids(page),['card','guest','other']);
+  await input.fill('checkout');
+  await input.press('ArrowDown');
+  assert.ok(await reports(page).first().evaluate(el=>el===document.activeElement));
+  await page.keyboard.press('Enter');
+  const nav=page.getByRole('group',{name:'Queue navigation'});
+  await nav.getByText('1 of 2').waitFor();
+  await link(nav,'Next PR').click();
+  await nav.getByText('2 of 2').waitFor();
+  await page.locator('.heading .review-title').filter({hasText:'Guest checkout'}).waitFor();
+  assert.equal(await link(nav,'Next PR').count(),0);
+  await link(nav,'Review queue').click();
+  await input.waitFor();
+  assert.deepEqual(await ids(page),['card','guest']);
+  assert.equal(await input.inputValue(),'checkout');
+  await input.fill('refund');
+  await input.press('Enter');
+  await heading(page,'Lyra/merchant #320').waitFor();
+  assert.equal(calls.length,2);
+  assert.ok(calls.every(call=>call.method==='GET' && call.target.endsWith('/pull-status')));
+});
+
+test('queue carries a private search to history and back without putting it in a URL',async t=>{
+  const {page,calls}=await session(t,titledQueue());
+  const input=queue(page).getByLabel('Search review queue');
+  await queue(page).getByText('Guest checkout').waitFor();
+  await input.fill('print receipts');
+  await queue(page).getByText(/No matching PRs in this queue/).waitFor();
+  await link(queue(page),'Search all reviews').click();
+  const history=page.getByLabel('Search runs');
+  await history.waitFor();
+  assert.equal(await history.inputValue(),'print receipts');
+  assert.equal(await page.locator('.runs-table tbody tr').count(),1);
+  await page.locator('.runs-table').getByText('Print receipts').waitFor();
+  await page.getByText('PR merged',{exact:true}).waitFor();
+  assert.ok(page.url().endsWith('#/reviews?scope=all'));
+  await page.goBack();
+  await input.waitFor();
+  assert.ok(await input.evaluate(el=>el===document.activeElement));
+  assert.equal(await input.inputValue(),'print receipts');
+  assert.doesNotMatch(page.url(),/receipts/);
+  await role(queue(page),'Clear queue search').click();
+  await input.fill('schedule');
+  await page.getByLabel('Organization',{exact:true}).first().selectOption('Lyra');
+  assert.equal(await input.inputValue(),'');
+  await page.keyboard.press('Control+k');
+  const query=page.getByLabel('Search console');
+  await query.fill('schedule');
+  await page.getByText('No matches in this workspace.').waitFor();
+  await query.fill('save card');
+  const result=page.locator('.result');
+  assert.equal(await result.count(),1);
+  assert.match(await result.innerText(),/Save a card at checkout/);
+  await query.press('Enter');
+  await heading(page,'Lyra/merchant #320').waitFor();
+  assert.doesNotMatch(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage])),/receipts|checkout|schedule/i);
+  assert.equal(calls.length,2);
+});
+
+test('PR titles are optional text and long titles stay usable at phone width',async t=>{
+  const setup=titledQueue();
+  const title='ترقية <button>Home</button> '+ 'A'.repeat(840);
+  setup.titles.guest='\u202e\t'+title;
+  setup.titles.card={text:'unsupported'};
+  setup.titles.other='B'.repeat(1025);
+  const {page,calls}=await session(t,setup);
+  await page.getByLabel('Color theme').selectOption('system');
+  await page.setViewportSize({width:320,height:828});
+  const panel=queue(page);
+  await panel.getByText(title,{exact:true}).waitFor();
+  await reports(page).last().getByText('Atlas/client #32').waitFor();
+  assert.equal(await panel.locator('.triage-title').count(),1);
+  assert.equal(await panel.locator('a button').count(),0);
+  assert.doesNotMatch(await panel.textContent(),/unsupported|BBBBB|\u202e|unknown/);
+  assert.equal(await panel.locator('.triage-title bdi').textContent(),title);
+  const search=panel.getByLabel('Search review queue');
+  await search.fill('#32');
+  await page.evaluate(axe.source);
+  for(const colorScheme of ['light','dark']){
+    await page.emulateMedia({colorScheme});
+    await page.waitForFunction(scheme=>document.documentElement.dataset.scheme===scheme,colorScheme);
+    assert.deepEqual(await auditLayout(page),[]);
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  }
+  await reports(page).first().click();
+  await page.locator('.heading .review-title').waitFor();
+  assert.equal(await page.locator('.heading .review-title').textContent(),title);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.equal(calls.length,2);
+});
+
+test('refreshing PR metadata can rename a PR without reusing the title when the read fails',async t=>{
+  const setup=titledQueue();
+  setup.state.runs=setup.state.runs.filter(r=>r.id==='guest');
+  const read=setup.respond;
+  let unavailable=false;
+  const {page,calls}=await session(t,{...setup,respond:call=>unavailable?{status:502,json:{}}:read(call)});
+  const panel=queue(page);
+  await panel.getByText('Guest checkout').waitFor();
+  const now=Date.now();
+  setup.titles.guest='Save a guest order';
+  await page.clock.setFixedTime(new Date(now+45000));
+  await role(page,'Refresh state').click();
+  await panel.getByText('Save a guest order').waitFor();
+  assert.doesNotMatch(await panel.innerText(),/Guest checkout/);
+  unavailable=true;
+  await page.clock.setFixedTime(new Date(now+90000));
+  await role(page,'Refresh state').click();
+  await panel.getByText('PR status unknown').waitFor();
+  assert.doesNotMatch(await panel.innerText(),/Save a guest order|Guest checkout/);
+  assert.deepEqual(await ids(page),['guest']);
+  assert.equal(calls.length,3);
+  assert.ok(calls.every(c=>c.method==='GET' && c.target==='/api/projects/p1/pull-status'));
+});
+
+test('saved issues use the recorded rule or the most serious confirmed finding that could block',async t=>{
+  const setup=titledQueue();
+  const [guest,card,other]=setup.state.runs;
+  guest.checkDecision={mode:'high',reason:'rules'};
+  guest.policyFailures=[{name:'Service changes need tests',path:raw,reason:raw}];
+  const [high,critical]=card.findings;
+  card.findings=[{...high,severity:'low',title:'Below threshold'},{...critical,confirms:1,title:raw},high];
+  other.coverage.omissions=[{reason:'withheld',path:'../'+raw,cause:raw}];
+  const {page}=await session(t,setup);
+  const panel=queue(page);
+  await panel.getByText('Service changes need tests').waitFor();
+  await panel.getByText(/2 of 3 files verified/).waitFor();
+  await panel.getByText('Guest orders lose the address').waitFor();
+  assert.doesNotMatch(await panel.innerText(),new RegExp(raw+'|Below threshold'));
+  await filter(page,'high').click();
+  assert.equal(await panel.getByText('Guest orders lose the address').count(),2);
+  assert.equal(await panel.getByText('Service changes need tests').count(),0);
+});
+
+test('a late title fills an active search and preserves the selection even during composition',async t=>{
+  const setup=titledQueue();
+  let finish;
+  const {page,calls}=await session(t,{...setup,respond:call=>call.target.includes('p2') ?
+    new Promise(resolve=>{finish=()=>resolve(setup.respond(call));}) : setup.respond(call)});
+  await queue(page).getByText('Guest checkout').waitFor();
+  const input=queue(page).getByLabel('Search review queue');
+  await input.fill('schedule');
+  await input.evaluate(el=>el.setSelectionRange(2,5));
+  await input.dispatchEvent('compositionstart');
+  const returned=page.waitForResponse(/p2\/pull-status/);
+  finish();
+  await returned;
+  await input.dispatchEvent('compositionend');
+  await queue(page).getByText('Schedule delivery').waitFor();
+  assert.deepEqual(await input.evaluate(el=>[el===document.activeElement,el.selectionStart,el.selectionEnd]),[true,2,5]);
+  assert.deepEqual(await ids(page),['other']);
+  assert.equal(calls.length,2);
+});
+
+test('a late status reply fills an already open command search without triggering a review',async t=>{
+  const setup=titledQueue();
+  let finish;
+  const {page,calls}=await session(t,{...setup,respond:call=>call.target.includes('p1') ?
+    new Promise(resolve=>{finish=()=>resolve(setup.respond(call));}) : setup.respond(call)});
+  await queue(page).getByText('Schedule delivery').waitFor();
+  await page.keyboard.press('Control+k');
+  const query=page.getByLabel('Search console');
+  await query.fill('save card');
+  await page.getByText('No matches in this workspace.').waitFor();
+  finish();
+  await page.locator('.result').getByText('Save a card at checkout').waitFor();
+  assert.ok(await query.evaluate(el=>el===document.activeElement));
+  await query.press('Enter');
+  await heading(page,'Lyra/merchant #320').waitFor();
+  assert.equal(calls.length,2);
+});

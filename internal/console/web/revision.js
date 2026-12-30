@@ -105,13 +105,18 @@ export function coverageCaution(run) {
 
 // Show only the local, screened path labels and fixed reason text. The server
 // can omit labels even when it counted the corresponding paths.
-export function coverageOmissions(run) {
-  const coverage = run.coverage;
-  if (!Array.isArray(coverage?.omissions)) return null;
-  const items = coverage.omissions.filter(item => omissionReasons.has(item?.reason) &&
+export function omittedPaths(coverage) {
+  if (!Array.isArray(coverage?.omissions)) return [];
+  return coverage.omissions.filter(item => omissionReasons.has(item?.reason) &&
     typeof item.path === 'string' && item.path.length && item.path.length <= 512 &&
     !/[<>:\\\p{C}]/u.test(item.path) && !/www\./i.test(item.path) &&
     item.path.split('/').every(part=>part && part!=='.' && part!=='..'));
+}
+export const omissionReason=item=>item.reason==='unverified' && gapReasons.get(item.cause) || omissionReasons.get(item.reason);
+
+export function coverageOmissions(run) {
+  const coverage = run.coverage;
+  const items = omittedPaths(coverage);
   if (!items.length) return null;
   const total = coverage.paths - coverage.verified;
   const shown = fmt(items.length) + (total > items.length ? ' of ' + fmt(total) : '');
@@ -126,11 +131,10 @@ export function coverageOmissions(run) {
     return h('a',{href,
       class:'omission-link',target:'_blank',rel:'noopener noreferrer',title},path);
   }
-  const reason=item=>item.reason==='unverified' && gapReasons.get(item.cause) || omissionReasons.get(item.reason);
   const inline=run.status==='partial' && run.number>0 && items.length===total && total<=3 &&
     items.every(item=>item.reason==='unverified' && (item.source || gapReasons.has(item.cause)));
   const list=h('ul',{class:'revision-categories',tabindex:inline?undefined:0,'aria-label':'Paths without verified coverage'},
-    items.map(item=>h('li','',location(item),h('span','',reason(item)))));
+    items.map(item=>h('li','',location(item),h('span','',omissionReason(item)))));
   if (inline) return {inline:h('div','coverage-omissions inline-gaps',list)};
   return {details:h('details','coverage-omissions discussion-details',
     h('summary','','Paths without verified coverage · ' + shown + ' shown'),

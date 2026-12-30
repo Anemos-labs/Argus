@@ -42,6 +42,7 @@ erasure of previously allocated disk blocks.
 | --- | --- |
 | Project registration and settings | Until removed, including while disabled. |
 | [Open PR lists](github-inbox.md#what-the-list-reads) | Titles and search text stay in the current browser view, including a direct trip to a saved report and back. Changing organizations or signing out clears the view. Argus saves no list in the catalog. |
+| [GitHub status and titles on saved reports](github-inbox.md#current-work-and-history) | The server reuses results in memory for up to 30 seconds for open PRs, two minutes for closed PRs and 15 minutes for merged PRs. These titles stay out of the catalog. Searches run in the current tab and clear on reload. |
 | [Local reports and checklists](local-check.md#open-an-offline-report) | Files remain on your device until you delete them. The console cannot remove them. Unsaved viewed marks reset when you reload the report. |
 | [Resolved discussion context](briefing.md#resolved-discussions) | Selected explanations are transient inputs to the configured provider when enabled. The run keeps counts and availability flags. Provider retention is separate. [File history](finding-history.md#see-earlier-findings-on-a-file) uses existing reviews and disappears with them. |
 | Review and map history | Up to 200 finished runs across all projects, newest admissions first. [Stage names, durations and round counts](operations.md#compare-review-stages) share the run’s lifetime. Unfinished jobs stay until completion or cancellation. Removing a project deletes all its runs. |

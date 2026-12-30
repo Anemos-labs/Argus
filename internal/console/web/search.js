@@ -1,7 +1,7 @@
 import {h, icon, anchor, button, modal, muted, capitalize} from './ui.js';
 import {blocked, editProject, runDialog} from './projects.js';
 import {checkLabel} from './revision.js';
-import {matchesRepo, pullReference} from './pullpicker.js';
+import {matchesRepo, pullReference} from './reviewsearch.js';
 import {findingShortcuts} from './findinginbox.js';
 import {inboxPath,openPath,canListPulls} from './reviewfilters.js';
 
@@ -11,7 +11,7 @@ function report(run) {
     name:run.repo + (run.number ? ' #'+run.number : ' · Code map'),
     key:run.number?'reviews':'map',target:'reviews/'+encodeURIComponent(run.id),
     detail:[run.head?.slice(0,8),check || capitalize(run.status)].filter(Boolean).join(' · '),
-    extras:[run.head,run.status].join(' '),
+    extras:[run.pullTitle,run.baseRef,run.head,run.status].join(' '),
     run
   };
 }
@@ -36,13 +36,13 @@ export function searchConsole(context,pages) {
       !ctx.demo && ctx.projects.length>0 && toggle),list),'search-dialog');
   const projects=ctx.projects.map(p=>({name:p.repo,key:'projects',project:p,
     target:'projects/'+encodeURIComponent(p.id),detail:'Project'}));
-  const runs=ctx.runs.map(report);
-  const shortcuts=findingShortcuts(ctx);
+  let runs=ctx.runs.map(report);
+  let shortcuts=findingShortcuts(ctx);
   const items=[
     ...Object.entries(pages).map(([key,[name]])=>({name,key,target:key,detail:'Page'})),
     {name:'Findings',key:'scan',target:inboxPath,detail:'Saved findings'},
     ...(canListPulls(ctx)?[{name:'Open PRs',key:'reviews',target:openPath,detail:'GitHub',extras:'pull requests needs review'}]:[]),
-    ...projects,...runs
+    ...projects
   ];
   function review(p,number) {
     return {name:number?'Review '+p.repo+' #'+number:'Review a PR · '+p.repo,key:'play',
@@ -73,6 +73,10 @@ export function searchConsole(context,pages) {
       button(name,()=>open(item),item.key,'result');
     if (item.target) el.addEventListener('click',()=>dialog.close());
     el.title=item.name;
+    if (item.run?.pullTitle) {
+      name.append(h('small','ellipsis result-title',h('bdi','',item.run.pullTitle)));
+      el.title+=' · '+item.run.pullTitle;
+    }
     if (item.location) {
       name.append(h('small','ellipsis',item.location));
       el.title+=' · '+item.location;
@@ -101,7 +105,7 @@ export function searchConsole(context,pages) {
         const haystack=[item.name,item.detail,item.extras].join(' ').toLowerCase();
         return words.every(word=>haystack.includes(word));
       };
-      results=commands?actions.filter(matches):items.filter(matches);
+      results=commands?actions.filter(matches):[...items,...runs].filter(matches);
       if (term && !commands) {
         const reports=new Set(results.map(item=>item.run));
         count=results.length;
@@ -120,6 +124,14 @@ export function searchConsole(context,pages) {
     if (!results.length) list.append(h('p','muted',commands?'No matching actions.':'No matches in this workspace.'));
   }
   input.addEventListener('input',filter);
+  dialog.addEventListener('pull-status',()=>{
+    const now=context();
+    if (!now || now.scope!==ctx.scope || ctx.sessionEpoch!==now.sessionEpoch || now.demo!==ctx.demo) return;
+    runs=now.runs.map(report);
+    shortcuts=findingShortcuts(now);
+    // Never replace a result under the keyboard cursor.
+    if (document.activeElement===input) filter();
+  });
   dialog.addEventListener('keydown',event=>{
     if (event.isComposing) return;
     const matches=[input,...list.querySelectorAll('.result')];

@@ -1,33 +1,36 @@
 .triage {container-type:inline-size}
 .triage .panel-top {padding-bottom:12px;min-height:0;flex-wrap:wrap}
 .triage .panel-top .inline {gap:6px 12px}
-.triage .panel-top select {font-size:12px;min-height:33px;padding:5px 9px}
 .triage .panel-top:only-child {padding-bottom:18px}
 .triage-scope {padding:0 var(--pad) 13px;color:var(--muted);font-size:12.5px}
 .triage-filters {display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;padding:0 var(--pad) 16px}
 .triage-filters button {
-  display:inline-flex;align-items:center;gap:6px;justify-content:space-between;padding:5px 8px;white-space:normal;
+  display:inline-flex;align-items:center;gap:4px;justify-content:center;padding:5px;white-space:normal;
   color:var(--soft);font-size:12px;font-weight:550;line-height:1.35;background:var(--raised);
   border:1px solid transparent;border-radius:7px;min-width:0;min-height:33px;text-align:left
 }
 .triage-filters button span {
-  font-size:11.5px;line-height:18px;min-width:18px;padding:0 4px;text-align:center;
-  border-radius:4px;background:var(--rail);color:var(--muted)
+  font-size:11.5px;line-height:18px;font-variant-numeric:tabular-nums;color:var(--muted)
 }
 .triage-filters button:hover {background:var(--hover);border-color:var(--control)}
 .triage-filters button[aria-pressed="true"] {color:var(--gold);border-color:color-mix(in srgb,var(--gold) 80%,var(--border));background:var(--gold-bg)}
-.triage-filters button[aria-pressed="true"] span {color:var(--gold);background:color-mix(in srgb,var(--gold) 13%,var(--gold-bg))}
+.triage-filters button[aria-pressed="true"] span {color:var(--gold)}
 .triage-list {list-style:none;padding:0}
 .triage-list li {border-top:1px solid var(--rule)}
 .triage-report {
-  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr) auto;align-items:center;
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.23fr) auto;align-items:center;
   gap:10px 18px;padding:12px var(--pad);font-size:13px;outline-offset:-3px
 }
 .triage-report:is(:hover,:focus-visible) {background:var(--raised)}
 .triage-report:is(:hover,:focus-visible) :is(strong,.triage-link) {color:var(--gold)}
 .triage-link {display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--soft)}
-.triage-id,.triage-task {display:grid;gap:4px;min-width:0}
+.triage-id,.triage-task {display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
 .triage-id strong {font-size:13.5px}
+.triage-title,.triage-task small {display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
+.triage-title {-webkit-line-clamp:2}
+.triage-title+.triage-reference {font-size:12px;color:var(--soft)}
+.triage-task small {-webkit-line-clamp:3}
+.triage-id .inline {gap:4px;font-variant-numeric:tabular-nums}
 .triage-id code {font-size:11.5px}
 .triage-task .inline {gap:5px}
 .triage-task .badge {white-space:normal;padding:4px 7px}
@@ -45,10 +48,12 @@
 }
 @container (max-width:595px) {
   .triage-report {grid-template-columns:minmax(0,1fr) auto;gap:8px;padding-block:14px}
-  .triage-link {grid-column:2;grid-row:1}
+  .triage-link {grid-column:2;grid-row:1;align-self:start;margin-top:2px}
   .triage-task {grid-column:1/-1}
-  .triage-id {display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px}
-  .triage-filters button {min-height:37px}
+  .triage-id {display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+  .triage-id:has(.triage-title) {grid-column:1/-1;grid-row:1}
+  .triage-title {flex:1 1 100%;padding-right:22px}
+  .triage-filters button {min-height:35px;flex-grow:1}
   .triage-pager .icon-button {width:36px;height:36px}
 }
 @container (max-width:423px) {
@@ -56,14 +61,21 @@
   .triage-scope {font-size:12px}
 }
 .queue-tools,.queue-nav {display:flex;gap:8px;align-items:center;min-width:0}
-.queue-tools select {min-width:0;max-width:min(24cqw,210px)}
+.queue-tools {padding:0 var(--pad) 10px;flex-wrap:wrap}
+.queue-tools select {min-width:0;max-width:min(26cqw,210px);padding:5px 9px;font-size:12.5px;min-height:36px}
+.queue-search {position:relative;flex:1 1 218px;min-width:0;display:flex;align-items:center}
+.queue-search input[type=search] {padding:6px 34px;font-size:13px;min-height:36px}
+.queue-search input::-webkit-search-cancel-button {display:none}
+.queue-search>.icon {position:absolute;left:11px;color:var(--muted);pointer-events:none}
+.queue-search .icon-button {position:absolute;right:2px;height:32px;width:32px}
 .queue-nav {justify-content:space-between;flex-wrap:wrap;font-size:13px}
 .queue-nav .back {margin-bottom:0}
 .queue-nav .actions {gap:8px}
 .triage-report:focus {outline:2px solid var(--gold);outline-offset:-2px}
 @container (max-width:620px) {
-  .queue-tools {flex:1 1 100%}
+  .queue-search {flex:1 1 100%}
   .queue-tools select {flex:1 1 50%;max-width:100%;width:0}
+  .queue-tools select:not(:only-of-type) {flex-basis:calc(50% - 4px)}
   .triage .panel-top .inline {flex-direction:row;align-items:center;gap:10px}
 }
 @media (max-width:540px) {

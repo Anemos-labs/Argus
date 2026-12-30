@@ -2,7 +2,7 @@ import {h,icon,anchor,button,heading,panel,select,badge,empty,note,hash,relative
 import {blocked,reviewNotice} from './projects.js';
 import {providerChanging,reviewStartHint} from './automation.js';
 import {reviewToolbar,openPath} from './reviewfilters.js';
-import {resultSearch} from './pullpicker.js';
+import {resultSearch} from './reviewsearch.js';
 import {localAction} from './localreport.js';
 import {reviewHistoryFor,validRunId,previewReview} from './revision.js';
 import {latestReviews,reviewTasks} from './triage.js';

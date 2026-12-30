@@ -40,11 +40,25 @@ function pullState(run) {
   const pr=item?.repo===run.repo && item.pulls?.get(run.number);
   const stale=pr?.state==='open' && ((run.head && run.head!==pr.head) ||
     (run.base && run.base!==pr.base) || (run.baseRef && run.baseRef!==pr.baseRef));
-  return {...run,pullState:stale?'outdated':pr?.state || (item?.checking?'checking':'unknown')};
+  // The label describes the PR on GitHub today, including on older reports.
+  // Keep it on this view only, outside the saved run and any review request.
+  // The activity feed replaces run.live between full dashboard refreshes.
+  return {...run,get live(){return run.live;},pullTitle:pr?.title,
+    pullState:stale?'outdated':pr?.state || (item?.checking?'checking':'unknown')};
 }
 
 function syncPullStates() {
-  if (!snapshot?.system?.pullStatus || failure || demo || document.hidden) return;
+  if (!snapshot?.system?.pullStatus || demo) {
+    pullViews.clear();
+    return;
+  }
+  const projects=snapshot.projects.filter(p=>p.enabled && (!scope || owner(p.repo)===scope));
+  const available=new Map(projects.map(p=>[p.id,p]));
+  for (const [id,record] of pullViews) {
+    const p=available.get(id);
+    if (!p || p.repo!==record.repo || p.policyRevision!==record.revision) pullViews.delete(id);
+  }
+  if (failure || document.hidden) return;
   const current=location.hash.split('?')[0].split('/')[1] || 'overview';
   if (current!=='overview' && current!=='reviews') return;
   const requested=new Map();
@@ -55,20 +69,18 @@ function syncPullStates() {
     if(!targets.has(run.number)) targets.set(run.number,run.id);
   }
   for(const id of pullViews.keys()) if(!requested.has(id)) pullViews.delete(id);
-  for(const p of snapshot.projects) {
-    if(!p.enabled) { pullViews.delete(p.id); continue; }
+  for(const p of projects) {
     const targets=requested.get(p.id);
-    if(!targets || (scope && owner(p.repo)!==scope)) continue;
+    if(!targets) continue;
     const prior=pullViews.get(p.id);
     const revision=p.policyRevision;
-    const project=prior && prior.repo===p.repo && prior.revision===revision;
-    const same=project && prior.targets.size===targets.size &&
+    const same=prior && prior.targets.size===targets.size &&
       [...targets].every(([n,id])=>prior.targets.get(n)===id);
     if(same && (prior.pending || Date.now()<prior.refreshAt)) continue;
     // A new attempt invalidates only its own PR. Keep other rows stable
     // while refreshing. Never inherit an earlier attempt's observation.
     const pulls=new Map();
-    if(project) for(const [n,row] of prior.pulls) {
+    if(prior) for(const [n,row] of prior.pulls) {
       if(targets.has(n) && prior.targets.get(n)===targets.get(n)) pulls.set(n,row);
     }
     const record={repo:p.repo,revision,targets,pending:true,checking:!same,pulls};
@@ -78,7 +90,9 @@ function syncPullStates() {
       if(!Array.isArray(data?.pulls)) return [];
       return data.pulls.filter(pr=>targets.has(pr?.number) && Number.isSafeInteger(pr?.number) && pr.number>0 &&
         ['open','merged','closed'].includes(pr.state) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(pr.head) &&
-        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(pr.base) && typeof pr.baseRef==='string');
+        /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(pr.base) && typeof pr.baseRef==='string')
+        .map(({number,state,head,base,baseRef,title})=>({number,state,head,base,baseRef,
+          title:typeof title==='string' && title.length<=1024 ? title.replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu,' ').trim() : ''}));
     }).catch(()=>[]).then(rows=>{
       if(epoch!==sessionEpoch || pullViews.get(p.id)!==record) return;
       const key=JSON.stringify(rows);
@@ -87,14 +101,39 @@ function syncPullStates() {
       record.pulls=new Map(rows.map(row=>[row.number,row]));
       record.key=key;
       if(demo || !snapshot || (same && prior.key===key)) return;
-      if(document.hidden || document.querySelector('dialog[open]') ||
-          document.activeElement.matches('input, textarea, select:not(.orbit select)')) pending=true;
-      else render();
+      refreshPullResults();
     });
   }
 }
 
+// A first GitHub reply can arrive after the first keystroke. Don't leave
+// the results empty until the reader leaves the search field. Keep normal
+// edit forms and in-progress input method composition undisturbed.
+function refreshPullResults() {
+  const focused=document.activeElement;
+  const dialog=document.querySelector('dialog[open]');
+  if (document.hidden || dialog) {
+    pending=true;
+    if (!document.hidden && dialog?.matches('.search-dialog')) dialog.dispatchEvent(new Event('pull-status'));
+  } else if (focused.matches('[data-pull-search]') && !focused.hasAttribute('data-composing')) {
+    const {selectionStart,selectionEnd,selectionDirection}=focused;
+    render();
+    const next=document.activeElement;
+    if (next.matches('[data-pull-search]') && next.value===focused.value) {
+      next.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+    }
+  } else if (focused.matches('input, textarea, select:not(.orbit select)')) pending=true;
+  else render();
+}
 
+document.addEventListener('compositionstart',({target})=>{
+  if (target.matches('[data-pull-search]')) target.setAttribute('data-composing','');
+});
+document.addEventListener('compositionend',({target})=>{
+  if (!target.matches('[data-pull-search]')) return;
+  target.removeAttribute('data-composing');
+  setTimeout(()=>{if (pending && target===document.activeElement) refreshPullResults();},0);
+});
 
 const logo = () => h('div', 'brand', h('img', {src: new URL('./icon.svg',import.meta.url), width: 31, height: 31, alt: ''}), h('span','','Argus'));
 const owner = repo => repo.split('/')[0];
@@ -630,6 +669,7 @@ window.addEventListener('hashchange', event => {
     view.operations={...navigationState.timing,restoreTiming:true};
   }
   if (timing) navigationState={timing};
+  else if (fromList && list.fromQueue) navigationState={queue:{...list.fromQueue,id:'',visited:new Set()}};
   else if (priorOpen) navigationState={openPulls:priorOpen};
   else if (priorInbox) navigationState={inbox:priorInbox};
   else if (priorDirectory && /^projects\/[^/?]+$/.test(path)) navigationState = {directory:{path,options:priorDirectory}};
@@ -657,7 +697,7 @@ window.addEventListener('hashchange', event => {
   if (fromQueue || fromList) {
     const hash = '#/reviews/'+encodeURIComponent(fromQueue ? queue.id : list.id);
     const destination = [...root.querySelectorAll(fromQueue?'.triage-report':'.row-link')].find(el=>el.hash===hash)
-      || root.querySelector(fromQueue?'#triage-all':'.review-filters input');
+      || root.querySelector(fromQueue ? (queue.id?'#triage-all':'#triage-search') : '.review-filters input');
     destination?.focus({preventScroll:true});
     destination?.scrollIntoView({block:'nearest'});
   }

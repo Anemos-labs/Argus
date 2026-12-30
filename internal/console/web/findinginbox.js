@@ -4,7 +4,7 @@ import {findingLevel, severity, findingPath, savedThreads} from './findings.js';
 import {canRate, findingActions, ratingChoice} from './feedback.js';
 import {matchButton} from './filehistory.js';
 import {earlierMatches} from './matches.js';
-import {resultSearch} from './pullpicker.js';
+import {resultSearch} from './reviewsearch.js';
 import {latestReviews} from './triage.js';
 import {reviewToolbar} from './reviewfilters.js';
 
@@ -84,7 +84,7 @@ function coverageHint(gaps,project) {
 }
 
 function describe(run,{finding}) {
-  return [run.repo,'#'+run.number,run.head,finding.title,finding.category,
+  return [run.repo,'#'+run.number,run.pullTitle,run.baseRef,run.head,finding.title,finding.category,
     finding.path && finding.path+':'+finding.line].join(' ');
 }
 
@@ -135,7 +135,7 @@ function record(ctx,row) {
     h('div','inbox-body',
       title,
       h('div','inline inbox-origin',
-        h('bdi','',run.repo+' #'+run.number),hash(run.head),
+        h('bdi','',run.repo+' #'+run.number),run.pullTitle && h('bdi',{class:'ellipsis',title:run.pullTitle},run.pullTitle),hash(run.head),
         relative(run.createdAt),lifecycle && badge(lifecycle,'neutral',false),
         run.status==='partial' && badge('Partial','amber',false)),
       h('div','inline inbox-location',locationLink(ctx,run,finding),finding.category && h('small','',finding.category)),
@@ -188,7 +188,7 @@ export function findingsInbox(ctx,runControl) {
     .map(([key,name])=>h('button',{type:'button',value:key,id:'inbox-'+key,...attrs,
       onclick:()=>{saved.view=key; apply();}},name,h('span',{class:'scope-count','aria-hidden':'true'}))));
   const search=h('input',{id:'inbox-search',type:'search','aria-label':'Search saved findings',...attrs,
-    placeholder:'Title, file or PR',title:'Search titles, files, categories, commits, #numbers and PR links',
+    placeholder:'Title, file or PR',title:'Search titles, files, categories, commits, #numbers and PR links','data-pull-search':true,
     autocomplete:'off',autocapitalize:'off',spellcheck:'false',
     value:saved.query || '',oninput:()=>apply()});
   const repos=Array.from(new Map(groups.all.map(({project})=>[project.id,project.repo])))
