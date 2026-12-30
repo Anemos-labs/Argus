@@ -172,9 +172,21 @@ func (rn *Runner) stage(name string) {
 
 // Run handles either a signed pull request or a trusted default-branch index
 // refresh (Number == 0). Every failure has an explicit non-clean outcome.
-func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
+func (rn *Runner) Run(parent context.Context, j webhook.Job) Outcome {
 	ctx, cancel := context.WithTimeout(parent, rn.Cfg.Timeout)
 	defer cancel()
+	return rn.run(parent, ctx, j)
+}
+
+// Model calls, lookups and retries always use the original job deadline.
+// Only the final identity checks and publication of already verified work
+// may use this extra time. A canceled parent ends both immediately.
+const publicationGrace = 15 * time.Second
+
+func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) {
+	deadline, hasDeadline := ctx.Deadline()
+	delivery, stopDelivery := context.WithDeadline(parent, deadline.Add(publicationGrace))
+	defer stopDelivery()
 	// A queue cancellation closes the parent before it propagates to the
 	// timeout context. Check both at the publication boundary.
 	interrupted := func() bool { return parent.Err() != nil || ctx.Err() != nil }
@@ -499,11 +511,21 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if stopUpdates != nil {
 		stopUpdates()
 	}
+	// All workers have returned. No finalizer may start more model work.
+	// Anchor the grace period at the original deadline, so time already
+	// spent stopping workers cannot extend it.
+	if hasDeadline && out.Coverage.Completed > 0 &&
+		(ctx.Err() == nil || context.Cause(ctx) == context.DeadlineExceeded) {
+		ctx = delivery
+	}
 	rn.stage("verify")
 	items, withheld := report.actionable()
 	progress("Rechecking the pull request and project before completing the review.")
 	if interrupted() {
 		return finish("canceled", "The review was canceled before final verification.")
+	}
+	if head, e := git(ctx, src, "", "rev-parse", "--verify", "HEAD"); e != nil || head != out.Head {
+		return fail("Could not confirm the checked-out commit before publication.")
 	}
 	latest, err := readPR(ctx, j.Repo, j.Number)
 	if err != nil {

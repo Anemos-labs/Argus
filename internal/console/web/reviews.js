@@ -600,7 +600,9 @@ export function reviewDetail(ctx, id, query) {
         h('dl', 'settings-list', run.baseRef && item('Base branch', h('bdi','',run.baseRef)),
           item('Base', hash(run.base || run.map?.base)), item('Head', hash(run.head || run.map?.head)),
           !active && run.coverage && !run.coverage.parallel && item('Paths verified',fmt(run.coverage.verified) + ' of ' + fmt(run.coverage.paths)),
-          !active && run.coverage && !run.coverage.parallel && item('Passes started',fmt(run.coverage.started) + ' of ' + fmt(run.coverage.planned)),
+          !active && run.coverage && !run.coverage.parallel && (run.coverage.completed>0 ?
+            item('Passes verified',fmt(run.coverage.completed) + ' of ' + fmt(run.coverage.planned)) :
+            item('Passes started',fmt(run.coverage.started) + ' of ' + fmt(run.coverage.planned))),
           item(run.number ? 'Base files' : 'Indexed files', fmt(run.map?.files)),
           run.map?.pr_index && item(run.map.pr_index.overlay ? 'Base with PR changes' : 'PR head index',
             fmt(run.map.pr_index.files)+' files · '+fmt(run.map.pr_index.edges)+' links'),

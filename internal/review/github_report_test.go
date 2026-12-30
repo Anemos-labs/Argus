@@ -58,6 +58,27 @@ func TestGitHubReportBodySavedModes(t *testing.T) {
 	}
 }
 
+func TestGitHubReportTimeLimit(t *testing.T) {
+	out := savedReportExample()
+	out.Coverage = &ReviewCoverage{Paths: 3, Verified: 2, Completed: 1, Started: 2, Planned: 2, Stop: reviewTimeLimit,
+		Omissions: []ReviewOmission{{Path: "private.go", Reason: "unverified"}}}
+	if notice := out.coverageNotice(); notice != "Partial review." {
+		t.Fatal("restricted check disclosed completion or coverage details")
+	}
+	for _, mode := range []string{"findings", "summary"} {
+		body, _, _, err := GitHubReportBody("o/r", 3, out, mode)
+		if err != nil || strings.Contains(body, "private") || !strings.Contains(body, "1 of 2 passes verified") ||
+			!strings.Contains(body, "Time limit reached.") || !strings.Contains(body, "2 of 3 changed paths") {
+			t.Fatal("authorized report omitted verified work or leaked private details")
+		}
+	}
+	out.Coverage.Completed, out.Coverage.Stop = 0, "private status"
+	body, _, _, err := GitHubReportBody("o/r", 3, out, "summary")
+	if err != nil || strings.Contains(body, "private") || strings.Contains(body, "passes verified") || strings.Contains(body, "Time limit") {
+		t.Fatal("inferred a timeout or completion count from an older record")
+	}
+}
+
 func TestGitHubReportBodyPartialCoverage(t *testing.T) {
 	out := savedReportExample()
 	c := out.Coverage

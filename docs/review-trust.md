@@ -281,6 +281,23 @@ The GitHub check explains what the result means for merging. Omitted path labels
 and omission reasons stay in the console. If a review failed, check the run
 error in Argus before retrying.
 
+### If time runs out
+
+Argus stops asking reviewers for more work at the project time limit.
+A pass is a group of changes that the reviewers check together. Only
+finished, verified passes can contribute findings. A file split across
+passes counts as verified once all its parts finish.
+
+After a timeout, Argus can use up to 15 more seconds to recheck the
+revision, project access and policy and publish existing results. This
+adds no model calls. GitHub discussion checks and delivery of the final
+status have separate time limits. A new commit, a changed policy or a
+cancellation can still stop publication.
+
+If no other issue blocks merging, you can keep working. **View gaps**
+shows which changes still need a look when the file names are available.
+Starting another review begins from scratch and can use more credits.
+
 ### What to do when the privacy filter withholds a file
 
 1. Open **View gaps** in the local report. Look for **Withheld by the privacy

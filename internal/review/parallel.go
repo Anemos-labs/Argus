@@ -393,7 +393,11 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 	}()
 	removals := indexRemovals(passes)
 	retriedDeletions := make(map[string]bool)
+waves:
 	for cursor := 0; cursor < len(passes); {
+		if c.timedOut(ctx) {
+			break
+		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -421,6 +425,9 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 			} else {
 				text, err = cfg.prepareEvidence(ctx, src, base, out.Head, d, out, &search)
 			}
+			if c.timedOut(ctx) {
+				break waves
+			}
 			if errors.Is(err, ErrEvidenceData) || errors.Is(err, ErrEvidenceDiff) {
 				c.excludePass(remaining, d.Files)
 				continue
@@ -441,13 +448,19 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 		c.publish(out)
 		reports, err := rn.evaluateBatch(ctx, input, base, work, out, progress, launch)
 		if err != nil {
-			if c.Verified == 0 {
+			if c.timedOut(ctx) {
+				break
+			}
+			if c.Completed == 0 {
 				return nil, err
 			}
 			c.Stop = err.Error() + " No further work was started."
 			break
 		}
 		if !check() {
+			if c.timedOut(ctx) {
+				break
+			}
 			return nil, errors.New("The checkout moved during review.")
 		}
 		for i, rep := range reports {
@@ -478,7 +491,6 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 				continue
 			}
 			c.verifyPass(remaining, work[i].diff.Files)
-			c.Completed++
 			combined.appendPass(rep)
 		}
 		snapshot := totals
@@ -486,8 +498,5 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 		c.publish(out)
 		progress(fmt.Sprintf("Verified %d of %d changed paths.", c.Verified, c.Paths))
 	}
-	if c.Verified != c.Paths || c.Stop != "" || partial {
-		combined.Phase = "partial"
-	}
-	return combined, nil
+	return c.result(combined, partial), nil
 }

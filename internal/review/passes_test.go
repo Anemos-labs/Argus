@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/anemos-labs/argus/internal/changes"
 	"github.com/anemos-labs/argus/internal/harness"
@@ -91,6 +93,53 @@ func TestIncompletePassWithholdsItsOwnObservations(t *testing.T) {
 	})
 	if err != nil || complete(report) || out.Coverage.Verified != 1 || out.Workers != 16 || len(report.Findings) != 1 || report.Findings[0].Title != "src/00000.go" {
 		t.Fatal("incomplete pass contributed findings or clean coverage")
+	}
+}
+
+func TestPassDeadlineKeepsOnlyFinishedWork(t *testing.T) {
+	for _, stop := range []string{"between", "during", "first"} {
+		t.Run(stop, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
+				out := Outcome{Head: "tip", Restricted: true}
+				rn := Runner{Cfg: Config{Budget: 4}}
+				job := webhook.Job{Reason: "manual", Approval: &webhook.Approval{Passes: 3}}
+				calls := 0
+				assess := func(ctx context.Context, _ Config, _, _, base, head, _ string, _ *Outcome, d *changes.Diff) (*Report, harness.Stats, error) {
+					calls++
+					if calls > 2 || ctx.Err() != nil {
+						t.Fatal("worker launched after deadline")
+					}
+					r := &Report{Phase: "done", Base: base, Commit: head, Counts: Counts{Files: 1, Shards: 1, Mapped: 1, Hunted: 1},
+						Findings: []Finding{{Title: d.Files[0].Path}}}
+					if stop == "first" || stop == "during" && calls == 2 {
+						<-ctx.Done()
+						// A worker can return bytes alongside an error. Never use them.
+						return r, harness.Stats{InputTokens: 3}, ctx.Err()
+					}
+					if stop == "between" {
+						<-ctx.Done()
+					}
+					return r, harness.Stats{InputTokens: 5}, nil
+				}
+				r, err := rn.reviewPasses(ctx, "", "", "base", job, passFixture(3, 13000), &out, func(string) {}, assess)
+				if err != nil || r == nil || r.Phase != "partial" || out.Coverage.Stop != reviewTimeLimit || out.Coverage.Started != calls {
+					t.Fatalf("missing partial report: %v %+v", err, out.Coverage)
+				}
+				if stop == "first" {
+					if len(r.Findings) != 0 || out.Coverage.Completed != 0 || calls != 1 || out.InputTokens != 3 {
+						t.Fatal("first failed pass contributed results or lost usage")
+					}
+					return
+				}
+				if len(r.Findings) != 1 || r.Findings[0].Title != "src/00000.go" || out.Coverage.Completed != 1 ||
+					out.Coverage.Verified != 1 || len(out.Coverage.Omissions) != 2 || out.InputTokens != 5+3*(calls-1) ||
+					(calls == 2) != (stop == "during") {
+					t.Fatal("lost an earlier pass, changed the ledger or counted an incomplete pass")
+				}
+			})
+		})
 	}
 }
 

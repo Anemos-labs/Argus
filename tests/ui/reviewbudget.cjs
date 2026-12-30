@@ -235,6 +235,24 @@ test('review reports show recorded assignments per model, independent of the pro
   assert.doesNotMatch(await list.innerText(),/slots|assignments/);
 });
 
+test('timeout reports count verified passes and explain that another review starts over',async t=>{
+  const state=fixture();
+  const coverage={paths:3,verified:2,started:2,completed:1,planned:2,stop:'Argus reached the review time limit.',
+    omissions:[{path:'docs/last.md',reason:'unverified'}]};
+  state.runs=[previousReview(state,{status:'partial',gateConclusion:'neutral',coverage,findings:[]})];
+  const {page,calls}=await session(t,{state,width:360});
+  const dialog=await confirmReview(page);
+  await dialog.getByText(/ran out of time.*starts over/).waitFor();
+  assert.equal(await role(dialog,'Start review').isDisabled(),true);
+  await dialog.getByRole('link',{name:'Open report'}).click();
+  const outcome=page.getByRole('region',{name:'Review outcome'});
+  await outcome.getByText(/Time limit reached.*couldn’t verify 1 file.*No rerun is required/).waitFor();
+  await outcome.getByRole('button',{name:/2 of 3 paths verified.*View gaps/}).click();
+  await page.getByRole('list',{name:'Paths without verified coverage'}).getByText('docs/last.md').waitFor();
+  assert.match(await page.getByText('Passes verified',{exact:true}).locator('..').innerText(),/1 of 2/);
+  assert.deepEqual(posts(calls),[[preview,{number:31}]]);
+});
+
 test('coverage advice distinguishes binary changes, missing evidence and an interrupted pass',async t=>{
   const state=fixture();
   state.runs=['binary','incomplete','interrupted'].map((id,i)=>previousReview(state,{id,number:31+i,

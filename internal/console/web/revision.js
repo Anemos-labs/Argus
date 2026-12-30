@@ -66,6 +66,8 @@ const omissionReasons = new Map([
   ['unverified','Review did not verify this path']
 ]);
 
+export const reviewTimedOut=run=>run?.status==='partial' && run.coverage?.stop==='Argus reached the review time limit.';
+
 // A fresh approval never transfers coverage from the previous run. Only
 // describe gaps supported by a partial report's own evidence.
 export function coverageCaution(run) {
@@ -76,7 +78,8 @@ export function coverageCaution(run) {
   const problem=reasons.has('withheld') ? 'Argus withheld content that looks like a credential from the model.' :
     c.binary>0 || reasons.has('binary') ? 'Binary or non-UTF-8 files need manual inspection.' :
     c.excluded>0 || reasons.has('incomplete') ? 'Some changes could not be supplied in full.' : '';
-  return problem ? problem+' Check the diff. A retry on the same revision may leave the same gaps.' : '';
+  if (problem) return problem+' Check the diff. A retry on the same revision may leave the same gaps.';
+  return reviewTimedOut(run) ? 'Argus ran out of time. A new review starts over and can use more credits.' : '';
 }
 
 // Show only the local, screened path labels and fixed reason text. The server

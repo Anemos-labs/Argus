@@ -558,7 +558,10 @@ func Walkthrough(repo string, number int, r *Report, state string) string {
 	if c.Deferred > 0 || c.Disputed > 0 {
 		w("%d leads deferred and %d disputed. These need manual review.\n\n", c.Deferred, c.Disputed)
 	}
-	w("`%s` → `%s` · %s depth · %d %s", short(r.Base), short(r.Commit), markdown(r.Depth, 40), c.Files, plural(c.Files, "file", "files"))
+	w("`%s` → `%s` · %s depth", short(r.Base), short(r.Commit), markdown(r.Depth, 40))
+	if r.Phase != "partial" {
+		w(" · %d %s", c.Files, plural(c.Files, "file", "files"))
+	}
 	if c.Funcs > 0 {
 		w(" · %d %s", c.Funcs, plural(c.Funcs, "function", "functions"))
 	}

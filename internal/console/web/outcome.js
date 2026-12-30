@@ -1,5 +1,5 @@
 import {h, icon, anchor, fmt} from './ui.js';
-import {oldBuildCheck,coverageCaution,recordedCheck} from './revision.js';
+import {oldBuildCheck,coverageCaution,reviewTimedOut,recordedCheck} from './revision.js';
 
 // These are the PR-wide counts captured by the merge check. The per-finding
 // discussion sync describes a different scope and can be more recent.
@@ -75,7 +75,7 @@ function verdict(run,newer,urgent,sections,check) {
       const missed=Number.isSafeInteger(c?.paths) && Number.isSafeInteger(c.verified) && c.verified>=0 && c.verified<c.paths ?
         'Argus couldn’t verify '+count(c.paths-c.verified,'file')+'. ' : '';
       return [run.status==='partial'?'Partial review · Not blocking':'Review failed · Not blocking',
-        missed+'GitHub accepts this check as neutral. '+(run.status==='partial'?
+        (reviewTimedOut(run)?'Time limit reached. ':'')+missed+'GitHub accepts this check as neutral. '+(run.status==='partial'?
           'Check the remaining changes. No rerun is required.':'Check the run details to see what went wrong.'),'amber'];
     }
     if (check) {
