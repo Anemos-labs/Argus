@@ -136,14 +136,18 @@ func accountBatch(out *Outcome, responses []batchResponse, models []string, lead
 	out.Teams = mergePassTeams(out.Teams, teams)
 }
 
+// Reserve one spare reader beyond quorum. The cap applies to the
+// combined model roster before allocation, never to each model separately.
+func assignmentsForBatch(cfg Config, passes int) int {
+	readers := max(len(cfg.Models), quorum(cfg.Depth)+1)
+	return min(passes*readersPerFile, max(passes*readers, cfg.Team))
+}
+
 func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base string, work []batchPass, out *Outcome, progress func(string), launch batchLauncher) ([]*Report, error) {
 	cfg := rn.Cfg
 	cfg.Restricted = true
 	n := len(cfg.Models)
-	// Team is the concurrent request limit. Avoid replicating a short last
-	// pass hundreds of times. Keep one spare reader beyond the path quorum.
-	readers := max(n, quorum(cfg.Depth)+1)
-	assignments := max(len(work)*readers, min(cfg.Team, len(work)*readersPerFile))
+	assignments := assignmentsForBatch(cfg, len(work))
 	allocateBatch(work, assignments, n)
 	tasks := make([][]string, n)
 	var files []changes.File

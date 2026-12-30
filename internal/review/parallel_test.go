@@ -74,6 +74,30 @@ func TestFileLimitAcrossPrivateAndPublicReviews(t *testing.T) {
 	}
 }
 
+func TestSharedFileLimitAcrossModels(t *testing.T) {
+	t.Parallel()
+	for _, depth := range []string{"survey", "standard", "deep"} {
+		for team := 8; team <= 256; team++ {
+			for models := 1; models <= 8; models++ {
+				cfg := Config{Team: team, Depth: depth, Models: make([]string, models)}
+				for passes := 1; passes <= 171; passes++ {
+					n := assignmentsForBatch(cfg, passes)
+					if n > 8*passes || n < passes*max(models, quorum(depth)+1) || passes == 1 && n != 8 {
+						t.Fatalf("invalid combined assignments %d for %d passes, %d slots, %d models", n, passes, team, models)
+					}
+				}
+				work := make([]batchPass, 1)
+				allocateBatch(work, assignmentsForBatch(cfg, 1), models)
+				for i, n := range work[0].quotas {
+					if n != harness.GroupSize(8, models, i) {
+						t.Fatal("one-pass split did not share eight readers")
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestBatchAllocation(t *testing.T) {
 	for team := 8; team <= 256; team++ {
 		for models := 1; models <= 8; models++ {

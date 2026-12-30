@@ -894,6 +894,8 @@ test('provider selection validates model IDs, shows the split and scopes readine
   assert.deepEqual(last(calls).data.models,['heimdallm/example/alpha-1','heimdallm/example/beta']);
   await role(page,'Run review').click();
   assert.equal(await dialog.locator('option').count(),1);
+  assert.equal(await dialog.getByText('4 on a one-pass PR',{exact:true}).count(),2);
+  assert.doesNotMatch(await dialog.innerText(),/5 slots/);
   assert.match(await dialog.innerText(),/Heimdallm/);
   await role(dialog,'Cancel').click();
   await role(page,'Edit settings').click();

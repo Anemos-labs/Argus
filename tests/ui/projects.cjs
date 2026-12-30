@@ -1242,6 +1242,8 @@ test('large Heimdallm teams share a total and switching to Astra never silently 
   await team.fill('256');
   await submit(page,'Save settings');
   assert.deepEqual(calls,[saved({models,team:256})]);
+  assert.equal(await page.getByText('3 on a one-pass PR',{exact:true}).count(),2);
+  assert.equal(await page.getByText('2 on a one-pass PR',{exact:true}).count(),1);
   await edit();
   assert.equal(await team.inputValue(),'256');
   assert.equal(await team.getAttribute('max'),'256');

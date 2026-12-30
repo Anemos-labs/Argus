@@ -42,6 +42,21 @@ test('partial coverage explains persistent omissions on this report and before r
   assert.deepEqual(posts(calls),[[preview,{number:31}]]);
 });
 
+test('review reports show recorded assignments per model, independent of the project limit',async t=>{
+  const state=fixture();
+  const models=['heimdallm/example/one','heimdallm/example/two','heimdallm/example/three'];
+  const run=previousReview(state,{team:128,models,coverage:{parallel:true,paths:1,verified:1,planned:1,started:1,completed:1},
+    teams:models.map((model,i)=>({model,requested:i===2?2:3,responded:i===2?2:3})),findings:[]});
+  state.runs=[run,{...run,id:'unknown',teams:[]}];
+  const {page}=await session(t,{state,width:360});
+  await navigate(page,'reviews/previous');
+  const list=page.locator('.model-list');
+  assert.deepEqual(await list.locator('.muted').allTextContents(),['3 assignments','3 assignments','2 assignments']);
+  await navigate(page,'reviews/unknown');
+  assert.equal(await list.locator('li').count(),3);
+  assert.doesNotMatch(await list.innerText(),/slots|assignments/);
+});
+
 test('coverage advice distinguishes binary changes, missing evidence and an interrupted pass',async t=>{
   const state=fixture();
   state.runs=['binary','incomplete','interrupted'].map((id,i)=>previousReview(state,{id,number:31+i,

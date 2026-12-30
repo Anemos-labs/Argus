@@ -97,10 +97,11 @@ const allocationLabel = (count,parallel) => fmt(count)+(parallel ? count===1?' s
 export function modelList(p,system) {
   if (!p.models?.length) return h('span', '', 'Astra 6.3 · Medium');
   return h('ul', 'model-list', p.models.map((id, i) => {
-    const parallel = system ? parallelReview(system,p) : p.coverage?.parallel;
-    if (!parallel && !system) return h('li', '', h('code', '', id));
-    const count = workersAt(parallel ? p.team : 8, p.models.length, i);
-    return h('li', '', h('code', '', id), muted(allocationLabel(count,parallel)));
+    // A project shows the split for a small PR. In a saved report only
+    // actual requests can describe how much work each model received.
+    const n = system ? workersAt(8,p.models.length,i) : p.teams?.find(team=>team.model===id)?.requested;
+    const label = system ? fmt(n)+' on a one-pass PR' : fmt(n)+(n===1?' assignment':' assignments');
+    return h('li', '', h('code', '', id), Number.isSafeInteger(n) && n>0 && muted(label));
   }));
 }
 
@@ -221,7 +222,7 @@ function providers(ctx, project, team, range) {
   const external = h('div', 'model-settings',
     (!ctx.system.heimdallm || ctx.system.offline) && note(providerHelp(ctx,'heimdallm',true),'amber'),
     note('Heimdallm receives review context, including code and eligible memories. Model usage can incur external charges.', 'amber'),
-    h('small', '', 'Add 1–8 unique models. Each uses its default effort. Argus divides work evenly, starting at the top.'),
+    h('small', '', 'Add 1–8 unique models. Each uses its default effort. Slots are shared across files. A one-pass PR uses 8 reviewers across all models.'),
     h('small', '', 'All models share one timeout and one budget per review. Each model checks the results separately.'),
     rows, actions(add,browse));
   const input = team.querySelector('input');
@@ -238,7 +239,7 @@ function providers(ctx, project, team, range) {
     input.max = '256';
     const error = workerError(total,selected);
     input.setAttribute('aria-invalid',String(Boolean(error)));
-    range.textContent = parallel ? '8–256 across files. Up to 8 reviewers per file at a time. A higher limit helps larger PRs and can spend the budget faster.' : '8 reviewers per pass. One pass at a time.';
+    range.textContent = parallel ? '8–256 across files. Up to 8 reviewers per file at a time. A higher limit can speed up larger PRs and spend the budget faster.' : '8 reviewers per pass. One pass at a time.';
     range.className = allocation.className = error ? 'red' : '';
     const description = error || (selected ? allocationLabel(total,parallel)+' '+
       (size === 1 ? 'on one model' : 'across '+size+' models') : '');
