@@ -9,6 +9,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/github"
 	"github.com/anemos-labs/argus/internal/policy"
 )
@@ -261,6 +262,24 @@ func TestGitHubPartialGroupCountsOnly(t *testing.T) {
 		c.PartialPasses = n
 		if body, _, _, err := GitHubReportBody("o/r", 3, out, "summary"); err == nil || body != "" {
 			t.Fatal("published impossible counts")
+		}
+	}
+}
+
+func TestGitHubReportMentionsLostTestCountsOnly(t *testing.T) {
+	out := savedReportExample()
+	out.LostTests = &codemap.LostTestLinks{Base: strings.Repeat("e", 40), Files: 3, Outside: 2,
+		Examples: []codemap.EarlierTestPath{{Path: "unpublished.go", Route: []string{"retired_test.go", "forecast.go"}}}}
+	for _, mode := range []string{"summary", "findings"} {
+		body, _, _, err := GitHubReportBody("o/r", 3, out, mode)
+		if err != nil || !strings.Contains(body, "3 files (2 outside the diff)") ||
+			!strings.Contains(body, "Actual coverage may be unchanged") {
+			t.Fatal("missing counts", err)
+		}
+		for _, private := range []string{"unpublished.go", "retired_test.go", "forecast.go", out.LostTests.Base} {
+			if strings.Contains(body, private) {
+				t.Fatal("published a link outside the finding list")
+			}
 		}
 	}
 }

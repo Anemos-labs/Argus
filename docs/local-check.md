@@ -114,7 +114,7 @@ Other tests to consider (1)
    more than three links from a test. For example, Argus skips files named
    `snapshot.go` when looking for tests. You can still review the diff.
    A previous route can still suggest a useful test after a deletion.
-   Only tests present in the current map appear.
+   Only tests present in the current map appear in the suggested run order.
 3. Run your usual full suite before merging. Static routes cannot tell
    whether an assertion covers the changed behavior. To see which lines
    ran, add [your coverage report](test-coverage.md).
@@ -155,6 +155,29 @@ with no alternatives or a change entirely outside the map.
 compile-time packaging step. For example, a Go test may load a script
 without running it. Look under **Recorded tests** for browser tests
 that reached the script, if your results identify them.
+
+### Lost test links
+
+Run `argus check --tests` after moving a file, changing an import or
+deleting a test. An example result might look like this.
+
+```text
+Lost test links  ·  2 files  ·  1 outside the diff
+  The map no longer shows a test path. Actual coverage may be unchanged.
+  Before  ·  cart.test.ts → cart.ts → price.ts
+  Before  ·  cart.test.ts → cart.ts
+```
+
+The earlier test reached two files. Check whether another test still
+exercises the price calculation. Argus can match a moved file when
+the contents are identical and there is only one possible match.
+
+In `argus check --html review.html`, choose **View lost test links**
+to filter the affected files. Short examples show the path before
+your change. The checklist keeps the current names. For longer paths
+on a committed branch, [compare the full scans](#compare-scans-across-a-branch).
+For scripts, filter `checks` by `kind` equal to `test_link_lost` in
+`argus check --json`.
 
 ## Find where to add tests
 

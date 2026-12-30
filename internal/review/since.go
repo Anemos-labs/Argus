@@ -68,9 +68,7 @@ func (rn *Runner) reviewUpdate(ctx context.Context, src, fork string, j webhook.
 	for _, pass := range passes {
 		for _, f := range pass.Files {
 			p := f.Path
-			if !changed[p] || seen[p] || len(update.Paths) == maxUpdatePaths ||
-				!validCitePath(p) || externalURL.MatchString(p) || strings.ContainsAny(p, "<>") ||
-				IsFixturePath(rn.Cfg.FixturePaths, p) {
+			if !changed[p] || seen[p] || len(update.Paths) == maxUpdatePaths || !rn.Cfg.reportPath(p) {
 				continue
 			}
 			seen[p] = true

@@ -153,22 +153,31 @@
 .outcome-jumps .icon {color:var(--muted)}
 .outcome-jumps .check-cause {background:var(--raised);color:var(--text);font-weight:650}
 .outcome-jumps .check-cause .icon:first-child {color:var(--gold)}
-.outcome .review-update {border-top:1px solid var(--rule);font-size:13px;color:var(--soft);margin:0}
-.outcome .review-update>summary {
+.outcome .review-comparison {border-top:1px solid var(--rule);font-size:13px;color:var(--soft);margin:0}
+.outcome .review-comparison>summary {
   width:100%;padding:12px var(--pad);font-weight:620;color:var(--text);outline-offset:-3px
 }
-.outcome .review-update>summary:is(:hover,:focus-visible) {color:var(--gold);background:var(--raised)}
-.review-update summary span {margin-left:12px;font-weight:500;color:var(--soft)}
-.outcome .review-update>.stack {padding:3px var(--pad) var(--pad);gap:11px}
-.review-update ul {margin:0;padding:0;list-style:none;border-left:2px solid var(--gold)}
-.review-update li {padding:3px 12px}
-.review-update code {font-size:12px;overflow-wrap:anywhere}
-.review-update strong {color:var(--text)}
+.outcome .review-comparison>summary:is(:hover,:focus-visible) {color:var(--gold);background:var(--raised)}
+.review-comparison summary span {margin-left:12px;font-weight:500;color:var(--soft)}
+.outcome .review-comparison>.stack {padding:3px var(--pad) var(--pad);gap:11px}
+.review-comparison ul {margin:0;padding:0;list-style:none;border-left:2px solid var(--gold)}
+.review-comparison li {padding:3px 12px}
+.review-comparison code {font-size:12px;overflow-wrap:anywhere}
+.review-comparison strong {color:var(--text)}
+.lost-tests li+li {margin-top:10px}
+.lost-tests .text-link {min-width:0;max-width:100%;overflow-wrap:anywhere}
+.lost-tests .earlier-test {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 7px;margin-top:4px;font-size:12px}
+.lost-tests .earlier-test .text-link {color:var(--soft);text-decoration:underline;text-underline-offset:3px}
+.lost-tests .earlier-test .text-link:is(:hover,:focus-visible) {color:var(--gold)}
 .command-source {flex:1 1 auto;min-width:0}
 .command-source[open] {flex-basis:100%}
 .command-source code {display:block;margin-top:5px}
 @media(max-width:560px) {
-  .review-update summary span {display:block;margin:4px 0 0 15px}
+  .lost-tests .earlier-test {display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 7px}
+  .lost-tests .earlier-test>span:first-child {grid-column:1 / -1}
+  .lost-tests .earlier-test>a,.lost-tests .earlier-test>code {grid-column:2;justify-self:start;text-align:left;min-height:24px}
+  .lost-tests .earlier-test>span[aria-hidden] {grid-column:1;transform:rotate(90deg)}
+  .review-comparison summary span {display:block;margin:4px 0 0 15px}
 }
 .outcome-jumps button:is(:hover,:focus-visible) {color:var(--gold);background:var(--raised)}
 .check-comparison {border-top:1px solid var(--rule);color:var(--soft);font-size:13px}

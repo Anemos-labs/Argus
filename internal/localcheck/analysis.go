@@ -103,9 +103,9 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff, changeset, 
 		if f.Test {
 			continue
 		}
-		prior := old[f.Path]
+		prior := old[cmp.Or(maps.Moves[f.Path], f.Path)]
 		switch {
-		case prior.TestDistance > 0 && f.TestDistance == 0:
+		case prior.TestDistance > 0 && !prior.TestViaEmbed && f.TestDistance == 0 && !before.Partial && !after.Partial:
 			message := "A static test link disappeared. Check whether a test still exercises this file."
 			if hits[f.Path] {
 				message = "A static test link disappeared. The suite still reached edits here. Verify that the earlier scenarios still run."
@@ -150,7 +150,7 @@ func nearestTest(files []codemap.ScanFile, f codemap.ScanFile, depth int, steps 
 		route[f.TestDistance] = f.Path
 		next, ok := steps[f.Path]
 		if !ok {
-			next = testStep(files, f)
+			next = f.TestCaller(files)
 			if steps != nil {
 				steps[f.Path] = next
 			}

@@ -217,6 +217,7 @@ export function reviewOutcome(run,newer,sections,view) {
       newer && anchor('reviews/'+encodeURIComponent(newer.id),'View latest review','button small','reviews')),
     sections.inlineGaps,
     sections.update,
+    sections.lostTests,
     h('div','outcome-jumps',
       primary,Object.values(jumps).filter(btn=>btn!==primary),
       run.supplyChain?.length>0 && jump(sections.safety,'branch','Dependencies and builds'),

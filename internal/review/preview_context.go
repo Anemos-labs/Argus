@@ -71,6 +71,8 @@ func previewExcerpt(span briefing.Span, focus briefing.Focus) ContextExcerpt {
 	switch {
 	case len(excerpt.TestRoute) > 0:
 		excerpt.Reason = "test_link"
+	case slices.Contains(focus.LostTests, span.Path):
+		excerpt.Reason = "lost_test"
 	case slices.Contains(focus.Neighbors, span.Path):
 		excerpt.Reason = "linked"
 	case between:
@@ -121,15 +123,13 @@ func previewLinks(after codemap.ScanReport, sample []changes.Diff) (codemap.Repo
 	return m, after.Partial
 }
 
-func previewContext(ctx context.Context, dir, head string, diff changes.Diff, passes []changes.Diff, after codemap.ScanReport) *ContextPreview {
+func (r *reviewContext) previewContext(ctx context.Context, dir, head string, passes []changes.Diff, after codemap.ScanReport) *ContextPreview {
 	const maxPasses = 3
 	unavailable := func() *ContextPreview { return &ContextPreview{Unavailable: true, Passes: []ContextPass{}} }
 	if after.Base != head {
 		return unavailable()
 	}
 	sample := passes[:min(maxPasses, len(passes))]
-	r := reviewContext{links: after.ReviewLinks}
-	r.scope(diff, passes)
 	out := ContextPreview{Passes: []ContextPass{}}
 	m, limited := previewLinks(after, sample)
 	for i, d := range sample {

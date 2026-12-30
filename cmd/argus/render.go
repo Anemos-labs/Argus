@@ -14,10 +14,11 @@ import (
 const rows = 8
 
 var previewReasons = map[string]string{
-	"linked":   "Linked to an edit",
-	"between":  "Between a test and an edit",
-	"together": "Often edited together",
-	"text":     "Matching names or words",
+	"linked":    "Linked to an edit",
+	"lost_test": "Lost a test link",
+	"between":   "Between a test and an edit",
+	"together":  "Often edited together",
+	"text":      "Matching names or words",
 }
 
 func count(n int, singular string) string {

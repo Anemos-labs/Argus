@@ -45,8 +45,8 @@ const (
 )
 
 type pipelineHistory struct {
-	git, origin                                         string
-	earlier, fork, main, head, moved, clean, gap, large string
+	git, origin                                               string
+	earlier, fork, main, head, moved, clean, gap, large, lost string
 }
 
 func pipelineWrite(t *testing.T, path, text string, mode os.FileMode) {
@@ -120,6 +120,10 @@ func buildPipelineHistory(t *testing.T, withEarlier bool) pipelineHistory {
 	}
 	h.large = commit("Add two guides")
 	run("update-ref", "refs/pull/11/head", h.large)
+	run("checkout", "-q", "--detach", h.head)
+	run("rm", "-q", "test_old.py")
+	h.lost = commit("Drop the only test of the badge")
+	run("update-ref", "refs/pull/12/head", h.lost)
 	run("checkout", "-q", "main")
 	write("label.py", "LABEL = 'current'")
 	write("ui.py", "from quota import available\nSTATUS = available(2)")
@@ -198,6 +202,8 @@ func (tc pipelineCase) cli(t *testing.T, dir string) string {
 		checked = append(checked, "test_quota.py")
 	} else if tc.number == 11 {
 		checked = append(checked, "first.md")
+	} else if tc.number == 12 {
+		checked = append(checked, "test_old.py")
 	}
 	vote := map[string]any{
 		"checked": checked,
@@ -294,6 +300,9 @@ func (a *pipelineAPI) head() string {
 	}
 	if a.tc.number == 11 {
 		return a.h.large
+	}
+	if a.tc.number == 12 {
+		return a.h.lost
 	}
 	return a.h.head
 }
@@ -731,6 +740,18 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 			t.Fatal("fake reviewer never received the review input")
 		}
 		text := string(body)
+		if tc.number == 12 {
+			x := out.LostTests
+			if x == nil || x.Files != 2 || x.Outside != 1 || x.Base != a.h.fork || len(x.Examples) != 2 ||
+				x.Examples[0].Path != "badge.py" || !slices.Equal(x.Examples[0].Route, []string{"test_old.py", "badge.py"}) ||
+				!strings.Contains(text, "Static test paths disappeared") || !strings.Contains(text, "VISIBLE = available(2)") ||
+				out.Coverage == nil || out.Coverage.Verified != 2 || len(out.Findings) > 0 {
+				t.Errorf("wanted a test link advisory and full credit for two edits, got %+v", x)
+			}
+		}
+		if tc.number == 8 && (out.LostTests != nil || strings.Contains(text, "Static test paths disappeared")) {
+			t.Error("renamed test still exercises its dependencies")
+		}
 		if tc.change == "follow-up" && (!strings.Contains(text, "since the previous review") || strings.Contains(text, a.h.head)) {
 			t.Error("expected a hint without the previous revision in the reviewer input")
 		}
@@ -795,6 +816,10 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 		}
 		if len(a.walks) != 2 {
 			t.Fatalf("wanted an initial walkthrough and final update, got %d", len(a.walks))
+		}
+		if tc.number == 12 && (!strings.Contains(a.walks[1], "2 files (1 outside the diff)") ||
+			!strings.Contains(a.walks[1], "No confirmed findings") || strings.Contains(a.walks[1], "badge.py")) {
+			t.Error("lost the advisory, hid the actual result or published an unrelated path")
 		}
 		if usedCLI {
 			if out.Map == nil || out.Head != a.head() || out.Base != target || out.Map.Head != a.head() || out.Map.Base != target ||
@@ -943,6 +968,7 @@ func TestRunnerLocalPipeline(t *testing.T) {
 		{"policy-needs-new-tests", "high", 8, "", "completed", "failure", true},
 		{"follow-up-rename", "high", 8, "follow-up", "completed", "failure", true},
 		{"actual-test-change", "all", 9, "", "completed", "success", false},
+		{"deleted-last-test", "all", 12, "no-findings", "completed", "success", false},
 		{"one-file-withheld", "all", 10, "no-findings", "partial", "neutral", false},
 		{"partial-with-blocking-finding", "all", 10, "", "partial", "failure", true},
 		{"deadline-after-finding", "all", 11, "", "partial", "failure", true},

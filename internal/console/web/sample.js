@@ -125,10 +125,17 @@ export function sample() {
       workers:used?p.team:0, inputTokens:used?23211:0, outputTokens:used?4238:0,
       message:({queued:'Waiting for an available worker.',partial:'Time limit reached.',failed:'Review unavailable.'})[status] || '',
       ...(i===0 && activeReview),
-      ...((i===8 || i===40) && {summaryComplete:true}),
-      ...(i===8 && {earlierFindings:[{runId:'run-40',pairs:[[0,0]]}]})
+      ...((i===8 || i===40) && {summaryComplete:true})
     };
   }));
+  // The second push alters the service. Pricing itself didn't change,
+  // but the service test can no longer reach it through the service.
+  const latest=runs[8], previous=runs[40];
+  latest.earlierFindings=[{runId:previous.id,pairs:[[0,0]]}];
+  latest.sinceReview={runId:previous.id,from:previous.head,changed:1,files:2,dropped:0,paths:[paths[0]]};
+  latest.lostTests={base:latest.base,files:1,outside:1,examples:[
+    {path:paths[7],outside:true,route:[paths[5],paths[0],paths[7]]}
+  ]};
   // The latest project settings leave the older reports unchanged.
   Object.assign(projects[0],{team:activeReview.team,models:activeReview.models});
   return {

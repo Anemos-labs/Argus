@@ -250,7 +250,7 @@ function removedTestNote(run,ctx,history = archived.has(run.pullState)) {
   return h('p','panel-copy revision-scripts',
     'The npm test script changed only to remove references to ' + fmt(count) +
       (count === 1 ? ' deleted JavaScript test file.' : ' deleted JavaScript test files.'),
-    current && ' Review the lost test coverage. ',
+    current && ' Check whether other tests cover the same behavior. ',
     current && ctx && !run.supplyChain?.length && revisionDiff(ctx,run));
 }
 

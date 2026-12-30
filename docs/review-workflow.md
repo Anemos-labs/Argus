@@ -18,8 +18,8 @@ Pasted links are parsed locally. Opening the picker requests the selected projec
 
 On a partial or failed review, expand **Check these commits locally**.
 [Copy the command](local-check.md#check-the-commits-from-a-pr) to inspect
-the original changes and test links without paying for another review.
-The local check does not run a model or update GitHub.
+the original changes and test links. This runs on your computer without
+asking a model or updating GitHub.
 
 **Same commits** means the latest matching report in this dashboard snapshot has the same project, repository, PR, target branch, head and base commits. **Open report** or **View progress** leaves the preview without starting another review. The project settings may have changed. A missing label just means there is no match in the available history.
 
@@ -69,6 +69,28 @@ updated paths from the current review. Argus keeps related edits together
 and favors updated groups within the same priority. In a group with both
 earlier and newer edits, it can point reviewers to the updated files by
 number. This adds no older source or past verdicts to their input.
+
+## Lost test links
+
+Suppose a test imports the cart, which imports the price calculation.
+The PR removes that test. Argus can flag `price.ts` even though the PR
+never touched it.
+
+Expand **Lost test links** in the review result. The file name opens the
+proposed code. **Before this PR** shows how a test used to reach it.
+Each step opens its earlier version, including a deleted test. **Outside
+the diff** means the PR didn't edit that file.
+
+A different test may still cover the behavior. This hint alone never
+blocks a merge. GitHub summaries show counts. Argus keeps up to six
+short examples in the local report. When there's more to see, use
+**Copy scan command** and open the [full comparison](local-check.md#compare-scans-across-a-branch)
+in your browser. Both commits must be in your checkout.
+
+To try it, choose **Explore sample data → What changed after a push? →
+Compare the two reviews**.
+The latest edit changed the service. The pricing file stayed the same,
+but its link from the service test disappeared.
 
 ## Plan fixes
 

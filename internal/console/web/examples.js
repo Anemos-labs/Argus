@@ -23,6 +23,15 @@ const cases = [
       i>0 && icon('arrow',14),h('code','',file)]))
   },
   {
+    id:'changes',glyph:'branch',question:'What changed after a push?',path:'reviews/run-8',
+    context:'orbit-api #824',title:'Pricing lost a test link',
+    text:'The service changed. The pricing code stayed the same, but the service test may no longer reach it.',
+    action:'Compare the two reviews',
+    hint:'Open “Since the previous review” to find the latest edit. Then open “Lost test links” to see how the test used to reach pricing.go.',
+    picture:()=>h('div','example-check',h('span','',icon('file',16),'1 file updated'),
+      h('span','',icon('branch',16),'1 test link lost'))
+  },
+  {
     id:'progress', glyph:'clock', question:'Why is it still running?', path:'reviews/run-0',
     context:'orbit-api #832', title:'Two reviewers are still working',
     text:'Six of eight reviewers have replied about one file. Argus checks their evidence before marking the file verified.',

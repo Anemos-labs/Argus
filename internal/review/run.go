@@ -85,13 +85,14 @@ type GitHubReport struct {
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
 // traces, command output and credentials never go into the job history.
 type Outcome struct {
-	SinceReview    *ReviewUpdate   `json:"sinceReview,omitempty"`
-	Sources        *ReviewSources  `json:"sources,omitempty"`
-	CheckDecision  *CheckDecision  `json:"checkDecision,omitempty"`
-	DiscussionGate *DiscussionGate `json:"discussionGate,omitempty"`
-	GitHubReport   *GitHubReport   `json:"githubReport,omitempty"`
-	Coverage       *ReviewCoverage `json:"coverage,omitempty"`
-	Dependencies   *supply.Summary `json:"dependencies,omitempty"`
+	SinceReview    *ReviewUpdate          `json:"sinceReview,omitempty"`
+	LostTests      *codemap.LostTestLinks `json:"lostTests,omitempty"`
+	Sources        *ReviewSources         `json:"sources,omitempty"`
+	CheckDecision  *CheckDecision         `json:"checkDecision,omitempty"`
+	DiscussionGate *DiscussionGate        `json:"discussionGate,omitempty"`
+	GitHubReport   *GitHubReport          `json:"githubReport,omitempty"`
+	Coverage       *ReviewCoverage        `json:"coverage,omitempty"`
+	Dependencies   *supply.Summary        `json:"dependencies,omitempty"`
 	// Restricted records approval and publishing policy, independent of
 	// the isolated worker workspace used for every live pull request.
 	Restricted       bool                 `json:"restricted,omitempty"`
@@ -269,6 +270,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 		}
 		if out.Status != "completed" && out.Status != "partial" {
 			out.SinceReview = nil
+			out.LostTests = nil
 		}
 		if walk != 0 && out.Status != "completed" {
 			notify, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -422,7 +424,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 		req.Base, req.Head, req.MergeBase = pr.Base.SHA, pr.Head.SHA, mergeBase
 		req.RecentChanges = true
 		req.CaptureReviewLinks = func(g codemap.ReviewLinks) { reviewGraph = g }
-		req.ExcludePattern = func(p string) bool { return IsFixturePath(rn.Cfg.FixturePaths, p) }
+		req.ExcludePattern = func(p string) bool { return !rn.Cfg.reportPath(p) }
 		if pr.Base.Ref != repo.DefaultBranch || advanced {
 			req.CacheDir = filepath.Join(dir, "target-cache")
 		}
@@ -642,6 +644,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 	if partial {
 		state = strings.TrimSpace(out.coverageNotice() + " " + state)
 	}
+	report.testLinkNotice = out.testLinkNotice()
 	if !rn.update(ctx, gh, j, walk, report, state) {
 		return fail("Could not publish the final walkthrough.")
 	}

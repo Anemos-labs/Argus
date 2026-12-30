@@ -84,6 +84,20 @@ func GitHubReportBody(repo string, number int, out Outcome, mode string) (body s
 	return b.String(), shown, withheld, nil
 }
 
+// Publish only counts. The saved map examples can include files outside
+// the PR. A lost static path cannot establish a defect or a coverage drop.
+func (out Outcome) testLinkNotice() string {
+	loss := out.LostTests
+	if loss == nil || loss.Files <= 0 || loss.Outside < 0 || loss.Outside > loss.Files {
+		return ""
+	}
+	outside := ""
+	if loss.Outside > 0 {
+		outside = fmt.Sprintf(" (%d outside the diff)", loss.Outside)
+	}
+	return fmt.Sprintf("Argus can no longer trace a test to %d %s%s. Actual coverage may be unchanged.", loss.Files, plural(loss.Files, "file", "files"), outside)
+}
+
 func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome) error {
 	if !github.ValidRepo(repo) || number < 1 ||
 		(out.Status != "partial" && out.Status != "completed") ||
@@ -150,6 +164,9 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 		}
 	} else {
 		write("Path coverage was not recorded.\n\n")
+	}
+	if notice := out.testLinkNotice(); notice != "" {
+		write("- %s\n", notice)
 	}
 	if n := out.RemovedTestCount; n > 0 {
 		write("- The npm test command dropped references to **%d** deleted test %s. Review the change in test coverage.\n", n, plural(n, "file", "files"))

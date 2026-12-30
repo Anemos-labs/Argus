@@ -114,7 +114,7 @@ test('removing references to deleted tests is informational even on an unrestric
   const {page,calls}=await session(t,{state,width:320});
   await navigate(page,'reviews/prior');
   const panel=page.locator('section.panel').filter({has:heading(page,'Dependencies and builds')});
-  await panel.getByText(/npm test script changed only to remove references to 2 deleted JavaScript test files.*Review the lost test coverage/).waitFor();
+  await panel.getByText(/npm test script changed only to remove references to 2 deleted JavaScript test files.*Check whether other tests cover the same behavior/).waitFor();
   assert.equal(await link(panel,'Compare commits').getAttribute('href'),
     'https://github.com/'+previous.repo+'/compare/'+previous.base+'...'+previous.head);
   assert.doesNotMatch(await panel.innerText(),/verification|publisher|Docker|build automation|parsed|dependency|Run again/i);

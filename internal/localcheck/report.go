@@ -211,7 +211,7 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 		maps.After.Patterns = r.Patterns
 	}
 	if req.Scope != Scan {
-		preview := review.PreviewChange(ctx, s.private.dir, s.base, s.target, diff, maps.After, !req.TestsOnly)
+		preview := review.PreviewChange(ctx, s.private.dir, s.base, s.target, diff, maps, !req.TestsOnly)
 		r.Review = &preview
 		r.Gaps = r.Gaps || !preview.InventoryComplete || preview.Binary != 0 || preview.Excluded != 0 || preview.Paths == 0 && s.before != s.after
 	}

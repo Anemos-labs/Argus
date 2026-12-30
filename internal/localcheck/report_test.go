@@ -415,3 +415,16 @@ func TestLostEmbedNeedsLiteralFile(t *testing.T) {
 		t.Fatalf("path now names a directory: %+v", p.Checks)
 	}
 }
+
+func TestChangeFollowsUniqueMoveLosingTestLink(t *testing.T) {
+	r := newRepo(t)
+	r.write("price.ts", "export const total=3;\n")
+	r.write("price.test.ts", "import {total} from './price'; assert(total===3);\n")
+	r.save()
+	r.cmd("mv", "price.ts", "cart.ts")
+	r.cmd("rm", "-q", "price.test.ts")
+	report := r.report(Staged)
+	if !hasCheck(report, "test_link_lost", "cart.ts") || hasCheck(report, "check_tests", "cart.ts") {
+		t.Fatal("new name should retain the test link history", report.Checks)
+	}
+}

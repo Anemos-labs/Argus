@@ -49,6 +49,21 @@ for matching names and words when it can't follow a link.
 Run `argus check --staged` to [see an example](local-check.md#preview-review-context).
 To see which lines your tests actually ran, [import coverage](test-coverage.md).
 
+### When a test link disappears
+
+Argus compares the mapped files at the PR's common ancestor and proposed
+commit. It checks the whole eligible graph. A longer path or a replacement
+test still counts. Files that only had a link through Go packaging don't
+trigger this hint. Argus skips the hint if either map is incomplete or
+the comparison runs out of time.
+
+The [report](review-workflow.md#lost-test-links) can show a path from the
+earlier map. If an assignment touches that path or the affected file,
+Argus can prioritize an excerpt from the current file and ask reviewers
+to look for replacement tests. The hint uses only names from the screened
+current revision. It adds no earlier source. A skipped edit anywhere along
+the path removes that example.
+
 ### Search limits
 
 - The searchable set belongs to one review. Argus checks regular, tracked source and document files at the selected commit. It skips symlinks, hidden files, generated paths, configured fixtures, withheld changes, unsupported formats and files rejected by [screening](../internal/briefing/filter.go). No additional checkout or model permission is needed.

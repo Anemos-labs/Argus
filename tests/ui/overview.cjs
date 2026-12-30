@@ -490,6 +490,11 @@ test('guests can investigate sample reviews, change test depth and return to a b
   await page.getByLabel('Search depth').selectOption('1');
   assert.equal(await page.locator('.scan-rows').getByText(/service_test\.go/).count(),0);
   assert.deepEqual(await auditLayout(page),[]);
+  await link(page,'What changed after a push?').click();
+  await page.locator('.review-update > summary').click();
+  await page.locator('.lost-tests > summary').click();
+  assert.match(await page.locator('.lost-tests').innerText(),/1 file · 1 outside the diff/);
+  assert.deepEqual(await auditLayout(page),[]);
   await link(page,'Why is it still running?').click();
   await page.getByText('2 active',{exact:true}).first().waitFor();
   assert.match(await page.locator('main').innerText(),/6 of 8/);
