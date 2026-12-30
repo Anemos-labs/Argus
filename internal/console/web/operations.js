@@ -1,4 +1,6 @@
 import {h, svg, heading, panel, empty, select, button, anchor, badge, icon, muted, fmt, pct, duration, date} from './ui.js';
+import {dollars} from './usage.js';
+import {prUsage} from './prusage.js';
 
 const outcomes = [
   ['completed','Completed','green'], ['partial','Partial','amber'], ['failed','Failed','red'],
@@ -10,7 +12,6 @@ const conclusions = [
 ];
 const intervals = [['queue','Queue wait'],['execution','Active time'],['completion','End to end']];
 const providers = [['astra','Astra'],['heimdallm','Heimdallm']];
-const money = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:6});
 const count = value => Number.isSafeInteger(value) && value >= 0;
 const amount = value => Number.isFinite(value) && value >= 0;
 const samples = n => fmt(n) + (n === 1 ? ' sample' : ' samples');
@@ -142,7 +143,7 @@ function usage(card) {
   const details = providers.map(([key,name]) => {
     const p = card.providers[key];
     const item = (label,value) => h('div','',h('dt','',label),h('dd','',value));
-    const cost = p.costUsd === null ? '—' : p.costUsd > 0 && p.costUsd < 0.000001 ? '<$0.000001' : money.format(p.costUsd);
+    const cost = dollars(p.costUsd);
     return h('section',{class:'ops-provider','aria-label':name},
       h('div','ops-provider-title',h('h3','inline',icon('engine',16),name),muted(fmt(p.started)+' started')),
       h('dl','',item('Input tokens',fmt(p.inputTokens)),item('Output tokens',fmt(p.outputTokens)),item('Reported cost',cost)),
@@ -218,6 +219,7 @@ export function operations(ctx) {
   const project = select('Performance project',[['','All projects'],...projects.map(p => [p.id,p.repo])],view.project,event => {
     if (!selected()) return;
     view.project = event.target.value;
+    delete view.usage;
     paint();
   });
   const refresh = button('Refresh performance',load,'refresh');
@@ -267,9 +269,12 @@ export function operations(ctx) {
     } else {
       body.replaceChildren(overview(card),h('div','ops-breakdown',timing(card),checks(card)),
         ctx.demo ? panel('Provider usage',null,h('p','panel-copy','Sample reviews have no provider measurements.')) : usage(card));
+      const history=prUsage(ctx.runs,projects.filter(p=>!view.project || p.id===view.project),view);
+      if (history) body.append(history);
       if (!view.project && projects.length > 1) body.append(comparison(view,projects,id => {
         if (!selected()) return;
         view.project = project.value = id;
+        delete view.usage;
         paint();
         project.focus({preventScroll:true});
         header.scrollIntoView({block:'start'});

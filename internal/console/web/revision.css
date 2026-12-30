@@ -201,3 +201,25 @@
   .file-history .dialog-actions,.file-history .dialog-content {padding:14px}
   .file-history .dialog-actions,.file-history .dialog-actions .actions {gap:6px}
 }
+
+.change-size,.line-balance,.line-blocks {display:flex;align-items:center}
+.change-size {flex-wrap:wrap;margin-block:3px 6px;gap:5px 12px;color:var(--soft);font-size:13px}
+.change-size strong {font-weight:620}
+.revision-audience {font-size:13px;color:var(--blue);margin-bottom:4px}
+.change-size>span {color:var(--muted)}
+.line-balance {gap:10px;margin-left:auto;font:560 13px/1.5 var(--mono);flex-wrap:wrap;overflow-wrap:anywhere}
+.line-balance .added {color:var(--mint)}
+.line-balance .removed {color:var(--red)}
+.line-blocks {gap:3px}
+.line-blocks i {width:8px;height:10px;background:currentColor;border-radius:2px}
+.attempt-usage {flex-basis:100%;color:var(--soft);font-size:12px}
+.workload-history {display:block;min-width:0;border-radius:8px;background:var(--tint-blue);padding:9px 12px;margin-top:5px}
+.workload-history summary {cursor:pointer;color:var(--blue);font-weight:600;font-size:13px}
+.workload-evidence {display:grid;gap:9px;font-size:12px;color:var(--muted);margin-top:11px;overflow-wrap:anywhere}
+.workload-evidence dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,102px),1fr));gap:8px}
+.workload-evidence dt {font-size:12px}
+.workload-evidence dd {color:var(--text);font-weight:650;font-size:15px;margin:0;font-variant-numeric:tabular-nums}
+.workload-evidence small {font-size:12px}
+@media(max-width:540px) {
+  .line-balance {margin-left:0}
+}

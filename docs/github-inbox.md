@@ -52,6 +52,34 @@ Browsing alone never starts a review, calls a model or writes to a repository.
 Choose **Refresh list** to fetch current entries. Filtering uses only the rows already
 loaded.
 
+## Check the work before approving
+
+The confirmation screen shows who can see the findings, the exact commits
+and the provider. When GitHub supplies them, it also shows changed files,
+commits and lines added and removed. These counts come from the same GitHub
+response as the commits. Previewing does not fetch the checkout or call a model.
+
+Even with a team limit of 128, Argus assigns at most eight independent
+reviewers to one file at once. A file-only Heimdallm pass can also make
+one shared context lookup plus a final check for each configured model. Large
+edits, retries and additional passes can add work. Check the provider budget
+or pass limit before starting.
+
+- **Same commits** links to the most recent finished report for this PR,
+  head, base and target branch. Look at its active time, provider turns and
+  reported charges before deciding whether to spend credits again.
+- **Similar PRs** appears when other fully verified reviews in this project
+  have the same file count, reviewer profile and sharing settings. Expand it
+  to see past measurements and the PR numbers behind them. Each other PR
+  contributes its newest qualifying review. A single match shows that one
+  observation. With multiple matches, each metric shows the median of its
+  available measurements.
+
+File size and changed lines can differ. GitHub and Argus can count a
+rename differently. Historical figures cannot predict a charge, guarantee
+coverage or include the current queue wait. See [PR usage](operations.md#compare-pr-usage)
+to compare attempts after they finish.
+
 ## Refresh project metadata
 
 After a change to a repository’s default branch or visibility, open the project
@@ -123,7 +151,11 @@ characters for display.
 
 The confirmation dialog sends the number (for example `{"number":42}`) to
 `POST /api/projects/{id}/preview`. A second read-only request to GitHub
-verifies the full revision, current project identity and origin. A permitted
+verifies the full revision, current project identity and origin. An optional
+`size` object contains `files`, an optional `commits` count and, when both
+are available for changed files, `additions` and `deletions`. Omitted values
+are unknown. These numbers belong only to the preview. Do not include
+them in the request to start the run. A permitted
 response includes the saved `policyRevision` and a one-use permit. If the
 revision differs from the project settings shown in the picker, close it
 and refresh the dashboard before approving. Argus keeps the permit in memory

@@ -22,6 +22,33 @@ For example, **6 of 8** reviewer replies with **2 active** means two requests ar
 
 After the review, open the verification count to see any recorded gaps. A review can fall short if too few answers cover the assigned changes or cite valid lines. Some earlier runs required a usable answer from every assigned reviewer. Their reports show the saved totals when available. A failed or partial review with zero findings leaves changes to check.
 
+## Compare PR usage
+
+Open **Performance → PR usage**. Choose **Multiple attempts** to find PRs
+reviewed after several pushes. Choose **Same commits** to find repeat runs
+without a change to the head, base or target branch. Select a PR to see
+each finished attempt and open its report. You can also open **PR usage**
+from **Sleipnir usage** on a report with at least two finished attempts.
+
+For example, a PR has three attempts. A reviewer starts a second review
+on the same commits, then starts a third after the base branch advances.
+The history shows three attempts, two known revisions and one rerun.
+Missing revision data stays unknown.
+
+The table uses the current console history for the selected organization
+and project. It excludes code maps, active jobs and deleted runs. The
+aggregate scorecard is fetched separately and can refresh a little sooner
+or later. Active time adds up dispatch-to-finish time across attempts,
+including failures. Each row's bar compares that total with the longest
+total in the filtered list. The dialog shows the queue wait separately.
+
+Token totals add input and output once, including reported reasoning in
+the output. Provider turns can include retries within an attempt. A dash
+means no measurement. **Partial** means some attempts lack a value.
+Open the row to see the sample counts. Dollar amounts use provider
+reports before rounding. Argus does not assign a price to subscription
+usage. Check the provider's bill for the final charge.
+
 ## Which reviews count
 
 Each finished attempt counts once. The service keeps up to 200 finished jobs across all projects in newest admission order. Default branch scans share that storage limit. The scorecards exclude scans, queued and running jobs, removed projects, and records whose repository no longer matches the registration. Removing a project or pruning history can change every affected total. The result describes a rolling sample with no fixed time window.

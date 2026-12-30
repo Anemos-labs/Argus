@@ -35,8 +35,9 @@ type permit struct {
 }
 
 type revisionPreview struct {
-	DiscussionContext bool `json:"discussionContext,omitempty"`
-	EarlierCode       bool `json:"earlierCode,omitempty"`
+	Size              *revisionSize `json:"size,omitempty"`
+	DiscussionContext bool          `json:"discussionContext,omitempty"`
+	EarlierCode       bool          `json:"earlierCode,omitempty"`
 	// The dialog can predate the preview. Return the permit's settings
 	// revision so it can detect a change to the displayed provider or budget.
 	PolicyRevision string   `json:"policyRevision"`
@@ -55,6 +56,31 @@ type revisionPreview struct {
 	Permit         string   `json:"permit"`
 	SupplyRun      string   `json:"supplyRun,omitempty"`
 	SupplyChecks   []string `json:"supplyChecks,omitempty"`
+}
+
+// GitHub's counts are an aid for the person deciding whether to run.
+// They are never evidence of coverage, a pass limit or part of the permit.
+// In particular, GitHub may count a rename differently from a Git inventory.
+type revisionSize struct {
+	Files     int  `json:"files"`
+	Additions *int `json:"additions,omitempty"`
+	Deletions *int `json:"deletions,omitempty"`
+	Commits   *int `json:"commits,omitempty"`
+}
+
+func previewSize(pr *github.PullRequest) *revisionSize {
+	valid := func(n *int) bool { return n != nil && *n >= 0 && int64(*n) <= 1<<53-1 }
+	if !valid(pr.ChangedFiles) {
+		return nil
+	}
+	s := &revisionSize{Files: *pr.ChangedFiles}
+	if valid(pr.Commits) && *pr.Commits > 0 {
+		s.Commits = pr.Commits
+	}
+	if s.Files > 0 && valid(pr.Additions) && valid(pr.Deletions) {
+		s.Additions, s.Deletions = pr.Additions, pr.Deletions
+	}
+	return s
 }
 
 type approvalRequest struct {
@@ -293,7 +319,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		reject(w, 409, "Repository visibility changed. Refresh this project before authorizing publication.")
 		return
 	}
-	out := revisionPreview{PolicyRevision: project.PolicyRevision, EarlierCode: project.EarlierCode,
+	out := revisionPreview{Size: previewSize(pr), PolicyRevision: project.PolicyRevision, EarlierCode: project.EarlierCode,
 		DiscussionContext: project.DiscussionContext, Number: req.number, Passes: req.passes,
 		Head: pr.Head.SHA, Base: pr.Base.SHA, BaseRef: pr.Base.Ref,
 		Restricted: restricted, GitHubReports: restricted && project.GitHubReports, GitHubThreads: restricted && project.GitHubReports, Private: meta.Private, Draft: pr.Draft, Allowed: !restricted || a.fileOnly}

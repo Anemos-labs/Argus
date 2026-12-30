@@ -13,6 +13,7 @@
 | Understand a failed check | [Read the report](review-workflow.md#reading-a-report) and [interpret the result](review-trust.md#reading-the-result) |
 | Respond to a comment | [GitHub discussions](review-discussions.md) and [maintainer replies](review-trust.md#replying-to-a-finding) |
 | Check whether a finding appeared before | [Revision comparison and file history](finding-history.md) |
+| Check the cost of a rerun | [Preview the work](github-inbox.md#check-the-work-before-approving) and [compare attempts](operations.md#compare-pr-usage) |
 
 ## Set up a team
 

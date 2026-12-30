@@ -86,6 +86,12 @@ type PullRequest struct {
 	User              User   `json:"user"`
 	AuthorAssociation string `json:"author_association"`
 	URL               string `json:"html_url"`
+	// Optional counts on GET /pulls/{number}. A missing field and a
+	// measured zero mean different things in a revision preview.
+	ChangedFiles *int `json:"changed_files,omitempty"`
+	Additions    *int `json:"additions,omitempty"`
+	Deletions    *int `json:"deletions,omitempty"`
+	Commits      *int `json:"commits,omitempty"`
 }
 
 // Ref is one side of a pull request.
