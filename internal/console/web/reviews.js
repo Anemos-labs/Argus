@@ -1,5 +1,5 @@
 import {h, svg, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table,
-  muted, hash, capitalize, date, relative, fmt, duration, formDialog, modal} from './ui.js';
+  muted, hash, capitalize, date, relative, fmt, duration, formDialog, modal, sourceURL} from './ui.js';
 import {runControl, runDialog, reviewerAvailable, modelList, reviewNotice, teamSummary} from './projects.js';
 import {findingActions, followUpFindings} from './feedback.js';
 import {findingFilters, findingLevel, severity} from './findings.js';
@@ -216,11 +216,8 @@ function unconfirmedLocations(run,url) {
   const rows=run.unconfirmed || [];
   function location({path,line}) {
     const text=h('code','',path+':'+line);
-    if (!url || !/^[a-f0-9]{40}([a-f0-9]{24})?$/i.test(run.head) || typeof path!=='string' ||
-        !Number.isSafeInteger(line) || line<1 || path.split('/').some(part=>!part || part==='.' || part==='..')) return text;
-    const encoded=path.split('/').map(encodeURIComponent).join('/');
-    return h('a',{class:'text-link',target:'_blank',rel:'noopener noreferrer',
-      href:'https://github.com/'+run.repo+'/blob/'+run.head+'/'+encoded+'#L'+line},text,icon('external',13));
+    const href=url && sourceURL(run.repo,run.head,path,line ?? 0);
+    return href ? h('a',{class:'text-link',target:'_blank',rel:'noopener noreferrer',href},text,icon('external',13)) : text;
   }
   return h('details',{class:'panel discussion-details unconfirmed',open:run.gateConclusion==='action_required' && !pendingSupply(run)},
     h('summary','',rows.length?'Unconfirmed locations · '+fmt(rows.length)+' shown':'Unconfirmed concerns · '+fmt(run.unresolved)),

@@ -342,3 +342,32 @@ test('Heimdallm manages passes automatically within a single project budget', as
   await dialog.waitFor({state:'hidden'});
   assert.deepEqual(posts(calls),[[preview,{number:31}],[run,{number:31,permit:revision(31).permit}]]);
 });
+
+test('a withheld assignment links only a verified line on the reviewed commit',async t=>{
+  const state=fixture();
+  const name='sample/part #2/'+'a'.repeat(130)+'.ts';
+  const omissions=[
+    {path:name,reason:'withheld',line:23},
+    {path:'other.go',reason:'withheld',line:-1},
+    {path:'image.png',reason:'binary',line:21},
+    {path:'x/../old.js',reason:'withheld',line:18}
+  ];
+  const coverage={paths:5,verified:1,started:1,planned:1,completed:1,excluded:3,binary:1,omissions};
+  const run=previousReview(state,{status:'partial',gateConclusion:'action_required',coverage,findings:[]});
+  state.runs=[run,{...run,id:'invalid',head:'main'}];
+  const {page,calls}=await session(t,{state,width:320});
+  const list=page.getByRole('list',{name:'Paths without verified coverage'});
+  await navigate(page,'reviews/previous');
+  await page.getByRole('button',{name:/1 of 5 paths verified.*View gaps/}).click();
+  await page.getByText(/possible credential.*Inspect the diff locally/).waitFor();
+  assert.equal(await list.getByRole('link').count(),1);
+  assert.equal(await list.getByRole('link').getAttribute('href'),
+    'https://github.com/Lyra/merchant/blob/'+run.head+'/sample/part%20%232/'+'a'.repeat(130)+'.ts#L23');
+  assert.deepEqual(await list.locator('code').allTextContents(),[name+':23','other.go','image.png']);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await navigate(page,'reviews/invalid');
+  await page.getByRole('button',{name:/1 of 5 paths verified.*View gaps/}).click();
+  assert.equal(await list.getByRole('link').count(),0);
+  assert.deepEqual(posts(calls),[]);
+});

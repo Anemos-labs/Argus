@@ -140,9 +140,9 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 	if borrowsExcerptSpace && (!deletedPass(d) || len(d.Context) > changes.MaxDeletionBytes) {
 		return "", ErrEvidenceDiff
 	}
-	if d.Partial || d.Truncated || len(d.Files) == 0 ||
+	if blocked, _ := screenChange(d); blocked || d.Partial || d.Truncated || len(d.Files) == 0 ||
 		strings.TrimSpace(d.Context) == "" || !utf8.ValidString(d.Context) ||
-		strings.ContainsRune(d.Context, 0) || sensitive.MatchString(d.Context) {
+		strings.ContainsRune(d.Context, 0) {
 		return "", ErrEvidenceDiff
 	}
 	var impact, notes string

@@ -243,6 +243,29 @@ The GitHub check gives general guidance for an incomplete review. Path labels
 and omission reasons stay in the console. If a review failed, check the run
 error in Argus before retrying.
 
+### What to do when the privacy filter withholds a file
+
+1. Open **View gaps** in the local report. Look for **Withheld by the privacy
+   filter**. When Argus can verify the location, the path links to a line at
+   the reviewed commit. Older reports or matches in removed text can show a
+   path alone.
+2. Check the complete diff locally. An assignment that resembles a credential
+   can be an ordinary variable or test example. Keep the matched text out of
+   comments. A credential that is actually in the repository needs separate
+   handling under your project's incident process.
+3. Review any other gaps before requesting another review. An unchanged
+   revision will encounter the same filter on the same Argus version.
+
+For complete added lines tied to Git, Argus recognizes simple TypeScript
+declarations, selected null assignments and references to the same field
+on another object in JavaScript, TypeScript and Go. The statement must fit
+the supported syntax. Unrecognized expressions, arbitrary string arguments,
+and credential-shaped values still receive the conservative check. Test
+files have the same protection as application code. The filter can miss
+sensitive text. Apply repository access policy independently.
+
+### How unconfirmed concerns affect the result
+
 For example, a completed review with zero confirmed findings and ten
 unconfirmed concerns can pass **Any confirmed finding** if all other
 requirements pass. With strict mode selected, the same review needs action.

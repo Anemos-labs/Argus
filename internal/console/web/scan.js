@@ -1,4 +1,4 @@
-import {h, icon, anchor, button, heading, panel, badge, empty, note, field, select, hash, relative, fmt} from './ui.js';
+import {h, icon, anchor, sourceURL, button, heading, panel, badge, empty, note, field, select, hash, relative, fmt} from './ui.js';
 import {connectButton, runControl, projectSelector} from './projects.js';
 import {sampleScan} from './sample.js';
 import {changePlan, fileOrder, planExport, sharedWithoutTest} from './scanplan.js';
@@ -20,9 +20,8 @@ function saveJSON(data, name) {
 
 function fileLink(project, base, name) {
   const text = h('code','scan-path',name);
-  if (!/^[a-z0-9_-]+\/[a-z0-9_.-]+$/i.test(project.repo) || ['.','..'].includes(project.repo.split('/')[1]) ||
-      !/^[a-f0-9]{40}([a-f0-9]{24})?$/i.test(base) || name.split('/').some(part=>!part || part==='.' || part==='..')) return text;
-  const url = 'https://github.com/'+project.repo+'/blob/'+base+'/'+name.split('/').map(encodeURIComponent).join('/');
+  const url = sourceURL(project.repo,base,name);
+  if (!url) return text;
   return h('a',{href:url,target:'_blank',rel:'noopener noreferrer',class:'scan-link',title:'View this revision on GitHub'},
     text,icon('external',13));
 }

@@ -72,6 +72,15 @@ export function icon(name, size = 17) {
 
 export const anchor = (path, label, cls = '', glyph) =>
   h('a', {href: '#/' + path, class: cls}, glyph && icon(glyph), label);
+// Build links to the exact reviewed object. A branch name, partial commit,
+// malformed path or non-positive line should render as plain text instead.
+export function sourceURL(repo,commit,path,line) {
+  if (typeof repo!=='string' || !/^[a-z0-9_-]+\/[a-z0-9_.-]+$/i.test(repo) ||
+      ['.','..'].includes(repo.split('/')[1]) || typeof commit!=='string' || !/^[a-f0-9]{40}([a-f0-9]{24})?$/i.test(commit) ||
+      typeof path!=='string' || /[\\\p{C}]/u.test(path) || path.split('/').some(part=>!part || part==='.' || part==='..') ||
+      line!==undefined && (!Number.isSafeInteger(line) || line<1)) return null;
+  return 'https://github.com/'+repo+'/blob/'+commit+'/'+path.split('/').map(encodeURIComponent).join('/')+(line?'#L'+line:'');
+}
 export const button = (label, action, glyph, cls = '') =>
   h('button', {type: 'button', class: 'button ' + cls, onclick: action}, glyph && icon(glyph), label);
 export const iconButton = (name, label, action, cls = '') =>

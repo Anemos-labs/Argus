@@ -1,4 +1,4 @@
-import {h, icon, anchor, button, badge, modal, note, panel, fmt, table, field, relative} from './ui.js';
+import {h, icon, anchor, sourceURL, button, badge, modal, note, panel, fmt, table, field, relative} from './ui.js';
 import {verificationChecklist, recordedChecks} from './supplyverify.js';
 
 const commit = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
@@ -31,7 +31,7 @@ const inventoryReady = run => run.status === 'completed' ||
 
 const omissionReasons = new Map([
   ['binary','Binary or non-UTF-8 file'],
-  ['withheld','Content withheld from the model'],
+  ['withheld','Withheld by the privacy filter'],
   ['incomplete','Incomplete change evidence'],
   ['unverified','Review did not verify this path']
 ]);
@@ -43,7 +43,7 @@ export function coverageCaution(run) {
   if (run?.status!=='partial' || !Number.isSafeInteger(c?.paths) || !Number.isSafeInteger(c.verified) ||
       c.verified<0 || c.verified>=c.paths) return '';
   const reasons=new Set(Array.isArray(c.omissions)?c.omissions.map(item=>item?.reason):[]);
-  const problem=reasons.has('withheld') ? 'Argus withheld some content from the model.' :
+  const problem=reasons.has('withheld') ? 'Argus withheld content that looks like a credential from the model.' :
     c.binary>0 || reasons.has('binary') ? 'Binary or non-UTF-8 files need manual inspection.' :
     c.excluded>0 || reasons.has('incomplete') ? 'Some changes could not be supplied in full.' : '';
   return problem ? problem+' Check the diff. A retry on the same revision may leave the same gaps.' : '';
@@ -56,15 +56,28 @@ export function coverageOmissions(run) {
   if (!Array.isArray(coverage?.omissions)) return null;
   const items = coverage.omissions.filter(item => omissionReasons.has(item?.reason) &&
     typeof item.path === 'string' && item.path.length && item.path.length <= 512 &&
-    !/[<>:\\\p{C}]/u.test(item.path) && !/www\./i.test(item.path));
+    !/[<>:\\\p{C}]/u.test(item.path) && !/www\./i.test(item.path) &&
+    item.path.split('/').every(part=>part && part!=='.' && part!=='..'));
   if (!items.length) return null;
   const total = coverage.paths - coverage.verified;
   const shown = fmt(items.length) + (total > items.length ? ' of ' + fmt(total) : '');
+  const withheld=items.some(item=>item.reason==='withheld');
+  function location(item) {
+    const line=item.reason==='withheld' && Number.isSafeInteger(item.line) && item.line>0 && item.line<=400000 ? item.line : 0;
+    const path=h('code','',item.path+(line?':'+line:''));
+    const href=sourceURL(run.repo,run.head,item.path,line);
+    if (!href) return path;
+    return h('a',{href,
+      class:'omission-link',target:'_blank',rel:'noopener noreferrer',title:'Open line in the reviewed revision'},path);
+  }
   return h('details','coverage-omissions discussion-details',
     h('summary','','Paths without verified coverage · ' + shown + ' shown'),
+    withheld && h('p','result-reasons',
+      'The privacy filter found a possible credential. Inspect the diff locally. A line number points to the first match Argus could locate in that revision. ',
+      'Check test data and variable names as well as real values. Keep any sensitive text out of comments.'),
     hasCategories(run) && h('p','result-reasons','Supply-chain verification cannot fill these coverage gaps.'),
     h('ul',{class:'revision-categories',tabindex:0,'aria-label':'Paths without verified coverage'},
-      items.map(item => h('li','',h('code','',item.path),h('span','',omissionReasons.get(item.reason))))));
+      items.map(item => h('li','',location(item),h('span','',omissionReasons.get(item.reason))))));
 }
 
 function sameRevision(r,project,revision) {
