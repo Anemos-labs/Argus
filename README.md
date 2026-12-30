@@ -53,7 +53,7 @@ Open a result under **Reviews** to see [how many other files supplied extra line
 
 [**Seen before**](docs/finding-history.md#see-earlier-matches) shows earlier ratings and discussions on matching code in a PR. **File history** includes other PRs on that path. Ratings stay in Argus.
 
-Under **Edit context**, let reviewers [check maintainer replies](docs/briefing.md#resolved-discussions) on this PR or include merged PRs that discussed the exact line being replaced. [Earlier code](docs/briefing.md#earlier-versions) has a separate switch. Both start off.
+Under **Edit context**, let reviewers [check maintainer replies](docs/briefing.md#resolved-discussions) on this PR or include merged PRs that discussed the same code. Argus can follow an unchanged line when its number changes. [Earlier code](docs/briefing.md#earlier-versions) has a separate switch. Both start off.
 
 <a name="why-eight-reviewers-on-a-project-with-128-slots"></a>
 

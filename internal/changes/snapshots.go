@@ -45,6 +45,28 @@ func Snapshots(ctx context.Context, dir, base, head string, selectPath func(stri
 	if err != nil {
 		return nil, false, err
 	}
+	pairs, partial, err := g.selectedPairs(base, head, selectPath)
+	if err != nil {
+		return nil, false, err
+	}
+	var result []Snapshot
+	for _, p := range pairs {
+		result = append(result, Snapshot{Path: p.edit.path, Before: bytes.Clone(p.before), After: bytes.Clone(p.after)})
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	return result, partial, nil
+}
+
+// Keep the Git IDs with each pair for local line tracking. Only the
+// public snapshot API makes independent copies of the selected bytes.
+type blobPair struct {
+	edit          change
+	before, after []byte
+}
+
+func (g git) selectedPairs(base, head string, selectPath func(string) bool) ([]blobPair, bool, error) {
 	edits, skipped, err := g.listMatching(base, head, selectPath)
 	if err != nil {
 		return nil, false, err
@@ -72,7 +94,7 @@ func Snapshots(ctx context.Context, dir, base, head string, selectPath func(stri
 	if err != nil {
 		return nil, false, err
 	}
-	var result []Snapshot
+	var result []blobPair
 	for _, c := range selected {
 		a, aok := blobs[c.old]
 		b, bok := blobs[c.new]
@@ -80,9 +102,9 @@ func Snapshots(ctx context.Context, dir, base, head string, selectPath func(stri
 			partial = true
 			continue
 		}
-		result = append(result, Snapshot{Path: c.path, Before: bytes.Clone(a), After: bytes.Clone(b)})
+		result = append(result, blobPair{c, a, b})
 	}
-	if err := ctx.Err(); err != nil {
+	if err := g.ctx.Err(); err != nil {
 		return nil, false, err
 	}
 	return result, partial, nil

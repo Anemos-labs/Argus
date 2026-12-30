@@ -474,7 +474,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous,{si
           h('p','','Argus sends the changes and selected code, tests and documentation from this revision to the provider.'),
           preview.earlierCode && h('p','','Source history is on. The provider may also receive earlier versions of changed files, including deleted code.'),
           preview.discussionContext && h('p','','Discussion context is on. The provider may receive earlier Argus titles and short maintainer replies from resolved threads on this PR',
-            preview.mergedDiscussions?' and matching lines in merged PRs in this repository.':'.'),
+            preview.mergedDiscussions?' and matching lines in merged PRs in this repository. Argus can follow unchanged code to a new line number.':'.'),
           paid && ctx.system.runtime === 'file-only' && reviewerPlan(project,preview),
           paid ? h('p','','Heimdallm automatically runs as many passes as needed. All passes share one budget. Requests in flight can exceed it.') :
             field('Maximum review passes',limit,h('span',{id:'revision-pass-hint'},

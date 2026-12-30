@@ -826,7 +826,7 @@ function discussionScope(system,project) {
     ['current','This PR only','Use explanations about files changed in this PR.']
   ];
   if (system.mergedDiscussions) choices.push(['merged','This PR and merged PRs',
-    'Also use older explanations when this PR replaces the same code at the same line.']);
+    'Also use earlier replies about a line this PR replaces, even if its line number changed.']);
   const options=choices.map(([value,label,description])=>{
     const id='discussion-'+value;
     const control=h('input',{type:'radio',name:'discussionScope',value,checked:value===initial,required:true,

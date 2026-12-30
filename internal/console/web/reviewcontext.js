@@ -56,15 +56,19 @@ export function discussionSummary(s) {
 
 function earlierDiscussions(s) {
   if (s.mergedEnabled!==true || s.discussionEnabled!==true || s.discussionUnavailable) return null;
-  const {priorPRsChecked:checked=0,mergedDecisions:used=0}=s;
+  const {priorPRsChecked:checked=0,mergedDecisions:used=0,shiftedDecisions:shifted=0}=s;
   if (!validCount(checked) || !validCount(used) || (!checked && used)) return null;
+  const moved=validCount(shifted) && shifted>0 && shifted<=used && !s.mergedUnavailable;
   return h('p','result-reasons',s.mergedUnavailable ?
     'Argus couldn’t verify older discussions. No replies from merged PRs were included.' :
     !checked ? 'No earlier PRs were checked for matching lines.' :
     'Argus checked '+fmt(checked)+(checked===1?' earlier PR':' earlier PRs')+' for matching lines. '+
       (used ? fmt(used)+(used===1?' reply from a merged PR was included.':' replies from merged PRs were included.') :
         'No replies from merged PRs were included.'),
-    s.priorPRLimit===true && ' The earlier PR search reached its limit.');
+    moved && (shifted===1?' One reply matched after the line number changed.':
+      ' '+fmt(shifted)+' replies matched after line numbers changed.'),
+    s.priorPRLimit===true && ' The earlier PR search reached its limit.',
+    !s.mergedUnavailable && s.shiftLimited===true && ' Argus couldn’t check every line shift.');
 }
 
 // One path can supply several excerpts and appear in multiple passes.

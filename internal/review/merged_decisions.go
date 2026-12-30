@@ -25,15 +25,19 @@ type PriorAnchor struct {
 }
 
 type replacement struct {
-	review *PriorReview
-	anchor *PriorAnchor
-	span   [2]int
+	review   *PriorReview
+	anchor   *PriorAnchor
+	span     [2]int
+	baseLine int // in the new PR's merge base, separate from the earlier thread
 }
 
 type editHistory struct {
-	job   webhook.Job
-	order []*replacement
-	at    map[changes.Position][]*replacement
+	job          webhook.Job
+	order        []*replacement
+	at           map[changes.Position][]*replacement
+	edits        map[string]map[int][2]int
+	locations    int
+	shiftLimited bool
 }
 
 // Preserve catalog order independently of the order of files in the diff.
@@ -41,8 +45,9 @@ type editHistory struct {
 // its merge base. Never match on a similar title or a line number alone.
 func editIndex(job webhook.Job, out *Outcome, prior []PriorReview) *editHistory {
 	index := &editHistory{
-		job: webhook.Job{Installation: job.Installation, RepositoryID: job.RepositoryID, Repo: job.Repo},
-		at:  make(map[changes.Position][]*replacement),
+		job:   webhook.Job{Installation: job.Installation, RepositoryID: job.RepositoryID, Repo: job.Repo},
+		at:    make(map[changes.Position][]*replacement),
+		edits: make(map[string]map[int][2]int),
 	}
 	for i := range prior {
 		r := &prior[i]
@@ -57,6 +62,7 @@ func editIndex(job webhook.Job, out *Outcome, prior []PriorReview) *editHistory 
 				continue
 			}
 			pos := changes.Position{Path: a.Path, Line: a.Line}
+			index.edits[a.Path] = nil
 			edit := &replacement{review: r, anchor: a}
 			index.at[pos] = append(index.at[pos], edit)
 			index.order = append(index.order, edit)
@@ -66,19 +72,36 @@ func editIndex(job webhook.Job, out *Outcome, prior []PriorReview) *editHistory 
 }
 
 func (x *editHistory) replaced(pos changes.Position, line string, span [2]int) {
-	edits := x.at[pos]
-	if len(edits) == 0 || !usableFindingLine(line) {
+	edits, tracked := x.edits[pos.Path]
+	if !tracked || !usableFindingLine(line) {
 		return
 	}
-	for _, e := range edits {
-		j := x.job
-		j.Number = e.review.Number
-		prior := Outcome{Restricted: e.review.Restricted, Base: e.review.Base, BaseRef: e.review.BaseRef}
-		f := Finding{Category: e.anchor.Category, Anchor: &Cite{File: pos.Path, Line: pos.Line, Quote: line}}
-		if summaryAnchor(j, &prior, f) == e.anchor.Key {
+	// Keep coordinates only. Exact matches do not need the optional
+	// line tracking budget or access to any earlier Git object.
+	if x.locations < shiftLocationLimit {
+		if edits == nil {
+			edits = make(map[int][2]int)
+			x.edits[pos.Path] = edits
+		}
+		edits[pos.Line] = span
+		x.locations++
+	} else {
+		x.shiftLimited = true
+	}
+	for _, e := range x.at[pos] {
+		if x.matches(e, line) {
 			e.span = span
+			e.baseLine = pos.Line
 		}
 	}
+}
+
+func (x *editHistory) matches(e *replacement, line string) bool {
+	j := x.job
+	j.Number = e.review.Number
+	prior := Outcome{Restricted: e.review.Restricted, Base: e.review.Base, BaseRef: e.review.BaseRef}
+	f := Finding{Category: e.anchor.Category, Anchor: &Cite{File: e.anchor.Path, Line: e.anchor.Line, Quote: line}}
+	return summaryAnchor(j, &prior, f) == e.anchor.Key
 }
 
 const priorPullLimit = 3
@@ -88,9 +111,10 @@ type mergedReply struct {
 	span     [2]int
 }
 type mergedResult struct {
-	checked int
-	limited bool
-	replies []mergedReply
+	checked      int
+	limited      bool
+	shiftLimited bool
+	replies      []mergedReply
 }
 
 type historicalReader interface {
@@ -101,22 +125,25 @@ type historicalReader interface {
 // Use the existing installation-scoped read grant. Bound metadata and
 // discussion reads by distinct PRs, even when many prior reports match.
 func (x *editHistory) lookup(ctx context.Context, client historicalReader, repo *github.Repository, allowed map[string]bool) (mergedResult, error) {
-	var result mergedResult
+	result := mergedResult{shiftLimited: x.shiftLimited}
 	var numbers []int
 	grouped := map[int][]*replacement{}
-	for _, e := range x.order {
-		if e.span[0] == 0 || !allowed[e.anchor.Path] {
-			continue
-		}
-		n := e.review.Number
-		if grouped[n] == nil {
-			if len(numbers) == priorPullLimit {
-				result.limited = true
+	// Never displace a direct match from the three-PR read allowance.
+	for _, shifted := range []bool{false, true} {
+		for _, e := range x.order {
+			if e.span[0] == 0 || !allowed[e.anchor.Path] || (e.baseLine != e.anchor.Line) != shifted {
 				continue
 			}
-			numbers = append(numbers, n)
+			n := e.review.Number
+			if grouped[n] == nil {
+				if len(numbers) == priorPullLimit {
+					result.limited = true
+					continue
+				}
+				numbers = append(numbers, n)
+			}
+			grouped[n] = append(grouped[n], e)
 		}
-		grouped[n] = append(grouped[n], e)
 	}
 	// A repeated match on the same replaced line adds no evidence. If two
 	// eligible discussions disagree, withhold both instead of choosing one.
@@ -170,6 +197,11 @@ func (x *editHistory) lookup(ctx context.Context, client historicalReader, repo 
 				!strings.EqualFold(row.OriginalCommit, e.review.Head) {
 				continue
 			}
+			// Original coordinates authenticate the thread. Compare replies
+			// at today's base coordinate so conflicting explanations from
+			// before and after an insertion cannot both reach the reviewer.
+			pos.Line = e.baseLine
+			row.Line = e.baseLine
 			if i, ok := seen[pos]; ok {
 				previous := &result.replies[i].decision
 				if previous.Title != row.Title || previous.Reply != row.Reply {

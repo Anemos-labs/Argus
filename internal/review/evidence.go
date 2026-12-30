@@ -310,8 +310,11 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 				continue
 			}
 			cfg.live.included[id] = true
-			if _, older := cfg.live.merged[id]; older {
+			if match, older := cfg.live.merged[id]; older {
 				cfg.live.counts.MergedDecisions++
+				if match.shifted {
+					cfg.live.counts.ShiftedDecisions++
+				}
 			} else {
 				cfg.live.counts.Decisions++
 			}
