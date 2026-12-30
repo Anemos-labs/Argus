@@ -24,6 +24,7 @@ func TestPriorities(files []ScanFile, evidence map[string]TestEvidence) []int {
 		miss = iota
 		lost
 		noPath
+		packaged
 		distant
 	)
 	tiers := make([]int, len(files))
@@ -42,6 +43,8 @@ func TestPriorities(files []ScanFile, evidence map[string]TestEvidence) []int {
 			continue
 		case f.TestDistance == 0:
 			tiers[i] = noPath
+		case f.TestViaEmbed:
+			tiers[i] = packaged
 		case f.TestDistance > 3:
 			tiers[i] = distant
 		default:

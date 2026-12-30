@@ -44,7 +44,10 @@ type ScanFile struct {
 	Consumers    int    `json:"consumers"`
 	Dependencies int    `json:"dependencies"`
 	TestDistance int    `json:"testDistance,omitempty"`
-	RecentEdits  int    `json:"recentEdits,omitempty"` // at least three edits in the sampled history
+	// TestViaEmbed is true only when every mapped route from a test
+	// depends on packaging a file with //go:embed.
+	TestViaEmbed bool `json:"testViaEmbed,omitempty"`
+	RecentEdits  int  `json:"recentEdits,omitempty"` // at least three edits in the sampled history
 }
 
 // Each cycle group is a maximal strongly connected component of non-test
@@ -125,7 +128,12 @@ func scanSnapshot(ctx context.Context, base *snapshot, exclude func(string) bool
 		return cmp.Or(cmp.Compare(size(b), size(a)), cmp.Compare(a[0], b[0]))
 	})
 
-	deps := make([][]int, len(out.Files))
+	type edge struct {
+		to    int
+		embed bool
+	}
+	deps := make([][]edge, len(out.Files))
+	hasEmbeds := false
 	imports := make([][]int, len(out.Files))
 	for _, l := range g.links {
 		if err := ctx.Err(); err != nil {
@@ -142,7 +150,8 @@ func scanSnapshot(ctx context.Context, base *snapshot, exclude func(string) bool
 		if !directLink(l) {
 			continue
 		}
-		deps[from] = append(deps[from], to)
+		deps[from] = append(deps[from], edge{to, l.Kind == "embeds"})
+		hasEmbeds = hasEmbeds || l.Kind == "embeds"
 		out.Links++
 		out.Files[from].Dependencies++
 		target := &out.Files[to]
@@ -162,11 +171,31 @@ func scanSnapshot(ctx context.Context, base *snapshot, exclude func(string) bool
 			return ScanReport{}, err
 		}
 		from := tests[i]
-		for _, to := range deps[from] {
-			f := &out.Files[to]
+		for _, link := range deps[from] {
+			f := &out.Files[link.to]
 			if !f.Test && f.TestDistance == 0 {
 				f.TestDistance = out.Files[from].TestDistance + 1
-				tests = append(tests, to)
+				tests = append(tests, link.to)
+			}
+		}
+	}
+	if hasEmbeds {
+		// Preserve shortest distances for navigation. Walk again without
+		// packaging edges, including longer alternatives and cycles. Reuse
+		// the first queue, which already lists every reachable non-test.
+		for _, i := range tests[out.Tests:] {
+			out.Files[i].TestViaEmbed = true
+		}
+		tests = tests[:out.Tests]
+		for i := 0; i < len(tests); i++ {
+			if err := ctx.Err(); err != nil {
+				return ScanReport{}, err
+			}
+			for _, link := range deps[tests[i]] {
+				if !link.embed && out.Files[link.to].TestViaEmbed {
+					out.Files[link.to].TestViaEmbed = false
+					tests = append(tests, link.to)
+				}
 			}
 		}
 	}

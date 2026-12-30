@@ -97,6 +97,12 @@ Go resolution looks in the caller’s nearest module first. Repeated copies of t
 
 An `embeds` link follows a `//go:embed` pattern from a package variable to a supported file in the same module. Directories, wildcards, quoted names and `all:` are supported. Embedding can connect a test to a web page. It does not count as an import loop or show which assets a test actually opens.
 
+The scan marks a file `testViaEmbed` when removing all embedding links
+would disconnect it from every mapped test. Even a longer path without
+embedding prevents this label. The nearest distance still uses all links.
+The [local test plan](local-check.md#choose-tests-to-run-first) lists
+matching targets in `testPlan.viaEmbed`.
+
 JavaScript and TypeScript readers recognize regular expression literals at common expression boundaries. A quote, comment marker or import-like text inside a pattern does not create a dependency. Duplicate workspace names limit coverage only when a bare import actually needs the ambiguous name.
 
 Use explicit extensions for `.vue`, `.svelte`, `.css` and HTML files. Browser links require matching local paths. The reader drops query strings and fragments, skips remote and site-root URLs, and leaves out HTML pages’ links when a [base URL](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/base) could change their target. It does not evaluate templates, preprocessors, import maps or bundler configuration.

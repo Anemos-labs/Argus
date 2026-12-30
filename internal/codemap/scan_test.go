@@ -193,3 +193,49 @@ func TestScanLargeGraph(t *testing.T) {
 		t.Fatal("failed full-size import loop", err, r.Indexed, len(r.Files), len(r.Cycles), r.Links)
 	}
 }
+
+func TestScanSeparatesGoPackagingFromOtherTestPaths(t *testing.T) {
+	req := traceSource(t, map[string]string{
+		"assets.go": `package site
+import "embed"
+//go:embed web
+var Site embed.FS
+`,
+		"assets_test.go":   "package site\nfunc TestAssets(){_,_=Site.ReadFile(\"web/main.js\")}\n",
+		"web/main.js":      "import {detail} from '../ui/detail.js'; export const main=()=>detail();",
+		"ui/detail.js":     "import {main} from '../web/main.js'; export const detail=()=>main();",
+		"web/other.js":     "export const other=()=>1;",
+		"test/nav.test.js": "import {visit} from './visit.js';visit()",
+		"test/visit.js":    "import {item} from '../links.js'; export const visit=()=>item();",
+		"links.js":         "import {main} from './web/main.js';export const item=()=>main();",
+	})
+	scan := func(exclude func(string) bool) map[string]ScanFile {
+		t.Helper()
+		r, err := Scan(t.Context(), req, exclude)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]ScanFile{}
+		for _, f := range r.Files {
+			out[f.Path] = f
+		}
+		return out
+	}
+	all := scan(nil)
+	// The JS path is longer than the two-hop packaging link and includes
+	// a cycle. It still disproves the packaging-only label.
+	if f := all["web/main.js"]; f.TestDistance != 2 || f.TestViaEmbed || all["ui/detail.js"].TestViaEmbed || !all["web/other.js"].TestViaEmbed {
+		t.Fatalf("did not account for longer path: %+v", all)
+	}
+	only := scan(func(path string) bool { return path == "links.js" })
+	if !only["web/main.js"].TestViaEmbed || !only["ui/detail.js"].TestViaEmbed || only["assets.go"].TestViaEmbed {
+		t.Fatalf("wrong downstream packaging label: %+v", only)
+	}
+	none := scan(func(path string) bool { return strings.HasSuffix(path, "_test.go") })
+	if f := none["web/other.js"]; f.TestDistance != 0 || f.TestViaEmbed {
+		t.Fatal("no path is different from an embed path")
+	}
+	if idx := TestPriorities([]ScanFile{{Path: "some.js", TestDistance: 2, TestViaEmbed: true, Consumers: 4}}, nil); !slices.Equal(idx, []int{0}) {
+		t.Fatal(idx)
+	}
+}

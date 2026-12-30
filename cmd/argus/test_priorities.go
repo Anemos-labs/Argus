@@ -58,6 +58,8 @@ func testPriorities(b *strings.Builder, r localcheck.Report, focus bool) {
 			}
 		case f.TestDistance == 0:
 			b.WriteString("No mapped test")
+		case f.TestViaEmbed:
+			b.WriteString("Only linked through Go embedding")
 		default:
 			fmt.Fprintf(b, "Nearest test in %d links", f.TestDistance)
 		}
@@ -95,7 +97,11 @@ func testLead(b *strings.Builder, r localcheck.Report, f codemap.ScanFile, lost 
 		return
 	}
 	if route := r.ScanTestRoute(f.Path); len(route) > 0 {
-		fmt.Fprintf(b, "     Check assertions  ·  %s\n", compactRoute(route))
+		label := "Check assertions"
+		if f.TestViaEmbed {
+			label = "Check runtime behavior beyond Go embedding"
+		}
+		fmt.Fprintf(b, "     %s  ·  %s\n", label, compactRoute(route))
 		return
 	}
 	if r.Patterns != nil {

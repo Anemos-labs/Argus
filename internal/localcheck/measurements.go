@@ -69,7 +69,7 @@ func coverageReport(ctx context.Context, root string, req Request, files []codem
 	sources := make([]testcoverage.Source, 0, len(files))
 	for _, f := range files {
 		ranges := edits[f.Path]
-		sources = append(sources, testcoverage.Source{Path: f.Path, Lines: f.SourceLines, GoPath: f.GoFile,
+		sources = append(sources, testcoverage.Source{Path: f.Path, Lines: f.SourceLines, GoPath: f.GoFile, Test: f.Test,
 			Selected: !f.Test && (req.Scope == Scan || len(ranges) > 0), Changes: ranges})
 	}
 	return testcoverage.Read(ctx, root, sources, req.Coverage)

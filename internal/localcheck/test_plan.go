@@ -15,6 +15,7 @@ type TestPlan struct {
 	First    []TestPick `json:"first"`
 	Unlinked []TestGap  `json:"unlinked"`
 	Limited  bool       `json:"limited,omitempty"`
+	ViaEmbed []string   `json:"viaEmbed,omitempty"` // route targets reached only via Go embedding
 }
 
 // A missing route cannot establish whether the code is tested.
@@ -91,6 +92,9 @@ func planTests(files []codemap.ScanFile, targets, deleted map[string]bool, depth
 		case file.TestDistance > depth:
 			remaining[file.Path] = TestGap{Path: file.Path, Reason: "too_far", Distance: file.TestDistance}
 		default:
+			if file.TestViaEmbed {
+				plan.ViaEmbed = append(plan.ViaEmbed, file.Path)
+			}
 			if walk.alternatives(i, add) {
 				continue
 			}

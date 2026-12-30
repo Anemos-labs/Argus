@@ -12,7 +12,7 @@ import (
 
 func (r repo) covered(scope Scope, ref, filename string) Report {
 	r.t.Helper()
-	x, err := Run(r.t.Context(), Request{Dir: r.dir, Scope: scope, Ref: ref, Coverage: []string{filepath.Join(r.dir, filename)}})
+	x, err := Run(r.t.Context(), Request{Dir: r.dir, Scope: scope, Ref: ref, Coverage: []testcoverage.Input{{File: filepath.Join(r.dir, filename)}}})
 	if err != nil || x.Coverage == nil {
 		r.t.Fatal("coverage", err)
 	}
@@ -127,7 +127,7 @@ func TestScanPrioritiesCombineMissesLostLinksAndHistory(t *testing.T) {
 		!slices.Equal(p.Comparison.Lost, []string{"checkout.ts", "price.ts"}) {
 		t.Fatal("missing or invented test evidence")
 	}
-	q, err := Run(t.Context(), Request{Dir: r.dir, Scope: Scan, Ref: "main", TestsOnly: true, Coverage: []string{filepath.Join(r.dir, "suite.info")}})
+	q, err := Run(t.Context(), Request{Dir: r.dir, Scope: Scan, Ref: "main", TestsOnly: true, Coverage: []testcoverage.Input{{File: filepath.Join(r.dir, "suite.info")}}})
 	if err != nil || !slices.Equal(paths(p), paths(q)) || q.Patterns == nil {
 		t.Fatal("focused scan must retain history and matching priorities", err)
 	}
@@ -137,5 +137,28 @@ func TestScanPrioritiesCombineMissesLostLinksAndHistory(t *testing.T) {
 	r.write("flags.ts", "export const disabled=4\n")
 	if changed := r.report(Tracked); len(changed.TestPriorities) > 0 {
 		t.Fatal("check inherited a repository-wide list")
+	}
+}
+
+func TestCoverageDistinguishesLostTestLinksFromUnmeasuredCode(t *testing.T) {
+	r := newRepo(t)
+	r.write("cart.ts", "export const cart = 1;\n")
+	r.write("cart.test.ts", "import './cart';\n")
+	r.write("cost.ts", "export const cost = 1;\n")
+	r.save()
+	r.write("cart.ts", "export const cart = 2;\n")
+	r.write("cart.test.ts", "runBrowserTest();\n")
+	r.write("cost.ts", "export const cost = 2;\n")
+	for _, count := range []string{"0", "1"} {
+		r.write("result.info", "SF:cart.ts\nDA:1,"+count+"\nend_of_record\nSF:cost.ts\nDA:1,"+count+"\nend_of_record\n")
+		x := r.covered(Tracked, "", "result.info")
+		if !hasCheck(x, "test_link_lost", "cart.ts") || !hasCheck(x, "check_tests", "cost.ts") {
+			t.Fatal("a measurement changed the static map")
+		}
+		for _, c := range x.Checks {
+			if (c.Kind == "test_link_lost" || c.Kind == "check_tests") && strings.Contains(c.Message, "reached edits") != (count == "1") {
+				t.Fatalf("wrong execution advice for %s hit(s): %s", count, c.Message)
+			}
+		}
 	}
 }

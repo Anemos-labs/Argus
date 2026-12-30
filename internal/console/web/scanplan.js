@@ -22,7 +22,7 @@ export function changePlan(files, selected, depth) {
 }
 
 export const sharedWithoutTest = (file, depth, minimum) =>
-  !file.test && file.consumers>=minimum && (!file.testDistance || file.testDistance>depth);
+  !file.test && file.consumers>=minimum && (!file.testDistance || file.testViaEmbed || file.testDistance>depth);
 
 // The saved scan owns the graph and static order. A local report can
 // only put measured misses first and remove rows with recorded hits.

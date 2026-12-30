@@ -3,7 +3,7 @@ import {connectButton, runControl, projectSelector} from './projects.js';
 import {sampleScan} from './sample.js';
 import {localReport} from './localreport.js';
 import {changePlan, fileOrder, nearestTest, planExport, sharedWithoutTest, testPriorities} from './scanplan.js';
-import {coverageTools, missedSummary} from './scancoverage.js';
+import {coverageTools, missedSummary, recordedHits} from './scancoverage.js';
 import {fileLink, historySuggestions, scanHistory} from './patterns.js';
 
 const count = (n,word,plural=word+'s')=>fmt(n)+' '+(n===1?word:plural);
@@ -77,8 +77,8 @@ function scanReport(project,report,demo,selection,signal) {
       fmt(report.skipped)+' skipped while building the map. '+fmt(report.unresolved)+' unresolved imports on the map.'),
     h('p','','Argus follows imports, symbol uses and embedded files. Dynamic calls, unsupported languages and external tests can be absent. '+
       'Test links suggest what to run. They cannot measure coverage. No code runs or goes to a model.'),
-    h('p','','Test priorities include files with at least three callers or three recent edits and no test within three links. '+
-      'Files with no test link come first. Ties use edit count, then callers and path. Local results put missed lines or blocks first.'),
+    h('p','','Test priorities include files with at least three callers or three recent edits and no test within three links, '+
+      'or only test paths through Go embedding. Files with no link come first. Local results put missed lines or blocks first.'),
     h('p','',history ? history.description+' Frequent edits come from the first-parent history of this revision.' :
       'No repeated edits are available for this map. A standalone refresh uses one revision. Run argus scan locally to check the available history.'),
     h('p','','The JSON report includes file paths and relationships for this revision. Keep it with the project.'));
@@ -97,7 +97,7 @@ function scanReport(project,report,demo,selection,signal) {
   const selected=new Set();
   const windows=new Map();
   let depth=3, minimum=3, section='files', page=0, kind='all', query='', results, plan;
-  let measurements, ranked=true, priorities=testPriorities(report,history);
+  let measurements, testList='ranked', priorities=testPriorities(report,history);
   if (demo && selection) {
     const index=files.findIndex(file=>file.path===selection);
     if (index>=0) { selected.add(index); section='plan'; }
@@ -111,11 +111,21 @@ function scanReport(project,report,demo,selection,signal) {
   const coverage=!demo && coverageTools(report,signal,result=>{
     measurements=result;
     priorities=testPriorities(report,history,measurements);
-    ranked=true;
+    testList='ranked';
     query=search.value='';
     page=0;
     windows.clear();
     redraw();
+    if (coverage.host.hidden) search.focus();
+  },()=>{
+    section='leads';
+    kind='all';
+    testList='observed';
+    query=search.value='';
+    page=0;
+    windows.clear();
+    redraw();
+    search.focus();
   });
   const explanation=h('p','scan-description');
   const planBar=h('div','scan-plan-bar');
@@ -124,7 +134,7 @@ function scanReport(project,report,demo,selection,signal) {
   const pager=h('div','scan-pager');
   const suggestions=h('section',{class:'scan-hints','aria-label':'Related edits'});
   const body=h('div','scan-body',intro,warning,!demo && localReport('scan'),cards,h('section',{class:'panel scan-results','aria-label':'Scan results'},
-    planBar,explanation,h('div','scan-tools',field('Find a file',search),filters),coverage,status,rows,pager,suggestions));
+    planBar,explanation,h('div','scan-tools',field('Find a file',search),filters),coverage?.host,status,rows,pager,suggestions));
 
   function redraw() {
     const focus=document.activeElement;
@@ -132,13 +142,15 @@ function scanReport(project,report,demo,selection,signal) {
     plan=changePlan(files,selected,depth);
     plan.suggestions=historySuggestions(history,selected,plan);
     const extra=plan.suggestions.length;
-    const leads=ranked ? priorities : order.filter(i=>sharedWithoutTest(files[i],depth,minimum));
-    const priorityText=measurements?'Misses first, then files without data that have no nearby test link.':
-      'Start with '+(history?'often edited or ':'')+'shared files with no test within three links.';
+    const custom=testList==='custom';
+    const leads=custom ? order.filter(i=>sharedWithoutTest(files[i],depth,minimum)) :
+      testList==='observed' ? measurements.observed : priorities;
+    const priorityText=measurements?'Misses first. Then check shared or often edited files that lack results and have only distant, missing or packaging links.':
+      'Check '+(history?'often edited or ':'')+'shared files with distant, missing or packaging-only test links.';
     const categories=[
       ['files','All files',order,'Open a test link to see the path to a file. Select files to plan a change across their tests and callers.'],
-      ['leads','Check tests',leads,ranked?priorityText:
-        'Shared files with no test linked within '+steps(depth)+'. This filter uses the map alone.'],
+      ['leads','Check tests',leads,custom?'Shared files with no test within '+steps(depth)+' or only Go embedding links. This filter uses the map alone.':
+        testList==='observed'?'Test files ordered by how many source files they reached. Search either path. Counts can overlap.':priorityText],
       ['cycles','Import loops',cycles,'Each group contains files that can reach each other through imports. The example follows one real route back to its start.'],
       ['copies','Identical files',copies,'Each group has identical contents and at least 256 bytes per file. Check whether the copies need to change together.'],
       history && ['history','Often edited',history.order,history.description+
@@ -163,12 +175,15 @@ function scanReport(project,report,demo,selection,signal) {
     const update=fn=>value=>{fn(value);page=0;redraw();};
     const controls=[
       ['files','plan','history'].includes(section) && options('Show',[['all','All files'],['source','Source only'],['tests','Tests only']],kind,update(v=>kind=v)),
-      section==='leads' && options('Test list',[['ranked','Priorities'],['custom','By callers']],
-        ranked?'ranked':'custom',update(v=>ranked=v==='ranked')),
-      section==='leads' && !ranked && options('Minimum callers',[1,2,3,5,10,20].map(n=>[String(n),String(n)]),minimum,update(v=>minimum=Number(v))),
-      (section==='plan'|| section==='leads' && !ranked) && options('Search depth',[1,2,3,4,5,6].map(n=>[String(n),steps(n)]),depth,update(v=>depth=Number(v)))
+      section==='leads' && options('Test list',[['ranked','Priorities'],['custom','By callers'],
+        ...(measurements?.observed.length?[['observed','Recorded tests']]:[])],testList,update(v=>testList=v)),
+      section==='leads' && custom && options('Minimum callers',[1,2,3,5,10,20].map(n=>[String(n),String(n)]),minimum,update(v=>minimum=Number(v))),
+      (section==='plan'|| section==='leads' && custom) && options('Search depth',[1,2,3,4,5,6].map(n=>[String(n),steps(n)]),depth,update(v=>depth=Number(v)))
     ];
-    if (coverage) coverage.hidden=section!=='leads' || !ranked;
+    if (coverage) {
+      coverage.host.hidden=!(section==='leads' && !custom || section==='files' && measurements);
+      coverage.tests.hidden=!measurements?.observed.length || section==='leads' && testList==='observed';
+    }
     filters.replaceChildren(...controls.filter(Boolean));
     renderSelection();
     renderList();
@@ -235,7 +250,7 @@ function scanReport(project,report,demo,selection,signal) {
     const f=files[i];
     if (f.test) return [badge('Test','indexed')];
     if (!f.testDistance) return [h('small','muted','No test link')];
-    const label=f.testDistance===1?'Direct test':'Test in '+steps(f.testDistance);
+    const label=f.testViaEmbed?'Go embed only':f.testDistance===1?'Direct test':'Test in '+steps(f.testDistance);
     const panel=h('div',{id:'test-path-'+i,class:'scan-nearest',hidden:true});
     const toggle=h('button',{type:'button',class:'scan-distance','aria-expanded':'false',
       'aria-controls':panel.id,'aria-label':label+' for '+f.path,
@@ -254,7 +269,9 @@ function scanReport(project,report,demo,selection,signal) {
         const end=Math.min(start+pageSize,ids.length);
         const turn=delta=>draw(Math.max(0,start+delta*(pageSize-1)),true);
         const title=h('strong',{tabindex:-1},'Nearest test path');
-        panel.replaceChildren(title,route(ids.slice(start,end)),h('small','','Run the test to check this behavior. A link alone cannot show coverage.'));
+        panel.replaceChildren(title,route(ids.slice(start,end)),h('small','',f.testViaEmbed?
+          'Every mapped test path includes Go embedding. Check how the packaged file behaves at runtime.':
+          'Run the test to check this behavior. A link alone cannot show coverage.'));
         if (ids.length>pageSize) panel.append(h('div','inline',
           start>0 && button('Earlier files',()=>turn(-1),'left','small'),
           h('small','',fmt(start+1)+'–'+fmt(end)+' of '+count(ids.length,'file')),
@@ -268,7 +285,15 @@ function scanReport(project,report,demo,selection,signal) {
   }
   function fileRow(i) {
     const f=files[i];
-    if (section==='leads' && ranked) {
+    const hits=measurements?.data.get(i)?.byTest;
+    if (section==='leads' && testList==='observed') {
+      const all=measurements.reached.get(i);
+      const shown=query && !matchesPath(i)?all.filter(hit=>matchesPath(hit.id)):all;
+      return h('article',{class:'scan-row scan-file','aria-label':f.path},checkbox(i),
+        h('div','scan-record',link(i),recordedHits(project,report,shown,link,true,all.length)),
+        badge('Test','indexed'));
+    }
+    if (section==='leads' && testList==='ranked') {
       const n=history?.edits.get(i);
       const measured=measurements?.data.get(i);
       const test=history?.together.get(i)?.find(row=>files[row.id].test);
@@ -278,6 +303,7 @@ function scanReport(project,report,demo,selection,signal) {
       return h('article',{class:'scan-row scan-file scan-priority','aria-label':f.path},checkbox(i),
         h('div','scan-record',link(i),
           measured && missedSummary(project,report,i,measured),
+          recordedHits(project,report,hits,link),
           h('small','',[n && count(n,'recent edit'),count(f.consumers,'direct caller'),
             measurements && !measured && 'No matching measurement'].filter(Boolean).join(' · ')),
           !f.testDistance && h('div','scan-pair',hint)),
@@ -291,7 +317,7 @@ function scanReport(project,report,demo,selection,signal) {
       return h('article','scan-row scan-file scan-history',checkbox(i),
         h('div','scan-record',link(i),
           h('small','',f.test?'Test file':count(f.consumers,'caller')+' · '+
-            (f.testDistance?'Test in '+steps(f.testDistance):'No test link')),
+            (f.testViaEmbed?'Go embed only':f.testDistance?'Test in '+steps(f.testDistance):'No test link')),
           related.slice(0,2).map(pair),
           related.length>2 && h('details','',h('summary','',fmt(related.length-2)+' more related files'),related.slice(2).map(pair))),
         h('div','scan-edits',count(edits,'edit'),h('progress',{max:history.edits.get(history.order[0]),
@@ -303,7 +329,8 @@ function scanReport(project,report,demo,selection,signal) {
         h('small','',chain.length===1?'Selected test':steps(chain.length-1))),route(chain));
     }
     return h('article','scan-row scan-file',checkbox(i),h('div','scan-record',link(i),
-      h('small','',count(f.consumers,'caller')+' · '+count(f.dependencies,'dependency','dependencies'))),
+      h('small','',count(f.consumers,'caller')+' · '+count(f.dependencies,'dependency','dependencies')),
+      section==='files' && recordedHits(project,report,hits || measurements?.reached.get(i),link,f.test)),
       testLink(i));
   }
   function groupRow(item) {
@@ -365,7 +392,8 @@ function scanReport(project,report,demo,selection,signal) {
     const found=results.filter(item=>{
       if (grouped) return !query || (item.members || item).some(matchesPath);
       if (!matchesKind(item)) return false;
-      return !query || matchesPath(item);
+      return !query || matchesPath(item) || section==='leads' && testList==='observed' &&
+        measurements.reached.get(item).some(hit=>matchesPath(hit.id));
     });
     const size=grouped?4:pageSize;
     const last=Math.max(0,Math.ceil(found.length/size)-1);
@@ -385,7 +413,7 @@ function scanReport(project,report,demo,selection,signal) {
       const description={
         cycles:'No import loops appear in the scanned source files.',
         copies:'No identical source files meet the size threshold.',
-        leads:ranked?'No test priorities surfaced. Choose By callers to look for other files.':
+        leads:testList==='ranked'?'No test priorities surfaced. Choose By callers to look for other files.':
           'No files match these caller and test-link limits. Adjust the filters to check more files.',
         plan:'No linked callers or tests within '+steps(depth)+'. Try a wider search or check the source.'
       };

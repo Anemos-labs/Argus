@@ -31,10 +31,12 @@ Argus uses this order. Each file appears once.
    still appears when the supplied tests recorded some execution.
 3. **No test link.** Check files with at least three recent edits or three
    direct callers outside tests.
-4. **Distant test.** The same thresholds apply if the shortest path to a test
+4. **Go embed only.** The same thresholds apply when every mapped test
+   path includes Go packaging. Check the behavior at runtime.
+5. **Distant test.** The same thresholds apply if the shortest path to a test
    takes more than three links.
 
-The last two groups cover files without matching measurements. Within
+The last three groups cover files without matching measurements. Within
 each group, Argus orders by most [recent edits](#find-files-that-change-together),
 then most callers, then path. The list guides investigation. A test link
 cannot prove execution, and execution cannot prove a useful assertion.
@@ -47,12 +49,16 @@ That view uses only the graph. Return to **Priorities** for the combined list.
 1. Check out the commit shown above the scan. Run your normal tests with
    coverage on that revision.
 2. Run `argus scan --coverage coverage.xml --json > scan.json` with the
-   path to your [LCOV, Cobertura or Go report](test-coverage.md). Choose a
+   path to your [coverage report](test-coverage.md#report-formats). Choose a
    new output filename. Shell redirection replaces an existing file.
 3. In **Check tests → Priorities**, choose **Use local test results**,
    select the JSON file and choose **Show results**. Follow **See line**
    to inspect the first available miss on GitHub.
-4. Choose **Remove results** to return to the static list.
+4. If the reports [identify individual test files](test-coverage.md#which-tests-reached-my-edits),
+   choose **Recorded tests**. Search by source or test path. Expand a test,
+   then follow its first hit to GitHub. **All files** lets you explore
+   the same connections from either end.
+5. Choose **Remove results** to return to the static list.
 
 The browser checks the full scan commit. It cannot verify which revision
 produced the original counters. Use a CLI scan up to 24 MiB. For a larger
@@ -88,7 +94,9 @@ A path can cross languages. For example, a Go package can embed an HTML page tha
 site_test.go → site.go → web/home.html → web/theme.css
 ```
 
-The Go test may only check that the page loads. Check the rendered page as well when changing its styles.
+If every path passes through Go embedding, Argus shows **Go embed only**.
+The Go test may only check that the page loads. Check the rendered page
+as well when changing its styles.
 
 Argus follows imports, symbol uses and embedded files. It chooses one shortest route per dependent across your selection, even if several selected files share a test. A selected test also appears in the plan. A **caller** here means a file that depends on another file. The scan cannot establish that a particular function runs.
 

@@ -25,11 +25,21 @@ const (
 )
 
 var (
-	errFile     = errors.New("choose a readable, regular coverage file up to 32 MiB, with at most 64 MiB across reports")
-	errFormat   = errors.New("could not read this coverage report. Use LCOV, Cobertura XML or a Go cover profile")
-	errLimit    = errors.New("coverage input is too large. Use at most 12 reports and 500,000 measurements")
-	errConflict = errors.New("the reports disagree about the source revision. Rerun the tests on the same checkout")
+	errFile         = errors.New("choose a readable, regular coverage file up to 32 MiB, with at most 64 MiB across reports")
+	errFormat       = errors.New("could not read this coverage report. Use LCOV, Cobertura XML, coverage.py JSON or a Go cover profile")
+	errLimit        = errors.New("coverage input is too large. Use at most 12 reports and 500,000 measurements")
+	errConflict     = errors.New("the reports disagree about the source revision. Rerun the tests on the same checkout")
+	errTest         = errors.New("use --test-coverage with one tracked test path and its own report, such as tests/cart.test.js=cart.info")
+	errTestContexts = errors.New("this report already contains test contexts. Use --coverage without a test path")
+	errTestConflict = errors.New("the same report was assigned to different runs. Use a separate report for each test file")
+	errContext      = errors.New("too many test associations. Use a smaller report or export totals without test contexts")
 )
+
+// Test is optional. It identifies a test run in isolation, never an
+// instruction to read or execute the path. Only File is opened.
+type Input struct {
+	File, Test string
+}
 
 // Changes are sorted, disjoint, one-based inclusive ranges. Selected with
 // no ranges means the entire file. Other files disambiguate report paths.
@@ -37,6 +47,7 @@ type Source struct {
 	Path, GoPath string
 	Lines        int
 	Selected     bool
+	Test         bool
 	Changes      [][2]int
 }
 
@@ -64,25 +75,28 @@ type Region struct {
 }
 
 type File struct {
-	Path      string   `json:"path"`
-	State     string   `json:"state"`
-	Edited    int      `json:"edited,omitempty"`
-	Lines     Counts   `json:"lines"`
-	Blocks    Counts   `json:"blocks"`
-	Regions   []Region `json:"regions,omitempty"`
-	Truncated bool     `json:"truncated,omitempty"`
+	Path      string    `json:"path"`
+	State     string    `json:"state"`
+	Edited    int       `json:"edited,omitempty"`
+	Lines     Counts    `json:"lines"`
+	Blocks    Counts    `json:"blocks"`
+	Regions   []Region  `json:"regions,omitempty"`
+	Truncated bool      `json:"truncated,omitempty"`
+	Tests     []TestHit `json:"tests,omitempty"`
 }
 
 type Report struct {
-	Reports    int      `json:"reports"`
-	Formats    []string `json:"formats"`
-	Files      []File   `json:"files"`
-	Lines      Counts   `json:"lines"`
-	Blocks     Counts   `json:"blocks"`
-	Unmatched  int      `json:"unmatched"`
-	Ambiguous  int      `json:"ambiguous"`
-	NoData     int      `json:"noData"`
-	OutOfRange int      `json:"outOfRange"`
+	Reports     int      `json:"reports"`
+	Formats     []string `json:"formats"`
+	Files       []File   `json:"files"`
+	Lines       Counts   `json:"lines"`
+	Blocks      Counts   `json:"blocks"`
+	Unmatched   int      `json:"unmatched"`
+	Ambiguous   int      `json:"ambiguous"`
+	NoData      int      `json:"noData"`
+	OutOfRange  int      `json:"outOfRange"`
+	TestPaths   []string `json:"testPaths,omitempty"`
+	TestReports int      `json:"testReports,omitempty"`
 }
 
 type position struct{ start, end, startColumn, endColumn int }
@@ -96,27 +110,31 @@ type target struct {
 	Source
 	listed, stale bool
 	results       map[position]measurement
+	hits          map[execution]struct{}
 }
 
 type reader struct {
-	ctx       context.Context
-	root      string
-	files     map[string]*target
-	modules   map[string]*target
-	basenames map[string]int
-	out       Report
-	records   int
+	ctx                    context.Context
+	root                   string
+	files                  map[string]*target
+	modules                map[string]*target
+	basenames              map[string]int
+	out                    Report
+	records                int
+	test                   *target
+	testIndex              map[*target]int
+	contexts, associations int
 }
 
 // Read combines runs of the same revision by measurement identity. A
 // positive count in either run wins. Raw counts and source names from the
 // reports are deliberately absent from output and errors.
-func Read(ctx context.Context, root string, sources []Source, names []string) (*Report, error) {
-	if len(names) == 0 || len(names) > MaxReports {
+func Read(ctx context.Context, root string, sources []Source, inputs []Input) (*Report, error) {
+	if len(inputs) == 0 || len(inputs) > MaxReports {
 		return nil, errLimit
 	}
 	r := reader{ctx: ctx, root: root, files: make(map[string]*target), modules: make(map[string]*target)}
-	r.out.Reports = len(names)
+	r.out.Reports = len(inputs)
 	r.basenames = make(map[string]int)
 	for _, src := range sources {
 		r.basenames[path.Base(src.Path)]++
@@ -131,11 +149,24 @@ func Read(ctx context.Context, root string, sources []Source, names []string) (*
 		}
 	}
 	left := maxTotalBytes
-	for _, name := range names {
+	seen := make(map[string]*target)
+	for _, input := range inputs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		data, err := readFile(name, min(maxBytes, left))
+		r.test = nil
+		if input.Test != "" {
+			r.out.TestReports++
+			r.test = r.testFile(input.Test)
+			if r.test == nil {
+				return nil, errTest
+			}
+		}
+		if other, exists := seen[input.File]; exists && other != r.test {
+			return nil, errTestConflict
+		}
+		seen[input.File] = r.test
+		data, err := readFile(input.File, min(maxBytes, left))
 		if err != nil {
 			return nil, err
 		}
@@ -147,6 +178,8 @@ func Read(ctx context.Context, root string, sources []Source, names []string) (*
 			format, err = "Cobertura", r.cobertura(data)
 		case bytes.HasPrefix(data, []byte("mode:")):
 			format, err = "Go", r.goProfile(data)
+		case bytes.HasPrefix(data, []byte("{")):
+			format, err = "coverage.py", r.python(data)
 		default:
 			format, err = "LCOV", r.lcov(data)
 		}
@@ -165,6 +198,7 @@ func Read(ctx context.Context, root string, sources []Source, names []string) (*
 			selected = append(selected, t)
 		}
 	}
+	r.indexTests(selected)
 	// Share the detail limit across every file. Consume short reports first
 	// so even the last file in a large scan can show its missed locations.
 	slices.SortFunc(selected, func(a, b *target) int {
@@ -185,7 +219,7 @@ func Read(ctx context.Context, root string, sources []Source, names []string) (*
 
 func readFile(name string, limit int) ([]byte, error) {
 	info, err := os.Lstat(name)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > int64(limit) {
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > int64(limit) {
 		return nil, errFile
 	}
 	f, err := os.Open(name)
@@ -196,10 +230,14 @@ func readFile(name string, limit int) ([]byte, error) {
 	if opened, err := f.Stat(); err != nil || !os.SameFile(info, opened) {
 		return nil, errFile
 	}
-	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
-	if err != nil || len(data) > limit || int64(len(data)) != info.Size() {
+	// Size is already bounded. Read one extra byte to detect growth without
+	// repeatedly reallocating the entire report as it is read.
+	data := make([]byte, info.Size()+1)
+	n, err := io.ReadFull(f, data)
+	if int64(n) != info.Size() || (err != io.ErrUnexpectedEOF && err != io.EOF) {
 		return nil, errFile
 	}
+	data = data[:n]
 	if len(data) == 0 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return nil, errFormat
 	}
@@ -222,6 +260,7 @@ func (r *reader) measure(t *target, p position, value measurement) error {
 		// Never mix a known range mismatch with apparently valid hits.
 		t.stale = true
 		t.results = nil
+		t.hits = nil
 		return nil
 	}
 	if len(t.Changes) > 0 {
@@ -234,6 +273,7 @@ func (r *reader) measure(t *target, p position, value measurement) error {
 	if t.results == nil {
 		t.results = map[position]measurement{}
 	}
+	hit := value.hit
 	if old, found := t.results[p]; found {
 		if old.statements != value.statements || old.checksum != "" && value.checksum != "" && old.checksum != value.checksum {
 			return errConflict
@@ -244,11 +284,15 @@ func (r *reader) measure(t *target, p position, value measurement) error {
 		value.hit = value.hit || old.hit
 	}
 	t.results[p] = value
+	// A different report's positive counter cannot earn this test credit.
+	if hit && r.test != nil {
+		return r.attribute(t, r.test, p)
+	}
 	return nil
 }
 
 func (r *reader) summarize(t *target, limit int) File {
-	f := File{Path: t.Path}
+	f := File{Path: t.Path, Tests: r.testHits(t)}
 	for _, edit := range t.Changes {
 		f.Edited += edit[1] - edit[0] + 1
 	}

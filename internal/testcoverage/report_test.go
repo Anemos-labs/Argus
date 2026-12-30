@@ -23,9 +23,9 @@ func write(t *testing.T, content string) string {
 
 func read(t *testing.T, sources []Source, content ...string) *Report {
 	t.Helper()
-	var names []string
+	var names []Input
 	for _, s := range content {
-		names = append(names, write(t, s))
+		names = append(names, Input{File: write(t, s)})
 	}
 	r, err := Read(t.Context(), "/project", sources, names)
 	if err != nil {
@@ -124,7 +124,7 @@ func TestKnownMismatchesNeverCountAsHits(t *testing.T) {
 		{"SF:app.go\nDA:2,1,FIRST\nend_of_record", "SF:app.go\nDA:2,0,OTHER\nend_of_record"},
 		{"mode: set\napp.go:2.1,2.3 2 1", "mode: set\napp.go:2.1,2.3 1 0"},
 	} {
-		got, err := Read(t.Context(), "/project", src, []string{write(t, pair[0]), write(t, pair[1])})
+		got, err := Read(t.Context(), "/project", src, []Input{{File: write(t, pair[0])}, {File: write(t, pair[1])}})
 		if got != nil || !errors.Is(err, errConflict) {
 			t.Errorf("mismatch accepted: %v", err)
 		}
@@ -150,12 +150,12 @@ func TestReportLimitsAndInvalidData(t *testing.T) {
 		"<coverage/>", "<coverage><packages>", "<other/>", xmlReport("", "unlisted", "a", `<line number="2" hits="-1"/>`),
 		xmlReport("", "lib", "lib.py", `<line number="2"/>`), xmlReport("", "lib", "lib.py", "") + "<coverage/>",
 	} {
-		out, err := Read(t.Context(), "/project", src, []string{write(t, invalid)})
+		out, err := Read(t.Context(), "/project", src, []Input{{File: write(t, invalid)}})
 		if out != nil || !errors.Is(err, errFormat) {
 			t.Errorf("invalid report accepted %q: %v", invalid, err)
 		}
 	}
-	if _, err := Read(t.Context(), "/project", nil, make([]string, MaxReports+1)); !errors.Is(err, errLimit) {
+	if _, err := Read(t.Context(), "/project", nil, make([]Input, MaxReports+1)); !errors.Is(err, errLimit) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -168,13 +168,13 @@ func TestReportLimitsAndInvalidData(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{dir, link, large, filepath.Join(dir, "private")} {
-		if _, err := Read(t.Context(), "/project", nil, []string{bad}); !errors.Is(err, errFile) {
+		if _, err := Read(t.Context(), "/project", nil, []Input{{File: bad}}); !errors.Is(err, errFile) {
 			t.Fatal(err)
 		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := Read(ctx, "", nil, []string{"private"}); !errors.Is(err, context.Canceled) {
+	if _, err := Read(ctx, "", nil, []Input{{File: "private"}}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }
