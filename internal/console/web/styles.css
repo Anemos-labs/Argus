@@ -83,6 +83,7 @@ button {background:none;border:0;padding:0;cursor:pointer}
 svg,img {display:block;max-width:100%}
 .icon {flex:none}
 a,button,input,select,textarea,summary {transition:background-color .15s,color .15s,border-color .15s,box-shadow .15s}
+.changing-scheme :is(a,button,input,select,textarea,summary) {transition:none}
 :focus-visible {outline:2px solid var(--gold);outline-offset:3px}
 :focus:not(:focus-visible),[tabindex="-1"]:focus {outline:none}
 small,.muted,time,.panel-copy,.privacy,.memory-dates {color:var(--muted)}
@@ -402,6 +403,8 @@ body:has(dialog[open]) {overflow:hidden}
 button.result>.icon {color:var(--gold)}
 .result:hover,.result:focus {background:var(--hover);color:var(--gold)}
 .result .muted {margin-left:auto;font-size:12px;flex-shrink:0}
+.result bdi small {display:block;font-family:var(--mono);font-size:11px}
+.result bdi:has(small)+.muted {max-width:45%;overflow-wrap:anywhere}
 @media (max-width:510px) {
   .result {display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 9px;padding:8px}
   .result .muted {grid-column:2;margin:0}

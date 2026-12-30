@@ -81,11 +81,15 @@ export function sourceURL(repo,commit,path,line) {
       line!==undefined && (!Number.isSafeInteger(line) || line<1)) return null;
   return 'https://github.com/'+repo+'/blob/'+commit+'/'+path.split('/').map(encodeURIComponent).join('/')+(line?'#L'+line:'');
 }
-export function reportLink(run,url,discussion=false) {
+export function reportURL(run,url,discussion=false) {
   if (typeof url!=='string' || typeof run?.repo!=='string') return null;
   const match=/^https:\/\/github\.com\/([a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+)\/pull\/([1-9][0-9]*)#(issuecomment-|discussion_r)[1-9][0-9]*$/.exec(url);
   if (!match || match[1].toLowerCase()!==run.repo.toLowerCase() || match[2]!==String(run.number) ||
       match[3] !== (discussion?'discussion_r':'issuecomment-') || ['.','..'].includes(match[1].split('/')[1])) return null;
+  return url;
+}
+export function reportLink(run,url,discussion=false) {
+  if (!reportURL(run,url,discussion)) return null;
   return h('a',{href:url,target:'_blank',rel:'noopener noreferrer',class:'text-link'},
     discussion?'Open discussion':'View GitHub comment',icon('external',14));
 }

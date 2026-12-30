@@ -21,7 +21,14 @@ root.dataset.sidebar = preference('sidebar', ['open','compact']);
 const preferred = matchMedia('(prefers-color-scheme: light)');
 function syncTheme() {
   const theme = root.dataset.theme;
-  root.dataset.scheme = theme === 'system' ? (preferred.matches ? 'light' : 'dark') : theme;
+  const scheme = theme === 'system' ? (preferred.matches ? 'light' : 'dark') : theme;
+  if (scheme === root.dataset.scheme) return;
+  // Keep the hover animation from briefly drawing dark text on a dark
+  // surface (or light text on white) while the system palette changes.
+  root.classList.add('changing-scheme');
+  root.dataset.scheme = scheme;
+  getComputedStyle(root).colorScheme;
+  root.classList.remove('changing-scheme');
 }
 syncTheme();
 preferred.addEventListener('change',syncTheme);

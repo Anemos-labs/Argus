@@ -793,7 +793,8 @@ test('file history separates path and line matches, ties feedback to original in
   assert.match(await list.innerText(),/Round at checkout/);
   await link(dialog,'PR #18').click();
   await dialog.waitFor({state:'detached'});
-  assert.equal(new URL(page.url()).hash,'#/reviews/older');
+  assert.equal(new URL(page.url()).hash,'#/reviews/older?finding=2');
+  assert.match(await page.locator('#saved-findings li:focus').innerText(),/Round at checkout/);
   assert.deepEqual(calls,[]);
 });
 
@@ -823,4 +824,257 @@ test('file history pages long lists, supports an empty filter and returns focus 
   await page.keyboard.press('Escape');
   await dialog.waitFor({state:'detached'});
   assert.ok(await trigger.evaluate(button=>document.activeElement===button));
+});
+
+const inboxPath='reviews?view=findings';
+const inboxRows=page=>page.locator('.inbox-row');
+const inboxSearch=page=>page.getByRole('searchbox',{name:'Search saved findings'});
+const inboxTab=(page,name)=>page.getByRole('group',{name:'Finding views'}).getByRole('button',{name,exact:true});
+const inboxFinding=(title,severity='medium',path='src/price.ts',line=12)=>({
+  title,severity,path,line,category:'correctness',confirms:3
+});
+function inboxExample(){
+  const now=Date.now();
+  const report=(number,age,threads)=>({mode:'threads',shown:threads.length,syncedAt:new Date(now-age*60000).toISOString(),
+    threads:threads.map(([index,n,flags])=>({index,url:'https://github.com/Lyra/merchant/pull/'+number+'#discussion_r'+n,...flags}))});
+  const current=run('current',12,2,{findings:[
+    inboxFinding('Round after applying the discount','low','src/amount.ts',5),
+    inboxFinding('A retry can charge twice','critical','src/orders.ts',33),
+    inboxFinding('The export loses the last row','high','src/export.ts',8)],
+    githubReport:report(12,1,[[1,91,{outdated:true}],[0,92,{resolved:true}]]),gateConclusion:'failure'});
+  const older=run('older',12,10,{head:'c'.repeat(40),pullState:'outdated',
+    findings:[inboxFinding('Old discount calculation'),inboxFinding('Earlier open conversation','high')],
+    githubReport:report(12,6,[[0,92,{}],[1,93,{}]])});
+  const closed=run('closed',110,13,{pullState:'merged',findings:[inboxFinding('Verify receipt formatting','medium')],
+    githubReport:report(110,4,[[0,96,{}]])});
+  closed.feedback=[{index:0,outcome:'follow_up',updatedAt:closed.finishedAt}];
+  const delayed=run('delayed',120,5,{pullState:'unknown',status:'partial',unsavedFindings:2,
+    findings:[inboxFinding('Missing currency for a transfer','high','src/transfer.ts',77)],
+    githubReport:{...report(120,3,[[0,94,{}]]),syncedAt:undefined}});
+  const other=run('other',12,9,{projectId:'p2',repo:'Atlas/client',pullState:'open',
+    findings:[inboxFinding('Wrong label on mobile','low','ui/cost.ts',17)]});
+  const stale=run('stale',13,25,{findings:[inboxFinding('Superseded issue','critical')]});
+  const clear=run('clear',13,3,{unresolved:8,unconfirmed:[{path:'hidden.md',line:5}],findings:[],gateConclusion:'success'});
+  return history(current,older,closed,delayed,other,stale,clear);
+}
+
+test('findings inbox keeps latest reviews, older open discussions and private follow-ups distinct',async t=>{
+  const {page,calls}=await session(t,{state:inboxExample()});
+  await navigate(page,'reviews');
+  await link(page,'Findings').click();
+  await heading(page,'Findings').waitFor();
+  assert.equal(new URL(page.url()).hash,'#/'+inboxPath);
+  assert.equal(await inboxRows(page).count(),5);
+  assert.match(await page.locator('main').innerText(),/2 findings exceeded the saved report limit/);
+  assert.match(await inboxRows(page).first().innerText(),/A retry can charge twice/);
+  assert.doesNotMatch(await page.locator('main').innerText(),/Old discount calculation|Verify receipt formatting|Superseded issue|hidden.md/);
+  const delayed=inboxRows(page).filter({hasText:'Missing currency'});
+  assert.match(await delayed.innerText(),/Partial/);
+  assert.match(await delayed.innerText(),/Unsynced/);
+  await inboxSearch(page).fill('#12');
+  assert.equal(await inboxRows(page).count(),4);
+  await inboxSearch(page).fill('https://github.com/Lyra/merchant/pull/12/files?diff=split');
+  assert.equal(await inboxRows(page).count(),3);
+  await inboxSearch(page).fill('orders.ts:33');
+  assert.equal(await inboxRows(page).count(),1);
+  await inboxSearch(page).fill('');
+  await inboxTab(page,'Open discussions').click();
+  assert.equal(await inboxRows(page).count(),2);
+  assert.match(await page.locator('main').innerText(),/Earlier open conversation/);
+  assert.doesNotMatch(await page.locator('main').innerText(),/Old discount calculation|Missing currency|Verify receipt/);
+  const charge=inboxRows(page).filter({hasText:'A retry can charge twice'});
+  assert.match(await charge.innerText(),/Outdated/);
+  assert.equal(await charge.getByRole('link',{name:'Open discussion'}).getAttribute('href'),
+    'https://github.com/Lyra/merchant/pull/12#discussion_r91');
+  await inboxTab(page,'Follow-ups').click();
+  assert.equal(await inboxRows(page).count(),1);
+  assert.match(await inboxRows(page).first().innerText(),/Verify receipt formatting/);
+  assert.match(await inboxRows(page).first().innerText(),/Merged/);
+  await inboxTab(page,'All saved').click();
+  assert.equal(await inboxRows(page).count(),9);
+  await page.getByLabel('Organization',{exact:true}).first().selectOption('Atlas');
+  await link(page,'Wrong label on mobile').waitFor();
+  assert.equal(await inboxRows(page).count(),1);
+  assert.equal(calls.length,0);
+});
+
+test('findings inbox restores search and keyboard focus after jumping to the exact unsorted finding',async t=>{
+  const {page,calls}=await session(t,{state:inboxExample()});
+  await navigate(page,inboxPath);
+  const query='discount amount.ts';
+  await inboxSearch(page).fill(query);
+  const target=link(page,'Round after applying the discount');
+  assert.equal(await target.getAttribute('href'),'#/reviews/current?finding=1');
+  assert.equal(await link(page,'src/amount.ts:5').getAttribute('href'),
+    'https://github.com/Lyra/merchant/blob/'+'a'.repeat(40)+'/src/amount.ts#L5');
+  await target.press('Enter');
+  const focused=page.locator('#saved-findings li:focus');
+  assert.match(await focused.innerText(),/Round after applying the discount/);
+  assert.equal(await focused.evaluate(el=>el.getBoundingClientRect().top < innerHeight),true);
+  await link(page,'Findings').click();
+  await target.waitFor();
+  assert.equal(await inboxSearch(page).inputValue(),query);
+  assert.ok(await target.evaluate(a=>document.activeElement===a));
+  await target.click();
+  await focused.waitFor();
+  await page.goBack();
+  await target.waitFor();
+  assert.equal(await inboxSearch(page).inputValue(),query);
+  await page.goForward();
+  await focused.waitFor();
+  await page.goBack();
+  await target.waitFor();
+  assert.equal(await inboxSearch(page).inputValue(),query);
+  assert.equal(new URL(page.url()).hash,'#/'+inboxPath);
+  assert.ok(!await page.evaluate(text=>JSON.stringify([history.state,localStorage,sessionStorage]).includes(text),query));
+  await navigate(page,'reviews/current?finding=45');
+  await page.getByText(/This finding is unavailable/).waitFor();
+  assert.equal(await focused.count(),0);
+  await navigate(page,'reviews/current?finding=1abc');
+  assert.equal(await focused.count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('findings inbox rates only the chosen occurrence and does not move private feedback to a rerun',async t=>{
+  const state=inboxExample();
+  const current=state.runs.find(r=>r.id==='current');
+  state.runs.push(run('copy',12,20,{findings:[...current.findings]}));
+  const {page,calls}=await session(t,{state,respond:({data})=>{
+    current.feedback=data.outcome==='clear'?[]:[{index:data.index,outcome:data.outcome,updatedAt:current.finishedAt}];
+  }});
+  await navigate(page,inboxPath);
+  await page.getByLabel('Finding severity',{exact:true}).selectOption('critical');
+  assert.equal(await inboxRows(page).count(),1);
+  const charge=inboxRows(page).filter({hasText:'A retry can charge twice'});
+  await role(charge,'Rate finding').click();
+  const dialog=page.getByRole('dialog',{name:'Finding feedback'});
+  await dialog.getByLabel('Rating',{exact:true}).selectOption('follow_up');
+  await role(dialog,'Save feedback').click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(calls,[{method:'POST',target:'/api/projects/p1/runs/current/feedback',
+    data:{index:1,head:current.head,outcome:'follow_up'}}]);
+  await inboxTab(page,'All saved').click();
+  await inboxSearch(page).fill('charge twice');
+  assert.equal(await charge.count(),2);
+  await page.getByLabel('Private rating',{exact:true}).selectOption('follow_up');
+  assert.equal(await charge.count(),1);
+  await role(charge,'Edit feedback').click();
+  await dialog.getByLabel('Rating',{exact:true}).selectOption('clear');
+  await role(dialog,'Save feedback').click();
+  await dialog.waitFor({state:'hidden'});
+  await page.getByText('No matches',{exact:true}).waitFor();
+  await role(page,'Clear filters').click();
+  assert.equal(await charge.count(),2);
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls[1].data,{index:1,head:current.head,outcome:'clear'});
+});
+
+test('findings inbox keeps missing details, failed reruns and unverified discussion links out of open work',async t=>{
+  const wrong={url:'https://github.com/Lyra/merchant/pull/2#discussion_r1',index:0};
+  const state=history(
+    run('old',1,60,{findings:[inboxFinding('Unverified discussion')],githubReport:{threads:[wrong],syncedAt:new Date().toISOString()}}),
+    run('failed',1,1,{status:'failed',findings:[inboxFinding('Incomplete result')]}),
+    run('queued',2,2,{status:'queued',finishedAt:null}),
+    run('missing',3,3,{findings:null}),
+    run('unknown',4,4,{projectId:'gone',findings:[inboxFinding('Unregistered')]}),
+    run('renamed',5,5,{repo:'Lyra/other',findings:[inboxFinding('Wrong project')]})
+  );
+  const {page,calls}=await session(t,{state});
+  await navigate(page,inboxPath);
+  assert.equal(await inboxRows(page).count(),0);
+  assert.match(await page.locator('main').innerText(),/1 review pending\. Results unavailable for 2 runs/);
+  await inboxTab(page,'Open discussions').click();
+  assert.equal(await inboxRows(page).count(),0);
+  await inboxTab(page,'All saved').click();
+  assert.equal(await inboxRows(page).count(),1);
+  assert.match(await inboxRows(page).first().innerText(),/Unverified discussion/);
+  assert.equal(await link(page,'Open discussion').count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('findings inbox bounds long reports and stays usable with narrow light and dark layouts',async t=>{
+  const many=Array.from({length:80},(_,i)=>inboxFinding('Calculation '+i,'medium','src/'+('orders'.repeat(24))+'.ts',i+1));
+  const {page,calls}=await session(t,{state:history(run('many',120,2,{findings:many}))});
+  await page.getByLabel('Color theme').selectOption('system');
+  await page.setViewportSize({width:320,height:828});
+  await navigate(page,inboxPath);
+  assert.equal(await inboxRows(page).count(),12);
+  await role(page,'Next').click();
+  const middle=link(page,'Calculation 13');
+  await middle.click();
+  await link(page,'Findings').click();
+  await middle.waitFor();
+  assert.ok(await middle.evaluate(el=>el===document.activeElement));
+  await role(page,'Previous').click();
+  await link(page,'Calculation 0').waitFor();
+  await inboxSearch(page).fill('Calculation ts:80');
+  assert.equal(await inboxRows(page).count(),1);
+  await page.evaluate(axe.source);
+  for (const colorScheme of ['dark','light']){
+    await page.emulateMedia({colorScheme});
+    await page.waitForFunction(scheme=>document.documentElement.dataset.scheme===scheme,colorScheme);
+    assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.mobile-brand .brand span')).color===
+      getComputedStyle(document.body).color),true);
+    assert.deepEqual(await auditLayout(page),[]);
+  }
+  assert.equal(calls.length,0);
+});
+
+test('findings inbox shortcuts locate a single occurrence from the keyboard inside the chosen organization',async t=>{
+  const state=inboxExample();
+  const {page,calls}=await session(t,{state});
+  await page.getByLabel('Organization',{exact:true}).first().selectOption('Lyra');
+  await page.keyboard.press('Control+k');
+  const query=page.getByLabel('Search console');
+  const results=page.getByRole('dialog',{name:'Search'}).locator('.result');
+  await query.fill('Wrong label on mobile');
+  assert.equal(await results.count(),0);
+  await query.fill('orders.ts:33 #120');
+  assert.equal(await results.count(),0);
+  await query.fill('round orders.ts:33');
+  assert.equal(await results.count(),0);
+  await query.fill('twice orders.ts:33 #12');
+  assert.equal(await results.count(),1);
+  assert.equal(await results.first().getAttribute('href'),'#/reviews/current?finding=2');
+  assert.match(await results.first().innerText(),/src\/orders.ts:33/);
+  await query.press('Enter');
+  assert.match(await page.locator('#saved-findings li:focus').innerText(),/A retry can charge twice/);
+  await page.keyboard.press('Control+k');
+  await query.fill('findings');
+  await query.press('Enter');
+  await page.getByRole('heading',{name:'Findings',level:1}).waitFor();
+  assert.equal(await inboxRows(page).count(),4);
+  assert.deepEqual(calls,[]);
+});
+
+test('findings inbox retains active mobile choices and recovers if a result is deleted',async t=>{
+  const state=inboxExample();
+  const {page,calls}=await session(t,{state,width:375,respond:({target})=>{
+    if (target.endsWith('/delete')) state.runs=state.runs.filter(r=>r.id!=='current');
+  }});
+  await navigate(page,inboxPath);
+  const controls=role(page,'Filters');
+  const project=page.getByLabel('Repository',{exact:true});
+  assert.equal(await project.isVisible(),false);
+  await controls.click();
+  await project.selectOption('p1');
+  await page.getByLabel('Finding severity',{exact:true}).selectOption('high');
+  await page.getByLabel('Sort findings',{exact:true}).selectOption('oldest');
+  await controls.click();
+  assert.equal(await inboxRows(page).count(),2);
+  assert.match(await inboxRows(page).first().innerText(),/Missing currency/);
+  await role(page,'Remove Oldest first').click();
+  assert.match(await inboxRows(page).first().innerText(),/The export loses/);
+  await role(page,'Remove High').click();
+  await inboxSearch(page).fill('amount.ts');
+  await link(page,'Round after applying the discount').click();
+  await role(page,'Delete run').click();
+  await role(confirmation(page),'Delete run').click();
+  await heading(page,'Findings').waitFor();
+  assert.equal(await inboxSearch(page).inputValue(),'amount.ts');
+  assert.equal(await inboxRows(page).count(),0);
+  assert.ok(await inboxSearch(page).evaluate(el=>el===document.activeElement));
+  await role(page,'Clear filters').click();
+  await link(page,'Wrong label on mobile').waitFor();
+  assert.deepEqual(calls,[action('current')]);
 });
