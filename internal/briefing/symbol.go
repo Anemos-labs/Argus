@@ -3,6 +3,9 @@ package briefing
 import (
 	"bytes"
 	"cmp"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"iter"
 	"path"
 	"regexp"
@@ -61,16 +64,56 @@ func useful(s string) bool {
 }
 
 type symbol struct {
-	name    string
-	weight  int
-	topic   bool
-	subject bool
+	name         string
+	declarations []string
+	weight       int
+	topic        bool
+	subject      bool
 }
 
 var words = regexp.MustCompile(`[A-Z]?[a-z]{3,}`)
 
+func declarationNear(data []byte, offset int) string {
+	if offset < 0 || offset >= len(data) {
+		return ""
+	}
+	near := data[max(offset-4096, 0):min(lineEnd(data, offset), offset+1024)]
+	if m := declaration.FindAllSubmatch(near, -1); len(m) > 0 {
+		last := m[len(m)-1]
+		return string(last[1]) + string(last[2])
+	}
+	return ""
+}
+
+// A hunk can touch several functions or start far below a declaration.
+// Match physical line numbers, ignoring any line-mapping directives.
+func changedGoFunctions(data []byte, spans [][2]int, add func(string)) {
+	fs := token.NewFileSet()
+	tree, err := parser.ParseFile(fs, "", data, parser.SkipObjectResolution)
+	if err != nil {
+		return
+	}
+	for _, node := range tree.Decls {
+		fn, ok := node.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		start := fs.PositionFor(fn.Pos(), false).Line
+		for len(spans) > 0 && spans[0][1] < start {
+			spans = spans[1:]
+		}
+		if len(spans) == 0 {
+			return
+		}
+		if spans[0][0] <= fs.PositionFor(fn.End(), false).Line {
+			add(fn.Name.Name)
+		}
+	}
+}
+
 func (l *Library) terms(d changes.Diff) []symbol {
 	weights := make(map[string]int)
+	declarations := make(map[string][]string)
 	topics := make(map[string]int)
 	stems := make(map[string]bool)
 	var names []string
@@ -93,7 +136,7 @@ func (l *Library) terms(d changes.Diff) []symbol {
 		}
 	}
 	add := func(name string, priority int) {
-		if !useful(name) {
+		if !useful(name) && declarations[name] == nil {
 			return
 		}
 		if weights[name] == 0 {
@@ -101,6 +144,9 @@ func (l *Library) terms(d changes.Diff) []symbol {
 		}
 		weights[name] = max(weights[name], priority)
 	}
+	// Only parse small, screened inputs. Keep the original lexical
+	// search available after the per-assignment allowance runs out.
+	parseRoom := 2 << 20
 	for _, target := range d.Files {
 		stem := strings.TrimSuffix(path.Base(target.Path), path.Ext(target.Path))
 		add(stem, 6)
@@ -109,16 +155,18 @@ func (l *Library) terms(d changes.Diff) []symbol {
 		if f == nil {
 			continue
 		}
+		declare := func(name string) {
+			if (useful(name) || len(name) < 4 && validSymbol(name)) && !slices.Contains(declarations[name], f.name) {
+				declarations[name] = append(declarations[name], f.name)
+				add(name, 10)
+			}
+		}
+		if strings.HasSuffix(f.name, ".go") && len(f.data) <= parseRoom && len(target.Lines) > 0 {
+			parseRoom -= len(f.data)
+			changedGoFunctions(f.data, target.Lines, declare)
+		}
 		for _, span := range target.Lines[:min(len(target.Lines), 4)] {
-			offset := lineOffset(f.data, span[0])
-			if offset < 0 {
-				continue
-			}
-			near := f.data[max(offset-4096, 0):min(lineEnd(f.data, offset), offset+1024)]
-			if m := declaration.FindAllSubmatch(near, -1); len(m) > 0 {
-				last := m[len(m)-1]
-				add(string(last[1])+string(last[2]), 10)
-			}
+			declare(declarationNear(f.data, lineOffset(f.data, span[0])))
 		}
 	}
 	// Include removed identifiers. A deleted function can still have live callers.
@@ -150,7 +198,7 @@ func (l *Library) terms(d changes.Diff) []symbol {
 	})
 	var terms []symbol
 	for _, name := range names[:min(len(names), maxSymbols)] {
-		terms = append(terms, symbol{name: name, weight: weights[name]})
+		terms = append(terms, symbol{name: name, weight: weights[name], declarations: declarations[name]})
 	}
 	var keys []string
 	for word, freq := range topics {

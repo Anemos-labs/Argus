@@ -67,6 +67,7 @@ type reviewContext struct {
 	priority  []string
 	excluded  map[string]bool
 	library   *briefing.Library
+	links     codemap.ReviewLinks
 	head      string
 	counts    ReviewSources
 	files     contextTally
@@ -129,8 +130,14 @@ func (r *reviewContext) focus(d changes.Diff, m *codemap.Report, limit int) (bri
 	}
 	q.Tests = slices.Clone(m.TestPaths)
 	assigned := make(map[string]bool, len(d.Files))
+	paths := make([]string, 0, len(d.Files))
 	for _, f := range d.Files {
 		assigned[f.Path] = true
+		paths = append(paths, f.Path)
+	}
+	q.TestRoutes = r.links.Routes(r.head, paths, r.library.Contains)
+	q.Links = func(from, to string) bool {
+		return r.links.Links(r.head, from, to) && r.library.Contains(from) && r.library.Contains(to)
 	}
 	filtered := *m
 	filtered.Patterns = nil

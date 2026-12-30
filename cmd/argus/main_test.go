@@ -182,7 +182,8 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 		t.Fatal("unexpected test-only output", focused)
 	}
 	if out := invoke(t, dir, 0, "check"); !strings.Contains(out, "Context preview  ·  Parallel passes 1/1") ||
-		!strings.Contains(out, "outside your edits  ·  Code") || !strings.Contains(out, "Docs and guides 1") ||
+		!strings.Contains(out, "3 files outside your edits  ·  Code 1  ·  Tests 1  ·  Docs and guides 1") ||
+		!strings.Contains(out, "cart.test.ts:1-2 → cart.ts → price.ts") || !strings.Contains(out, "Linked to an edit") ||
 		!strings.Contains(out, "AGENTS.md:1-2") || !strings.Contains(out, "Guidance") || strings.Contains(out, "Keep amounts") {
 		t.Fatal("expected a source-free context preview", out)
 	}

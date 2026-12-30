@@ -169,7 +169,7 @@ func (r *lookupResult) search(f *file, name string, prior []Span, hints lookupHi
 			best = &def
 		}
 		if best.f == nil || score > best.score {
-			*best = candidate{location{f: f, offset: pos, kind: kind}, score}
+			*best = candidate{location: location{f: f, offset: pos, kind: kind}, score: score}
 		}
 		seen++
 		if seen == 64 {

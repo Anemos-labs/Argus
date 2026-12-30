@@ -94,6 +94,7 @@ summary {font-size:14px;color:var(--blue);font-weight:600;cursor:pointer;width:f
 .block li+li {border-top:1px solid var(--rule)}
 .context-paths {margin-top:10px}
 .context-paths summary {padding:6px 0}
+.context-paths[open] summary {margin-bottom:8px}
 .block code,.path-link {font-size:13px;direction:ltr;unicode-bidi:isolate}
 .block .path-link {font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:500;max-width:100%}
 .route {display:flex;align-items:baseline;gap:6px 9px;flex-wrap:wrap}

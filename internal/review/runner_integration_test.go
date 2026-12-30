@@ -84,7 +84,8 @@ func newPipelineHistory(t *testing.T) pipelineHistory {
 	write("quota.py", "def available(items):\n    return items >= 2")
 	write("badge.py", "from quota import available\nVISIBLE = available(2)")
 	write("label.py", "LABEL = 'old'")
-	write("test_old.py", "from quota import available\nassert available(2)")
+	// Only the import through badge.py connects this test to quota.py.
+	write("test_old.py", "from badge import VISIBLE\nassert VISIBLE")
 	h.fork = commit("Require two items")
 	run("branch", "release", h.fork)
 	run("checkout", "-q", "--detach", h.fork)
@@ -603,6 +604,9 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 			t.Fatal("fake reviewer never received the review input")
 		}
 		text := string(body)
+		if tc.number == 7 && (!strings.Contains(text, "assert VISIBLE") || strings.Contains(string(public), "assert VISIBLE")) {
+			t.Error("the indirect test belongs only in the reviewer input")
+		}
 		if strings.Contains(text, pipelineReply) != (tc.change == "merged-context") {
 			t.Error("wrong discussion context in reviewer input")
 		}

@@ -55,6 +55,7 @@ func ScanRevisions(ctx context.Context, dir, base, head string) (Revisions, erro
 		return Revisions{}, err
 	}
 	out := Revisions{Before: first, After: second}
+	out.After.ReviewLinks = reviewLinks(head, now.resolved, now.Files, nil)
 	out.Moves = exactMoves(old, now, first.Files, second.Files)
 	out.lostImports(ctx, old, now)
 	return out, ctx.Err()
@@ -96,33 +97,40 @@ func exactMoves(old, now *snapshot, before, after []ScanFile) map[string]string 
 	return moves
 }
 
-func (g git) localScan(ctx context.Context, rev string, old *snapshot) (*snapshot, ScanReport, error) {
+func (g git) revisionSnapshot(ctx context.Context, rev string, old *snapshot) (*snapshot, error) {
 	tree, err := g.tree(ctx, rev, "")
 	if err != nil {
-		return nil, ScanReport{}, err
+		return nil, err
 	}
 	index, err := g.index(ctx, tree, old, nil)
 	if err != nil {
-		return nil, ScanReport{}, err
+		return nil, err
 	}
 	graph, err := resolve(ctx, index.files)
 	if err != nil {
+		return nil, err
+	}
+	return &snapshot{Base: rev, Files: index.files, Skipped: index.skipped, resolved: graph}, nil
+}
+
+func (g git) localScan(ctx context.Context, rev string, old *snapshot) (*snapshot, ScanReport, error) {
+	snap, err := g.revisionSnapshot(ctx, rev, old)
+	if err != nil {
 		return nil, ScanReport{}, err
 	}
-	snap := &snapshot{Base: rev, Files: index.files, Skipped: index.skipped, resolved: graph}
 	report, err := scanSnapshot(ctx, snap, nil)
-	r := resolver{files: index.files}
+	r := resolver{files: snap.Files}
 	for i := range report.Files {
 		f := &report.Files[i]
-		f.SourceLines = index.files[f.Path].lines
+		f.SourceLines = snap.Files[f.Path].lines
 		if path.Ext(f.Path) != ".go" {
 			continue
 		}
 		mod := r.ancestor(f.Path, "go.mod")
-		if mod != "" && index.files[mod].Name != "" {
+		if mod != "" && snap.Files[mod].Name != "" {
 			// Go profiles use the import path relative to the nearest module.
 			dir, _ := path.Split(mod)
-			f.GoFile = path.Join(index.files[mod].Name, strings.TrimPrefix(f.Path, dir))
+			f.GoFile = path.Join(snap.Files[mod].Name, strings.TrimPrefix(f.Path, dir))
 		}
 	}
 	return snap, report, err
