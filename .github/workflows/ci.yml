@@ -9,9 +9,13 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  test:
+  go_tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -19,15 +23,45 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # Keep the race build on its own key. Each other Go job hashes
-          # a second input so a smaller build cannot claim this cache.
+          # Share the race build between both groups. Jobs without race
+          # detection use separate keys so they cannot claim this cache.
           cache: true
           cache-dependency-path: go.mod
       - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+        if: strategy.job-index == 1
       - run: go vet ./...
-      # Start the longest packages first. Go de-duplicates overlaps with
-      # ./... and still runs every package, including newly added ones.
-      - run: go test -race -shuffle=on -count=1 -p 8 ./internal/review ./internal/console ./internal/bench ./...
+        if: strategy.job-index == 1
+      - name: Run Go race tests
+        shell: bash
+        env:
+          INDEX: ${{ strategy.job-index }}
+          COUNT: ${{ strategy.job-total }}
+        run: |
+          # Start the longest packages first, then alternate through the
+          # same complete list. Go removes overlaps with ./... for us.
+          test "$COUNT" -eq 2
+          packages=$(go list -race ./internal/review ./internal/console ./internal/bench \
+            ./internal/github ./internal/localcheck ./internal/codemap ./...)
+          mapfile -t all <<< "$packages"
+          group=()
+          for ((i=INDEX; i<${#all[@]}; i+=COUNT)); do
+            group+=("${all[i]}")
+          done
+          test -n "$packages"
+          test "${#group[@]}" -gt 0
+          go test -race -shuffle=on -count=1 "${group[@]}"
+  test:
+    # Keep the required check stable and propagate failures from either job.
+    if: always()
+    needs: go_tests
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Require both Go groups
+        env:
+          RESULT: ${{ needs.go_tests.result }}
+        run: test "$RESULT" = success
   fixtures:
     runs-on: ubuntu-latest
     timeout-minutes: 10
