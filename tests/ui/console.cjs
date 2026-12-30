@@ -221,6 +221,11 @@ test('sample data is opt-in, scoped, keyboard-searchable and read-only', async t
   await page.getByLabel('Organization').selectOption('Atlas-Studio');
   assert.equal((await page.locator('main').innerText()).includes('Lyra-Works'),false);
   await page.keyboard.press('Control+k');
+  await page.getByLabel('Search console').fill('> review');
+  await page.getByText('No matching actions.').waitFor();
+  assert.equal(await role(page,'Actions').count(),0);
+  await page.getByLabel('Search console').fill('https://github.com/Atlas-Studio/relay/pull/42');
+  assert.equal(await page.locator('button.result').count(),0);
   await page.getByLabel('Search console').fill('Atlas-Studio/relay');
   await page.keyboard.press('Enter');
   await heading(page, 'Atlas-Studio/relay').waitFor();
@@ -235,6 +240,76 @@ test('sample data is opt-in, scoped, keyboard-searchable and read-only', async t
   assert.equal(calls.length,0);
   await role(page,'Exit preview').click();
   await page.locator('.intro').waitFor();
+});
+
+test('console search finds exact PR revisions before opening a scoped review picker',async t=>{
+  const state=fixture();
+  const run={number:9,status:'completed',repo:'Lyra/merchant',projectId:'p1',gateConclusion:'success'};
+  state.runs=[
+    {...run,id:'prior',head:'b'.repeat(40),createdAt:'2026-06-01T10:00:00Z'},
+    {...run,id:'last',head:'a'.repeat(40),gateConclusion:'failure',createdAt:'2026-06-02T10:00:00Z'},
+    {...run,id:'other',repo:'Atlas/client',projectId:'p2',createdAt:'2026-06-03T10:00:00Z'},
+    {...run,id:'prefix',number:91,createdAt:'2026-06-03T10:00:00Z'}
+  ];
+  const {page,calls}=await session(t,{state});
+  await page.getByLabel('Organization').selectOption('Lyra');
+  const search=page.getByRole('dialog',{name:'Search'});
+  const query=search.getByLabel('Search console');
+  await page.keyboard.press('Control+k');
+  await query.fill('https://github.com/Atlas/client/pull/9');
+  await search.getByText('No matches in this workspace.').waitFor();
+  await query.fill('#9');
+  const items=search.locator('.result');
+  assert.equal(await items.count(),3);
+  assert.equal(await items.first().getAttribute('href'),'#/reviews/last');
+  assert.match(await items.first().innerText(),/aaaaaaaa.*Check failed/);
+  assert.equal(await items.last().getAttribute('href'),'#/reviews/prior');
+  await query.press('Enter');
+  await page.waitForURL('**/#/reviews/last');
+  await page.getByText('Merge check failed',{exact:true}).waitFor();
+  assert.deepEqual(calls,[]);
+  await page.keyboard.press('Control+k');
+  await query.fill('https://github.com/lyra/merchant/pull/9/files#diff-123');
+  await page.evaluate(axe.source);
+  for(const width of [320,390,768,1360]) {
+    await page.setViewportSize({width,height:680});
+    assert.deepEqual(await auditLayout(page),[]);
+  }
+  await query.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await items.nth(1).evaluate(el=>el===document.activeElement),true);
+  assert.deepEqual(calls,[]);
+  await page.keyboard.press('Enter');
+  const picker=page.getByRole('dialog',{name:'Run review'});
+  await picker.getByText('No open pull requests in this project.').waitFor();
+  assert.equal(await picker.getByLabel('Pull request number').inputValue(),'9');
+  assert.deepEqual(calls,[pullList()]);
+  assert.equal(await page.evaluate(()=>JSON.stringify(localStorage).includes('github.com')),false);
+  assert.equal(page.url().includes('github.com'),false);
+});
+
+test('console actions open the right editor and recheck paused projects on activation', async t=>{
+  const {page,state,calls}=await session(t);
+  await page.keyboard.press('Control+k');
+  const search=page.getByRole('dialog',{name:'Search'});
+  const query=search.getByLabel('Search console');
+  await role(search,'Actions').click();
+  assert.equal(await query.inputValue(),'> ');
+  await query.fill('> edit client');
+  await query.press('Enter');
+  const editor=page.getByRole('dialog',{name:'Review settings'});
+  await editor.getByText('Atlas/client',{exact:true}).waitFor();
+  await submit(page,'Cancel');
+  await page.keyboard.press('Control+k');
+  await query.fill('Lyra/merchant#117');
+  await search.getByText('Review Lyra/merchant #117').waitFor();
+  state.projects[0].enabled=false;
+  const response=page.waitForResponse(r=>r.url().endsWith('/api/state'));
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await (await response).finished();
+  await query.press('Enter');
+  await search.getByText(/Enable this project/).waitFor();
+  assert.deepEqual(calls,[]);
 });
 
 test('discovery presents only unregistered repositories and registers the selected installation', async t => {
@@ -320,24 +395,24 @@ test('opening, searching and selecting an open PR still requires a separate revi
   assert.equal(await picker.locator('[data-plain]').count(),0);
   assert.equal(await picker.locator('.pull-item').count(),2);
   assert.match(await picker.innerText(),/a7d3e110/);
-  const filter = picker.getByLabel('Search open pull requests');
+  const filter = picker.getByLabel('Pull request number');
   await filter.fill('missing');
   await picker.getByText('No matching pull requests.').waitFor();
   for (const query of ['#42','RECONCILE','stable','a7d3','draft']) {
     await filter.fill(query);
     assert.equal(await picker.locator('.pull-item').count(),1);
   }
-  const number = review.getByLabel('Pull request number');
-  await number.fill('53');
   await filter.press('Enter');
-  assert.equal(await number.inputValue(),'53');
-  await picker.getByText('Draft').click();
-  assert.equal(await number.inputValue(),'42');
+  assert.equal(await picker.locator('.pull-item').evaluate(el=>document.activeElement===el),true);
+  await page.keyboard.press('Enter');
+  assert.equal(await filter.inputValue(),'42');
   assert.equal(await picker.locator('.pull-item').getAttribute('aria-pressed'),'true');
   assert.match(await review.innerText(),/publish comments on GitHub/);
-  assert.equal(await review.locator('.pull-preview bdi').first().innerText(),pulls[0].title);
-  await number.fill('52');
-  assert.equal(await review.locator('.pull-preview .pull-summary').count(),0);
+  assert.equal(await picker.locator('.pull-item bdi').first().innerText(),pulls[0].title);
+  await filter.fill('52');
+  await picker.getByText(/#52 is outside this list/).waitFor();
+  assert.equal(await picker.locator('.pull-item[aria-pressed="true"]').count(),0);
+  await filter.fill('RECONCILE');
   assert.equal(await picker.locator('.pull-item').getAttribute('aria-pressed'),'false');
   await picker.locator('.pull-item').press('Enter');
   assert.deepEqual(calls,[pullList()]);
@@ -352,6 +427,75 @@ test('opening, searching and selecting an open PR still requires a separate revi
   assert.deepEqual(last(calls),{target:'/api/projects/p1/run',method:'POST',data:{number:42,permit:revision(42).permit}});
 });
 
+test('a PR link resolves locally, binds the repository and leaves preview and approval separate',async t=>{
+  const {page,calls}=await session(t,{width:320});
+  await role(page,'Run review').click();
+  const dialog=page.getByRole('dialog',{name:'Run review'});
+  const input=dialog.getByLabel('Pull request number');
+  const preview=role(dialog,'Preview revision');
+  await dialog.getByText('No open pull requests in this project.').waitFor();
+  assert.equal(await preview.isDisabled(),true);
+  for(const text of ['#91',' 91 ','lyra/Merchant#91','https://github.com/LYRA/merchant/pull/91/',
+    'https://github.com/lyra/merchant/pull/91/commits/abcd123','https://github.com/Lyra/merchant/pull/91/changes#diff-abc']) {
+    await input.fill(text);
+    assert.equal(await preview.isEnabled(),true,text);
+    await dialog.getByText('Lyra/merchant #91',{exact:true}).waitFor();
+  }
+  for(const value of ['0','1.2','#-1','3e3','2147483648','https://github.com/Lyra/merchant/issues/91',
+    'https://other.test/Lyra/merchant/pull/91','https://github.com/Lyra/merchant/pull/91/other',
+    'https://github.com/Elsewhere/unknown/pull/91','https://github.com/Lyra/merchant/pull/91/../92']) {
+    await input.fill(value);
+    assert.equal(await preview.isDisabled(),true,value);
+  }
+  await input.fill('https://github.com/Lyra/merchant/pull/91/files?diff=split#discussion_r1234');
+  await input.press('Enter');
+  assert.equal(await preview.evaluate(el=>el===document.activeElement),true);
+  assert.deepEqual(calls,[pullList()]);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await preview.click();
+  const confirm=page.getByRole('dialog',{name:'Confirm review'});
+  await confirm.getByText('Lyra/merchant #91').waitFor();
+  assert.equal(await role(confirm,'Start review').isDisabled(),true);
+  assert.deepEqual(calls,[pullList(),{target:'/api/projects/p1/preview',method:'POST',data:{number:91}}]);
+});
+
+test('links cannot silently change project, reach a paused project or cross organization scope',async t=>{
+  const state=fixture();
+  Object.assign(state.system,{runtime:'file-only',githubReports:true,githubThreads:true});
+  Object.assign(state.projects[1],{private:false,githubReports:true});
+  state.projects.push({...state.projects[0],id:'disabled',repo:'Lyra/disabled',enabled:false});
+  const {page,calls}=await session(t,{state,width:1360});
+  const picker=page.getByRole('dialog',{name:'Run review'});
+  const input=picker.getByLabel('Pull request number');
+  const choose=picker.getByLabel('Project');
+  const target='https://github.com/Atlas/client/pull/42';
+  await role(page,'Run review').click();
+  await picker.getByText('No open pull requests in this project.').waitFor();
+  await input.fill('Lyra/disabled#42');
+  await picker.getByText(/project is unavailable here/).waitFor();
+  await input.fill(target);
+  assert.equal(await choose.inputValue(),'p1');
+  await picker.getByText(/Restricted findings stay local/).waitFor();
+  assert.equal(await role(picker,'Preview revision').isDisabled(),true);
+  assert.deepEqual(calls,[pullList()]);
+  await role(picker,'Use Atlas/client #42').click();
+  assert.equal(await choose.inputValue(),'p2');
+  await picker.getByText(/Public PR.*summary and inline comments.*anyone to read/).waitFor();
+  assert.equal(await input.inputValue(),'42');
+  await picker.getByText('No open pull requests in this project.').waitFor();
+  assert.deepEqual(calls,[pullList(),pullList('p2')]);
+  await submit(page,'Cancel');
+  await page.getByLabel('Organization').selectOption('Lyra');
+  await role(page,'Run review').click();
+  await picker.getByText('No open pull requests in this project.').waitFor();
+  await input.fill(target);
+  await picker.getByText(/project is unavailable here/).waitFor();
+  assert.equal(await role(picker,'Use Atlas/client #42').count(),0);
+  assert.equal(await role(picker,'Preview revision').isDisabled(),true);
+  assert.deepEqual(calls,[pullList(),pullList('p2'),pullList()]);
+});
+
 test('inline PR list resets on project change, supports retry and keeps manual entry available', async t => {
   const {page,calls} = await session(t,{width:320,respond:call => {
     if (!call.target.endsWith('/pulls')) return;
@@ -364,17 +508,15 @@ test('inline PR list resets on project change, supports retry and keeps manual e
   const review = page.getByRole('dialog',{name:'Run review'});
   const picker = review.getByRole('region',{name:'Open pull requests'});
   const input = review.getByLabel('Pull request number');
-  const search = picker.getByLabel('Search open pull requests');
   await picker.locator('.pull-item').waitFor();
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
-  await search.fill('71');
+  await input.fill('71');
   await picker.locator('.pull-item').click();
   assert.deepEqual(await auditLayout(page),[]);
   await review.getByLabel('Project').selectOption('p2');
   await picker.getByText('No open pull requests in this project.').waitFor();
   assert.equal(await input.inputValue(),'');
-  assert.equal(await search.inputValue(),'');
   assert.equal(await review.locator('.pull-summary').count(),0);
   assert.deepEqual(calls,[pullList(),pullList('p2')]);
   await input.fill('12');

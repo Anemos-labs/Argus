@@ -1,8 +1,9 @@
 import {reserveScene} from './constellation.js';
 import {tickLive, updateActivity} from './live.js';
-import {h, icon, anchor, button, iconButton, field, modal, muted, toast, tick} from './ui.js';
+import {h, icon, anchor, button, iconButton, field, modal, toast, tick} from './ui.js';
 import {overview} from './overview.js';
 import {reviews, reviewDetail, reviewFilters, reviewsPath} from './reviews.js';
+import {searchConsole} from './search.js';
 import {projects} from './projects.js';
 import {settings} from './readiness.js';
 import {memory, codeMap} from './knowledge.js';
@@ -450,45 +451,7 @@ function header(ctx, current) {
 }
 
 function palette() {
-  const ctx = context();
-  if (!ctx || document.querySelector('dialog[open]')) return;
-  const input = h('input', {type:'search', 'aria-label':'Search console', placeholder:'Find a project, review or page…', autofocus: true});
-  const list = h('div', 'results');
-  const dialog = modal('Search', h('div', 'palette',
-    h('div', 'search-input', icon('search'), input, h('kbd', '', 'Esc')), list), 'search-dialog');
-  const items = [
-    ...Object.entries(pages).map(([key, [label]]) => ({name: label, key, target: key, detail: 'Page'})),
-    ...ctx.projects.map(project => ({name: project.repo, key:'projects', target:'projects/' + encodeURIComponent(project.id), detail:'Project'})),
-    ...ctx.runs.map(run => ({name: run.repo + (run.number ? ' #' + run.number : ' · Code map'),
-      key:run.number ? 'reviews' : 'map', target:'reviews/' + encodeURIComponent(run.id), detail: run.status,
-      extras: [run.head, ...(run.findings || []).map(f => f.title)].join(' ')}))
-  ];
-  const filter = () => {
-    const term = input.value.toLowerCase().trim();
-    const results = items.filter(item => [item.name,item.detail,item.extras].join(' ').toLowerCase().includes(term)).slice(0, 40);
-    list.replaceChildren(...results.map(item => {
-      const link = anchor(item.target, h('span', 'ellipsis', item.name), 'result', item.key);
-      link.append(muted(item.detail));
-      link.addEventListener('click', () => dialog.close());
-      return link;
-    }));
-    if (!results.length) list.append(h('p', 'muted', 'No matches in this workspace.'));
-  };
-  input.addEventListener('input', filter);
-  dialog.addEventListener('keydown', event => {
-    const matches = [input,...list.querySelectorAll('a')];
-    const index = matches.indexOf(document.activeElement);
-    if (index < 0 || matches.length < 2) return;
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      matches[(index + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length].focus();
-    } else if (event.key === 'Enter' && index === 0) {
-      event.preventDefault();
-      matches[1].click();
-    }
-  });
-  filter();
-  input.focus();
+  if (!document.querySelector('dialog[open]')) searchConsole(context,pages);
 }
 
 function render(navigated = false) {

@@ -8,6 +8,8 @@ Use **Overview** for setup progress, project status and recent activity. Once a 
 
 ### Follow a review
 
+Paste a GitHub PR link into **Search** (Ctrl+K or ⌘ K) to find a saved report or open the review picker. **Run review** also accepts a number, `#42` or `owner/repo#42`. [Choose a PR and preview the commits](docs/review-workflow.md#finding-a-pull-request) before approving any work.
+
 **Overview → Review queue** groups work by pull request. Choose a project and a category, then open a report. **Previous PR** and **Next PR** move through the matching reports. **Review queue** takes you back to your place. Use **Reviews** to find a specific run or earlier revision.
 
 The report separates the run status from the merge check. A completed review can still fail a check. Jump to the findings, unmet rules, coverage or usage from the result. Search findings by title, file or category and narrow them by severity, private rating, GitHub discussion or [revision comparison](docs/review-workflow.md#reading-a-report).

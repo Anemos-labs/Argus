@@ -1,6 +1,7 @@
 import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, field, select, table,
   muted, hash, capitalize, date, relative, fmt, formDialog, modal, fileOnlyInfo} from './ui.js';
 import {feedbackSummary} from './feedback.js';
+import {pullPicker} from './pullpicker.js';
 import {previewReview, validFixturePaths} from './revision.js';
 import {setup, registrationButton} from './registration.js';
 import {managedProviders, providerAction} from './providers.js';
@@ -276,7 +277,7 @@ function readModels(ctx, project, data) {
 }
 
 // Explain why an action is unavailable where the operator would take it.
-function blocked(ctx, action, project) {
+export function blocked(ctx, action, project) {
   if (ctx.demo) return 'Leave sample data to make changes.';
   if (action === 'review' && ctx.system.modelPause?.paused) return 'Model work is paused for all organizations. See Settings.';
   if (ctx.system.offline) return 'This deployment is offline. GitHub actions are unavailable.';
@@ -425,121 +426,28 @@ export function runControl(ctx, project, map = false, cls = 'primary') {
     () => runDialog(ctx, project, map), disabled, cls);
 }
 
-function pullSummary(pull) {
-  return h('span', 'pull-summary',
-    h('span', 'pull-title', h('code', '', '#' + pull.number), h('bdi', '', pull.title || 'Untitled pull request')),
-    h('span', 'pull-details', pull.draft && badge('Draft', 'neutral', false),
-      pull.baseRef && h('span', 'inline', icon('branch',14), h('bdi', '', pull.baseRef)),
-      pull.head && hash(pull.head), pull.updatedAt && relative(pull.updatedAt)));
-}
-
-// Loading, filtering and selecting a PR never request a preview. Only the
-// separate review form can start the commit-bound approval flow.
-function openPulls(ctx, choose, selectPull) {
-  const list = h('div','picker-list');
-  const status = h('div',{class:'pull-status',role:'status'});
-  const search = h('input',{type:'search','aria-label':'Search open pull requests',
-    placeholder:'Filter by number, title, branch or commit', autocomplete:'off',
-    onkeydown:event => {
-      if (event.key === 'Enter') event.preventDefault();
-    }});
-  const partial = h('div','pull-partial');
-  const refreshLabel = h('span','','Refresh list');
-  const refresh = button(refreshLabel,() => load(false),'refresh','quiet small');
-  const section = h('section',{class:'open-pulls','aria-label':'Open pull requests'},
-    h('div','pull-heading',h('h3','inline',icon('reviews',16),'Open pull requests'),refresh),
-    search,status,partial,list);
-  let request = 0, rows = [], selected;
-  function clear() {
-    selected?.setAttribute('aria-pressed','false');
-    selected = null;
+function reviewPosting(system,project) {
+  const posts=system.githubReports && project.githubReports;
+  const output=system.githubThreads?'a summary and inline comments':'a summary';
+  if (project.private===false) {
+    return posts ? 'Public PR. Approval lets Argus post '+output+' for anyone to read on GitHub.' :
+      'Public PR. Findings stay in Argus unless you post a saved report. A merge check can still run.';
   }
-  function filter() {
-    if (!rows.length) return;
-    const query = search.value.trim().toLowerCase();
-    const matches = rows.filter(row => row.terms.includes(query));
-    status.textContent = matches.length ? 'Showing ' + matches.length + ' of ' + rows.length + ' · Most recent first' :
-      'No matching pull requests.';
-    list.replaceChildren(...matches.map(row => row.element));
-    list.scrollTop = 0;
-  }
-  search.addEventListener('input',filter);
-  async function load(reset = true) {
-    const dialog = section.closest('dialog');
-    if (!dialog?.open || dialog.hasAttribute('aria-busy')) return;
-    const id = choose.value;
-    const current = ++request;
-    // Check the request as well as the project. A → B → A can leave an
-    // earlier request for A in flight long after a newer list has arrived.
-    const live = () => dialog.open && section.isConnected && request === current && choose.value === id;
-    clear();
-    rows = [];
-    if (reset) search.value = '';
-    list.replaceChildren();
-    partial.replaceChildren();
-    refresh.disabled = true;
-    refreshLabel.textContent = 'Refresh list';
-    status.textContent = 'Loading open pull requests…';
-    list.setAttribute('aria-busy','true');
-    try {
-      const result = await ctx.get(projectPath({id}) + '/pulls');
-      if (!live()) return;
-      const pulls = result?.pulls;
-      if (pulls !== null && !Array.isArray(pulls)) throw new Error('Could not read the open pull request list.');
-      rows = (pulls || []).map(pull => {
-        const element = h('button',{type:'button',class:'picker-item pull-item','aria-pressed':'false',
-          onclick:() => {
-            if (!live() || !element.isConnected || dialog.hasAttribute('aria-busy')) return;
-            clear();
-            selected = element;
-            element.setAttribute('aria-pressed','true');
-            selectPull(pull);
-          }},pullSummary(pull),icon('right'));
-        const terms = ['#' + pull.number,pull.title,pull.baseRef,pull.head,pull.draft && 'draft']
-          .filter(Boolean).join(' ').toLowerCase();
-        return {terms,element};
-      });
-      if (result.partial) partial.append(note('GitHub returned a partial list. Enter the PR number manually if it is missing.','amber'));
-      if (rows.length) filter();
-      else status.textContent = result.partial ? 'No pull requests in this response.' : 'No open pull requests in this project.';
-    } catch (err) {
-      if (!live()) return;
-      status.replaceChildren(note(err.message,'red'));
-      refreshLabel.textContent = 'Retry';
-    } finally {
-      if (live()) {
-        list.removeAttribute('aria-busy');
-        refresh.disabled = false;
-      }
-    }
-  }
-  return {section,load,clear};
+  if (project.private!==true) return 'Check who can read the results on the next screen before approving.';
+  return 'Eligible private reviews can publish comments on GitHub.' +
+    (posts?' Approval also allows '+output+' on restricted PRs.':' Restricted findings stay local by default.');
 }
 
 export function runDialog(ctx, project, map = false, number = null, previous = null) {
   const options = ctx.projects.filter(p => p.enabled && (map || reviewerAvailable(ctx.system,p)));
-  if (!options.length || ctx.demo) return;
+  if (!options.length || ctx.demo || (project && !options.some(p=>p.id===project.id))) return;
   const summary = h('div', 'run-info');
-  const preview = h('div', {class:'pull-preview', 'aria-live':'polite',tabindex:-1});
-  function clearChoice() {
-    previous = null;
-    preview.replaceChildren();
-    pulls?.clear();
-  }
-  const pr = h('input', {type:'number', name:'number', min:1, max:2147483647, placeholder:'e.g. 42', required:true,
-    value:number, autofocus:!!number, inputmode:'numeric', autocomplete:'off', oninput:clearChoice});
+  const publication = h('div','run-posting');
   const choose = select('Project', options.map(p => [p.id, p.repo]), project?.id || options[0].id, () => {
-    pr.value = '';
-    clearChoice();
     summarize();
-    pulls?.load();
+    pulls?.reset();
   }, {name:'project'});
-  const pulls = map ? null : openPulls(ctx,choose,pull => {
-    pr.value = pull.number;
-    previous = {head:pull.head,base:pull.base,baseRef:pull.baseRef};
-    preview.replaceChildren(pullSummary(pull));
-    preview.focus();
-  });
+  const pulls = map ? null : pullPicker(ctx,choose,options,number,previous);
   function summarize() {
     const selected = options.find(p => p.id === choose.value);
     if (!selected) return;
@@ -551,23 +459,19 @@ export function runDialog(ctx, project, map = false, number = null, previous = n
       'External processing through Heimdallm · All models share the timeout and $' + fmt(selected.budget) + ' budget.' :
       'ChatGPT subscription · dollar caps do not apply'));
     if (!map && ctx.system.runtime === 'file-only') summary.append(h('small','', 'File-only · ',fileOnlyInfo));
-    if (!map && ctx.system.githubReports && selected.githubReports) {
-      summary.append(h('small','',ctx.system.githubThreads ?
-        'Approving a restricted review also authorizes a GitHub summary and inline discussions.' :
-        'Manually approved restricted reviews also update a report on the GitHub PR.'));
-    }
+    if (!map) publication.replaceChildren(icon('eye',16),h('p','',reviewPosting(ctx.system,selected)));
   }
   summarize();
   const dialog = formDialog(map ? 'Build code map' : 'Run review', [
-    field('Project', choose),
+    h('div','stack',field('Project', choose),!map && publication),
     pulls?.section,
-    !map && h('div','pull-input',field('Pull request number',pr),
-      h('small','','Select a PR above or enter its number directly.'),preview),
-    summary,
-    !map && note('Preview the exact commits before approving a review. Eligible private reviews can publish comments on GitHub.', 'amber')
+    summary
   ], map ? 'Start indexing' : 'Preview revision', async data => {
     const selected = options.find(p => p.id === data.get('project'));
-    if (!map) return previewReview(ctx,selected,Number(data.get('number')),dialog,previous);
+    if (!map) {
+      const target=pulls.read(data,selected);
+      return previewReview(ctx,selected,target.number,dialog,target.previous);
+    }
     await ctx.change(projectPath(selected) + '/run', {number:0},'Code map queued','reviews');
   }, {cls:map ? '' : 'pull-dialog'});
   if (pulls) {
@@ -578,7 +482,7 @@ export function runDialog(ctx, project, map = false, number = null, previous = n
       window.removeEventListener('hashchange',leave);
       window.removeEventListener('pagehide',leave);
     },{once:true});
-    pulls.load();
+    pulls.start(dialog);
   }
 }
 
@@ -958,7 +862,7 @@ function modeCell(ctx, project) {
     commandStatus(ctx.system,project,true),startUsage(project,true));
 }
 
-function editProject(ctx, project, startAt) {
+export function editProject(ctx, project, startAt) {
   const team = numberField('Workers per review', 'team', project.team, 8, workerLimit(Boolean(project.models?.length)));
   const range = h('small',{id:'worker-range'});
   const depth = select('Review depth', [['survey','Survey'],['standard','Standard'],['deep','Deep']],

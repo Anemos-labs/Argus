@@ -140,11 +140,15 @@ function runBadge(run) {
   return state(run.status);
 }
 
+export function checkLabel(run) {
+  const label = {success:'Check passed', failure:'Check failed', action_required:'Action required', cancelled:'Check canceled'};
+  return pendingSupply(run) ? 'Supply verification' : label[run.gateConclusion] ||
+    (run.policyFailures?.length ? 'Safeguard failed' : '');
+}
+
 function runState(run) {
   if (archived(run) && !running(run)) return runBadge(run);
-  const label = {success:'Check passed', failure:'Check failed', action_required:'Action required', cancelled:'Check canceled'};
-  const check = pendingSupply(run) ? 'Supply verification' : label[run.gateConclusion] ||
-    (run.policyFailures?.length ? 'Safeguard failed' : '');
+  const check = checkLabel(run);
   if (check && needsAttention(run) && run.status==='completed') {
     return h('div','run-state',badge(check,run.gateConclusion==='failure'?'red':'amber'),muted('Completed'));
   }
