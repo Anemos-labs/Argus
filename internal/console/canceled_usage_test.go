@@ -42,7 +42,8 @@ func TestCanceledReviewSettlesFinalUsage(t *testing.T) {
 			t.Cleanup(unblock)
 			s.execute = func(ctx context.Context, runner *review.Runner, job webhook.Job) review.Outcome {
 				runner.Progress(review.Outcome{Status: "running", Head: job.Head, InputTokens: 11, OutputTokens: 7,
-					Findings: []review.Summary{{Title: "unverified"}}, SummaryComplete: true, Unresolved: 2})
+					CheckDecision: &review.CheckDecision{Mode: "all", Reason: "passed"},
+					Findings:      []review.Summary{{Title: "unverified"}}, SummaryComplete: true, Unresolved: 2})
 				runner.Stage("review")
 				runner.Cfg.Activity(harness.Activity{Events: 8, InputTokens: 9999, OutputTokens: 9999})
 				started <- job
@@ -87,7 +88,7 @@ func TestCanceledReviewSettlesFinalUsage(t *testing.T) {
 			saved := s.commit(next)
 			s.mu.Unlock()
 			if !saved || before.Status != "canceled" || before.FinishedAt == nil || len(before.Findings) != 0 ||
-				before.Unresolved != 0 || before.SummaryComplete || before.InputTokens != 11 {
+				before.Unresolved != 0 || before.CheckDecision != nil || before.SummaryComplete || before.InputTokens != 11 {
 				t.Fatal("stop did not immediately close the run and withhold unverified results")
 			}
 			unblock()

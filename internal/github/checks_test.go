@@ -111,7 +111,7 @@ func TestOptionalChecksAndReactionsUseSeparateTokens(t *testing.T) {
 	if _, err := check.StartCheck(ctx, repo, "short"); !errors.Is(err, errInput) {
 		t.Error("check allowed abbreviated SHA")
 	}
-	if err := check.FinishCheck(ctx, repo, 1, 0, "ok"); !errors.Is(err, errInput) {
+	if err := check.FinishCheck(ctx, repo, 1, "unknown", "ok"); !errors.Is(err, errInput) {
 		t.Error("unsupported conclusion accepted")
 	}
 	if err := check.FinishCheck(ctx, repo, 0, CheckPassed, "ok"); !errors.Is(err, errInput) {

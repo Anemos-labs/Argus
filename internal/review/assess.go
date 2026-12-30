@@ -372,19 +372,34 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 		}
 		at := Cite{File: v.Path, Line: v.Line, Quote: quote}
 		f := Finding{ID: fmt.Sprintf("F%d", i+1), Title: v.Title, Severity: strings.ToLower(v.Severity), Category: v.Category, Status: "unproven", Claim: v.Claim, By: "main", Fix: v.Fix, Anchor: &at, Trace: []Step{{Cite: at, Note: v.Claim}}}
+		evidence := ConcernEvidence{Required: quorum(cfg.Depth)}
 		for _, id := range ids {
+			// One response can mention the line several times. Keep its
+			// first match, otherwise count at most one reason it fell short.
+			best := unrelatedLine
 			for _, other := range workers[id].Findings {
-				if corroborates(v, other) {
+				best = max(best, compareClaims(v, other))
+				if best == sharedClaim {
 					f.Verdicts = append(f.Verdicts, Verdict{By: id, Role: "reviewer", Confirm: true, Note: other.Claim})
 					break
 				}
 			}
+			switch best {
+			case oppositeClaim:
+				evidence.Opposite++
+			case sharedLine:
+				evidence.Different++
+			}
 		}
 		f.Confirms = len(f.Verdicts)
-		if f.Confirms >= quorum(cfg.Depth) {
+		if f.Confirms >= evidence.Required {
 			f.Status = "confirmed"
 			r.Counts.Confirmed++
 		} else {
+			if f.Category == "policy" || f.Category == "correctness" {
+				evidence.Kind = f.Category
+			}
+			f.evidence = &evidence
 			r.Counts.Unproven++
 		}
 		r.Findings = append(r.Findings, f)
@@ -436,19 +451,33 @@ func oppositeOutcome(a, b []string) bool {
 	return slices.Equal(a[1:], b[1:]) && (pair("accepts", "rejects") || pair("allows", "denies") || pair("includes", "excludes"))
 }
 
+// Ordered by precedence within one worker response.
+type claimMatch uint8
+
+const (
+	unrelatedLine claimMatch = iota
+	sharedLine
+	oppositeClaim
+	sharedClaim
+)
+
+func corroborates(a, b observation) bool {
+	return compareClaims(a, b) == sharedClaim
+}
+
 // Require a shared changed line and substantive common terms. Counting only
 // line matches merges unrelated claims on dense conditions. Each worker gets
 // one vote and a model cannot fabricate additional reviewers in its answer.
-func corroborates(a, b observation) bool {
+func compareClaims(a, b observation) claimMatch {
 	if a.Line != b.Line || a.Path != b.Path {
-		return false
+		return unrelatedLine
 	}
 	common := 0
 	terms := map[string]bool{}
 	at, bt := claimWords(a.Title), claimWords(b.Title)
 	ac, bc := claimWords(a.Claim), claimWords(b.Claim)
 	if oppositeOutcome(at, bt) || oppositeOutcome(ac, bc) {
-		return false
+		return oppositeClaim
 	}
 	for _, w := range append(at, ac...) {
 		if len(w) > 3 && !strings.Contains(" this that then with only should could which where when from return change before after value instead ", " "+w+" ") {
@@ -461,7 +490,10 @@ func corroborates(a, b observation) bool {
 			delete(terms, w)
 		}
 	}
-	return common >= 2
+	if common >= 2 {
+		return sharedClaim
+	}
+	return sharedLine
 }
 
 // combineGroups nominates results from every model, including a model that

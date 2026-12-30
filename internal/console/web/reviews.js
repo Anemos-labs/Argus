@@ -12,7 +12,7 @@ import {discussionStatus, replyShortfall, reviewOutcome} from './outcome.js';
 import {checkThreads, replyHelp} from './threadcheck.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
-import {reviewSafety, oldBuildCheck, finishedWithGaps, coverageOmissions} from './revision.js';
+import {reviewSafety, recordedCheck, oldBuildCheck, finishedWithGaps, coverageOmissions} from './revision.js';
 import {latestReviews, queueNavigation} from './triage.js';
 import {queueTime, replacementPasses, runProgress} from './live.js';
 import {stageBreakdown} from './stagetimes.js';
@@ -35,24 +35,48 @@ const triggerNames = new Map([
   ['reopened','PR reopened'],['synchronize','PR updated'],['ready_for_review','PR ready for review']
 ]);
 
+// A missing response and an unrelated comment are not votes against a
+// concern. Only show the counters captured when reviewers were compared.
+function concernRow(item,check,location) {
+  const {severity:level,confirms,evidence}=item;
+  const {required,different=0,opposite=0,kind}=evidence || {};
+  const counted=[2,3].includes(required) && [confirms,different,opposite].every(validCount) && confirms<required;
+  const category=kind==='policy'?'Written rule':kind==='correctness'?'Code behavior':'';
+  const agreement=counted ? fmt(confirms)+' of '+fmt(required)+' required confirmations' :
+    fmt(confirms)+(confirms===1?' confirmation':' confirmations');
+  if (!counted) return h('li','',location(item),h('span','',capitalize(level)+' · '+agreement));
+  const conflict=opposite===1?'1 other review described the opposite result.':fmt(opposite)+' other reviews described the opposite result.';
+  const unmatched=different===1?'1 other review flagged this line without a match.':
+    fmt(different)+' other reviews flagged this line without a match.';
+  const strict=check?.strict && check.includes(level);
+  return h('li','',h('div','stack',location(item),
+      (opposite>0 || different>0) && h('small','',opposite>0 && conflict,different>0 && ' '+unmatched)),
+    h('div','stack',h('span','inline',capitalize(level),category && ' · '+category,
+      check?.strict && badge(strict?'Blocking':'Advisory',strict?'amber':'neutral',false)),
+      h('span','',agreement)));
+}
+
 // A concern is a location, never a confirmed finding or a discussion.
 // Its file and line refer to the exact head checked by this run.
-function unconfirmedLocations(run,url) {
+function unconfirmedLocations(run,url,check,current) {
   if (!(run.unresolved>0)) return null;
-  const rows=run.unconfirmed || [];
+  const rank=item=>severity.indexOf(findingLevel(item));
+  const rows=[...(run.unconfirmed || [])].sort((a,b)=>rank(a)-rank(b));
+  const open=current && (check ? check.reason==='strict' : run.gateConclusion==='action_required');
   function location({path,line}) {
     const text=h('code','',path+':'+line);
     const href=url && sourceURL(run.repo,run.head,path,line ?? 0);
     return href ? h('a',{class:'text-link',target:'_blank',rel:'noopener noreferrer',href},text,icon('external',13)) : text;
   }
-  return h('details',{class:'panel discussion-details unconfirmed',open:run.gateConclusion==='action_required'},
+  const effect=!check ? '' : !check.strict ? 'These concerns didn’t block this check. ' :
+    check.mode==='high-strict' ? 'Strict mode applies to high and critical concerns. ' : 'Strict mode applies to every severity. ';
+  return h('details',{class:'panel discussion-details unconfirmed',open},
     h('summary','',rows.length?'Unconfirmed locations · '+fmt(rows.length)+' shown':'Unconfirmed concerns · '+fmt(run.unresolved)),
-    h('p','panel-copy','Reviewers lacked independent agreement. These are separate from GitHub discussions. ',
-      rows.length ? 'Check the cited lines in the reviewed revision.' : 'No locations were retained. Check the full diff for this revision.',
+    h('p','panel-copy',effect,'Too few reviewers agreed on the same issue at the same line. ',
+      rows.length ? 'Check the cited lines in this revision.' : 'No locations were retained. Check the full diff for this revision.',
       rows.length>0 && rows.length<run.unresolved && ' Some locations were omitted.'),
     rows.length>0 && h('ul',{class:'revision-categories','aria-label':'Unconfirmed locations'},
-      rows.map(item=>h('li','',location(item),
-        h('span','',capitalize(item.severity)+' · '+fmt(item.confirms)+(item.confirms===1?' confirmation':' confirmations'))))));
+      rows.map(item=>concernRow(item,check,location))));
 }
 
 function teams(run) {
@@ -550,7 +574,8 @@ export function reviewDetail(ctx, id, query) {
   const item = (name, value) => h('div', 'setting', h('dt', '', name), h('dd', '', value));
   const shortfall=run.number>0 && replyShortfall(run);
   const queuedHint=run.status==='queued' && run.message==='Waiting for an available worker.';
-  const message=run.message && !oldBuildCheck(run) && !shortfall && !queuedHint && !(active && run.coverage?.parallel) &&
+  const decision=recordedCheck(run);
+  const message=!decision && run.message && !oldBuildCheck(run) && !shortfall && !queuedHint && !(active && run.coverage?.parallel) &&
     note(run.message, run.status === 'failed' ? 'red' : run.status === 'partial' ? 'amber' : 'blue');
   const waited=queueTime(run);
   const seconds=elapsed(run,ctx);
@@ -580,7 +605,8 @@ export function reviewDetail(ctx, id, query) {
           run.number > 0 && item('Changed files', fmt(run.map?.changed)), run.number > 0 && item('Impacted files', fmt(run.map?.impacted)))));
   const check=run.gateConclusion && panel('Merge check', badge(capitalize(run.gateConclusion.replaceAll('_', ' ')),
       run.gateConclusion === 'success' ? 'green' : run.gateConclusion === 'failure' ? 'red' : 'amber'),
-      h('p', 'panel-copy', 'GitHub enforces this result only when Argus / review is required by branch rules.'));
+      h('p', 'panel-copy', 'GitHub enforces this result only when Argus / review is required by branch rules.'),
+      decision && run.message && h('details','original-message',h('summary','','Review message'),h('p','',run.message)));
   const safety=run.number > 0 && reviewSafety(ctx,run);
   const rules=run.policyFailures?.length > 0 && panel('Safeguard failures', badge(fmt(run.policyFailures.length),'red'),
       h('ul', 'findings', run.policyFailures.map(rule => h('li','', icon('warning'),
@@ -623,7 +649,6 @@ export function reviewDetail(ctx, id, query) {
           'The finding count is unavailable for this run.' : run.unresolved>0 ? 'Check the unconfirmed concerns separately.' :
           run.status === 'completed' ? 'This run returned no findings.' :
           'An unfinished review cannot establish that a pull request is clear.'));
-  const concerns=!active && run.number>0 && unconfirmedLocations(run,url);
   const coverage=reviewProgressSummary(run);
   const context=reviewSources(run,ctx.view);
   const sources=context?.section;
@@ -633,10 +658,11 @@ export function reviewDetail(ctx, id, query) {
   const newer = !active && run.number>0 && !closedPR(run) &&
     current.find(({run:item})=>item.id!==run.id && item.repo===run.repo &&
       item.projectId===run.projectId && item.number===run.number)?.run;
+  const concerns=!active && run.number>0 && unconfirmedLocations(run,url,decision,!newer && !archived(run));
   const disclosure = discussions.entries.size>0 && h('details','panel discussion-details',
     h('summary','', 'Review details, code context and usage'),details,usage);
   const outcome = !active && run.number>0 && reviewOutcome(run,newer,{
-    findings:findingList, concerns, rules, safety, gate, check, shortfall, canRerun, timing,
+    findings:findingList, blocking:filter.blocking, concerns, rules, safety, gate, check, shortfall, canRerun, timing,
     omissions,sources,sourceLabel:context?.label,coverage:run.coverage?.parallel && coverage, details:disclosure || details
   },ctx.view);
   const stages=!active && stageBreakdown(ctx,run);

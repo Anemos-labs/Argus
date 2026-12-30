@@ -307,10 +307,18 @@ severity. Both columns include the saved project rule results
 and discussion status. Comparing options leaves the saved
 result, GitHub and the project settings unchanged.
 
-New completed checks name the policy used in the local run message. Older
-messages may omit it. Argus skips the comparison when the check did not
-finish, discussion evidence is missing or the saved findings were cut short.
-The comparison cannot see later replies, file changes or rule edits.
+After GitHub accepts the result of a completed review, Argus saves the
+finding rule and the reason it sent. If the check needs work, the first
+shortcut leads to the issue that decided the result. For example, if a confirmed
+finding blocked the check and a discussion is open, resolving the
+discussion alone cannot clear the finding.
+
+**Used here** marks the saved rule when the example matches the recorded
+result. Earlier reports may have only a message or a conclusion. Argus
+never guesses the rule from today's settings. It skips the comparison
+if the check didn't finish, discussion evidence is missing or the saved
+findings were cut short. The examples cannot see later replies or file
+changes.
 
 For checks that started, Argus applies these outcomes in order.
 

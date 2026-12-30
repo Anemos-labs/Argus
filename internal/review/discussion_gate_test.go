@@ -125,7 +125,7 @@ func TestPublicCheckReasonTracksTheFirstUnmetRequirement(t *testing.T) {
 		t.Helper()
 		reason, summary := gateDecision(mode, out)
 		if reason != want || reason.Conclusion() != conclusion || summary == "" {
-			t.Fatalf("%s: reason %d, conclusion %q (want %d, %q)", mode, reason, reason.Conclusion(), want, conclusion)
+			t.Fatalf("%s: reason %q, conclusion %q (want %q, %q)", mode, reason, reason.Conclusion(), want, conclusion)
 		}
 	}
 	expect("all", github.CheckPassed, "success")

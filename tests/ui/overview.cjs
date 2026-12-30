@@ -473,7 +473,10 @@ test('guests can investigate sample reviews, change test depth and return to a b
   assert.deepEqual(await auditLayout(page),[]);
   await link(page,'Inspect the failed check').click();
   await page.getByText('Merge check failed',{exact:true}).waitFor();
-  await page.getByLabel('Finding severity').selectOption('high');
+  const result=page.getByRole('region',{name:'Review outcome'});
+  assert.match(await result.getByRole('button').first().innerText(),/1 unmet rule/);
+  await role(result,'Show 1 blocking finding').click();
+  assert.equal(await page.getByLabel('Finding severity').inputValue(),'blocking');
   const rows=page.locator('#saved-findings>li:visible');
   assert.equal(await rows.count(),1);
   assert.match(await rows.innerText(),/A retry can record an order twice/);

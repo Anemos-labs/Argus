@@ -13,7 +13,36 @@ function restrictedReportHelp(threads) {
 }
 const archived = new Map([['merged','PR merged'],['closed','PR closed'],['outdated','Earlier revision']]);
 const hasRemovedTests = run => Number.isSafeInteger(run.removedTestCount) && run.removedTestCount > 0;
+const ruleNames = new Map([
+  ['all','Any confirmed finding'],['high','Confirmed high or critical findings'],
+  ['all-strict','Strict · Any severity'],['high-strict','Strict · High or critical']
+]);
+const decisions = new Map([
+  ['passed',['success','Check passed']],
+  ['rules',['failure','Rule failed']],
+  ['finding',['failure','Finding blocked check']],
+  ['strict',['action_required','Strict mode blocked check']],
+  ['discussion_access',['action_required','Threads unverified']],
+  ['discussions',['action_required','Check discussions']]
+]);
+
+// Show the decision recorded on delivery. Settings, discussion syncs and
+// hypothetical comparisons can all change after the check finishes.
+export function recordedCheck(run) {
+  const {mode,reason}=run.checkDecision || {};
+  const rule=ruleNames.get(mode);
+  const result=decisions.get(reason);
+  if (run.status!=='completed' || !rule || !result || result[0]!==run.gateConclusion) return null;
+  const strict=mode.endsWith('-strict');
+  if (reason==='strict' && !strict) return null;
+  const any=mode==='all' || mode==='all-strict';
+  const includes=level=>['critical','high'].includes(level) || (any && ['medium','low'].includes(level));
+  return {mode,reason,rule,strict,includes,label:result[1]};
+}
+
 export function checkLabel(run) {
+  const decision=recordedCheck(run);
+  if (decision) return decision.label;
   const label = {success:'Check passed', failure:'Check failed', action_required:'Action required', cancelled:'Check canceled'};
   return label[run.gateConclusion] ||
     (run.policyFailures?.length ? 'Safeguard failed' : '');

@@ -111,6 +111,9 @@ type Finding struct {
 	// Distinguishes separate occurrences of an identical line in one file.
 	// Derived from the current report, never supplied by a model.
 	occurrence int
+	// Available only on live, unconfirmed suggestions. Never loaded from
+	// imported reports or included in a published review.
+	evidence *ConcernEvidence
 }
 
 // Verdict records one independent reviewer's judgment.

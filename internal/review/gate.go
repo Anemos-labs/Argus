@@ -7,6 +7,13 @@ import (
 	"github.com/anemos-labs/argus/internal/github"
 )
 
+// CheckDecision records the rule and reason sent to GitHub. A later
+// settings change or thread sync cannot change an earlier decision.
+type CheckDecision struct {
+	Mode   string             `json:"mode"`
+	Reason github.CheckReason `json:"reason"`
+}
+
 // DiscussionGate is the whole-PR snapshot at check time. Syncing just the
 // links on this report cannot establish a new verdict for the whole PR.
 type DiscussionGate struct {
@@ -45,9 +52,9 @@ func ValidGate(mode string) bool {
 	return false
 }
 
-// A completed run keeps the policy it actually used in its local message.
-// Preserve the delivery suffix so posting a saved report can still update it.
-// Check comparisons never infer a mode from this text or project settings.
+// Keep the human-readable policy for older clients. Preserve the delivery
+// suffix so posting a saved report can still update it. Never infer the
+// decision from this text or the current project settings.
 func policyNotice(mode string) string {
 	switch mode {
 	case "high":

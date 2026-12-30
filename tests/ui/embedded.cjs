@@ -313,6 +313,8 @@ test('argus demo opens a read-only workspace without any server API or repositor
   const has=name=>page.getByRole('button',{name,exact:true});
   await page.getByRole('link',{name:'Inspect the failed check'}).click();
   await page.getByLabel('Finding severity').waitFor();
+  await has('Show 1 blocking finding').click();
+  assert.equal(await page.locator('#saved-findings>li:visible').count(),1);
   await has('Context from 3 other files').click();
   const context=page.getByRole('region',{name:'Supporting context'});
   assert.deepEqual(await context.locator('.context-files dd').allTextContents(),['2','1','0']);
