@@ -4,12 +4,12 @@
 .mode-choices {display:grid;grid-template-columns:1fr 1.35fr 1.1fr;gap:9px}
 .mode-choice {
   display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:9px;
-  padding:12px;cursor:pointer;border:1px solid #394150;border-radius:10px;background:var(--rail)
+  padding:12px;cursor:pointer;border:1px solid var(--control);border-radius:10px;background:var(--rail)
 }
 .mode-choice strong {color:var(--soft);font-size:13px;line-height:1.45}
-.mode-choice:has(:checked) {border-color:#b99857;background:var(--gold-bg)}
+.mode-choice:has(:checked) {border-color:color-mix(in srgb,var(--gold) 80%,var(--border));background:var(--gold-bg)}
 .mode-choice:has(:checked) strong {color:var(--gold)}
-.mode-choice:has(:disabled) {cursor:default;border-style:dashed;background:#12161e}
+.mode-choice:has(:disabled) {cursor:default;border-style:dashed;background:var(--rail)}
 .mode-choice:has(:disabled) strong {color:var(--muted)}
 .mode-choice:has(:focus-visible) {outline:2px solid var(--gold);outline-offset:3px}
 .mode-choice:has(:enabled):hover {border-color:var(--gold)}
