@@ -55,7 +55,9 @@ changed. A line can be outdated while the issue is still open.
   the original claim yourself if a discussion is missing.
 - **Save plan** downloads a small JSON file for [`argus check --plan`](local-check.md#follow-up-on-review-findings).
   The file contains the repository, PR number, reviewed commit and the
-  selected paths, lines and severities.
+  selected paths, lines and severities. Expand **Open the plan as an offline
+  report** for a command to [recheck those locations](local-check.md#open-an-offline-report)
+  in the browser. Adjust the plan path to match your download.
 
 Preview the text before copying it. Keep private project details with
 authorized readers and tools. Ratings and replies stay out of both formats

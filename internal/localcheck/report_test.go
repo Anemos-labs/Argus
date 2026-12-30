@@ -307,3 +307,40 @@ func TestPartialCheckoutOnlyCountsVisibleCommits(t *testing.T) {
 		t.Fatal("plan followed an invisible ancestor", err)
 	}
 }
+
+func TestNearestTestForEveryEditedFileEvenWhenTheTestAlsoChanged(t *testing.T) {
+	r := newRepo(t)
+	for _, name := range []string{"one", "two"} {
+		r.write(name+".ts", "export const n = 1;\n")
+	}
+	r.write("price.ts", "import './one';\nimport './two';\n")
+	r.write("total.ts", "import './price';\n")
+	r.write("cart.test.ts", "import './total';\n")
+	r.save()
+	for _, name := range []string{"one", "two"} {
+		r.write(name+".ts", "export const n = 2;\n")
+	}
+	r.write("cart.test.ts", "import './total';\n// Check both\n")
+	out := r.report(Tracked)
+	if len(out.Tests) != 1 || len(out.Changes) != 3 || len(out.Tests[0].Route) != 1 {
+		t.Fatal("expected one changed test and two edited dependencies")
+	}
+	for _, f := range out.Changes {
+		if f.Test {
+			if f.TestDistance != 0 || f.TestRoute != nil {
+				t.Fatal("test linked to itself")
+			}
+		} else if f.TestDistance != 3 || f.Consumers != 1 ||
+			!slices.Equal(f.TestRoute, []string{"cart.test.ts", "total.ts", "price.ts", f.Path}) {
+			t.Fatal("missing route for shared test", f)
+		}
+	}
+	r.write("extra.ts", "import './total';\n")
+	r.write("cart.test.ts", "import './extra';\n")
+	r.cmd("add", "extra.ts")
+	for _, f := range r.report(Tracked).Changes {
+		if f.Path == "one.ts" && (f.TestDistance != 4 || f.TestRoute != nil) {
+			t.Fatal("crossed the impact depth limit")
+		}
+	}
+}

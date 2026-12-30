@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-@@scriptHash@@'; style-src 'sha256-@@styleHash@@'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Argus · Local report</title>
+<style>@@style@@</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+        <g stroke="#F9C65A" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2.7 22C8 14.3 14.6 10.5 22 10.5S36 14.3 41.3 22C36 29.7 29.4 33.5 22 33.5S8 29.7 2.7 22Z"/>
+          <path d="M22 2.7v3.1M22 38.2v3.1M9.6 6.2l1.8 2.5M32.6 35.3l1.8 2.5M34.4 6.2l-1.8 2.5M11.4 35.3l-1.8 2.5"/>
+        </g>
+        <circle cx="22" cy="22" r="7.8" fill="#F9C65A"/>
+        <path fill="#15191F" d="m22 16.5 3.8 5.5-3.8 5.5-3.8-5.5z"/>
+      </svg>
+      Argus
+      <span id="kind">Local report</span>
+    </div>
+    <span class="offline">Offline snapshot</span>
+  </div>
+</header>
+<main class="wrap">
+  <pre id="fallback">@@summary@@</pre>
+  <div id="report" hidden>
+    <div class="intro">
+      <div><h1 id="title"></h1><p id="subtitle"></p></div>
+      <div class="save">
+        <button id="download" class="primary" aria-describedby="saveCount downloadHint">Save checklist</button>
+        <small id="saveCount"></small>
+      </div>
+    </div>
+    <div id="notices"></div>
+    <div class="metrics" role="group" aria-label="Show paths"></div>
+    <details class="scope">
+      <summary>What Argus checked</summary>
+      <div id="coverage"></div>
+    </details>
+    <p id="why" hidden></p>
+    <div id="explorer">
+      <section class="navigator" aria-label="File navigation">
+        <div class="filters">
+          <div class="filter-top">
+            <select id="group" aria-label="Show files"></select>
+            <label><input type="checkbox" id="remaining"> Hide viewed</label>
+          </div>
+          <input id="find" type="search" aria-label="Filter paths" placeholder="Filter paths" autocomplete="off" spellcheck="false">
+          <div class="bounds">
+            <span id="count" role="status"></span>
+            <button id="clear" class="text">Clear filters</button>
+          </div>
+        </div>
+        <div id="list" role="group" aria-label="Files"></div>
+        <small class="shortcuts">Use ↑ ↓ to move in the list and V to toggle Viewed.</small>
+        <div id="paging" class="bounds">
+          <button id="earlier">Previous</button>
+          <span id="position"></span>
+          <button id="later">Next</button>
+        </div>
+      </section>
+      <section id="detail" aria-label="File details" tabindex="-1"></section>
+    </div>
+    <footer>
+      <span id="downloadHint">The checklist contains matching paths and viewed status. Reloading this page resets your marks.</span>
+      <span>Keep this report private. It contains file paths and Git IDs.</span>
+    </footer>
+  </div>
+</main>
+<script type="application/json" id="data">@@data@@</script>
+<script>@@script@@</script>
+</body>
+</html>

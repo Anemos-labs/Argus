@@ -147,6 +147,12 @@ test('file-only runtime is visible before starting work and the license opens on
   await role(page,'Run review').click();
   await page.getByRole('dialog').getByText(/File-only.*shell execution disabled/).waitFor();
   await page.getByText('No open pull requests in this project.').waitFor();
+  const picker=page.getByRole('dialog',{name:'Run review'});
+  await picker.getByText('Check changes before opening a PR').click();
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{throw new Error('disabled');}}}));
+  await role(picker,'Copy command').click();
+  await picker.getByText(/Command selected/).waitFor();
+  assert.equal(await page.evaluate(()=>getSelection().toString()),'argus check --html review.html');
   await role(page,'Cancel').click();
   assert.deepEqual(calls,[pullList()]);
 });

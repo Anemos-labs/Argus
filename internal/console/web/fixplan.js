@@ -1,5 +1,6 @@
 import {h, button, select, field, fmt, modal, note, saveJSON, sourceURL, capitalize} from './ui.js';
 import {findingLevel} from './findings.js';
+import {localReport} from './localreport.js';
 
 const bytes=new TextEncoder();
 // Older summaries can end midway through a path near the 320-byte cap.
@@ -149,7 +150,8 @@ function openPlan(ctx,run,items,total,discussions,archived) {
       h('div','fix-column',field('Copy as',format),preview,hint)),
     ctx.demo ? note('Sample plan. Copy and download are available on real reviews.') :
       h('div','fix-local',h('strong','','Check in your working tree'),h('code','','argus check --plan '+filename),
-        h('small','','Save the plan and use its path in the command. The file includes the repository, PR, commit, locations and severities.')),
+        h('small','','Save the plan and use its path in the command. The file includes the repository, PR, commit, locations and severities.'),
+        localReport('plan',filename)),
     message);
   update();
   const dialog=modal('Plan fixes',[content,h('div','dialog-actions',

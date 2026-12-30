@@ -427,6 +427,11 @@ test('fix plan follows search, keeps titles out of agent tasks and recovers from
   await role(dialog,'Copy text').click();
   await dialog.getByText(/Copied to clipboard/).waitFor();
   assert.equal(await page.evaluate(()=>window.copied),task);
+  await dialog.getByText('Open the plan as an offline report').click();
+  await role(dialog,'Copy command').click();
+  await dialog.getByText('Command copied.').waitFor();
+  assert.equal(await page.evaluate(()=>window.copied),'argus check --plan argus-41-aaaaaaaa.json --html argus-41-aaaaaaaa.html');
+  assert.equal(await text.inputValue(),task);
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
   assert.equal(calls.some(c=>c.method==='POST'),false);
