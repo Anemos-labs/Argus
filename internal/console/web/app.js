@@ -29,6 +29,7 @@ let sampling = false;
 let demo;
 let scope = '';
 let view = {};
+let navigationState = {};
 let sequence = 0;
 let sessionEpoch = 0;
 let fetched = '';
@@ -134,6 +135,7 @@ function signIn(message = '') {
   fetched = failure = scope = activityTag = stateTag = '';
   pending = updating = false;
   view = {};
+  navigationState = {};
   drawer = undefined;
   document.querySelectorAll('dialog').forEach(el => el.close());
   document.querySelector('#notices').replaceChildren();
@@ -350,6 +352,7 @@ function go(path) {
 
 function chooseScope(org, target) {
   drawer?.close();
+  navigationState = {};
   scope = org;
   const current = location.hash.split('?')[0].split('/')[1] || 'overview';
   const list = current === 'reviews' ? reviewsPath(view) : current === 'overview' && view.days ?
@@ -360,6 +363,7 @@ function chooseScope(org, target) {
 
 function toggleDemo() {
   drawer?.close();
+  navigationState = {};
   sequence++;
   updating = false;
   demo = demo ? undefined : sample();
@@ -375,11 +379,15 @@ function context() {
   const epoch = sessionEpoch;
   if (!data) return;
   const orgs = organizations(data.projects);
-  if (scope && !orgs.includes(scope)) scope = '';
+  if (scope && !orgs.includes(scope)) {
+    scope = '';
+    navigationState = {};
+    view = {};
+  }
   const inScope = item => !scope || scope === owner(item.repo);
   const projects = data.projects.filter(inScope);
   const runs = data.runs.filter(inScope).map(run=>data.system.pullStatus && !demo ? pullState(run) : run).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  return {scope, orgs, projects, runs, data, system: data.system, demo: Boolean(demo), view, go, get: path => access(path), post: access, change,
+  return {scope, orgs, projects, runs, data, system: data.system, demo: Boolean(demo), view, navigationState, go, get: path => access(path), post: access, change,
     chooseScope, toggleDemo, runtimeCheck, recheckRuntime, failure, sessionEpoch,
     refreshState: () => epoch === sessionEpoch && refresh(true),
     currentSystem: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.system : null,
@@ -545,7 +553,21 @@ function render(navigated = false) {
 
 window.addEventListener('hashchange', () => {
   view = {};
+  const {queue,list} = navigationState;
+  const path = location.hash.slice(2) || 'overview';
+  const fromQueue = path===queue?.origin;
+  const fromList = path===list?.path;
+  if (fromQueue) view.triage = {...queue.options,restore:queue.id};
+  if (fromList) view = {query:list.query,index:list.index,restore:list.id};
+  if (!path.startsWith('reviews/') || (list && path!=='reviews/'+encodeURIComponent(list.id))) navigationState = {};
   render(true);
+  if (fromQueue || fromList) {
+    const hash = '#/reviews/'+encodeURIComponent(fromQueue ? queue.id : list.id);
+    const destination = [...root.querySelectorAll(fromQueue?'.triage-report':'.row-link')].find(el=>el.hash===hash)
+      || root.querySelector(fromQueue?'#triage-all':'.review-filters input');
+    destination?.focus({preventScroll:true});
+    destination?.scrollIntoView({block:'nearest'});
+  }
 });
 document.addEventListener('keydown', event => {
   if (!snapshot || event.isComposing || event.defaultPrevented) return;

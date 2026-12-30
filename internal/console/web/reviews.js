@@ -5,7 +5,7 @@ import {findingActions} from './feedback.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
 import {reviewSafety, pendingSupply, finishedWithGaps, coverageOmissions} from './revision.js';
-import {latestReviews} from './triage.js';
+import {latestReviews, queueNavigation} from './triage.js';
 import {replacementPasses, runProgress} from './live.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
@@ -124,22 +124,13 @@ function deleteButton(ctx,run) {
 
 // Keep the search term in this tab only, outside the URL and browser storage.
 // A single return trip from a table row can restore the filtered page.
-let listOrigin;
 function rememberList(ctx,run,links) {
-  if (ctx?.view?.focus === undefined || (!ctx.system.runDeletion && !ctx.system.pullStatus)) return;
+  if (!ctx?.navigationState || ctx.view?.focus === undefined) return;
   for (const link of links) link.addEventListener('click',event=>{
     if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const {query,index}=ctx.view;
-    listOrigin={id:run.id,epoch:ctx.sessionEpoch,org:ctx.scope,demo:ctx.demo,path:reviewsPath(ctx.view),query,index};
+    ctx.navigationState.list={id:run.id,path:reviewsPath(ctx.view),query,index};
   });
-}
-
-window.addEventListener('hashchange',()=>{
-  if (listOrigin && ![listOrigin.path,runPath(listOrigin)].includes(location.hash.slice(2))) listOrigin=undefined;
-});
-
-function sameOrigin(ctx) {
-  return listOrigin && listOrigin.epoch===ctx.sessionEpoch && listOrigin.org===ctx.scope && listOrigin.demo===ctx.demo;
 }
 
 function runBadge(run) {
@@ -209,11 +200,6 @@ function findingEvidence(finding) {
 
 export function reviews(ctx) {
   const view = ctx.view;
-  if (sameOrigin(ctx) && listOrigin.path===reviewsPath(view) && view.query===undefined) {
-    view.index=listOrigin.index;
-    view.query=listOrigin.query;
-  }
-  listOrigin=undefined;
   const historyEnabled = ctx.system.pullStatus === true;
   if (!historyEnabled) view.scope='';
   const latest = latestSet(ctx);
@@ -269,6 +255,11 @@ export function reviews(ctx) {
         tab.lastChild.textContent=fmt(subsets[tab.value].length);
       }
       items=subsets[view.scope];
+    }
+    if (view.restore) {
+      const index = items.findIndex(run=>run.id===view.restore);
+      if (index>=0) page=Math.floor(index/size);
+      delete view.restore;
     }
     view.index = Math.min(Math.max(0, Math.ceil(items.length / size) - 1), page);
     const start = view.index * size;
@@ -637,10 +628,13 @@ function previewReport(ctx,project,run) {
 
 export function reviewDetail(ctx, id) {
   const run = ctx.runs.find(r => r.id === id);
-  const latest = ctx.system.pullStatus === true ? latestSet(ctx) : null;
-  const origin = sameOrigin(ctx) && listOrigin.id===id ? listOrigin.path :
+  const current = latestReviews(ctx);
+  const latest = ctx.system.pullStatus === true ? new Set(current.map(item=>item.run)) : null;
+  const queue = queueNavigation(ctx,id,current);
+  const listOrigin = ctx.navigationState?.list;
+  const origin = queue ? ctx.navigationState.queue.origin : listOrigin?.id===id ? listOrigin.path :
     latest && run?.number && !latest.has(run) && !running(run) ? 'reviews?scope=all' : 'reviews';
-  const back = anchor(origin,'All runs','back','left');
+  const back = queue || anchor(origin,'All runs','back','left');
   if (!run) return [back, empty('search', 'Run unavailable', 'Check the selected organization and refresh the review list.')];
   const project = ctx.projects.find(p => p.id === run.projectId);
   const canRerun = !closedPR(run) && !ctx.demo && ctx.system.github && !ctx.system.offline && project?.enabled && (!run.number || reviewerAvailable(ctx.system,project));

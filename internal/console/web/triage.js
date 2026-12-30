@@ -110,17 +110,59 @@ function classify({run,requested,previous,unknown}) {
   return {run,requested,reasons,attention,priority,previous};
 }
 
-function reportLink({run,reasons,priority},filter,previous=false) {
+function reportLink({run,reasons,priority},filter,remember,previous=false) {
   const focus = filter === 'all' && priority === 0 ? 'high' : filter;
   const next = reasons.find(r => r.key === 'active') || reasons.find(r => r.key === focus) || reasons[0];
   const sha = typeof run.head === 'string' && /^[0-9a-f]{7,64}$/i.test(run.head) && run.head.slice(0,8);
-  return anchor('reviews/' + encodeURIComponent(run.id),[
+  const link = anchor('reviews/' + encodeURIComponent(run.id),[
     h('span','triage-id',h('strong','',previous ? 'Earlier discussions' : [h('bdi','',run.repo),' #' + run.number]),
       h('small','inline',sha && h('code','',sha),sha && '·',relative(run.createdAt))),
     h('span','triage-task',h('span','inline',reasons.map(r => badge(r.label,r.tone,false))),
       h('small','',next.action)),
     h('span','triage-link',h('span','',previous ? 'Earlier review' : 'Report'),icon('right',16))
   ],'triage-report');
+  remember(link,run.id);
+  return link;
+}
+
+// Keep just the chosen view in memory. Rebuild neighbors from the current
+// snapshot so a newly closed PR or an old revision cannot re-enter the queue.
+function ordered(rows,view) {
+  const matches = rows.filter(row => (!view.project || row.run.projectId===view.project) &&
+    (view.filter==='all' || (view.filter==='discussions' && row.previous) ||
+     row.reasons.some(reason => reason.key===view.filter)));
+  return matches.sort((a,b) => {
+    if (view.order === 'priority' && a.priority !== b.priority) return a.priority-b.priority;
+    if (!Number.isFinite(a.requested) || !Number.isFinite(b.requested)) {
+      return Number.isFinite(b.requested) - Number.isFinite(a.requested);
+    }
+    return view.order === 'oldest' ? a.requested-b.requested : b.requested-a.requested;
+  });
+}
+
+const primaryClick = event => !event.button && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+const position = (items,id) => items.findIndex(row=>row.run.id===id || row.previous?.run.id===id);
+
+export function queueNavigation(ctx,id,latest) {
+  const queue = ctx.navigationState?.queue;
+  if (!queue?.visited.has(id)) return null;
+  queue.id=id;
+  const items = ordered(latest.map(classify).filter(item=>item.reasons.length),queue.options);
+  const index = position(items,id);
+  const step = (offset,label,glyph) => {
+    const item = items[index+offset];
+    if (!item) return null;
+    const link = anchor('reviews/'+encodeURIComponent(item.run.id),label,'button small',glyph);
+    link.title = item.run.repo+' #'+item.run.number;
+    link.addEventListener('click',event=>{
+      if (primaryClick(event)) queue.visited.add(item.run.id);
+    });
+    return link;
+  };
+  return h('div',{class:'queue-nav',role:'group','aria-label':'Queue navigation'},
+    anchor(queue.origin,'Review queue','back','left'),
+    index>=0 && items.length>1 && h('div','actions',step(-1,'Previous PR','left'),
+      h('span','muted',fmt(index+1)+' of '+fmt(items.length)),step(1,'Next PR','right')));
 }
 
 export function safeguardsOverview(ctx,latest = latestReviews(ctx)) {
@@ -140,22 +182,32 @@ export function safeguardsOverview(ctx,latest = latestReviews(ctx)) {
     return section;
   }
   const view = ctx.view.triage ||= {filter:'all',order:'priority',page:0};
-  const discussions = rows.filter(row => row.previous || row.reasons.some(r => r.key === 'discussions'));
-  const showDiscussions = discussions.length > 0;
+  if (!ctx.projects.some(project=>project.id===view.project)) view.project='';
+  const showDiscussions = rows.some(row => row.previous || row.reasons.some(r => r.key === 'discussions'));
   const filters = showDiscussions ? [...baseFilters,['discussions','Discussions']] : baseFilters;
   if (!showDiscussions && view.filter === 'discussions') view.filter = 'all';
   const sort = select('Sort review queue',orders,view.order,event => {
     view.order = event.target.value;
     draw(0);
   }, {title:'Priority puts critical findings first, then safeguards and checks, high findings, incomplete reviews and active jobs.'});
-  const byFilter = new Map(baseFilters.map(([key]) => [key,
-    key === 'all' ? rows : rows.filter(item => item.reasons.some(r => r.key === key))]));
-  byFilter.set('discussions',discussions);
+  const project = ctx.projects.length>1 && select('Filter queue by project',
+    [['','All projects'],...ctx.projects.map(p=>[p.id,p.repo])],view.project,event=>{
+      view.project=event.target.value;
+      draw(0);
+    });
   const controls = filters.map(([key,label]) => h('button',{
     type:'button',id:'triage-' + key,onclick:() => { view.filter = key; draw(0); }
-  },label,h('span','',fmt(byFilter.get(key).length))));
+  },label,h('span')));
+  function remember(link,id) {
+    link.addEventListener('click',event=>{
+      if (primaryClick(event)) ctx.navigationState.queue = {
+        id,visited:new Set([id]),options:{...view},origin:'overview'+(ctx.view.days?'?days='+ctx.view.days:'')
+      };
+    });
+  }
   const list = h('ul',{'aria-label':'Matching PR reports',class:'triage-list'});
-  const empty = h('p','panel-copy','This filter matches no PRs. Choose another category or select All.');
+  const empty = h('p','panel-copy');
+  const showing = h('small');
   const info = h('span',{role:'status','aria-atomic':'true'});
   const previous = iconButton('left','Previous queue page',() => draw(view.page-1));
   const next = iconButton('right','Next queue page',() => draw(view.page+1));
@@ -163,7 +215,7 @@ export function safeguardsOverview(ctx,latest = latestReviews(ctx)) {
   const link = attention > 0 && anchor('reviews?focus=attention',fmt(attention) +
     (attention === 1 ? ' PR needs' : ' PRs need') + ' a merge check or safeguard review','text-link');
   section.append(
-    h('div','panel-top',h('div','inline',title,h('small','',fmt(rows.length) + ' of ' + count)),sort),
+    h('div','panel-top',h('div','inline',title,showing),h('div','queue-tools',project,sort)),
     h('p','triage-scope',tracked ? 'One review per PR. History includes merged and closed PRs and earlier revisions.' :
       'Most recent run per PR across all dates. Categories can overlap. Check GitHub for current PR status and branch rules.',
       latest.some(item => item.unknown) && ' Unknown means Argus could not confirm the PR status or latest commit on GitHub.',
@@ -172,20 +224,31 @@ export function safeguardsOverview(ctx,latest = latestReviews(ctx)) {
     list,empty,h('div','triage-footer',link,h('div','triage-pager',info,previous,next)));
 
   function draw(page) {
-    const matches = byFilter.get(view.filter);
-    matches.sort((a,b) => {
-      if (view.order === 'priority' && a.priority !== b.priority) return a.priority-b.priority;
-      if (!Number.isFinite(a.requested) || !Number.isFinite(b.requested)) {
-        return Number.isFinite(b.requested) - Number.isFinite(a.requested);
-      }
-      return view.order === 'oldest' ? a.requested-b.requested : b.requested-a.requested;
+    const scoped = view.project ? rows.filter(row=>row.run.projectId===view.project) : rows;
+    const total = view.project ? latest.filter(item=>item.run.projectId===view.project).length : latest.length;
+    showing.textContent = fmt(scoped.length)+' of '+fmt(total)+(total===1?' PR':' PRs');
+    if (link) link.hidden=Boolean(view.project);
+    const matches = ordered(scoped,view);
+    controls.forEach((control,i) => {
+      const key = filters[i][0];
+      const n = key==='all' ? scoped.length : scoped.filter(row=>
+        (key==='discussions' && row.previous) || row.reasons.some(reason=>reason.key===key)).length;
+      control.setAttribute('aria-pressed',String(key===view.filter));
+      control.lastChild.textContent=fmt(n);
     });
-    controls.forEach((control,i) => control.setAttribute('aria-pressed',String(filters[i][0] === view.filter)));
+    if (view.restore) {
+      const index = position(matches,view.restore);
+      if (index>=0) page=Math.floor(index/pageSize);
+      delete view.restore;
+    }
+    empty.textContent = view.project ?
+      'This filter matches no PRs. Try All projects or a different category.' :
+      'This filter matches no PRs. Choose another category or select All.';
     view.page = Math.max(0,Math.min(page,Math.ceil(matches.length/pageSize)-1));
     const offset = view.page*pageSize;
     const end = Math.min(offset+pageSize,matches.length);
-    list.replaceChildren(...matches.slice(offset,end).map(row => h('li','',reportLink(row,view.filter),
-      row.previous && reportLink(row.previous,'discussions',true))));
+    list.replaceChildren(...matches.slice(offset,end).map(row => h('li','',reportLink(row,view.filter,remember),
+      row.previous && reportLink(row.previous,'discussions',remember,true))));
     list.hidden = !matches.length;
     empty.hidden = !!matches.length;
     info.textContent = (matches.length > pageSize ? fmt(offset+1) + '–' + fmt(end) + ' of ' : '') +
