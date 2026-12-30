@@ -81,6 +81,11 @@ const omissionReasons = new Map([
   ['incomplete','Incomplete change evidence'],
   ['unverified','Review did not verify this path']
 ]);
+const gapReasons = new Map([
+  ['readers','Too few independent reviewers checked this file'],
+  ['lead','The final reviewer didn’t confirm this file'],
+  ['line','Argus couldn’t verify a cited line']
+]);
 
 export const reviewTimedOut=run=>run?.status==='partial' && run.coverage?.stop==='Argus reached the review time limit.';
 
@@ -95,7 +100,7 @@ export function coverageCaution(run) {
     c.binary>0 || reasons.has('binary') ? 'Binary or non-UTF-8 files need manual inspection.' :
     c.excluded>0 || reasons.has('incomplete') ? 'Some changes could not be supplied in full.' : '';
   if (problem) return problem+' Check the diff. A retry on the same revision may leave the same gaps.';
-  return reviewTimedOut(run) ? 'Argus ran out of time. A new review starts over and can use more credits.' : '';
+  return reviewTimedOut(run) ? 'Argus ran out of time. A new review starts over.' : '';
 }
 
 // Show only the local, screened path labels and fixed reason text. The server
@@ -114,18 +119,25 @@ export function coverageOmissions(run) {
   function location(item) {
     const line=item.reason==='withheld' && Number.isSafeInteger(item.line) && item.line>0 && item.line<=400000 ? item.line : 0;
     const path=h('code','',item.path+(line?':'+line:''));
-    const href=sourceURL(run.repo,run.head,item.path,line);
+    const file=item.reason==='unverified';
+    const href=file ? sourceURL(run.repo,item.source,item.path) : sourceURL(run.repo,run.head,item.path,line);
     if (!href) return path;
+    const title=!file?'Open line in the reviewed revision':item.source===run.head?'Open file in the reviewed revision':'Open file before deletion';
     return h('a',{href,
-      class:'omission-link',target:'_blank',rel:'noopener noreferrer',title:'Open line in the reviewed revision'},path);
+      class:'omission-link',target:'_blank',rel:'noopener noreferrer',title},path);
   }
-  return h('details','coverage-omissions discussion-details',
+  const reason=item=>item.reason==='unverified' && gapReasons.get(item.cause) || omissionReasons.get(item.reason);
+  const inline=run.status==='partial' && run.number>0 && items.length===total && total<=3 &&
+    items.every(item=>item.reason==='unverified' && (item.source || gapReasons.has(item.cause)));
+  const list=h('ul',{class:'revision-categories',tabindex:inline?undefined:0,'aria-label':'Paths without verified coverage'},
+    items.map(item=>h('li','',location(item),h('span','',reason(item)))));
+  if (inline) return {inline:h('div','coverage-omissions inline-gaps',list)};
+  return {details:h('details','coverage-omissions discussion-details',
     h('summary','','Paths without verified coverage · ' + shown + ' shown'),
     withheld && h('p','result-reasons',
       'The privacy filter found a possible credential. Inspect the diff locally. A line number points to the first match Argus could locate in that revision. ',
       'Check test data and variable names as well as real values. Keep any sensitive text out of comments.'),
-    h('ul',{class:'revision-categories',tabindex:0,'aria-label':'Paths without verified coverage'},
-      items.map(item => h('li','',location(item),h('span','',omissionReasons.get(item.reason))))));
+    list)};
 }
 
 export const validRunId = id => typeof id === 'string' && id && id.trim() === id && new TextEncoder().encode(id).length <= 128;

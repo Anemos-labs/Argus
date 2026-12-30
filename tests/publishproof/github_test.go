@@ -260,10 +260,12 @@ func (a *recorder) verify(t *testing.T, out review.Outcome, status, conclusion s
 		}
 	}
 	if (status != "completed" || a.denyFinish) && len(a.reviews) == 0 {
-		for _, text := range a.walks {
+		for i, text := range a.walks {
 			// A check-finalization error happens after the completed clean
-			// walkthrough. It can already name files that were reviewed.
-			if strings.Contains(text, title) || strings.Contains(text, claim) || (!a.denyFinish && strings.Contains(text, path)) {
+			// walkthrough. Only a released partial result can also name a
+			// verified file, and only in the final partial walkthrough.
+			partial := status == "partial" && i == len(a.walks)-1 && out.Coverage != nil && out.Coverage.Verified > 0 && strings.Contains(text, "**Partial review**")
+			if strings.Contains(text, title) || strings.Contains(text, claim) || (!a.denyFinish && !partial && strings.Contains(text, path)) {
 				t.Fatal("a stopped review released findings in a walkthrough")
 			}
 		}

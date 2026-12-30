@@ -71,7 +71,7 @@ Open a report to see what Argus checked and what blocks a merge. [Filter to bloc
 
 Choose the severity of confirmed findings that should block. Unconfirmed concerns are advisory by default. Unmet path rules and unresolved discussions can also block.
 
-Missed files and reviewer errors alone give a **neutral** result. GitHub accepts it for merging, even if Argus verified no files. [If time runs out](docs/review-trust.md#if-time-runs-out), Argus can still post the findings it verified.
+If Argus verifies 11 of 12 files, it keeps the results from those 11. [Open the report](docs/review-trust.md#if-argus-misses-a-file) to see what it missed and why. Missed files and reviewer errors alone give a **neutral** result. GitHub accepts it for merging, even if Argus verified no files.
 
 Argus automatically reviews [dependency and build changes](docs/supply-chain.md) under the same rules. [Try a policy](docs/review-workflow.md#trying-project-settings) before [requiring the check](docs/review-trust.md#enforcing-a-check-on-github).
 

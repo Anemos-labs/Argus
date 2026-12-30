@@ -16,6 +16,8 @@
 .revision-categories code {overflow-wrap:anywhere;color:var(--muted);font-size:12px}
 .coverage-omissions code {overflow-wrap:anywhere}
 .coverage-omissions .omission-link code {color:var(--blue);text-decoration:underline;text-underline-offset:3px}
+.inline-gaps .revision-categories {color:var(--soft);margin:0;max-height:none;overflow:visible}
+.inline-gaps .omission-link {min-width:0;width:fit-content;max-width:100%}
 .revision-mode {color:var(--muted);justify-content:flex-start;font-size:12.5px}
 .revision-mode strong {color:var(--soft)}
 .revision-mode .icon {color:var(--blue)}

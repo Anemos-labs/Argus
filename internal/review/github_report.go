@@ -113,19 +113,24 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 		}
 		write("**%d of %d %s paths verified** · %d unverified %s\n\n", c.Verified, c.Paths, scope, c.Paths-c.Verified, plural(c.Paths-c.Verified, "path", "paths"))
 		if out.Status == "partial" && c.Stop == reviewTimeLimit {
-			write("- Time limit reached. Only finished passes contributed results.\n")
+			write("- Time limit reached. Only verified results are included.\n")
 		}
 		if c.Fixtures > 0 {
 			write("- %d total changed paths · **%d** fixture paths outside model scope\n", c.Paths+c.Fixtures, c.Fixtures)
 		}
 		// Older runs only recorded dispatches. Never present a
 		// started pass as verified or include superseded passes in the total.
-		if c.Completed != 0 || c.Parallel && (c.Ballots != nil || c.Rejected != 0 || c.Repacked != 0) {
+		if c.Completed != 0 || c.PartialPasses != 0 || c.Parallel && (c.Ballots != nil || c.Rejected != 0 || c.Repacked != 0) {
 			if c.DeletionRetries < 0 || c.DeletionRetries > c.Repacked || c.Planned < c.Repacked || c.Completed < 0 || c.Rejected < 0 ||
-				c.Completed > c.Planned-c.Repacked || c.Rejected > c.Planned-c.Repacked-c.Completed {
+				c.Completed > c.Planned-c.Repacked || c.Rejected > c.Planned-c.Repacked-c.Completed ||
+				c.PartialPasses < 0 || c.PartialPasses > c.Planned-c.Repacked-c.Completed-c.Rejected {
 				return errGitHubReport
 			}
-			write("- %d of %d passes verified", c.Completed, c.Planned-c.Repacked)
+			if c.PartialPasses > 0 {
+				write("- %s", c.retainedDescription())
+			} else {
+				write("- %d of %d passes verified", c.Completed, c.Planned-c.Repacked)
+			}
 			if c.DeletionRetries > 0 {
 				write(" · %d deletion %s", c.DeletionRetries, plural(c.DeletionRetries, "retry", "retries"))
 			}

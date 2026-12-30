@@ -346,7 +346,14 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 	for _, path := range main.Checked {
 		coordinator[path] = true
 	}
+	assigned := make(map[string]bool, len(d.Files))
+	gaps := make(map[string]string)
+	canSeparate := !d.Partial && !d.Truncated
 	for _, file := range d.Files {
+		if assigned[file.Path] || file.Path == "" {
+			canSeparate = false
+		}
+		assigned[file.Path] = true
 		r.Changes = append(r.Changes, Change{File: file.Path, Lines: file.Lines})
 		for _, hunk := range file.Lines {
 			r.Counts.Lines += hunk[1] - hunk[0] + 1
@@ -360,14 +367,23 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 		} else {
 			r.Phase = "partial"
 			r.Counts.Open++
+			gaps[file.Path] = "lead"
+			if readers < quorum(cfg.Depth) {
+				gaps[file.Path] = "readers"
+			}
 		}
 		r.Map.Nodes = append(r.Map.Nodes, Node{ID: fmt.Sprintf("file-%d", len(r.Map.Nodes)+1), Label: file.Path, Kind: "shard", Summary: fmt.Sprintf("%d independent reviewers reported checking this file.", readers)})
 	}
 	for i, v := range main.Findings {
 		quote, ok := findingQuote(d, v.Path, v.Line)
-		if !ok {
+		if !ok || !assigned[v.Path] {
 			r.Phase = "partial"
 			r.Counts.Open++
+			if assigned[v.Path] {
+				gaps[v.Path] = "line"
+			} else {
+				canSeparate = false
+			}
 			continue
 		}
 		at := Cite{File: v.Path, Line: v.Line, Quote: quote}
@@ -405,6 +421,9 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 		r.Findings = append(r.Findings, f)
 	}
 	r.Counts.Leads = len(r.Findings)
+	if canSeparate && len(gaps) > 0 && retainedModels(cfg.Models, workers, assigned, gaps) {
+		r.gaps = gaps
+	}
 	return r, nil
 }
 

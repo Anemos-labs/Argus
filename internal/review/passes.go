@@ -19,15 +19,19 @@ import (
 type ReviewOmission struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+	Cause  string `json:"cause,omitempty"`
+	Source string `json:"source,omitempty"`
 	Line   int    `json:"line,omitempty"`
 }
 
 const maxReviewOmissions = 100
 
-// ReviewCoverage counts each path once. Only a complete, independently
-// reviewed pass contributes verified files. No model-supplied text is stored.
+// ReviewCoverage counts each path once, after all its sections pass.
+// No model-supplied text is stored.
 type ReviewCoverage struct {
+	causes          map[string]string
 	Completed       int              `json:"completed,omitempty"`
+	PartialPasses   int              `json:"partialPasses,omitempty"`
 	Repacked        int              `json:"repacked,omitempty"` // superseded passes, including deletion retries
 	DeletionRetries int              `json:"deletionRetries,omitempty"`
 	Rejected        int              `json:"rejected,omitempty"`
@@ -51,7 +55,11 @@ func (c *ReviewCoverage) omit(path, reason string) {
 		strings.ContainsAny(path, "<>") || slices.ContainsFunc(c.Omissions, func(o ReviewOmission) bool { return o.Path == path }) {
 		return
 	}
-	c.Omissions = append(c.Omissions, ReviewOmission{Path: path, Reason: reason})
+	o := ReviewOmission{Path: path, Reason: reason}
+	if reason == "unverified" {
+		o.Cause = c.causes[path]
+	}
+	c.Omissions = append(c.Omissions, o)
 }
 
 // ReadReview emits one piece per text file, in inventory order. Attribute
@@ -77,17 +85,28 @@ func (c *ReviewCoverage) recordBinaries(d changes.Diff) {
 }
 
 func (c ReviewCoverage) publish(out *Outcome) {
+	c.causes = nil
 	c.Omissions = slices.Clone(c.Omissions)
 	out.Coverage = &c
 }
 
 // Only the final ledger knows which admitted paths never reached quorum.
 // Iterate the original passes in order. Repacked passes share this ledger.
-func (c *ReviewCoverage) finish(out *Outcome, remaining map[string]int, passes []changes.Diff) {
+func (c *ReviewCoverage) finish(out *Outcome, remaining map[string]int, passes []changes.Diff, base string) {
 	for _, pass := range passes {
 		for _, file := range pass.Files {
 			if remaining[file.Path] > 0 {
+				before := len(c.Omissions)
 				c.omit(file.Path, "unverified")
+				// A removed path exists at the actual fork point, which can
+				// differ from both the PR head and the current base tip.
+				source := out.Head
+				if file.Deleted {
+					source = base
+				}
+				if len(c.Omissions) > before && objectID.MatchString(source) && strings.Trim(source, "0") != "" {
+					c.Omissions[before].Source = source
+				}
 			}
 		}
 	}
@@ -120,6 +139,10 @@ func (c *ReviewCoverage) excludePass(remaining map[string]int, files []changes.F
 
 func (c *ReviewCoverage) verifyPass(remaining map[string]int, files []changes.File) {
 	c.Completed++
+	c.credit(remaining, files)
+}
+
+func (c *ReviewCoverage) credit(remaining map[string]int, files []changes.File) {
 	for _, f := range files {
 		if n := remaining[f.Path]; n > 0 {
 			remaining[f.Path] = n - 1
@@ -132,7 +155,11 @@ func (c *ReviewCoverage) verifyPass(remaining map[string]int, files []changes.Fi
 
 const reviewTimeLimit = "Argus reached the review time limit."
 
-// A deadline ends model work. Keep only passes that already cleared all
+func (c ReviewCoverage) hasResults() bool {
+	return c.Completed > 0 || c.PartialPasses > 0
+}
+
+// A deadline ends model work. Keep only sections that already cleared all
 // checks. Queue cancellation and a superseding push still discard results.
 func (c *ReviewCoverage) timedOut(ctx context.Context) bool {
 	if context.Cause(ctx) != context.DeadlineExceeded {
@@ -154,7 +181,9 @@ func (c ReviewCoverage) result(r *Report, partial bool) *Report {
 
 func (c ReviewCoverage) description() string {
 	msg := fmt.Sprintf("Verified %d of %d changed paths in %d of %d passes.", c.Verified, c.Paths, c.Started, c.Planned)
-	if c.Completed > 0 || c.Parallel && c.Ballots != nil {
+	if c.PartialPasses > 0 {
+		msg = fmt.Sprintf("Verified %d of %d changed paths. %s.", c.Verified, c.Paths, c.retainedDescription())
+	} else if c.Completed > 0 || c.Parallel && c.Ballots != nil {
 		msg = fmt.Sprintf("Verified %d of %d changed paths. %d of %d passes verified.", c.Verified, c.Paths, c.Completed, c.Planned-c.Repacked)
 		if c.Rejected > 0 {
 			msg += fmt.Sprintf(" %d below the verification threshold.", c.Rejected)
@@ -177,6 +206,10 @@ func (c ReviewCoverage) description() string {
 		return msg + " All passes finished with partial file coverage. Findings stay local."
 	}
 	return msg + " Incomplete review. Findings stay local."
+}
+
+func (c ReviewCoverage) retainedDescription() string {
+	return fmt.Sprintf("Kept verified results from %d partial %s", c.PartialPasses, plural(c.PartialPasses, "pass", "passes"))
 }
 
 // Prefer application logic over supporting material if a review runs out
@@ -351,7 +384,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 		batch.Cfg = cfg
 		return batch.parallelPasses(ctx, src, base, out, passes, c, combined, remaining, diff.Partial, progress, harness.Batch)
 	}
-	defer c.finish(out, remaining, passes)
+	defer c.finish(out, remaining, passes, base)
 	for i := range passes {
 		if i >= limit {
 			c.Stop = "Astra pass budget reached."
@@ -414,8 +447,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 			c.verifyPass(remaining, passes[i].Files)
 			combined.appendPass(rep)
 		} else {
-			// No nominations from an incomplete team can be displayed,
-			// even if a different pass on this revision was successful.
+			c.retain(remaining, combined, rep, passes[i])
 			combined.Phase = "partial"
 		}
 	}

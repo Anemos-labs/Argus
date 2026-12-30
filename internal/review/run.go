@@ -533,7 +533,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 	// All workers have returned. No finalizer may start more model work.
 	// Anchor the grace period at the original deadline, so time already
 	// spent stopping workers cannot extend it.
-	if hasDeadline && out.Coverage.Completed > 0 &&
+	if hasDeadline && out.Coverage.hasResults() &&
 		(ctx.Err() == nil || context.Cause(ctx) == context.DeadlineExceeded) {
 		ctx = delivery
 	}

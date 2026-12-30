@@ -289,18 +289,15 @@ An unconfirmed concern is a location that lacked independent agreement.
 It stays in Argus for inspection. Resolving a GitHub thread has no effect
 on that evidence.
 
-**Partial coverage** means some changes still need review. Use **View gaps**
-in the result when Argus has retained path labels. Check the full diff if
-the list is incomplete. A file can be binary, withheld from the model, missing
-part of the change evidence or awaiting a verified result. Repeating the same
-revision can leave the same gaps and use more quota. Inspect the changes
-privately before deciding whether to retry.
+### If Argus misses a file
 
-Argus posts confirmed findings from finished passes after checking that the
-PR and project settings are still current. The usual sharing rules apply.
-For example, with 11 of 12 files verified, the summary says one file could
-not be verified. A confirmed finding in one of the 11 can still block the
-check. A restricted review with sharing off keeps findings and counts local.
+**Partial coverage** means some changes still need review. When Argus can name the missed files, the report shows short lists next to the result. Open **View gaps** for longer lists or older reports. Check the full diff if the list is incomplete.
+
+A file can lack independent readers, a final review or a valid line reference. Click a file link to see the reviewed revision. For a deleted file the link opens the version before deletion. Binary files and changes withheld by the privacy filter may still be missing after a retry.
+
+If Argus verifies 11 of 12 files, it keeps the results from those 11 even when reviewers checked all 12 together. On parallel Heimdallm reviews, Argus can retry just the missing file within the original time and budget. Starting a new review from the dashboard starts over.
+
+The usual sharing and blocking rules apply. A confirmed finding in one of the 11 files can still block the check. A restricted review with sharing off keeps findings and counts local.
 
 The GitHub check explains what the result means for merging. Omitted path labels
 and omission reasons stay in the console. If a review failed, check the run
@@ -309,9 +306,9 @@ error in Argus before retrying.
 ### If time runs out
 
 Argus stops asking reviewers for more work at the project time limit.
-A pass is a group of changes that the reviewers check together. Only
-finished, verified passes can contribute findings. A file split across
-passes counts as verified once all its parts finish.
+A pass is a group of changes the reviewers check together. Argus can publish
+findings from verified sections. A file split across passes counts as
+verified once all its sections pass.
 
 After a timeout, Argus can use up to 15 more seconds to recheck the
 revision, project access and policy and publish existing results. This

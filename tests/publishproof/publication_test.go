@@ -41,8 +41,13 @@ func TestPublicationAndCheckPrecedence(t *testing.T) {
 		{"strict with a dependency edit", "all-strict", ballots{severity: "high", split: true}, true, false, false, "completed", "action_required", 0},
 		{"advisory with unmet rule", "high", ballots{severity: "high", split: true}, false, false, true, "completed", "failure", 0},
 		{"unresolved below threshold", "high", ballots{severity: "medium", split: true}, false, false, false, "completed", "success", 0},
-		{"incomplete with rule", "high", ballots{severity: "high", partial: true}, true, false, true, "partial", "failure", 0},
-		{"incomplete nonblocking", "high", ballots{severity: "high", partial: true}, true, false, false, "partial", "neutral", 0},
+		// All readers and the lead reviewed the code. Only package.json
+		// is missing. Its gap cannot erase the code finding or add a veto.
+		{"incomplete with rule", "high", ballots{severity: "high", partial: true}, true, false, true, "partial", "failure", 1},
+		{"incomplete confirmed high", "high", ballots{severity: "high", partial: true}, true, false, false, "partial", "failure", 1},
+		{"incomplete nonblocking", "high", ballots{partial: true}, true, false, false, "partial", "neutral", 0},
+		{"incomplete advisory", "all", ballots{severity: "high", partial: true, split: true}, true, false, false, "partial", "neutral", 0},
+		{"incomplete strict", "all-strict", ballots{severity: "high", partial: true, split: true}, true, false, false, "partial", "action_required", 0},
 		{"rule with dependency edit", "high", ballots{}, true, false, true, "completed", "failure", 0},
 		{"automatic dependency finding", "high", high, true, false, false, "completed", "failure", 1},
 		{"automatic dependency edit", "high", ballots{}, true, false, false, "completed", "success", 0},
@@ -61,6 +66,23 @@ func TestPublicationAndCheckPrecedence(t *testing.T) {
 			}
 			out := f.runner.Run(t.Context(), f.job)
 			f.api.verify(t, out, tc.status, tc.check, tc.posted)
+			if tc.votes.partial {
+				c := out.Coverage
+				if c == nil || c.Verified != 1 || c.Paths != 2 || c.Completed != 0 || c.PartialPasses != 1 ||
+					len(c.Omissions) != 1 || c.Omissions[0].Path != "package.json" || c.Omissions[0].Cause != "readers" ||
+					c.Omissions[0].Source != out.Head || out.SummaryComplete || len(out.CompareChecks()) != 0 {
+					t.Fatalf("incorrect partial release evidence %+v", c)
+				}
+				if len(f.api.walks) == 0 {
+					t.Fatal("missing partial walkthrough")
+				}
+				last := f.api.walks[len(f.api.walks)-1]
+				if !strings.Contains(last, "**Partial review**") || !strings.Contains(last, "Argus verified 1 of 2 changed files") ||
+					!strings.Contains(last, "1 verified section") || strings.Contains(last, "1/1 section reviewed") ||
+					!strings.Contains(last, path) || strings.Contains(last, "package.json") || strings.Contains(last, title) != (tc.posted == 1) {
+					t.Fatal("partial walkthrough lost the verified scope or named an unverified file")
+				}
+			}
 			if tc.status == "completed" && tc.gate != "off" {
 				if got := out.CompareChecks(); got[tc.gate] != tc.check || !strings.HasPrefix(out.Message, "This run ") {
 					t.Fatalf("local policy or comparison disagrees with publication: %v", got)

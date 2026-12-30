@@ -68,9 +68,21 @@ func TestBatchQualificationIsPerPathAndPerReader(t *testing.T) {
 	job := batchPass{diff: changes.Diff{Files: []changes.File{{Path: "one"}, {Path: "two"}}}, team: 3, quotas: []int{3}, workers: map[string]string{
 		"m1/w0": both, "m1/w1": `{"checked":["one"],"findings":[]}`, "m1/w2": "",
 	}}
-	if _, _, _, ok := qualifiedBatch(cfg, job); ok {
-		t.Fatal("a repeated path counted as another reader")
+	valid, _, _, eligible := qualifiedBatch(cfg, job)
+	if !eligible {
+		t.Fatal("the first path has two independent readers")
 	}
+	valid["main"] = both
+	cfg.Team = 2
+	rep, err := assemble(cfg, "base", "head", job.diff, valid)
+	if err != nil || complete(rep) || rep.Counts.Hunted != 1 || rep.gaps["two"] != "readers" {
+		t.Fatal("a repeated path counted as another reader", err)
+	}
+	delete(job.workers, "m1/w1")
+	if _, _, _, ok := qualifiedBatch(cfg, job); ok {
+		t.Fatal("a single worker qualified a group by repeating a path")
+	}
+	job.workers["m1/w1"] = `{"checked":["one"],"findings":[]}`
 	job.workers["m1/w2"] = `{"checked":["two"],"findings":[]}`
 	if _, _, _, ok := qualifiedBatch(cfg, job); !ok {
 		t.Fatal("independent readers of both paths rejected")

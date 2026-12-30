@@ -243,3 +243,24 @@ func TestGitHubReportContextCount(t *testing.T) {
 		t.Fatal("impossible coverage count accepted")
 	}
 }
+
+func TestGitHubPartialGroupCountsOnly(t *testing.T) {
+	out := savedReportExample()
+	source := strings.Repeat("c", 40)
+	c := &ReviewCoverage{Paths: 3, Verified: 2, PartialPasses: 1, Started: 2, Planned: 2, Rejected: 1, Parallel: true,
+		Omissions: []ReviewOmission{{Path: "private.go", Reason: "unverified", Cause: "readers", Source: source}}}
+	out.Coverage = c
+	for _, mode := range []string{"summary", "findings"} {
+		body, _, _, err := GitHubReportBody("o/r", 3, out, mode)
+		if err != nil || !strings.Contains(body, "2 of 3 changed paths verified") || !strings.Contains(body, "Kept verified results from 1 partial pass") ||
+			strings.Contains(body, "private") || strings.Contains(body, source) || strings.Contains(body, "readers") || strings.Contains(body, "0 of 2 passes verified") {
+			t.Fatalf("wrong group totals or disclosed local reasons %v", err)
+		}
+	}
+	for _, n := range []int{-1, 2} {
+		c.PartialPasses = n
+		if body, _, _, err := GitHubReportBody("o/r", 3, out, "summary"); err == nil || body != "" {
+			t.Fatal("published impossible counts")
+		}
+	}
+}

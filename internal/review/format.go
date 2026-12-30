@@ -31,6 +31,9 @@ type Change = struct {
 
 // Report records functional and policy review coverage for one revision.
 type Report struct {
+	// Only assemble can attest to individual gaps. Never restore this
+	// evidence from a saved report, or expose it in a public report.
+	gaps     map[string]string
 	Scan     string    `json:"scan"`
 	Commit   string    `json:"commit"`
 	Base     string    `json:"base"`
@@ -568,7 +571,11 @@ func Walkthrough(repo string, number int, r *Report, state string) string {
 	if c.Lines > 0 {
 		w(" · %d %s", c.Lines, plural(c.Lines, "line", "lines"))
 	}
-	if c.Shards > 0 {
+	if r.Phase == "partial" && c.Hunted > 0 {
+		// The combined report only contains retained sections. Presenting
+		// that subset as the denominator would imply full coverage.
+		w(" · %d verified %s", c.Hunted, plural(c.Hunted, "section", "sections"))
+	} else if c.Shards > 0 && r.Phase != "partial" {
 		w(" · %d/%d %s reviewed", c.Hunted, c.Shards, plural(c.Shards, "section", "sections"))
 	}
 	w("\n\n")

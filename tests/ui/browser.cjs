@@ -1,7 +1,7 @@
 // This browser harness intercepts every request. It never reads a token,
 // uses an installation, sends a webhook, or starts a model.
 const assert = require('node:assert/strict');
-const {before, after} = require('node:test');
+const {after} = require('node:test');
 const path = require('node:path');
 const {readFileSync} = require('node:fs');
 const {chromium,firefox,webkit} = require('playwright');
@@ -37,11 +37,13 @@ const fixture = () => ({
   runs:[]
 });
 
-let browser;
-before(async () => { browser = await engine.launch(); });
-after(async () => { await browser?.close(); });
+// A name filter can skip every test in this file. Only launch for the
+// first selected session, sharing its promise across concurrent tests.
+let launch;
+after(async () => { if (launch) await (await launch).close(); });
 
 async function session(t, {state = fixture(), signedIn = true, respond, respondState, width = 1360} = {}) {
+  const browser=await (launch ??= engine.launch());
   const page = await browser.newPage({viewport:{width, height:920}, serviceWorkers:'block'});
   const errors = [], calls = [];
   t.after(async () => {
