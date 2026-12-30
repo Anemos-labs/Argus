@@ -306,7 +306,7 @@ test('when storage is unavailable the sidebar and theme work, and a phone still 
   await role(page,'Expand sidebar').waitFor();
   assert.equal(await page.getByLabel('Color theme').inputValue(),'light');
   await page.setViewportSize({width:320,height:680});
-  const switcher=role(page,'Switch organization, currently '+org);
+  const switcher=role(page,'Open navigation for '+org);
   await switcher.waitFor();
   assert.equal(await page.evaluate(()=>document.body.scrollWidth),320);
   await switcher.click();
