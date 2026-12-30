@@ -19,6 +19,27 @@ func settingsEdit(p ghProjectView) settingsRequest {
 	return settingsRequest{Policy: p.Policy, PolicyRevision: p.PolicyRevision}
 }
 
+func TestStrictGateSelection(t *testing.T) {
+	f := newGitHubConsole(t)
+	f.register(71, "Atlas/Beacon", 200)
+	edit := settingsEdit(f.state().project(t, "71-701"))
+	for _, gate := range []string{"high", "high-strict", "all-strict", "all", "off"} {
+		before := edit
+		edit.Gate = gate
+		f.call(atlasSettings, edit, http.StatusOK)
+		edit = settingsEdit(f.state().project(t, "71-701"))
+		if edit.Gate != gate || edit.PolicyRevision == before.PolicyRevision {
+			t.Fatalf("gate %s did not persist as a new policy", gate)
+		}
+		checkSettingsConflict(t, f, before)
+	}
+	for _, gate := range []string{"strict", "off-strict", "all-strict-strict", "high-other"} {
+		invalid := edit
+		invalid.Gate = gate
+		f.call(atlasSettings, invalid, http.StatusBadRequest)
+	}
+}
+
 func checkSettingsConflict(t *testing.T, f *githubConsole, edit settingsRequest) {
 	t.Helper()
 	before := settingsEdit(f.state().project(t, "71-701"))

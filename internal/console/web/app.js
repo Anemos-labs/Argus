@@ -440,7 +440,9 @@ function header(ctx, current) {
     h('div','topbar', iconButton('menu','Open navigation',mobile,'mobile-menu'),
       h('a',{class:'mobile-brand',href:'#/overview','aria-label':'Argus home'},logo()),
       h('div','desktop-scope',sidebarControl(),organizationMenu(ctx)),
-      h('div','mobile-page',pages[current][0]),
+      ctx.scope ? h('button',{type:'button',class:'mobile-scope ellipsis',onclick:mobile,
+        'aria-label':'Open navigation for '+ctx.scope},ctx.scope) :
+        h('div','mobile-page',pages[current][0]),
       h('div', 'top-actions',
         !ctx.demo && h('div','sync', h('span','dot ' + (failure ? 'red' : 'green')),
           h('span', {id:'last-sync'},failure ? 'Disconnected' : 'Synced ' + fetched)),

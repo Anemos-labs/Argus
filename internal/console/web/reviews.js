@@ -192,7 +192,7 @@ function unconfirmedLocations(run,url) {
   }
   return h('details',{class:'panel discussion-details unconfirmed',open:run.gateConclusion==='action_required' && !pendingSupply(run)},
     h('summary','',rows.length?'Unconfirmed locations · '+fmt(rows.length)+' shown':'Unconfirmed concerns · '+fmt(run.unresolved)),
-    h('p','panel-copy','These concerns lack independent agreement. ',
+    h('p','panel-copy','Reviewers lacked independent agreement. These are separate from GitHub discussions. ',
       rows.length ? 'Check the cited lines in the reviewed revision.' : 'No locations were retained. Check the full diff for this revision.',
       rows.length>0 && rows.length<run.unresolved && ' Some locations were omitted.'),
     rows.length>0 && h('ul',{class:'revision-categories','aria-label':'Unconfirmed locations'},
@@ -203,7 +203,7 @@ function unconfirmedLocations(run,url) {
 function teams(run) {
   const rows = run.teams || [];
   if (!rows.length) return null;
-  return panel('Review teams', run.unresolved > 0 ? badge(fmt(run.unresolved) + ' unresolved','amber') : null,
+  return panel('Review teams', run.unresolved > 0 ? badge(fmt(run.unresolved) + ' unconfirmed','amber') : null,
     table(['Model and focus','Requested','Responded','Usable','Nominated','Corroborated','Input tokens','Response tokens','Cost'],
       rows.map(team => [
         h('div', 'stack', h('code','',team.model), h('small','',team.focus)),

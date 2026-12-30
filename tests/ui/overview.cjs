@@ -424,22 +424,6 @@ test('the first review explains its effects and a paused project explains why it
   assert.deepEqual(calls,[]);
 });
 
-test('the sample queue has distinct commits and a report to try the filters without writes',async t=>{
-  const {page,calls}=await session(t);
-  await role(page,'Explore sample data').click();
-  const list=page.getByRole('list',{name:'Matching PR reports'});
-  await list.getByRole('link').first().waitFor();
-  const commits=await list.locator('code').allTextContents();
-  assert.ok(commits.length>1);
-  assert.equal(new Set(commits).size,commits.length);
-  await list.getByRole('link').first().click();
-  await page.getByLabel('Finding severity').selectOption('medium');
-  assert.equal(await page.locator('#saved-findings li:visible').count(),1);
-  await role(page,'Clear finding filters').click();
-  assert.equal(await page.locator('#saved-findings li:visible').count(),3);
-  assert.deepEqual(calls,[]);
-});
-
 test('a paused project with a missing provider shows both blockers while maps need no provider',async t=>{
   const state=fixture();
   state.projects=[state.projects[0]];
@@ -457,5 +441,21 @@ test('a paused project with a missing provider shows both blockers while maps ne
   state.projects[0].enabled=true;
   await refresh(page);
   assert.ok(await role(page,'Build code map').isEnabled());
+  assert.deepEqual(calls,[]);
+});
+
+test('the sample queue has distinct commits and a report to try the filters without writes',async t=>{
+  const {page,calls}=await session(t);
+  await role(page,'Explore sample data').click();
+  const list=page.getByRole('list',{name:'Matching PR reports'});
+  await list.getByRole('link').first().waitFor();
+  const commits=await list.locator('code').allTextContents();
+  assert.ok(commits.length>1);
+  assert.equal(new Set(commits).size,commits.length);
+  await list.getByRole('link').first().click();
+  await page.getByLabel('Finding severity').selectOption('medium');
+  assert.equal(await page.locator('#saved-findings li:visible').count(),1);
+  await role(page,'Clear finding filters').click();
+  assert.equal(await page.locator('#saved-findings li:visible').count(),3);
   assert.deepEqual(calls,[]);
 });

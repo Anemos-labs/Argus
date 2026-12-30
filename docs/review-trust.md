@@ -186,8 +186,10 @@ not verify artifact signatures or validate the operator's evidence. Other
    enables optional command reactions. Revision previews request only Metadata and
    [Pull requests read](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) for one repository.
 2. In project settings, change **GitHub merge check** from **Off** to
-   **Critical and high findings** or **Any confirmed finding**. Off sends
-   no check. Run a trial PR so the repository has a
+   **Critical and high findings** or **Any confirmed finding**. Both use
+   confirmed findings. Choose **Also block on unconfirmed concerns** for
+   strict mode at the same severity. Off sends no check.
+   Run a trial PR so the repository has a
    [successful check within the past seven days](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks).
 3. In GitHub **Settings → Branches**, [edit or add a classic protection rule](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/managing-a-branch-protection-rule)
    targeting each intended base branch. Require pull requests, enable
@@ -206,6 +208,16 @@ not verify artifact signatures or validate the operator's evidence. Other
 ## Reading the result
 
 **Completed** describes the run. Check the GitHub conclusion before merging.
+An unconfirmed concern is a location that lacked independent agreement.
+It stays in Argus for inspection. Resolving a GitHub thread has no effect
+on that evidence.
+
+For example, a completed review with zero confirmed findings and ten
+unconfirmed concerns can pass **Any confirmed finding** if all other
+requirements pass. With strict mode selected, the same review needs action.
+Inspect the cited lines in the reviewed commit and run another review
+after addressing any issues.
+
 For checks that started, Argus applies these outcomes in order.
 
 | Condition | Conclusion |
@@ -215,7 +227,7 @@ For checks that started, Argus applies these outcomes in order.
 | Unmet project rule | `failure` |
 | Pending supply-chain verification | `action_required` |
 | Confirmed finding at the selected threshold | `failure` |
-| Unresolved concern at that threshold | `action_required` |
+| Strict mode enabled and an unconfirmed concern at that threshold | `action_required` |
 | Open Argus thread, missing reason or unverifiable discussion state | `action_required` |
 | No condition above applies | `success` |
 
@@ -223,3 +235,16 @@ The check targets the PR head. If no review starts, a required check can
 stay pending. Preview and run the current revision manually. Argus does
 not handle [merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)
 `merge_group` commits.
+
+### Upgrading an existing project
+
+The saved `all` and `high` settings now treat unconfirmed concerns as
+advisory. The change applies to future runs. Earlier GitHub conclusions stay
+on their original checks. Run a fresh review of the current revision to
+apply the new behavior. Coverage, project rules, supply verification and
+discussion requirements still apply in both modes.
+
+To retain the previous blocking behavior, enable the strict option before
+resuming reviews. It saves `all-strict` or `high-strict`. Older versions
+cannot read those values. Clear strict mode and save each affected project
+before rolling back to an older version.

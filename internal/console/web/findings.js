@@ -17,8 +17,12 @@ export function findingFilters(ctx, run, findings, discussions, comparison) {
     .map(([value,label,count]) => [value,label+' · '+fmt(count)]);
   const level = select('Finding severity',[['','All severities'], ...options(levels)],saved.level,apply,attrs);
   const ratings = new Map((run.feedback || []).map(entry => [entry.index,entry.outcome]));
+  // Removing the last rating also removes the selector. A hidden filter
+  // must never hide the entire report after that refresh.
+  const showRating = findings.length > 1 && ratings.size > 0;
   const rating = select('Private rating', [['','All ratings'],['unrated','Unrated'],
-    ['follow_up','Follow-up'],['helpful','Helpful'],['incorrect','Incorrect'],['duplicate','Duplicate']],saved.rating,apply,attrs);
+    ['follow_up','Follow-up'],['helpful','Helpful'],['incorrect','Incorrect'],['duplicate','Duplicate']],
+    showRating ? saved.rating : '',apply,attrs);
   const choices = [['all','All findings',findings.length],['linked','All discussions',entries.size]];
   if (synced) choices.push(['open','Open',open],['resolved','Resolved',resolved],['outdated','Outdated',outdated]);
   const selector = select('Filter findings by GitHub discussions',options(choices),saved.discussion,apply,
@@ -34,7 +38,7 @@ export function findingFilters(ctx, run, findings, discussions, comparison) {
   },'close','quiet small');
   const empty = h('p','panel-copy');
   const control = h('div',{class:'finding-filters',role:'group','aria-label':'Filter saved findings'},
-    findings.length > 1 && [search,level,ratings.size>0 && rating],
+    findings.length > 1 && [search,level,showRating && rating],
     entries.size>0 && h('div','github-filter',h('label',{for:selector.id},'GitHub discussions'),selector),
     count,clear,hint);
 

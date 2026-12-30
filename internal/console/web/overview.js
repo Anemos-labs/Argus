@@ -249,12 +249,12 @@ function firstReview(ctx,control) {
     modelPause?.paused ? 'Review requests are on hold while model work is paused.' :
     !ctx.projects.some(p=>p.enabled && reviewerAvailable(ctx.system,p)) ?
       'Connect the provider selected in your project settings to start a review.' :
-      'Pick an open PR and check the commits before you start. Eligible private reviews can post comments on GitHub.';
+      'Choose an open PR to check the commits and publication settings. Reviews use your provider plan or credits and can post comments on GitHub.';
   return h('section',{class:'panel first-review','aria-labelledby':'first-title'},
     h('div','first-copy',h('h2',{id:'first-title'},'Review a pull request'),h('p','',help),
       actions(control)),
     svg('svg',{viewBox:'0 0 190 150','aria-hidden':true,fill:'none',stroke:'currentColor','stroke-width':2},
-      svg('path',{d:'M0 106h190M35 106C70 106 58 44 94 44h96',stroke:'var(--control)'}),
+      svg('path',{d:'M0 106h190M35 106C70 106 58 44 94 44h96',stroke:'var(--border)'}),
       svg('path',{d:'M117 44c35 0 21 62 58 62',stroke:'var(--mint)','stroke-dasharray':'5 5'}),
       [35,89,157].map(cx=>svg('circle',{cx,cy:106,r:6,fill:'var(--panel)',stroke:'var(--muted)'})),
       svg('circle',{cx:110,cy:44,r:32,fill:'var(--gold-bg)',stroke:'var(--border)'}),

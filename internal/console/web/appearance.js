@@ -18,9 +18,18 @@ function apply(key, value) {
 root.dataset.theme = preference('theme', themes.map(option => option[0]));
 root.dataset.sidebar = preference('sidebar', ['open','compact']);
 
+const preferred = matchMedia('(prefers-color-scheme: light)');
+function syncTheme() {
+  const theme = root.dataset.theme;
+  root.dataset.scheme = theme === 'system' ? (preferred.matches ? 'light' : 'dark') : theme;
+}
+syncTheme();
+preferred.addEventListener('change',syncTheme);
+
 export function themeControl() {
   const control = select('Color theme', themes, root.dataset.theme, event => {
     apply('theme', event.target.value);
+    syncTheme();
     for (const other of document.querySelectorAll('.theme-control select')) other.value = root.dataset.theme;
   });
   return h('label', {class:'theme-control',title:'Color theme'}, icon('theme',17),

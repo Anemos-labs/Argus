@@ -25,7 +25,7 @@
 .step-index {position:relative;display:grid;place-content:center;width:26px;height:26px;margin-top:21px;border-radius:50%;background:var(--raised);border:1px solid var(--border);color:var(--soft);font:550 12px var(--mono)}
 .steps li:not(:last-child)::before {content:'';position:absolute;top:50px;bottom:-17px;left:12px;border-left:1px dashed var(--border)}
 .steps li:first-child .step-index,.steps li.done+li:not(.done) .step-index {border-color:color-mix(in srgb,var(--gold) 80%,var(--border));color:var(--gold);background:var(--gold-bg)}
-.steps li.done .step-index {color:var(--mint);border-color:color-mix(in srgb,var(--mint) 35%,var(--border));background:var(--tint-mint)}
+.steps li.done .step-index {color:var(--mint);border-color:color-mix(in srgb,var(--mint) 35%,var(--border));background:color-mix(in srgb,var(--mint) 9%,var(--panel))}
 .step-body h2 {font-size:16px;letter-spacing:-.018em;color:var(--text);font-weight:680}
 .step-body p {margin-top:6px;color:var(--muted);font-size:13px;line-height:1.55;max-width:64ch}
 .step-body .actions {margin-top:14px;gap:8px}

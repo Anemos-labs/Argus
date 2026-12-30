@@ -34,13 +34,20 @@ function verdict(run,newer,urgent) {
     pendingSupply(run) ? 'Verify the dependency or build changes for these commits.' :
     gate?.unavailable ? 'Check GitHub access and rerun the review to verify discussion status.' :
     gate?.blocked ? 'Check the required replies and resolutions across all revisions.' :
+    run.gateConclusion==='action_required' && run.unresolved>0 ?
+      'Inspect the unconfirmed concerns and rerun the review. Resolving GitHub threads alone cannot clear this check.' :
     urgent ? 'Start with the high or critical findings and verify the cited lines.' :
-    run.unresolved ? 'Check the unconfirmed concerns before deciding whether to rerun the review.' :
+    run.unresolved ? 'Inspect the locations that lacked independent agreement.' :
     run.findings?.length ? 'Check the findings against the reviewed commit.' :
     'Check the saved result and the branch rules on GitHub.';
   if (blocked) return [failed?'Merge check failed':'Merge check needs action',next,failed?'red':'amber'];
   if (rules || pendingSupply(run) || gate?.blocked) return ['Manual checks remain',next,'amber'];
   if (run.gateConclusion==='cancelled') return ['Merge check canceled','Confirm whether this revision needs a new check.','amber'];
+  if (run.gateConclusion==='success' && (run.findings?.length || run.unsavedFindings || run.unresolved)) {
+    return ['Merge check passed',run.unresolved ?
+      'Unconfirmed concerns were advisory for this check. Inspect the cited lines before merging.' :
+      'This check passed with findings below the threshold. Review the remaining findings.', 'blue'];
+  }
   if (run.findings?.length || run.unsavedFindings || run.unresolved) return ['Review the evidence',next,urgent?'orange':'blue'];
   if (run.gateConclusion==='success') return ['Merge check passed','This result covers the reviewed revision. Check the other branch requirements on GitHub.','green'];
   return ['Review finished','Argus recorded no findings. Check coverage and the latest GitHub revision.','neutral'];

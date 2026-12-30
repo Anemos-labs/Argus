@@ -254,6 +254,67 @@ test('unavailable discussion checks block, cleared checks pass and older reports
   assert.deepEqual(calls,[]);
 });
 
+test('navigation works collapsed, color follows the system when chosen and only display choices persist',async t=>{
+  const {page,calls}=await session(t,{state:history(run('review',13,1))});
+  const theme=page.getByRole('combobox',{name:'Color theme'});
+  const background=()=>page.evaluate(()=>getComputedStyle(document.body).backgroundColor);
+  const dark=await background();
+  await theme.selectOption('light');
+  const light=await background();
+  assert.notEqual(light,dark);
+  await theme.selectOption('system');
+  for (const [colorScheme,expected] of [['dark',dark],['light',light]]) {
+    await page.emulateMedia({colorScheme});
+    await page.waitForFunction(color=>getComputedStyle(document.body).backgroundColor===color,expected);
+  }
+  await theme.selectOption('light');
+  await role(page,'Collapse sidebar').click();
+  await link(page,'Projects').click();
+  await heading(page,'Projects').waitFor();
+  await page.reload();
+  await role(page,'Expand sidebar').click();
+  assert.equal(await theme.inputValue(),'light');
+  await page.evaluate(axe.source);
+  for (const target of ['overview','reviews','reviews/review','projects/p1','map','memory','settings']) {
+    await navigate(page,target);
+    for (const width of [320,1001,1360]) {
+      await page.setViewportSize({width,height:800});
+      assert.deepEqual(await auditLayout(page),[],target+' at '+width);
+    }
+  }
+  await page.setViewportSize({width:370,height:750});
+  await role(page,'Open navigation').click();
+  const drawer=page.getByRole('dialog');
+  await drawer.getByLabel('Color theme').selectOption('dark');
+  await role(drawer,'Sign out').click();
+  await heading(page,'Sign in to Argus').waitFor();
+  assert.deepEqual(await page.evaluate(()=>({...localStorage})),{'argus.theme':'dark','argus.sidebar':'open'});
+  assert.equal(await background(),dark);
+  assert.deepEqual(calls,[]);
+});
+
+test('when storage is unavailable the sidebar and theme work, and a phone still shows the selected organization',async t=>{
+  const state=fixture();
+  const org='Blue-moon-workspace-with-a-long-name';
+  state.projects[0].repo=org+'/demo';
+  const {page,calls}=await session(t,{state});
+  await page.addInitScript(()=>Object.defineProperty(window,'localStorage',{get(){throw new Error('Storage disabled');}}));
+  await page.reload();
+  await page.getByLabel('Color theme').selectOption('light');
+  await role(page,'Collapse sidebar').click();
+  await page.getByLabel('Organization').selectOption(org);
+  await role(page,'Expand sidebar').waitFor();
+  assert.equal(await page.getByLabel('Color theme').inputValue(),'light');
+  await page.setViewportSize({width:320,height:680});
+  const switcher=role(page,'Open navigation for '+org);
+  await switcher.waitFor();
+  assert.equal(await page.evaluate(()=>document.body.scrollWidth),320);
+  await switcher.click();
+  await page.getByRole('dialog').getByLabel('Organization').selectOption('');
+  await switcher.waitFor({state:'hidden'});
+  assert.deepEqual(calls,[]);
+});
+
 function outcomeHistory() {
   const state = fixture();
   const now = new Date().toISOString();
@@ -270,24 +331,6 @@ function outcomeHistory() {
   state.runs = [current,{...current,id:'old',createdAt:new Date(Date.now()-60000).toISOString(),head:'c'.repeat(40)}];
   return state;
 }
-
-test('the report separates execution from the check, and jumps to the evidence for this revision', async t => {
-  const state=outcomeHistory();
-  const {page,calls}=await session(t,{state});
-  await navigate(page,'reviews/review');
-  const summary=page.getByRole('region',{name:'Review outcome'});
-  await heading(summary,'Merge check failed').waitFor();
-  assert.equal(await page.locator('.heading .badge.green').count(),0);
-  assert.ok(await page.locator('#saved-findings').evaluate(el=>el.getBoundingClientRect().top<innerHeight));
-  await role(summary,'1 unmet rule').click();
-  assert.equal(await page.evaluate(()=>document.activeElement.querySelector('h2').textContent),'Safeguard failures');
-  assert.equal(new URL(page.url()).hash,'#/reviews/review');
-  await navigate(page,'reviews/old');
-  await heading(summary,'Earlier review').waitFor();
-  await link(summary,'View latest review').click();
-  await heading(summary,'Merge check failed').waitFor();
-  assert.deepEqual(calls,[]);
-});
 
 test('search, severity and private ratings compose without changing original finding indices',async t=>{
   const state=outcomeHistory();
@@ -328,6 +371,45 @@ test('search, severity and private ratings compose without changing original fin
   await visible.last().getByText('Helpful').waitFor();
 });
 
+test('clearing the last rating removes its filter and preserves a separate search',async t=>{
+  const state=outcomeHistory();
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if(call.target.endsWith('/feedback') && call.data.outcome==='clear') state.runs[0].feedback=[];
+  }});
+  await navigate(page,'reviews/review');
+  await page.getByLabel('Search findings').fill('integrity');
+  await page.getByLabel('Private rating').selectOption('follow_up');
+  const visible=page.locator('#saved-findings li:visible');
+  assert.equal(await visible.count(),1);
+  await role(visible,'Edit feedback').click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByLabel('Rating').selectOption('clear');
+  await role(dialog,'Save feedback').click();
+  await dialog.waitFor({state:'hidden'});
+  await page.getByLabel('Private rating').waitFor({state:'detached'});
+  assert.equal(await visible.count(),2);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].data.index,1);
+});
+
+test('the report separates execution from the check, and jumps to the evidence for this revision', async t => {
+  const state=outcomeHistory();
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'reviews/review');
+  const summary=page.getByRole('region',{name:'Review outcome'});
+  await heading(summary,'Merge check failed').waitFor();
+  assert.equal(await page.locator('.heading .badge.green').count(),0);
+  assert.ok(await page.locator('#saved-findings').evaluate(el=>el.getBoundingClientRect().top<innerHeight));
+  await role(summary,'1 unmet rule').click();
+  assert.equal(await page.evaluate(()=>document.activeElement.querySelector('h2').textContent),'Safeguard failures');
+  assert.equal(new URL(page.url()).hash,'#/reviews/review');
+  await navigate(page,'reviews/old');
+  await heading(summary,'Earlier review').waitFor();
+  await link(summary,'View latest review').click();
+  await heading(summary,'Merge check failed').waitFor();
+  assert.deepEqual(calls,[]);
+});
+
 test('a failed review without findings is not counted as a clean result and local list search survives return',async t=>{
   const state=outcomeHistory();
   Object.assign(state.runs[0],{status:'failed',findings:[],policyFailures:[],gateConclusion:'',feedback:[]});
@@ -342,39 +424,4 @@ test('a failed review without findings is not counted as a clean result and loca
   assert.equal(await page.getByLabel('Search runs').inputValue(),'merchant');
   assert.equal(await page.evaluate(()=>document.activeElement.hash),'#/reviews/review');
   assert.equal(page.url().includes('merchant'),false);
-});
-
-test('navigation works collapsed, color follows the system when chosen and only display choices persist',async t=>{
-  const {page,calls}=await session(t,{state:outcomeHistory()});
-  const theme=page.getByRole('combobox',{name:'Color theme'});
-  await theme.selectOption('system');
-  const background=()=>page.evaluate(()=>getComputedStyle(document.body).backgroundColor);
-  await page.emulateMedia({colorScheme:'dark'});
-  const dark=await background();
-  await page.emulateMedia({colorScheme:'light'});
-  assert.notEqual(await background(),dark);
-  await theme.selectOption('light');
-  await role(page,'Collapse sidebar').click();
-  await link(page,'Projects').click();
-  await heading(page,'Projects').waitFor();
-  await page.reload();
-  await role(page,'Expand sidebar').click();
-  assert.equal(await theme.inputValue(),'light');
-  await page.evaluate(axe.source);
-  for (const target of ['overview','reviews','reviews/review','projects/p1','map','memory','settings']) {
-    await navigate(page,target);
-    for (const width of [320,1001,1360]) {
-      await page.setViewportSize({width,height:800});
-      assert.deepEqual(await auditLayout(page),[],target+' at '+width);
-    }
-  }
-  await page.setViewportSize({width:370,height:750});
-  await role(page,'Open navigation').click();
-  const drawer=page.getByRole('dialog');
-  await drawer.getByLabel('Color theme').selectOption('dark');
-  await role(drawer,'Sign out').click();
-  await heading(page,'Sign in to Argus').waitFor();
-  assert.deepEqual(await page.evaluate(()=>({...localStorage})),{'argus.theme':'dark','argus.sidebar':'open'});
-  assert.equal(await background(),dark);
-  assert.deepEqual(calls,[]);
 });
