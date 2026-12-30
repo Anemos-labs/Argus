@@ -217,7 +217,7 @@ set -eu
 [ "$SLEIPNIR_HOME" = "$HOME/state" ]
 [ -f "$HOME/.sleipnir/chatgpt.json" ]
 [ -d .git ]
-[ -z "$(find . -mindepth 1 ! -path './.git' -print -quit)" ]
+[ "$(find . -mindepth 1 -print)" = './.git' ]
 printf '%s\n' "$@" > ` + pipelineShell(filepath.Join(dir, "argv")) + `
 cat > ` + pipelineShell(filepath.Join(dir, "prompt")) + `
 cat <<'EVENTS'

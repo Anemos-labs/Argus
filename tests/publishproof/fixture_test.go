@@ -129,9 +129,10 @@ func (b ballots) script(t *testing.T, supply bool) string {
 set -eu
 test "$1" = run
 test "$2" = --json
-test -f palette.py
+test -d .git
+test "$(find . -mindepth 1 -print)" = './.git'
 test "$SLEIPNIR_HOME" = "$HOME/state"
-grep -Fq '+2|    return colors > 3' || exit 46
+grep -F '+2|    return colors > 3' >/dev/null || exit 46
 cat <<'SYNTHETIC'
 `)
 	emit := func(e map[string]any) {
