@@ -20,24 +20,28 @@ npm run test:embedded
 ## Reproduce a CI run
 
 Match the job name in the [CI workflow](../../.github/workflows/ci.yml).
-For `browser_tests (1/4)` run this from `tests/ui`.
+For `browser_tests (1/5)` run this from `tests/ui`.
 
 ```sh
-node suites.mjs 1/4
+node suites.mjs 1/5
 ```
 
-Replace `1/4` with the group that failed. Use `npm run test:embedded` for
+Replace `1/5` with the group that failed. Use `npm run test:embedded` for
 the embedded job. It runs the Go-backed tests one at a time.
+To see which files a group runs without launching Chromium, use
+`node suites.mjs 1/5 --list`. To run just the repository scan tests, use
+`node --test scan.cjs`.
 
-The four browser jobs each run up to two files at once. A file can also run
+The five browser groups each run up to two files at once. A file can also run
 two cases together. Each case gets its own browser context and intercepted
 responses. Keep mutable fixtures, clocks and pending requests local to a case.
-Use `npm test` to run all four groups one file at a time.
+Use `npm test` to run all five groups one file at a time.
 
 When you add a `.cjs` suite, put it in one group in [suites.mjs](suites.mjs).
 Choose a shorter group using recent CI times. Every run checks that the
-groups cover each suite exactly once. The shared `browser.cjs` helper is
-excluded from that list.
+groups cover each suite exactly once. CI also checks the number and order of
+the matrix entries, including the embedded job. Keep shared code in
+`browser.cjs` or `support/`. Put every test suite directly in `tests/ui`.
 
 ## What the checks cover
 
