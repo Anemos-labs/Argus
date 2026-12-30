@@ -805,14 +805,19 @@ export function reviewDetail(ctx, id) {
   const seconds=elapsed(run);
   const timing=!active && waited && seconds>=0 && h('small','outcome-timing',
     'Time in queue '+waited+' · Review time '+(seconds<1?'under 1s':duration(seconds)));
+  // Saved runs can predate the current allocation rules. Use the recorded
+  // assignments across passes, never an estimate from today’s project.
+  const assignments=!active && run.teams?.length && run.teams.every(team=>validCount(team?.requested)) ?
+    run.teams.reduce((sum,team)=>sum+team.requested,0) : null;
   const details=h('div', 'split',
       panel('Run details', null, h('dl', 'settings-list',
         item('Trigger', triggerNames.get(run.reason) || run.reason || '—'),
         run.startedAt && item('Started', date(run.startedAt)), run.finishedAt && item('Finished', date(run.finishedAt)),
         seconds>=0 && item('Duration', runDuration(run)),
         run.number > 0 && item('Review policy', run.panel ? 'Independent panel' : capitalize(run.depth)),
-        run.number>0 && run.team>0 && item('Reviewer limit',active ? teamSummary(ctx.system,run) :
-          fmt(run.team)+(run.coverage?.parallel ? ' concurrent slots' : ' workers')))),
+        run.number>0 && active && run.team>0 && item('Reviewer limit',teamSummary(ctx.system,run)),
+        run.number>0 && validCount(assignments) && item('Reviewer assignments',fmt(assignments)),
+        run.number>0 && !active && run.coverage?.parallel && run.team>0 && item('Concurrent slots',fmt(run.team)))),
       panel('Revision and map', run.map && anchor('map/' + encodeURIComponent('run:' + run.id), 'Explore map', 'text-link'),
         h('dl', 'settings-list', run.baseRef && item('Base branch', h('bdi','',run.baseRef)),
           item('Base', hash(run.base || run.map?.base)), item('Head', hash(run.head || run.map?.head)),

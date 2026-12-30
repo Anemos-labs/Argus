@@ -97,8 +97,12 @@ test('review reports show recorded assignments per model, independent of the pro
   const {page}=await session(t,{state,width:360});
   await navigate(page,'reviews/previous');
   const list=page.locator('.model-list');
+  const details=page.locator('.settings-list');
+  assert.equal(await details.getByText('Reviewer assignments',{exact:true}).locator('..').locator('dd').innerText(),'8');
+  assert.equal(await details.getByText('Concurrent slots',{exact:true}).locator('..').locator('dd').innerText(),'128');
   assert.deepEqual(await list.locator('.muted').allTextContents(),['3 assignments','3 assignments','2 assignments']);
   await navigate(page,'reviews/unknown');
+  assert.equal(await details.getByText('Reviewer assignments',{exact:true}).count(),0);
   assert.equal(await list.locator('li').count(),3);
   assert.doesNotMatch(await list.innerText(),/slots|assignments/);
 });
