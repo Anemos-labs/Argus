@@ -12,8 +12,8 @@ with searchable callers, dependencies and tests.
 
 1. Open **Repository scan** and choose your project. If there is no baseline, choose **Build code map**, wait for the update to finish and return to the scan.
 2. Check the branch, commit and age above the report. Rebuild the map if you need a newer revision. The scan describes that commit. It cannot see local edits or files introduced only on a PR.
-3. Filter **All files** by part of a path. Select up to 32 files. Selections survive filtering and pagination.
-4. Choose **View plan**. Start with the test files, then check callers for changes in behavior. Adjust **Search depth** from one to six links. The default is three. **Download plan** saves the selected paths, potential tests and caller routes as JSON.
+3. Filter **All files** by part of a path. Open **Direct test** or **Test in 2 links** to follow a shortest path from a test. Even a route longer than six links is available here. Opening it leaves your plan unchanged.
+4. Select up to 32 files and choose **View plan**. Selections survive filtering and pagination. Start with the test files, then check callers for changes in behavior. Adjust **Search depth** from one to six links. The default is three. **Download plan** saves the selected paths, potential tests and caller routes as JSON.
 
 For example, a change to `lib/price.ts` might give this route.
 
@@ -23,7 +23,15 @@ tests/cart.test.ts → lib/cart.ts → lib/price.ts
 
 The cart test depends on a file that uses the price calculation. Open the links to check the exact revision on GitHub. Check the assertions and run the test in your environment. If the test only checks an empty cart, add a case that actually exercises the new price.
 
-Argus follows static imports and symbol uses. It chooses one shortest route per dependent across your selection, even if several selected files share a test. A selected test also appears in the plan. A **caller** here means a file that depends on another file. The scan cannot establish that a particular function runs.
+A path can cross languages. For example, a Go package can embed an HTML page that loads a stylesheet.
+
+```text
+site_test.go → site.go → web/home.html → web/theme.css
+```
+
+The Go test may only check that the page loads. Check the rendered page as well when changing its styles.
+
+Argus follows imports, symbol uses and embedded files. It chooses one shortest route per dependent across your selection, even if several selected files share a test. A selected test also appears in the plan. A **caller** here means a file that depends on another file. The scan cannot establish that a particular function runs.
 
 ## Find files that change together
 

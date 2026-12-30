@@ -140,8 +140,7 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 			return Report{}, err
 		}
 		// Earlier indexes remain available for read-only search and scans.
-		// Reparse once during the next verified build for runner facts.
-		if base != nil && !base.RunnerFacts {
+		if base != nil && base.parser != parserRevision {
 			base = nil
 		}
 	}
@@ -160,7 +159,7 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		}
 		base = &snapshot{
 			Version: cacheVersion, Scope: store.key, Base: req.Base,
-			Files: index.files, Skipped: index.skipped, RunnerFacts: true,
+			Files: index.files, Skipped: index.skipped, parser: parserRevision,
 		}
 		if err := ctx.Err(); err != nil {
 			return Report{}, err
@@ -281,7 +280,7 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 
 func sameBindings(a, b *file) bool {
 	return a == b || a != nil && b != nil && a.Name == b.Name && a.BaseURL == b.BaseURL && a.Test == b.Test &&
-		a.CustomItems == b.CustomItems && slices.Equal(a.Local, b.Local) &&
+		a.CustomItems == b.CustomItems && slices.Equal(a.Local, b.Local) && slices.Equal(a.Embeds, b.Embeds) &&
 		slices.Equal(a.Imports, b.Imports) && slices.Equal(a.Defs, b.Defs) && slices.Equal(a.Uses, b.Uses)
 }
 
@@ -302,9 +301,9 @@ func (g git) index(ctx context.Context, t tree, prior *snapshot, progress *activ
 		}
 	}
 	slices.SortFunc(t.files, func(a, b entry) int { return strings.Compare(a.path, b.path) })
-	var candidates []entry
-	var ids []string
-	sizes := make(map[string]int64)
+	// Preserve existing source coverage on large repositories. A generated
+	// HTML or CSS tree must not crowd out application code at the limits.
+	var candidates, web []entry
 	for _, e := range t.files {
 		if e.oid == "" || language(e.path) == "" {
 			continue
@@ -313,7 +312,22 @@ func (g git) index(ctx context.Context, t tree, prior *snapshot, progress *activ
 			result.skipped++
 			continue
 		}
-		candidates = append(candidates, e)
+		if webFile(e.path) {
+			if len(web) < maxFiles {
+				web = append(web, e)
+			} else {
+				result.skipped++
+			}
+		} else {
+			candidates = append(candidates, e)
+		}
+	}
+	available := min(len(web), maxFiles-len(candidates))
+	result.skipped += len(web) - available
+	candidates = append(candidates, web[:available]...)
+	var ids []string
+	sizes := make(map[string]int64)
+	for _, e := range candidates {
 		if f := prev[e.oid+parserKind(e.path)]; f != nil {
 			sizes[e.oid] = int64(f.Size)
 		} else if _, ok := sizes[e.oid]; !ok {
@@ -371,7 +385,7 @@ func (g git) index(ctx context.Context, t tree, prior *snapshot, progress *activ
 		}
 	}
 
-	// Interleave reused files with the streamed, missing blobs in path order.
+	// Interleave reused files with missing blobs in selection order.
 	consumeReused := func() {
 		for len(selected) != 0 {
 			e := selected[0]

@@ -24,6 +24,21 @@ export function changePlan(files, selected, depth) {
 export const sharedWithoutTest = (file, depth, minimum) =>
   !file.test && file.consumers>=minimum && (!file.testDistance || file.testDistance>depth);
 
+// A test distance is measured on this exact filtered graph. Walk strictly
+// downhill, including across cycles. Never use an unlinked file as a test.
+export function nearestTest(files,id) {
+  const route=[id];
+  let left=files[id]?.testDistance;
+  if (!Number.isInteger(left) || left<1 || left>=files.length) return [];
+  for (;left>0;left--) {
+    id=files[id].callers?.find(i=>left===1 ? files[i]?.test :
+      !files[i]?.test && files[i]?.testDistance===left-1);
+    if (id===undefined) return [];
+    route.push(id);
+  }
+  return route.reverse();
+}
+
 export function fileOrder(files) {
   return files.map((_,i)=>i).sort((a,b)=>files[b].consumers-files[a].consumers ||
     files[b].dependencies-files[a].dependencies || a-b);

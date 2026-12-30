@@ -28,7 +28,7 @@ func traceCache(t testing.TB, g graph, files map[string]*file) Request {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if err := store.write(&snapshot{Version: cacheVersion, Base: req.Base, Scope: store.key, Files: files, resolved: g}); err != nil {
+	if err := store.write(&snapshot{Version: cacheVersion, Base: req.Base, Scope: store.key, Files: files, resolved: g, parser: parserRevision}); err != nil {
 		t.Fatal(err)
 	}
 	return req

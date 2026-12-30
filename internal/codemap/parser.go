@@ -26,9 +26,10 @@ type file struct {
 	Size        int         `json:"size"`
 	Name        string      `json:"name,omitempty"` // package, module or crate name
 	Imports     []reference `json:"imports,omitempty"`
-	Defs        []string    `json:"defs,omitempty"`  // named declarations
-	Local       []string    `json:"local,omitempty"` // declarations visible only in the owning project
-	Uses        []string    `json:"uses,omitempty"`  // unqualified and qualified references
+	Embeds      []string    `json:"embeds,omitempty"` // Go file patterns, relative to the package
+	Defs        []string    `json:"defs,omitempty"`   // named declarations
+	Local       []string    `json:"local,omitempty"`  // declarations visible only in the owning project
+	Uses        []string    `json:"uses,omitempty"`   // unqualified and qualified references
 	BaseURL     string      `json:"base_url,omitempty"`
 	Test        bool        `json:"test,omitempty"`
 	CustomItems bool        `json:"custom_items,omitempty"` // custom C# source membership
@@ -62,6 +63,14 @@ func language(name string) string {
 		return "TypeScript"
 	case ".js", ".jsx", ".mjs", ".cjs":
 		return "JavaScript"
+	case ".html", ".htm":
+		return "HTML"
+	case ".css":
+		return "CSS"
+	case ".vue":
+		return "Vue"
+	case ".svelte":
+		return "Svelte"
 	case ".py", ".pyi":
 		return "Python"
 	}
@@ -97,7 +106,7 @@ func excluded(name string) bool {
 }
 
 func (f *file) factCount() int {
-	return len(f.Imports) + len(f.Defs) + len(f.Local) + len(f.Uses)
+	return len(f.Imports) + len(f.Embeds) + len(f.Defs) + len(f.Local) + len(f.Uses)
 }
 
 func (f *file) keep(s string) bool {
@@ -155,6 +164,10 @@ func parseFile(name, id string, src []byte) *file {
 		f.parseCargo(src)
 	case "TypeScript", "JavaScript":
 		f.parseJS(src)
+	case "HTML", "Vue", "Svelte":
+		f.parseMarkup(parserKind(name), string(src))
+	case "CSS":
+		f.parseCSS(string(src))
 	case "Python":
 		f.parsePython(src)
 	case "tsconfig.json", "jsconfig.json":
@@ -179,7 +192,12 @@ func parseFile(name, id string, src []byte) *file {
 }
 
 func (f *file) parseGo(src []byte) {
-	tree, err := parser.ParseFile(token.NewFileSet(), "", src, parser.SkipObjectResolution)
+	positions := token.NewFileSet()
+	mode := parser.SkipObjectResolution
+	if bytes.Contains(src, []byte("//go:embed")) {
+		mode |= parser.ParseComments
+	}
+	tree, err := parser.ParseFile(positions, "", src, mode)
 	if err != nil {
 		f.Partial = true
 	}
@@ -189,17 +207,22 @@ func (f *file) parseGo(src []byte) {
 	if f.keep(tree.Name.Name) {
 		f.Name = tree.Name.Name
 	}
+	embed := false
 	for _, imp := range tree.Imports {
 		if imp.Path == nil {
 			continue
 		}
 		if p, err := strconv.Unquote(imp.Path.Value); err == nil {
+			embed = embed || p == "embed"
 			var alias string
 			if imp.Name != nil {
 				alias = imp.Name.Name
 			}
 			f.addImport(p, alias)
 		}
+	}
+	if embed && len(tree.Comments) != 0 {
+		f.parseGoEmbeds(src, positions.File(tree.Pos()), tree)
 	}
 	define := func(ident *ast.Ident) {
 		if ident != nil && ident.Name != "_" && f.keep(ident.Name) {

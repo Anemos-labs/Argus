@@ -16,7 +16,7 @@ var ErrPartialMap = errors.New("codemap: baseline coverage is partial")
 // independently verified default-branch commit. Supply the service CacheDir,
 // Installation, stable RepositoryID, Repo and Base. No checkout is opened.
 //
-// Only an intact, complete index returns true. Missing, stale or damaged
+// Only an intact, complete index with current parsers returns true. Missing, stale or damaged
 // snapshots and overlay requests return false, nil. An exact but limited
 // index returns false, ErrPartialMap. UI sampling alone is not a limit on
 // the saved graph. Other errors indicate cancellation or a storage problem.
@@ -33,6 +33,9 @@ func MatchesBase(ctx context.Context, req Request) (bool, error) {
 	}
 	if err != nil {
 		return false, err
+	}
+	if base.parser != parserRevision {
+		return false, nil
 	}
 	if base.resolved.partial {
 		return false, ErrPartialMap

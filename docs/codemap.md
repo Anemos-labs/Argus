@@ -7,8 +7,8 @@ For a project-wide view, open [Repository scan](repository-scan.md). Select file
 ## How a review uses a map
 
 1. The service supplies a standalone Git clone, an installation and repository identity, and the full commit ID of the trusted base. A baseline scan omits the PR head.
-2. On the first scan, the indexer reads the base tree and parses supported blobs in batches. It records paths, blob IDs, language-specific import and symbol metadata and limits encountered. It also stores resolved links as compact path indices. It skips checkout files, comments and unrelated source text when saving metadata.
-3. When the same base is requested again, the indexer reuses its snapshot. If the base moved, it reconciles the current Git tree with cached blob IDs. It can reuse a renamed blob of the same parser kind even after skipped pushes or a history rewrite. It drops removed paths and resolves references against the new tree.
+2. On the first scan, the indexer reads the base tree and parses supported blobs in batches. It records paths, blob IDs, imports, Go embed patterns, symbols and limits encountered. It stores resolved links as compact path indices. The snapshot omits source bodies and comment text.
+3. The indexer reuses the snapshot for the same base. If the base moved, it reuses matching blobs parsed with the same reader, drops removed paths and resolves references against the new tree. After a parser update, the previous map stays searchable until the next verified build refreshes it. Automatic maintenance can request this refresh even if the branch has not moved.
 4. For a PR, the indexer overlays changed records in memory. With a supplied merge base, it computes the PR path set from the fork point to the head, then applies those changes to the current target branch. This retains current consumers without treating unrelated target-branch changes as PR edits. Without a fork point it compares the base and head directly.
 5. The report combines links from the trusted baseline and the candidate overlay. This keeps evidence for deleted files, moved paths and newly resolved imports. PR metadata never replaces the saved baseline. Later baseline scans can index merged changes from their trusted commit.
 
@@ -83,8 +83,11 @@ Use [the map retrieval experiment](map-proof.md) for cache performance and [the 
 
 | Source | Local relationships |
 | --- | --- |
-| Go | Package declarations and references, module-qualified imports, aliases, initializers and method references with explicitly typed receivers or parameters |
+| Go | Package declarations and references, module-qualified imports, aliases, initializers, methods on explicitly typed receivers or parameters, and [embedded files](https://pkg.go.dev/embed) |
 | TypeScript and JavaScript | Relative imports, re-exports, literal dynamic imports and CommonJS requires, index files, nested package entry points, and local `baseUrl` and `paths` rules in the nearest compiler configuration |
+| HTML | Local scripts, linked stylesheets, relative imports in inline modules and stylesheet imports in style blocks |
+| CSS | Local [`@import` rules](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@import) before style declarations, including quoted and `url()` forms |
+| [Vue](https://vuejs.org/api/sfc-spec.html) and [Svelte](https://svelte.dev/docs/svelte/svelte-files) | Script imports and CSS imports in single-file components, plus explicit relative Vue `src` paths for script, style and template blocks |
 | Python | Absolute and relative imports, package initializers, multiline members and common `src` layouts |
 | [C#](codemap-dotnet.md) | Local project ownership, literal project references, type resolution and conventional test names |
 | Java | Top-level classes, records, enums and interfaces, same-package types, qualified references, nested and static imports, and referenced names in wildcard imports |
@@ -92,7 +95,11 @@ Use [the map retrieval experiment](map-proof.md) for cache performance and [the 
 
 Go resolution looks in the caller’s nearest module first. Repeated copies of the same module can each have their own callers. If a local package is missing, Argus reports an unresolved import and leaves the target blank. It never borrows that package from another copy. When an outside consumer has several possible targets, each plausible link carries the `candidate` label. These links help trace possible impact and cannot qualify as direct evidence for a supporting file. The current graph reports counts of tentative links and unresolved imports separately from files lost during parsing or linking.
 
+An `embeds` link follows a `//go:embed` pattern from a package variable to a supported file in the same module. Directories, wildcards, quoted names and `all:` are supported. Embedding can connect a test to a web page. It does not count as an import loop or show which assets a test actually opens.
+
 JavaScript and TypeScript readers recognize regular expression literals at common expression boundaries. A quote, comment marker or import-like text inside a pattern does not create a dependency. Duplicate workspace names limit coverage only when a bare import actually needs the ambiguous name.
+
+Use explicit extensions for `.vue`, `.svelte`, `.css` and HTML files. Browser links require matching local paths. The reader drops query strings and fragments, skips remote and site-root URLs, and leaves out HTML pages’ links when a [base URL](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/base) could change their target. It does not evaluate templates, preprocessors, import maps or bundler configuration.
 
 Java resolution prefers the consumer’s own source project. Production sources cannot resolve to test classes. An explicit import can cross projects when its qualified target is unique. Ambiguous definitions are withheld and flagged. The Java reader does not evaluate Maven or Gradle build settings.
 
@@ -106,6 +113,7 @@ These are static navigation hints. They can miss generated code, build-tag choic
 | Individual source | 384 KiB, UTF-8 text with no NUL bytes |
 | Base or overlay | 12,000 records, 64 MiB of source and 500,000 parsed facts |
 | Dependency graph | 100,000 links, at most 192 dependencies per file |
+| Go embed resolution | 100,000 candidate path checks per graph, narrowed by each pattern’s literal prefix |
 | Language resolution | 65,536 lexical tokens per script, C#, Java or Rust source, 1,536 facts per file, 32 nested Rust path or import levels |
 | Report | 80 entries per path sample, 160 links |
 | Search | 320-byte query, 24 matching paths, 64 incoming and 64 outgoing links |

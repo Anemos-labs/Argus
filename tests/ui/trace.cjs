@@ -572,3 +572,54 @@ test('change history rejects stale file metadata without losing the saved graph'
   assert.equal(await page.getByText(/unlisted.ts/).count(),0);
   assert.equal((await downloadJSON(page,'Download plan')).historySuggestions,undefined);
 });
+
+test('repository scan explains a test link in place and keeps selection independent of inspection',async t=>{
+  const {page,calls}=await session(t,{state:scanState(),respond:()=>({json:scanData()})});
+  await navigate(page,'scan/p1');
+  const show=role(page,'Test in 2 links for lib/money.ts');
+  await show.press('Enter');
+  assert.equal(await show.getAttribute('aria-expanded'),'true');
+  const route=page.locator('.scan-nearest:visible');
+  const paths=route.locator('.scan-route code');
+  assert.deepEqual(await paths.allTextContents(),['tests/order.test.ts','lib/orders.ts','lib/money.ts']);
+  assert.equal(await role(page,'Change plan').isDisabled(),true);
+  assert.equal(await route.getByRole('link').first().getAttribute('href'),
+    'https://github.com/Lyra/merchant/blob/'+base+'/tests/order.test.ts');
+  await selectScan(page,'lib/money.ts').check();
+  assert.equal(await paths.count(),3);
+  await show.press('Space');
+  assert.equal(await show.getAttribute('aria-expanded'),'false');
+  assert.equal(await paths.count(),0);
+  await page.getByRole('searchbox').fill('orders.ts');
+  await role(page,'Direct test for lib/orders.ts').click();
+  assert.deepEqual(await paths.allTextContents(),['tests/order.test.ts','lib/orders.ts']);
+  assert.equal(calls.length,1);
+});
+
+test('repository scan pages a long test path on a phone and stops at missing links',async t=>{
+  const path=i=>'assets/'+(i===26?'release.test.js':'style-'+i+'-'+'long'.repeat(32)+'.css');
+  const files=Array.from({length:27},(_,i)=>({path:path(i),consumers:i<25?1:0,test:i===26,
+    dependencies:i?1:0,callers:i===26?[]:[i+1],testDistance:26-i,bytes:1024}));
+  files.push({path:'missing.html',callers:[0],testDistance:2,consumers:1,dependencies:0});
+  const report={...scanData(),files,links:27,indexed:28,excluded:0,cycles:[],copies:[]};
+  const {page,calls}=await session(t,{state:scanState(),respond:()=>({json:report})});
+  await page.setViewportSize({width:320,height:730});
+  await navigate(page,'scan/p1');
+  await page.getByRole('searchbox').fill('style-0-');
+  await role(page,'Test in 26 links for '+path(0)).click();
+  const codes=page.locator('.scan-nearest .scan-route code');
+  assert.equal(await codes.count(),12);
+  assert.equal(await codes.first().textContent(),path(26));
+  await role(page,'Later files').click();
+  assert.equal(await codes.first().textContent(),path(15));
+  await role(page,'Later files').click();
+  assert.equal(await codes.last().textContent(),path(0));
+  await role(page,'Earlier files').click();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await page.getByRole('searchbox').fill('missing.html');
+  await role(page,'Test in 2 links for missing.html').click();
+  await page.getByText(/missing part of the path/).waitFor();
+  assert.equal(await codes.count(),0);
+  assert.equal(calls.length,1);
+});

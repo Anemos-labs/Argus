@@ -158,6 +158,9 @@ func (f *file) parseJS(src []byte) {
 	t := f.tokens(src, false)
 	runner, declaration := false, false
 	add := func(module string, reexport bool) {
+		if relativeImport(module) {
+			module, _, _ = strings.Cut(module, "#")
+		}
 		// Recognize only known runner names before addImport drops URI
 		// schemes (including node:test). No URI becomes a graph link.
 		if !reexport {

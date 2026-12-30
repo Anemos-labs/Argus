@@ -2,7 +2,7 @@ import {h, icon, anchor, button, heading, panel, badge, empty, note, field, sele
 import {connectButton, runControl, projectSelector} from './projects.js';
 import {sampleScan} from './sample.js';
 import {localReport} from './localreport.js';
-import {changePlan, fileOrder, planExport, sharedWithoutTest} from './scanplan.js';
+import {changePlan, fileOrder, nearestTest, planExport, sharedWithoutTest} from './scanplan.js';
 import {fileLink, historySuggestions, scanHistory} from './patterns.js';
 
 const count = (n,word,plural=word+'s')=>fmt(n)+' '+(n===1?word:plural);
@@ -73,7 +73,7 @@ function scanReport(project,report,demo,selection) {
     h('summary','',count(files.length,'file')+' scanned · '+count(report.tests,'test file')+' · '+count(report.links,'link')),
     h('p','',fmt(report.indexed)+' indexed entries. '+fmt(report.excluded)+' left out of this scan by file type or path filters. '+
       fmt(report.skipped)+' skipped while building the map. '+fmt(report.unresolved)+' unresolved imports on the map.'),
-    h('p','','Argus follows static imports and symbol uses. Dynamic calls, unsupported languages and external tests can be absent. '+
+    h('p','','Argus follows imports, symbol uses and embedded files. Dynamic calls, unsupported languages and external tests can be absent. '+
       'Test links suggest what to run. They cannot measure coverage. No code runs or goes to a model.'),
     h('p','',history ? history.description+' Frequent edits come from the first-parent history of this revision.' :
       'No repeated edits are available for this map. A standalone refresh uses one revision. Run argus scan locally to check the available history.'),
@@ -120,7 +120,7 @@ function scanReport(project,report,demo,selection) {
     const extra=plan.suggestions.length;
     const leads=order.filter(i=>sharedWithoutTest(files[i],depth,minimum));
     const categories=[
-      ['files','All files',order,'Select files to see the tests and callers that could be affected. Files with the most direct callers come first.'],
+      ['files','All files',order,'Open a test link to see the path to a file. Select files to plan a change across their tests and callers.'],
       ['leads','Check tests',leads,'Shared files with no test linked within '+steps(depth)+'. Check for coverage outside the map before writing a test.'],
       ['cycles','Import loops',cycles,'Each group contains files that can reach each other through imports. The example follows one real route back to its start.'],
       ['copies','Identical files',copies,'Each group has identical contents and at least 256 bytes per file. Check whether the copies need to change together.'],
@@ -206,6 +206,41 @@ function scanReport(project,report,demo,selection) {
     return h('ol',{'aria-label':'Dependency path',class:'scan-route'},ids.map((id,i)=>
       h('li','',i>0 && icon('arrow',14),link(id))));
   }
+  function testLink(i) {
+    const f=files[i];
+    if (f.test) return [badge('Test','indexed')];
+    if (!f.testDistance) return [h('small','muted','No test link')];
+    const label=f.testDistance===1?'Direct test':'Test in '+steps(f.testDistance);
+    const panel=h('div',{id:'test-path-'+i,class:'scan-nearest',hidden:true});
+    const toggle=h('button',{type:'button',class:'scan-distance','aria-expanded':'false',
+      'aria-controls':panel.id,'aria-label':label+' for '+f.path,
+      onclick:()=>show(panel.hidden)},icon('branch',15),label,icon('down',14));
+    function show(open) {
+      toggle.setAttribute('aria-expanded',String(open));
+      panel.hidden=!open;
+      if (!open) {windows.delete(i);panel.replaceChildren();return;}
+      const ids=nearestTest(files,i);
+      if (!ids.length) {
+        panel.replaceChildren(h('small','','This scan is missing part of the path. Refresh the map to check it again.'));
+        return;
+      }
+      function draw(start,move) {
+        windows.set(i,start);
+        const end=Math.min(start+pageSize,ids.length);
+        const turn=delta=>draw(Math.max(0,start+delta*(pageSize-1)),true);
+        const title=h('strong',{tabindex:-1},'Nearest test path');
+        panel.replaceChildren(title,route(ids.slice(start,end)),h('small','','Run the test to check this behavior. A link alone cannot show coverage.'));
+        if (ids.length>pageSize) panel.append(h('div','inline',
+          start>0 && button('Earlier files',()=>turn(-1),'left','small'),
+          h('small','',fmt(start+1)+'–'+fmt(end)+' of '+count(ids.length,'file')),
+          end<ids.length && button('Later files',()=>turn(1),'right','small')));
+        if (move) title.focus();
+      }
+      draw(windows.get(i)||0,false);
+    }
+    if (windows.has(i)) show(true);
+    return [toggle,panel];
+  }
   function fileRow(i) {
     const f=files[i];
     if (section==='history') {
@@ -229,8 +264,7 @@ function scanReport(project,report,demo,selection) {
     }
     return h('article','scan-row scan-file',checkbox(i),h('div','scan-record',link(i),
       h('small','',count(f.consumers,'caller')+' · '+count(f.dependencies,'dependency','dependencies'))),
-      f.test ? badge('Test','indexed') : h('span','scan-distance',
-        f.testDistance ? 'Test in '+steps(f.testDistance) : 'No test link'));
+      testLink(i));
   }
   function groupRow(item) {
     const ids=item.members || item;

@@ -135,7 +135,7 @@ func scanSnapshot(ctx context.Context, base *snapshot, exclude func(string) bool
 		if l.Kind == "candidate" {
 			out.Tentative++
 		}
-		if l.Kind != "imports" && l.Kind != "uses" {
+		if l.Kind != "imports" && l.Kind != "uses" && l.Kind != "embeds" {
 			continue
 		}
 		deps[from] = append(deps[from], to)
