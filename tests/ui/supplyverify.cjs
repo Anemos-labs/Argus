@@ -1,6 +1,6 @@
 // Intercepted previews only. All identities, changes and responses are synthetic.
 const assert = require('node:assert/strict');
-const {test} = require('node:test');
+const {suite,test} = require('node:test');
 const axe = require('axe-core');
 const {fixture,revision,role,link,heading,session,navigate,last,auditLayout} = require('./browser.cjs');
 
@@ -43,6 +43,8 @@ async function selectChecks(dialog) {
   for (const box of (await checks(dialog).all()).reverse()) await box.check();
 }
 
+// Each case has its own browser context and intercepted responses.
+suite('Supply verification',{concurrency:2},()=>{
 test('partial confirmation blocks start, reset permits an ordinary review and full confirmation submits only canonical answers', async t => {
   const {state,preview} = supply([...rows].reverse());
   const {page,calls} = await session(t,{state,width:320,respond:call=>call.target.endsWith('/preview') ? {json:preview} : undefined});
@@ -600,4 +602,5 @@ test('routine file-only protection does not ask for verification or use a warnin
   await panel.getByText(/Findings stay local/).waitFor();
   assert.equal(await panel.locator('.amber,.red').count(),0);
   assert.equal(await link(panel,'Compare commits').count(),0);
+});
 });
