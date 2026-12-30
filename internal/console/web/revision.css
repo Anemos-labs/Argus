@@ -75,14 +75,21 @@
   .github-preview .dialog-actions {gap:7px;padding:12px}
   .github-preview .dialog-actions .button {font-size:13px;padding-inline:9px}
 }
-.github-filter {
-  display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:12px var(--pad);
-  background:var(--rail);border-top:1px solid var(--rule);font-size:13px;scroll-margin-block-start:90px;
+.finding-filters {
+  display:flex;align-items:center;gap:9px 12px;flex-wrap:wrap;padding:12px var(--pad);
+  background:var(--rail);border-top:1px solid var(--rule);font-size:13px;scroll-margin-top:20px
 }
+.finding-filters input[type=search] {flex:1 1 210px;min-width:0;max-width:460px}
+.finding-filters select {min-height:37px;padding-block:6px;flex:0 1 auto}
+.finding-filters small:empty {display:none}
+.finding-filters .button {margin-left:auto}
+.finding-hint {flex-basis:100%}
+.github-filter {display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;min-width:0}
 .github-filter label {color:var(--soft);font-weight:550}
-.github-filter select {width:auto;min-height:34px;padding-block:5px}
-.github-intersection {display:none}
-#saved-findings:has(.delta-filtered):not(:has(>li:not([hidden]) .delta-tag:not(.delta-filtered)))+.github-intersection {display:block}
+@media (max-width:570px) {
+  .finding-filters :is(select,input[type=search],.github-filter) {flex:1 1 100%;width:100%}
+  .finding-filters .button {min-height:35px;padding:6px}
+}
 .discussion-details summary {
   color:var(--soft);font-size:13px;font-weight:550;padding:13px var(--pad);cursor:pointer;
 }

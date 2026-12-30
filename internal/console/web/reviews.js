@@ -1,6 +1,7 @@
 import {h, svg, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table,
   muted, hash, capitalize, date, relative, fmt, duration, formDialog, modal} from './ui.js';
 import {runControl, runDialog, reviewerAvailable, modelList, reviewNotice} from './projects.js';
+import {findingFilters, findingLevel, severity} from './findings.js';
 import {findingActions} from './feedback.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
@@ -11,8 +12,6 @@ import {replacementPasses, runProgress} from './live.js';
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
   critical:'red', high:'orange', medium:'amber', low:'blue'};
 const state = status => badge(capitalize(status), tone[status] || 'neutral');
-const severity = ['critical','high','medium','low','other'];
-const findingLevel = finding => severity.includes(finding.severity) ? finding.severity : 'other';
 const runPath = run => 'reviews/' + encodeURIComponent(run.id);
 const running = run => run.status === 'running' || run.status === 'queued';
 const elapsed = run => run.startedAt && (run.finishedAt || run.status === 'running') ?
@@ -412,39 +411,6 @@ function reportDiscussions(ctx,run) {
   return {entries,synced,open,resolved,outdated,incomplete:entries.size!==threads.length};
 }
 
-function discussionFilter(ctx,discussions,findings) {
-  const {entries,synced,open,resolved,outdated}=discussions;
-  if (!entries.size) return {};
-  const choices=[['all','All findings',findings.length],['linked','All discussions',entries.size]];
-  if (synced) choices.push(['open','Open',open],['resolved','Resolved',resolved],['outdated','Outdated',outdated]);
-  const options=choices.filter(([,,count])=>count>0).map(([value,label,count])=>[value,label+' · '+fmt(count)]);
-  const selector=select('Filter findings by GitHub discussions',options,ctx.view.discussion,apply,
-    {id:'discussion-state','aria-controls':'saved-findings'});
-  const status=h('small',{role:'status'});
-  const control=h('div','github-filter',h('label',{for:selector.id},'GitHub discussions'),selector,status);
-
-  // Keep the existing comparison filter independent. Its markers affect CSS
-  // visibility while the discussion selector only changes the hidden flag.
-  function apply() {
-    const value=ctx.view.discussion=selector.value;
-    for (const {row,index} of findings) {
-      const thread=entries.get(index);
-      row.hidden=value!=='all' && (!thread || (value==='open' && thread.resolved) ||
-        (value==='resolved' && !thread.resolved) || (value==='outdated' && !thread.outdated));
-    }
-    status.textContent=value==='outdated'?'These lines changed after the comment. A discussion can still be open.':
-      value==='open'?'Includes unresolved discussions on outdated lines.':'';
-  }
-  apply();
-  const jump=button(open?'View open findings':'View discussions',()=>{
-    selector.value=open?'open':'linked';
-    apply();
-    selector.focus({preventScroll:true});
-    control.scrollIntoView({block:'start'});
-  },'down','small');
-  return {control,jump};
-}
-
 function syncDiscussions(ctx,run) {
   const error=h('span',{role:'alert',class:'form-error',hidden:true});
   const sync=button('Sync discussions',async ()=>{
@@ -659,7 +625,7 @@ export function reviewDetail(ctx, id) {
         h('div','stack',title,location,comparison?.markers[index],findingEvidence(f)),thread,feedback) :
       h('li','',state(findingLevel(f)),h('div','stack',title,location,comparison?.markers[index],findingEvidence(f),feedback));
   }
-  const filter=discussionFilter(ctx,discussions,findings);
+  const filter=findingFilters(ctx,run,findings,discussions,comparison);
   const priorUsage = run.workers > 0 || run.inputTokens > 0 || run.outputTokens > 0 || run.costUsd > 0;
   const hasMemory = run.memory && Object.values(run.memory).some(n=>n>0);
   const waiting = active && !findings.length;
@@ -717,7 +683,7 @@ export function reviewDetail(ctx, id) {
       comparison?.content, filter.control,
       findings.length ? [
         h('ol', {id:'saved-findings',class:'findings'}, findings.map(item=>item.row)),
-        filter.control && comparison && h('p','panel-copy github-intersection','No findings match both filters. Clear the comparison filter or select All findings.')
+        filter.empty
       ] :
         waiting ? h('p','panel-copy','Awaiting review results.') :
         empty('shield', 'No findings recorded', run.status === 'completed' ? 'This run returned no findings.' :
