@@ -1,6 +1,8 @@
 import {h, icon, anchor, badge, date, duration, fmt} from './ui.js';
 import {activityScene} from './constellation.js';
-import {stageNames as stages,stageBreakdown,tickStageTimes} from './stagetimes.js';
+import {stageNames as stages} from './stagehistory.js';
+import {stageBreakdown,tickStageTimes} from './stagetimes.js';
+import {queueMS} from './usage.js';
 
 const preparing = stage => ['access','fetch','map','inventory'].includes(stage);
 const finishing={
@@ -32,10 +34,8 @@ const path = run => 'reviews/' + encodeURIComponent(run.id);
 // The queue and worker clocks start at different times. Never estimate a
 // start time from the order of the reviews list or from reviewer capacity.
 export function queueTime(run) {
-  const created=Date.parse(run.createdAt);
-  const started=Date.parse(run.startedAt);
-  if (!Number.isFinite(created) || created<=0 || !Number.isFinite(started) || started<created) return '';
-  return started-created<1000 ? 'under 1s' : duration((started-created)/1000);
+  const ms=queueMS(run);
+  return ms===null ? '' : ms<1000 ? 'under 1s' : duration(ms/1000);
 }
 
 function queueHint(ctx,run) {

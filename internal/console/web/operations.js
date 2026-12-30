@@ -1,6 +1,7 @@
 import {h, svg, heading, panel, empty, select, button, anchor, badge, icon, muted, fmt, pct, duration, date} from './ui.js';
-import {dollars} from './usage.js';
+import {dollars,percentiles} from './usage.js';
 import {prUsage} from './prusage.js';
+import {stagePerformance} from './stageperformance.js';
 
 const outcomes = [
   ['completed','Completed','green'], ['partial','Partial','amber'], ['failed','Failed','red'],
@@ -29,10 +30,9 @@ function elapsed(ms) {
 function sampleMeasurements(ctx) {
   const finished = ctx.runs.filter(r => r.number > 0 && r.finishedAt);
   const series = (runs,from,to) => {
-    const values = runs.map(r => Date.parse(r[to])-Date.parse(r[from])).filter(amount).sort((a,b) => a-b);
-    const n = values.length;
-    return {samples:n,medianMs:n ? (values[Math.floor((n-1)/2)]+values[Math.floor(n/2)])/2 : null,
-      p95Ms:n ? values[Math.ceil(n*0.95)-1] : null};
+    const values = runs.map(r => Date.parse(r[to])-Date.parse(r[from])).filter(amount);
+    const {median,p95}=percentiles(values);
+    return {samples:values.length,medianMs:median,p95Ms:p95};
   };
   function example(runs) {
     const done = runs.filter(r => r.status === 'completed');
@@ -220,6 +220,7 @@ export function operations(ctx) {
     if (!selected()) return;
     view.project = event.target.value;
     delete view.usage;
+    delete view.expanded;
     paint();
   });
   const refresh = button('Refresh performance',load,'refresh');
@@ -269,12 +270,16 @@ export function operations(ctx) {
     } else {
       body.replaceChildren(overview(card),h('div','ops-breakdown',timing(card),checks(card)),
         ctx.demo ? panel('Provider usage',null,h('p','panel-copy','Sample reviews have no provider measurements.')) : usage(card));
-      const history=prUsage(ctx.runs,projects.filter(p=>!view.project || p.id===view.project),view);
+      const selectedProjects=projects.filter(p=>!view.project || p.id===view.project);
+      const stages=stagePerformance(ctx.runs,selectedProjects,view);
+      if (stages) body.insertBefore(stages,body.lastChild);
+      const history=prUsage(ctx.runs,selectedProjects,view);
       if (history) body.append(history);
       if (!view.project && projects.length > 1) body.append(comparison(view,projects,id => {
         if (!selected()) return;
         view.project = project.value = id;
         delete view.usage;
+        delete view.expanded;
         paint();
         project.focus({preventScroll:true});
         header.scrollIntoView({block:'start'});
@@ -284,6 +289,17 @@ export function operations(ctx) {
       const replacement = [...body.querySelectorAll('button,select')].find(el => el.id === key || el.getAttribute('aria-label') === key);
       replacement?.focus({preventScroll:true});
     }
+    if (view.restoreTiming) queueMicrotask(()=>{
+      if (!selected()) return;
+      delete view.restoreTiming;
+      const row=document.getElementById('stage-slowest-'+view.sourceStage);
+      const target=row && !row.hidden && [...row.querySelectorAll('a')].find(el=>el.hash==='#/'+view.to) ||
+        body.querySelector('.ops-stage-toggle') || project;
+      if (document.activeElement===document.querySelector('main')) {
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'center'});
+      }
+    });
   }
   async function load() {
     if (ctx.demo || !selected() || ctx.failure) return;

@@ -324,3 +324,22 @@
   .stage-row svg {fill:CanvasText}
   .stage-row.longest {color:LinkText}
 }
+
+.stage-reference {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) auto;gap:12px 22px;
+  border-top:1px solid var(--rule);padding:14px 2px;color:var(--soft);line-height:1.55}
+.stage-reference>div {display:grid;align-content:start;gap:3px}
+.stage-reference .text-link {white-space:normal}
+.stage-reference span,.stage-then {font-size:12px;color:var(--muted)}
+.stage-then {width:138px;text-align:right}
+@media (max-width:800px) {
+  .stage-reference {grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  .stage-reference>div:nth-child(2) {grid-column:1/-1;grid-row:2}
+}
+@media (max-width:680px) {
+  .stage-row:has(.stage-then) {grid-template-columns:minmax(0,1fr);gap:5px;padding:8px 0}
+  .stage-then {width:min(56%,145px);line-height:1.4}
+}
+@media (max-width:480px) {
+  .stage-reference {display:flex;flex-direction:column}
+  .stage-reference>div {gap:0}
+}

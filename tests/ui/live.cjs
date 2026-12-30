@@ -651,3 +651,95 @@ test('stage times require a complete, consistent record with known stage names',
   await role(page,'Stage times').click();
   await page.locator('.stage-chart').getByText('1m 0s').waitFor();
 });
+
+function timingExample(project) {
+  const now=Date.now();
+  const stamp=seconds=>new Date(now+seconds*1000).toISOString();
+  const record=(id,number,start,review,extra={})=>({
+    repo:project.repo,projectId:project.id,id,number,reason:'manual',status:'completed',depth:'standard',team:8,
+    head:'a'.repeat(40),base:'b'.repeat(40),baseRef:'main',models:[],findings:[],posted:0,
+    coverage:{paths:2,verified:2,started:1,planned:1,completed:1},workers:8,inputTokens:11000,outputTokens:300,
+    createdAt:stamp(start-4),startedAt:stamp(start),finishedAt:stamp(start+review+2),
+    stageTimes:[{stage:'access',ms:1000,visits:1},{stage:'review',ms:review*1000,visits:1},{stage:'finalize',ms:1000,visits:1}],
+    ...extra
+  });
+  return {record,stamp,now};
+}
+
+test('stage times prefer the latest comparable PR and link directly to the saved breakdown',async t=>{
+  const state=fixture(),{record,stamp}=timingExample(state.projects[0]);
+  const run=record('current',4,-125,85,{createdAt:stamp(-138)});
+  const prior=record('previous',4,-350,35,{head:'c'.repeat(40),coverage:{...run.coverage,paths:1,verified:1}});
+  state.runs=[run,record('newer',4,-24,12),record('overlap',4,-150,90),record('older',4,-600,13),
+    record('incomplete',4,-230,35,{status:'partial'}),record('other',3,-195,25),prior,
+    record('other-project',4,-210,40,{repo:'Atlas/client',projectId:'p2'})];
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'reviews/current');
+  await role(page,'Stage times').click();
+  const comparison=page.getByRole('group',{name:'Timing comparison'});
+  assert.match(await comparison.innerText(),/1 file then, 2 files now/);
+  assert.match(await comparison.innerText(),/Active time · 1m 27s/);
+  assert.match(await comparison.innerText(),/Prior 37s · 50s longer.*Reviewing changes \(\+50s\)/);
+  assert.match(await comparison.innerText(),/Queue wait · 13s\s*Prior 4s/);
+  const priorLink=link(comparison,'Previous matching review of this PR');
+  assert.equal(await priorLink.getAttribute('href'),'#/reviews/previous?timing=stages');
+  await page.evaluate(axe.source);
+  for (const width of [1360,870,710,560,345,320]) {
+    await page.setViewportSize({width,height:770});
+    assert.equal(await page.locator('.stage-times').evaluate(el=>[el,...el.querySelectorAll('div,dd,dt')].some(x=>x.scrollWidth>x.clientWidth+1)),false,String(width));
+  }
+  assert.deepEqual(await auditLayout(page),[]);
+  await priorLink.press('Enter');
+  await page.locator('.stage-toggle[aria-expanded=true]:focus').waitFor();
+  await page.locator('.stage-summary').getByText(/Reviewing changes · 35s/).waitFor();
+  await role(page,'Stage times').press('Space');
+  assert.equal(await comparison.isVisible(),false);
+  assert.deepEqual(calls,[]);
+});
+
+test('stage times use one earlier observation per similar PR and never count absent stages as zero',async t=>{
+  const state=fixture(),{record}=timingExample(state.projects[0]);
+  const run=record('current',22,-170,35);
+  const second=record('second',41,-350,15);
+  second.stageTimes[2].stage='publish';
+  const invalid=[
+    {baseRef:'other'},{base:'short'},{status:'failed'},{panel:true},{models:['heimdallm/example/demo']},
+    {team:16},{depth:'survey'},{discussionContext:true},{mergedDiscussions:true},{earlierCode:true},{restricted:true},
+    {stageTimes:[]},{coverage:{...run.coverage,parallel:true}},{coverage:{...run.coverage,paths:1,verified:1}},
+    {coverage:{...run.coverage,verified:0}},{coverage:{...run.coverage,stop:'incomplete'}}
+  ];
+  state.runs=[run,record('first',30,-240,8),record('retry',30,-340,70),second,
+    ...invalid.map((extra,i)=>record('invalid'+i,50+i,-400-i,65,extra))];
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/current?timing=stages');
+  const comparison=page.getByRole('group',{name:'Timing comparison'});
+  await comparison.getByText('2 similar PRs').waitFor();
+  assert.match(await comparison.innerText(),/Median 13.5s · 23.5s longer/);
+  await page.locator('[data-stage="review"] .stage-then').getByText('Median 11.5s',{exact:true}).waitFor();
+  await page.locator('[data-stage="finalize"] .stage-then').getByText('Median 1s · 1/2',{exact:true}).waitFor();
+  await navigate(page,'reviews/invalid0?timing=stages');
+  await page.locator('.stage-toggle[aria-expanded=true]').waitFor();
+  assert.equal(await comparison.count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('stage times use the live clock without calling an unfinished review faster',async t=>{
+  const state=fixture(),p=state.projects[0],{record,stamp,now}=timingExample(p);
+  const run=running(p,{...record('active',48,-10,8),finishedAt:null,status:'running'});
+  Object.assign(run.live,{stage:'review',since:stamp(-8),stageTimes:[
+    {stage:'access',ms:1000,visits:1},{stage:'map',ms:1000,visits:1},{stage:'review',ms:0,visits:1}
+  ]});
+  delete run.stageTimes;
+  state.runs=[run,record('past',47,-120,35)];
+  const {page,calls}=await session(t,{state});
+  await page.clock.setFixedTime(new Date(now));
+  await navigate(page,'reviews/active?timing=stages');
+  const comparison=page.getByRole('group',{name:'Timing comparison'});
+  await comparison.getByText('Active so far · 10s').waitFor();
+  await link(comparison,'Similar PR #47').waitFor();
+  await page.locator('[data-stage="map"]').getByText('No prior time').waitFor();
+  assert.doesNotMatch(await comparison.innerText(),/shorter|faster|increase/);
+  await page.clock.setFixedTime(new Date(now+40000));
+  await comparison.getByText(/Prior 37s · 13s longer.*Reviewing changes \(\+13s\)/).waitFor();
+  assert.deepEqual(calls,[]);
+});

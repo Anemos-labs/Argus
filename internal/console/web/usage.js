@@ -36,6 +36,24 @@ export function activeSeconds(run) {
   return count(elapsed) ? elapsed/1000 : null;
 }
 
+export function queueMS(run) {
+  if (!present(run.createdAt) || !present(run.startedAt)) return null;
+  const created=Date.parse(run.createdAt);
+  const waiting=Date.parse(run.startedAt)-created;
+  return created>0 && count(waiting) ? waiting : null;
+}
+
+// The operations endpoint uses the middle pair for the median and
+// nearest rank for P95, including when the sample has fewer than 20 runs.
+export function percentiles(values) {
+  const sorted=values.toSorted((a,b)=>a-b);
+  const n=sorted.length;
+  return {
+    median:n ? (sorted[Math.floor((n-1)/2)]+sorted[Math.floor(n/2)])/2 : null,
+    p95:n ? sorted[Math.ceil(n*.95)-1] : null
+  };
+}
+
 export function revisionID(run) {
   if (!sha(run.head) || !sha(run.base) || run.head.length!==run.base.length || !present(run.baseRef) ||
       bytes.encode(run.baseRef).length>1024 || /[\x00-\x20\x7f]/.test(run.baseRef)) return null;
@@ -55,12 +73,11 @@ export function attemptsFor(runs,projects) {
 }
 
 function measurements(runs,get,integer=false) {
-  const values=runs.map(get).filter(n=>Number.isFinite(n) && n>=0).sort((a,b)=>a-b);
+  const values=runs.map(get).filter(n=>Number.isFinite(n) && n>=0);
   if (!values.length) return null;
   const total=values.reduce((sum,v)=>sum+v,0);
   if (!Number.isFinite(total) || integer && !count(total)) return null;
-  const i=Math.floor(values.length/2);
-  const median=values.length%2 ? values[i] : (values[i-1]+values[i])/2;
+  const {median}=percentiles(values);
   return {count:values.length,total,median};
 }
 
@@ -79,15 +96,20 @@ export function usageSummary(runs) {
   };
 }
 
-function sameSettings(run,project,preview) {
+export function sameReviewSettings(run,project,options=project) {
   const left=run.models ?? [], right=project.models ?? [];
   if (!Array.isArray(left) || !Array.isArray(right) || left.length!==right.length ||
       !left.every((model,i)=>present(model) && model===right[i])) return false;
   const same=(a,b)=>flag(a) && flag(b) && Boolean(a)===Boolean(b);
   return positive(project.team) && run.team===project.team && present(project.depth) && run.depth===project.depth &&
-    same(run.panel,project.panel) && same(run.restricted,preview.restricted || !preview.private) &&
-    same(run.earlierCode,preview.earlierCode) && same(run.discussionContext,preview.discussionContext) &&
-    same(run.mergedDiscussions,preview.mergedDiscussions);
+    same(run.panel,project.panel) && same(run.restricted,options.restricted) &&
+    same(run.earlierCode,options.earlierCode) && same(run.discussionContext,options.discussionContext) &&
+    same(run.mergedDiscussions,options.mergedDiscussions);
+}
+
+export function completeCoverage(c) {
+  return positive(c?.paths) && c.paths===c.verified && positive(c.started) &&
+    !c.stop && !c.binary && !c.excluded && !c.rejected;
 }
 
 // Keep one qualifying observation per other PR so a repeatedly retried PR
@@ -96,12 +118,12 @@ function sameSettings(run,project,preview) {
 export function comparableRuns(runs,project,preview) {
   if (!positive(preview.size?.files)) return [];
   const seen=new Set();
+  const options={...preview,restricted:preview.restricted || !preview.private};
   return attemptsFor(runs,[project]).filter(r=>{
     const c=r.coverage;
     if (r.number===preview.number || seen.has(r.number) || r.status!=='completed' ||
-        !revisionID(r) || !sameSettings(r,project,preview) || activeSeconds(r)===null ||
-        !c || c.paths!==preview.size.files || c.paths!==c.verified || c.stop ||
-        c.binary || c.excluded || c.rejected || !positive(c.started)) return false;
+        !revisionID(r) || !sameReviewSettings(r,project,options) || activeSeconds(r)===null ||
+        !completeCoverage(c) || c.paths!==preview.size.files) return false;
     seen.add(r.number);
     return true;
   });

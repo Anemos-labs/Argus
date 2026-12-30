@@ -42,12 +42,20 @@ export function sample() {
   ];
   // A single changed file only uses eight of the project's available slots.
   const model='heimdallm/example/reviewer';
+  // Show how to compare completed reviews without measuring a demo
+  // visitor or consulting the live operations endpoint.
+  const stages=rows=>rows.map(([stage,ms])=>({stage,ms,visits:1}));
+  function finishedStages(i) {
+    const total=(7+i%12)*60000;
+    const mapping=(20+i%5*15)*1000;
+    return stages([['access',1000],['fetch',14000],['map',mapping],['inventory',5000],
+      ['review',total-mapping-45000],['synthesis',19000],['verify',3000],['publish',2000],['finalize',1000]]);
+  }
   const activeReview={
     models:[model],team:128,providerTurns:1,inputTokens:6340,outputTokens:31,
     coverage:{parallel:true,paths:1,verified:0,started:1,planned:1,batch:1},
     live:{stage:'review',since:since(0.5),deadline:since(-86),lastEvent:since(0.1),
-      stageTimes:[['access',200],['fetch',3800],['map',76000],['inventory',2000],['search',128000],['review',0]]
-        .map(([stage,ms])=>({stage,ms,visits:1})),
+      stageTimes:stages([['access',200],['fetch',3800],['map',76000],['inventory',2000],['search',128000],['review',0]]),
       events:18,responses:6,inputTokens:40891,outputTokens:734,targets:[paths[7]],
       groups:[{label:model,expected:8,started:8,active:2,workers:6,responses:6,events:18,
         lastEvent:since(0.1),done:false}]}
@@ -98,6 +106,7 @@ export function sample() {
       map:number ? snapshot(head,changed) : map,
       sources:reviewed ? {searchable:8,changed:changed.length,source:3,tests:changed.length===1?1:0,together:changed.length===1?1:0} : undefined,
       coverage:reviewed ? {paths:changed.length,verified:changed.length,planned:1,started:1,completed:1} : undefined,
+      stageTimes:reviewed ? finishedStages(i) : undefined,
       teams:reviewed ? [{model:'Example model',focus:'Code behavior',requested:p.team,responded:p.team,
         usable:p.team,nominated:findings.length,corroborated:findings.length,inputTokens:23211,outputTokens:4238}] : [],
       gateConclusion:i===9?'action_required':reviewed ? (i === 2 || findings.some(f=>f.severity==='high') ? 'failure' : 'success') : '',

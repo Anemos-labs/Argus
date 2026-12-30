@@ -758,10 +758,11 @@ export function reviewDetail(ctx, id, query) {
   const queue = queueNavigation(ctx,id,current);
   const listOrigin = ctx.navigationState?.list;
   const fromInbox=ctx.navigationState?.inbox?.to===location.hash.slice(2);
-  const origin = fromInbox ? inboxPath : queue ? ctx.navigationState.queue.origin : listOrigin?.id===id ? listOrigin.path :
+  const fromTiming=ctx.navigationState?.timing?.to===location.hash.slice(2);
+  const origin = fromTiming ? 'operations' : fromInbox ? inboxPath : queue ? ctx.navigationState.queue.origin : listOrigin?.id===id ? listOrigin.path :
     latest && run?.number && !latest.has(run) && !running(run) ? 'reviews?scope=all' : 'reviews';
   const fromFollowUps=listOrigin?.id===id && reviewFilters(origin.split('?')[1]).scope==='followups';
-  const back = queue || anchor(origin,fromInbox?'Findings':fromFollowUps?'Follow-ups':'All runs','back','left');
+  const back = queue || anchor(origin,fromTiming?'Performance':fromInbox?'Findings':fromFollowUps?'Follow-ups':'All runs','back','left');
   if (!run) return [back, empty('search', 'Run unavailable', 'Check the selected organization and refresh the review list.')];
   const project = ctx.projects.find(p => p.id === run.projectId);
   const canRerun = !closedPR(run) && !ctx.demo && ctx.system.github && !ctx.system.offline && project?.enabled && (!run.number || reviewerAvailable(ctx.system,project));

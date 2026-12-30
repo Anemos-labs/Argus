@@ -299,6 +299,9 @@ func TestRunActivityWorkerLifecycle(t *testing.T) {
 					t.Fatal("could not persist active job")
 				}
 				checkDisk()
+				if len(s.db.run(j.ID).StageTimes) != 0 {
+					t.Fatal("in-progress timings saved before completion")
+				}
 				if name == "canceled" {
 					s.mu.Lock()
 					s.db.finish(j.ID, "canceled", "Stopped.")
@@ -324,6 +327,22 @@ func TestRunActivityWorkerLifecycle(t *testing.T) {
 				t.Fatal("provisional counters affected final accounting or cancellation")
 			}
 			checkDisk()
+			r := s.db.run(j.ID)
+			if name == "canceled" {
+				if len(r.StageTimes) != 0 || bytes.Contains(final.Body.Bytes(), []byte("stageTimes")) {
+					t.Fatal("late worker added timings to an already stopped job")
+				}
+				return
+			}
+			saved, err := load(s.cfg.State)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reloaded := saved.run(j.ID)
+			if reloaded == nil || !validStageTimes(reloaded.StageTimes, reloaded.StartedAt, reloaded.FinishedAt) ||
+				!slices.Equal(reloaded.StageTimes, r.StageTimes) || !bytes.Contains(final.Body.Bytes(), []byte("stageTimes")) {
+				t.Fatal("finish did not preserve stage durations through a catalog reload")
+			}
 		})
 	}
 }

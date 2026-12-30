@@ -100,3 +100,39 @@ func TestTimingCatalogReadsEarlierRunsAndRejectsInconsistentMeasurements(t *test
 		}
 	}
 }
+
+func TestCompletedTimesIncludeLastVisitAndIgnoreLateEvents(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now().UTC()
+		a := newRunActivity(t.Context(), review.Config{Team: 8}, true, start)
+		time.Sleep(time.Second)
+		a.stage("review")
+		time.Sleep(3 * time.Second)
+		a.stage("synthesis")
+		time.Sleep(1200 * time.Millisecond)
+		a.stage("review")
+		clock := time.Now().UTC()
+		time.Sleep(4 * time.Second)
+		end := time.Now().UTC()
+		for _, bad := range []struct {
+			start *time.Time
+			end   time.Time
+		}{
+			{nil, end}, {&start, clock.Add(-time.Nanosecond)}, {&clock, end}, {&end, end},
+		} {
+			if a.completedTimes(bad.start, bad.end) != nil {
+				t.Fatal("accepted an inconsistent clock")
+			}
+		}
+		want := []stageTime{{"access", 1000, 1}, {"review", 7000, 2}, {"synthesis", 1200, 1}}
+		got := a.completedTimes(&start, end)
+		if !slices.Equal(got, want) || a.snapshot().StageTimes[1].MS != 3000 {
+			t.Fatalf("closing a stage changed live measurements or lost time: %+v", got)
+		}
+		time.Sleep(2 * time.Second)
+		a.stage("verify")
+		if !slices.Equal(got, want) || a.completedTimes(&start, end) != nil {
+			t.Fatal("late event changed saved times or extended the run")
+		}
+	})
+}
