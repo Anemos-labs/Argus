@@ -67,6 +67,16 @@ update it through your normal trusted workflow. Argus never fetches them
 or substitutes your current branch. Reinstall the CLI if it predates
 `--head`.
 
+### Test the latest push
+
+Open [**Since the previous review**](review-workflow.md#after-another-push)
+and choose **Copy test command**. Run it in your checkout to list tests
+for the difference between the two reviewed commits, including edits
+you undid. The command uses the earlier PR commit as `--base`, the newer
+one as `--head` and adds `--tests`. It doesn't run the tests.
+
+For the full PR, use **Copy local check** under **Revision and map**.
+
 ## Choose tests to run first
 
 `argus check` suggests a starting order. For just the test plan, use

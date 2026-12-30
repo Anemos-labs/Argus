@@ -60,6 +60,7 @@ func (s *ReviewSources) searchFailure(issue string, n int) {
 }
 
 type reviewContext struct {
+	updated   map[string]bool
 	decisions []decisionHint
 	included  map[int64]bool
 	merged    map[int64]mergedContext

@@ -535,6 +535,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 	runner.Stage, runner.MapProgress, runner.Targets = activity.stage, activity.graph, activity.targets
 	runner.Cfg.Activity = activity.observe
 	runner.PolicyCurrent = func() bool { return s.currentPolicy(p, j.ID) }
+	runner.Previous = previousRevision(s.db.Runs, s.db.run(j.ID))
 	if cfg.MergedDiscussions {
 		runner.PriorReviews = func(baseRef string, restricted bool) []review.PriorReview {
 			s.mu.Lock()
@@ -600,6 +601,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 }
 
 func withholdUnverifiedResults(o *review.Outcome) {
+	o.SinceReview = nil
 	o.CheckDecision = nil
 	o.DiscussionGate = nil
 	o.Findings = nil

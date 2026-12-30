@@ -31,7 +31,7 @@ Before starting, check the time limit, provider and GitHub audience. Heimdallm s
 
 1. In **Overview**, choose a project in **Review queue**. Pick a category or sort by time. Counts overlap because one PR can have both an unmet rule and a high severity finding. The activity date range below the queue only affects historical metrics.
 2. Select a PR. **Finding rule** shows which issues could block the check. Start with the first shortcut under a failed check. For a strict check, open [unconfirmed locations](evidence.md#large-changes) to see how many reviewers agreed. A passing result covers one revision. GitHub branch rules determine whether that check blocks a merge.
-3. For multiple findings, combine search with a severity and, where available, a private rating or GitHub discussion status. **Compare revisions** adds a separate filter for changes since the prior report. **Clear finding filters** resets all of them. A missing finding or a resolved conversation alone cannot establish that the underlying issue is fixed.
+3. For multiple findings, combine search with a severity and, where available, a private rating or GitHub discussion status. **Compare findings** adds a separate filter for changes since the prior report. **Clear finding filters** resets all of them. A missing finding or a resolved conversation alone cannot establish that the underlying issue is fixed.
 4. Use **Next PR** or **Previous PR** to move within that queue. If a PR leaves the queue during a refresh, return to **Review queue** to see the remaining matches. The console keeps these choices in memory for this visit. Selecting a different organization starts a new view.
 
 **Discussions** includes PRs that needed replies or resolutions when Argus ran the check, even if the latest review posted no comments. **At check** covers the whole PR. **Last sync** covers the threads linked to that report. If every thread is resolved but a reason was missing, check [how to reply](review-trust.md#replying-to-a-finding) before rerunning. A resolved thread alone leaves the queue. The full report remains in Reviews.
@@ -41,6 +41,34 @@ Try **Explore sample data → Overview → Discussions**. Open the ledger PR to 
 Open **Dependency map** to follow callers and dependencies. Drag to orbit, scroll to zoom, select the percentage to reset, or use **Expand** for a larger view. **Clusters** groups connected files. The map samples static links and can miss dynamic calls.
 
 **Explore sample data** opens a read-only workspace. Choose Light, Dark or System from the theme menu, inside the navigation drawer on a phone. Only your theme and sidebar choices persist in browser storage.
+
+## After another push
+
+Open **Since the previous review** in the new report. For example, **2 of
+12 files changed · 1 file reverted** means two files in the current PR
+changed again or joined the PR. One other file now matches the base and
+has left the PR. A rename can count as two paths.
+
+- **View changes on GitHub** opens the diff between the two reviewed
+  commits. Later pushes won't change the comparison.
+- **Copy test command** lets you [find tests for that update](local-check.md#test-the-latest-push).
+- **Previous report** opens the earlier review. Use [**Compare findings**](finding-history.md#reading-the-comparison)
+  to check which concerns came up again. A file change alone cannot show
+  that a bug was fixed.
+
+Argus compares the current PR with its last saved review when that
+review covered every file and finished before this one started. Both
+commits must be available in the checkout, with the same target branch
+and common starting point. The new commit must follow the previous one.
+If the comparison is missing, for example after a rebase, the review
+continues as usual. If the previous report expires or you delete it,
+Argus removes the comparison too.
+
+The comparison reads Git metadata locally. The report lists up to eight
+updated paths from the current review. Argus keeps related edits together
+and favors updated groups within the same priority. In a group with both
+earlier and newer edits, it can point reviewers to the updated files by
+number. This adds no older source or past verdicts to their input.
 
 ## Plan fixes
 

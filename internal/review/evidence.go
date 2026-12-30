@@ -303,6 +303,16 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 	if len(source) > maxEvidenceSource || cfg.suppliedOnly() && cfg.Panel && !panelEvidenceFits(cfg, source) {
 		return "", ErrEvidenceDiff
 	}
+	// Preserve space for requested lookups, even in a follow-up review.
+	free := maxEvidenceSource - len(source)
+	if search != nil && search.budget > 0 {
+		free -= search.budget + len(extraHeader)
+	}
+	if hint := cfg.live.updateHint(d); hint != "" && len(hint) <= free {
+		if !cfg.suppliedOnly() || !cfg.Panel || panelEvidenceFits(cfg, hint+source) {
+			source = hint + source
+		}
+	}
 	if cfg.live != nil {
 		cfg.live.record(selection, recurring, 0)
 		for _, id := range decisionIDs {

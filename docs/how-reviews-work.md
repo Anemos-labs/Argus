@@ -9,6 +9,7 @@ Suppose a PR changes a rounding rule in `CalculatePrice`. The change may be one 
 | Question | What Argus does |
 | --- | --- |
 | Just the last commit? | Compares the proposed revision with the [Git merge base](https://git-scm.com/docs/git-merge-base), a common ancestor of the PR and its target branch. This covers the combined changes across commits. Reviewers get the added and removed lines for their assignment. |
+| What changes after a push? | When Argus can [compare the two reviews](review-workflow.md#after-another-push), it gives the latest edits priority among similar groups of files. The full PR stays in scope. Every reviewer makes a fresh assessment. |
 | What about files outside the diff? | Searches the proposed revision for related source, tests and docs. The service reads Git objects. Each isolated reviewer gets [selected excerpts](briefing.md) with file names and line numbers. |
 | Can Argus find a test that never mentions my function? | Yes. It can [follow links](briefing.md#how-argus-finds-tests) from an edit through other files to a test. It reads selected lines. It doesn't run your tests. |
 | Do reviewers see related edits together? | Argus tries to put a changed function and its edited caller or test in the same pass. Large edits can still split. [Preview the groups](local-check.md#see-which-edits-reviewers-read-together) and follow links across passes. |

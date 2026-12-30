@@ -191,7 +191,7 @@ test('comparison and discussion filters work together and can be cleared indepen
   }});
   await navigate(page,'reviews/saved');
   await role(page,'View open findings').click();
-  await role(page,'Compare revisions').click();
+  await role(page,'Compare findings').click();
   await page.getByRole('button',{name:/Same anchor/}).click();
   await page.getByText(/No findings match both filters/).waitFor();
   await page.getByLabel('Filter findings by GitHub discussions').selectOption('all');

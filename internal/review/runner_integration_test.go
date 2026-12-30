@@ -612,6 +612,10 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 	app.HTTP = server.Client()
 	var logs bytes.Buffer
 	runner := Runner{Cfg: cfg, App: app, Memory: s, Log: slog.New(slog.NewJSONHandler(&logs, nil))}
+	if tc.change == "follow-up" {
+		runner.Cfg.ReportPrivate = true
+		runner.Previous = &ReviewRevision{ID: "prior-run", Repo: pipelineRepo, Number: tc.number, BaseRef: "main", Base: a.h.fork, Head: a.h.head}
+	}
 	earlierHead, earlierLine, includeMerged := a.earlierReview()
 	if includeMerged || tc.change == "current-context" {
 		runner.Cfg.ReportPrivate, runner.Cfg.DiscussionContext = true, true
@@ -684,6 +688,16 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 	} else {
 		out = runner.Run(t.Context(), job)
 	}
+	if tc.change == "follow-up" {
+		u := out.SinceReview
+		if u == nil || u.From != a.h.head || u.Files != 3 || u.Changed != 2 || u.Dropped != 0 ||
+			!slices.Contains(u.Paths, "test_old.py") || !slices.Contains(u.Paths, "test_quota.py") ||
+			len(u.Paths) != 2 || out.Coverage == nil || out.Coverage.Verified != 3 {
+			t.Fatalf("expected both sides of the rename and full PR coverage, got %+v, %+v", u, out.Coverage)
+		}
+	} else if out.SinceReview != nil {
+		t.Error("first review included changes from a different run")
+	}
 	if len(stages) < 2 || stages[0] != "github" || stages[1] != "checkout" || slices.Contains(stages, "fetch") {
 		t.Fatalf("expected separate GitHub setup and Git checkout stages, got %v", stages)
 	}
@@ -717,6 +731,9 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 			t.Fatal("fake reviewer never received the review input")
 		}
 		text := string(body)
+		if tc.change == "follow-up" && (!strings.Contains(text, "since the previous review") || strings.Contains(text, a.h.head)) {
+			t.Error("expected a hint without the previous revision in the reviewer input")
+		}
 		if tc.number == 7 && (!strings.Contains(text, "assert VISIBLE") || strings.Contains(string(public), "assert VISIBLE")) {
 			t.Error("the indirect test belongs only in the reviewer input")
 		}
@@ -924,6 +941,7 @@ func TestRunnerLocalPipeline(t *testing.T) {
 		{"one-vote-strict-first", "all-strict", 7, "old-thread-minority", "completed", "action_required", false},
 		{"stricter-project", "all", 7, "", "completed", "failure", true},
 		{"policy-needs-new-tests", "high", 8, "", "completed", "failure", true},
+		{"follow-up-rename", "high", 8, "follow-up", "completed", "failure", true},
 		{"actual-test-change", "all", 9, "", "completed", "success", false},
 		{"one-file-withheld", "all", 10, "no-findings", "partial", "neutral", false},
 		{"partial-with-blocking-finding", "all", 10, "", "partial", "failure", true},

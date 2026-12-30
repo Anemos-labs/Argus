@@ -61,6 +61,7 @@ Under **Edit context**, let reviewers [check maintainer replies](docs/briefing.m
 
 - [**Open PRs**](docs/github-inbox.md#find-prs-that-need-a-review) shows what changed, [why a review hasn’t started](docs/github-inbox.md#why-hasnt-a-review-started) and when Argus expects to check again. Browsing costs no model credits.
 - **Ctrl+K** or **⌘ K** finds a PR, file or line. Open a report to [inspect the evidence](docs/review-workflow.md#reading-a-report) or [compare stage times](docs/operations.md#compare-review-stages).
+- After a push, open [**Since the previous review**](docs/review-workflow.md#after-another-push) to see the latest edits and find tests for just that update. Argus still reviews the full PR.
 - [**Reviews → Findings**](docs/finding-history.md#find-a-saved-finding) brings together confirmed findings, open discussions and private follow-ups.
 
 <a name="try-a-policy-before-saving"></a>

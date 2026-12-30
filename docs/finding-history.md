@@ -61,9 +61,10 @@ between two matches. Overlapping or incomplete reviews, changes to the
 [review scope or settings](#selecting-the-earlier-review), or competing
 observations at either location break the link.
 
-Use **Compare revisions** to see what changed since the previous comparable
-commit, including findings that disappeared. The earlier matches list can
-span more reviews. Neither view proves the underlying behavior is the same.
+**Compare findings** shows which findings appeared, repeated or went
+missing since the previous comparable commit. **Seen before** can span
+more reviews. A missing finding doesn't prove a fix. To see the actual
+edits, open [**Since the previous review**](review-workflow.md#after-another-push).
 
 ## See earlier findings on a file
 

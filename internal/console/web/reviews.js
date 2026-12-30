@@ -21,7 +21,7 @@ import {measuredTokens, reportedCost, dollars, observedCost} from './usage.js';
 import {attemptsButton} from './prusage.js';
 import {fixPlan} from './fixplan.js';
 import {reviewSources} from './reviewcontext.js';
-import {localComparison} from './localreport.js';
+import {localComparison, reviewUpdate} from './localreport.js';
 import {state, running, elapsed, runDuration, runName, needsAttention, closedPR, archived, latestSet,
   pullLabel, canDelete, deleteRun, runBadge, reviewTable} from './reviewtable.js';
 
@@ -683,6 +683,7 @@ export function reviewDetail(ctx, id, query) {
   const disclosure = discussions.entries.size>0 && h('details','panel discussion-details',
     h('summary','', 'Review details, code context and usage'),details,usage);
   const outcome = !active && run.number>0 && reviewOutcome(run,newer,{
+    update:reviewUpdate(ctx,run),
     findings:findingList, blocking:filter.blocking, concerns, rules, safety, gate, check, shortfall, canRerun, timing,
     omissions,inlineGaps:gaps?.inline,sources,sourceLabel:context?.label,coverage:run.coverage?.parallel && coverage, details:disclosure || details
   },ctx.view);

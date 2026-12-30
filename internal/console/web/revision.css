@@ -153,6 +153,23 @@
 .outcome-jumps .icon {color:var(--muted)}
 .outcome-jumps .check-cause {background:var(--raised);color:var(--text);font-weight:650}
 .outcome-jumps .check-cause .icon:first-child {color:var(--gold)}
+.outcome .review-update {border-top:1px solid var(--rule);font-size:13px;color:var(--soft);margin:0}
+.outcome .review-update>summary {
+  width:100%;padding:12px var(--pad);font-weight:620;color:var(--text);outline-offset:-3px
+}
+.outcome .review-update>summary:is(:hover,:focus-visible) {color:var(--gold);background:var(--raised)}
+.review-update summary span {margin-left:12px;font-weight:500;color:var(--soft)}
+.outcome .review-update>.stack {padding:3px var(--pad) var(--pad);gap:11px}
+.review-update ul {margin:0;padding:0;list-style:none;border-left:2px solid var(--gold)}
+.review-update li {padding:3px 12px}
+.review-update code {font-size:12px;overflow-wrap:anywhere}
+.review-update strong {color:var(--text)}
+.command-source {flex:1 1 auto;min-width:0}
+.command-source[open] {flex-basis:100%}
+.command-source code {display:block;margin-top:5px}
+@media(max-width:560px) {
+  .review-update summary span {display:block;margin:4px 0 0 15px}
+}
 .outcome-jumps button:is(:hover,:focus-visible) {color:var(--gold);background:var(--raised)}
 .check-comparison {border-top:1px solid var(--rule);color:var(--soft);font-size:13px}
 .check-comparison summary {padding:11px var(--pad);font-weight:600;cursor:pointer}
