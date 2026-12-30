@@ -15,6 +15,23 @@ The dashboard should answer three questions in order.
 
 Try **Explore sample data** and open the first report from the queue. Filter by severity, clear the filter, and follow the unmet rule. The preview uses local examples. It makes no review requests and offers no publication or rating actions.
 
+## Trying project settings
+
+Open **Projects**, choose a repository and expand **How this policy works**. A private project offers examples such as a draft, a new PR and a fork. Every public PR needs manual approval. The preview explains the saved policy. GitHub access, author, current commits and available capacity still need verification for a real request.
+
+In **Edit settings**, use the section shortcuts to move between options. **Policy preview** follows your edits. Select **Preview** on narrow screens. No model runs, GitHub writes or settings changes occur while you explore the examples.
+
+| Section | What to try |
+| --- | --- |
+| Triggers | Compare a new PR with an existing PR on the first automatic scan. Check the shared daily limit for automatic starts and signed commands. |
+| Models | Compare depth, workers, time limits and billing. Heimdallm has a per-review budget. Requests already in flight can exceed it. |
+| GitHub | Choose whether restricted reviews may post comments. Separately, choose the [merge check threshold](review-trust.md#enforcing-a-check-on-github) and decide whether unconfirmed concerns should also block. |
+| Rules | Require a companion file, flag a path for manual review or change the code map and memory settings. |
+
+Under **Rules**, select **Source → tests**, choose **Add rule** and expand **Test these rules on sample paths**. Put `src/cart.ts` under **Added or modified paths**. Select **Test paths** to see the missing requirement. Add `tests/cart.test.ts` on a second line and test again. Moving that test path to **Removed paths** makes the requirement fail again. The console sends only the draft path rules and example names to the local evaluator. It opens no files and saves no examples.
+
+Dots mark edited sections. **Save settings** applies all sections together. Closing the editor with pending edits offers **Keep editing** or **Discard changes**. Examples and sample paths are temporary.
+
 ## Evidence behind the layout
 
 These references describe other products and individual experiences. They suggest tasks to test in Argus. They do not measure success for Argus users.
@@ -23,6 +40,8 @@ These references describe other products and individual experiences. They sugges
 - [CodeRabbit's status check](https://docs.coderabbit.ai/pr-reviews/status-check) distinguishes whether the reviewer finished from what it found. Argus shows the check conclusion and links to the rule, coverage or findings that need attention.
 - [A request to recover older Bugbot issues](https://forum.cursor.com/t/way-to-view-previously-reported-issues/164823) and [a report of premature resolution](https://forum.cursor.com/t/bugbot-appears-to-resolve-prior-inline-findings-after-an-unrelated-commit/154401) point to the risk of losing earlier discussions. Argus keeps old reports available and labels their revision.
 - [GitLab appearance preferences](https://docs.gitlab.com/user/profile/preferences/) and [a request for a lighter dashboard](https://forum.cursor.com/t/light-mode-option-for-the-cursor-com-dashboard-page/99815) informed the visible theme menu. Theme and sidebar choices are local to the browser. Queries and project selections stay out of browser storage.
+- [CodeRabbit's settings preview](https://docs.coderabbit.ai/configuration/web-app) and [a report of surprising Bugbot triggers](https://forum.cursor.com/t/bugbot-not-automatically-reviewing-prs/172753) informed the saved and draft examples. [GitLab CI Lint](https://docs.gitlab.com/ci/yaml/lint/) shows the value of checking a sample before applying a policy.
+- [Shopify's save bar](https://shopify.dev/docs/api/app-bridge-library/apis/save-bar) and [a GitHub report of lost edits](https://github.com/orgs/community/discussions/118994) informed the unsaved indicator and discard confirmation.
 
 ## Product references
 
