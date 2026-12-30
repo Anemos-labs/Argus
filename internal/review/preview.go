@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/policy"
 	"github.com/anemos-labs/argus/internal/webhook"
 )
@@ -22,12 +23,13 @@ type ChangePreview struct {
 	Omissions         []ReviewOmission `json:"omissions"`
 	Requirements      []policy.Failure `json:"requirements"`
 	RemovedTests      int              `json:"removedTests"`
+	Context           *ContextPreview  `json:"context,omitempty"`
 }
 
 // PreviewChange uses the same admission, path screening and grouping code
 // as a live PR. No provider, installation, saved policy or human attestation
 // participates. A local preview has no ability to pass a check.
-func PreviewChange(ctx context.Context, dir, base, head string, d changes.Diff) ChangePreview {
+func PreviewChange(ctx context.Context, dir, base, head string, d changes.Diff, after codemap.ScanReport) ChangePreview {
 	out := Outcome{Head: head}
 	(&Runner{}).checkRequirements(ctx, dir, base, webhook.Job{}, &out, d)
 	p := ChangePreview{
@@ -48,10 +50,13 @@ func PreviewChange(ctx context.Context, dir, base, head string, d changes.Diff) 
 		p.Omissions = append(p.Omissions, gaps.Omissions...)
 		return p
 	}
-	_, parallel := planPasses(d, batchPathBytes)
+	passes, parallel := planPasses(d, batchPathBytes)
 	_, standard := planPasses(d, 0)
 	p.StandardPasses, p.ParallelPasses = standard.Planned, parallel.Planned
 	p.Trimmed, p.Excluded = parallel.ContextTrimmed, parallel.Excluded
 	p.Omissions = append(p.Omissions, parallel.Omissions...)
+	if len(passes) > 0 {
+		p.Context = previewContext(ctx, dir, head, d, passes, after)
+	}
 	return p
 }

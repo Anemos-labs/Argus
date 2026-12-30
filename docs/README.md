@@ -7,6 +7,7 @@
 | I want to… | Where to start |
 | --- | --- |
 | Pick tests before committing | [Local CLI](local-check.md) and [Repository scan](repository-scan.md) |
+| Check which files can inform a review | [Preview context locally](local-check.md#preview-review-context) and [write project guidance](briefing.md#project-guidance) |
 | Find who calls a file | [Code map](codemap.md) and [C# projects](codemap-dotnet.md) |
 | Review an open PR | [First review](first-review.md#review-a-real-pr) and [PR picker](github-inbox.md) |
 | Check whether a run is stuck | [Live progress](operations.md#why-is-my-review-taking-so-long) and [review history](review-workflow.md#finding-a-previous-review) |

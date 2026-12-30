@@ -1,0 +1,99 @@
+package review
+
+import (
+	"context"
+
+	"github.com/anemos-labs/argus/internal/briefing"
+	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/codemap"
+)
+
+// ContextPreview is local only. A check can show a developer what the
+// automatic selector found without saving the source, asking a model for
+// more context or claiming to know what a particular provider will receive.
+type ContextPreview struct {
+	Searchable  int           `json:"searchable"`
+	Limited     bool          `json:"limited,omitempty"`
+	Unavailable bool          `json:"unavailable,omitempty"`
+	Passes      []ContextPass `json:"passes"`
+}
+
+type ContextPass struct {
+	Number   int             `json:"number"`
+	Files    int             `json:"files"`
+	Excerpts []briefing.Span `json:"excerpts"`
+	Limited  bool            `json:"limited,omitempty"`
+}
+
+// Reuse the local scan instead of building another map. Only direct edges
+// touching this sample can affect focus. The local map may be more complete
+// than the live PR map, which can use a newer base and a smaller sample.
+func previewLinks(after codemap.ScanReport, sample []changes.Diff) (codemap.Report, bool) {
+	const maxLinks = 512
+	m := codemap.Report{Head: after.Base}
+	edited := map[string]bool{}
+	for _, pass := range sample {
+		for _, f := range pass.Files {
+			edited[f.Path] = true
+		}
+	}
+	seen := map[string]bool{}
+	for _, target := range after.Files {
+		for _, caller := range target.Callers {
+			src := after.Files[caller]
+			if !edited[target.Path] && !edited[src.Path] {
+				continue
+			}
+			if len(m.Links) == maxLinks {
+				return m, true
+			}
+			m.Links = append(m.Links, codemap.Link{From: src.Path, To: target.Path, Kind: "local"})
+			for _, f := range []codemap.ScanFile{src, target} {
+				if !seen[f.Path] {
+					seen[f.Path] = true
+					if f.Test {
+						m.TestPaths = append(m.TestPaths, f.Path)
+					} else {
+						m.ImpactedPaths = append(m.ImpactedPaths, f.Path)
+					}
+				}
+			}
+		}
+	}
+	return m, after.Partial
+}
+
+func previewContext(ctx context.Context, dir, head string, diff changes.Diff, passes []changes.Diff, after codemap.ScanReport) *ContextPreview {
+	const maxPasses = 3
+	unavailable := func() *ContextPreview { return &ContextPreview{Unavailable: true, Passes: []ContextPass{}} }
+	if after.Base != head {
+		return unavailable()
+	}
+	sample := passes[:min(maxPasses, len(passes))]
+	r := reviewContext{}
+	r.scope(diff, passes)
+	out := ContextPreview{Passes: []ContextPass{}}
+	m, limited := previewLinks(after, sample)
+	for i, d := range sample {
+		pass := ContextPass{Number: i + 1, Files: len(d.Files), Excerpts: []briefing.Span{}}
+		if d.OmitExcerpts || len(d.Context) > maxEvidenceDiff {
+			pass.Limited = true
+			out.Passes = append(out.Passes, pass)
+			continue
+		}
+		if err := r.open(ctx, dir, head, nil, &m); err != nil {
+			return unavailable()
+		}
+		focus, impact := r.focus(d, &m, 3<<10)
+		selected, err := r.library.Related(ctx, focus, currentBudget(d, "", "", impact))
+		if err != nil {
+			return unavailable()
+		}
+		pass.Excerpts = append(pass.Excerpts, selected.Spans...)
+		pass.Limited = selected.Limited
+		out.Passes = append(out.Passes, pass)
+	}
+	out.Limited = limited || r.counts.Limited
+	out.Searchable = r.counts.Searchable
+	return &out
+}

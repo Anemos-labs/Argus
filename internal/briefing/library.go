@@ -112,6 +112,7 @@ func OpenLibrary(ctx context.Context, dir, head string, priority []string, ignor
 	for _, name := range priority {
 		selectFile(name)
 	}
+	prioritizeGuides(priority, candidates, selectFile)
 	for _, f := range candidates {
 		selectFile(f.name)
 	}

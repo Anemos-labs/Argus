@@ -96,7 +96,8 @@ func (l *Library) Resolve(ctx context.Context, queries []Lookup, prior []Span, b
 			continue
 		}
 		if q.Path != "" {
-			if f := l.byPath[q.Path]; f != nil {
+			// Scoped guides are eligible only through automatic selection.
+			if f := l.byPath[q.Path]; f != nil && !isGuide(f.name) {
 				results[i] = []candidate{{location: location{f: f, offset: lineOffset(f.data, q.Line), kind: category(f.name, false)}}}
 			}
 			continue
@@ -104,6 +105,9 @@ func (l *Library) Resolve(ctx context.Context, queries []Lookup, prior []Span, b
 		for _, f := range l.files {
 			if err := ctx.Err(); err != nil {
 				return Selection{}, 0, err
+			}
+			if isGuide(f.name) {
+				continue
 			}
 			if pos, quality := lookupMatch(f, q.Symbol, prior); pos >= 0 {
 				results[i] = append(results[i], candidate{location{f: f, offset: pos, kind: category(f.name, false)}, quality})

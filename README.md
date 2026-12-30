@@ -20,7 +20,7 @@ Run `go install ./cmd/argus` from this checkout. Then run any of these commands 
 
 | Goal | Command |
 | --- | --- |
-| See affected tests and callers for tracked edits | `argus check` |
+| See affected tests, callers and [nearby guidance](docs/local-check.md#preview-review-context) for tracked edits | `argus check` |
 | Check exactly what you staged | `argus check --staged` |
 | Review committed changes since branching from main | `argus check --base main` |
 | Find import loops, identical files and missing test links across HEAD | `argus scan` |

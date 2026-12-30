@@ -53,6 +53,33 @@ deletion. Each route belongs to one revision. Argus prefers a route in the
 proposed files and searches up to three links away. Static links suggest
 where to test. They cannot establish which behavior a test exercises.
 
+## Preview review context
+
+Run `argus check --staged` after staging a change. In this example, one
+price edit brought in the checkout caller, a test, a nearby guide and a
+pricing document. The numbers after each path are inclusive line ranges
+in the selected revision.
+
+```text
+Context preview  ·  Parallel passes 1/1  ·  6 searchable files
+  Edited code    shop/price.ts:1
+  Related code   shop/checkout.ts:1-2
+  Test           tests/price.test.ts:1-2
+  Guidance       shop/AGENTS.md:1-2
+  Documentation  docs/pricing.md:1-2
+```
+
+Check the listed ranges if a requirement seems easy to miss. Keep
+[project guidance](briefing.md#project-guidance) near the code it describes
+and use the names of affected functions in relevant docs. A newly edited
+guide goes into the change itself.
+
+The preview samples the first three parallel passes with the local map and
+the automatic selector. It shows candidates before a provider can ask for
+more context. A live review can have different pass boundaries, project
+exclusions, map hints or space reserved for history and discussions.
+Missing optional context leaves the review gap exit code unchanged.
+
 ## Read the report
 
 - **Review gaps** point to binary files, unsupported types, size limits
@@ -94,6 +121,7 @@ Treat reports as project data. They include paths and Git IDs.
 | `head`, `mergeBase` | Real commit IDs when available |
 | `beforeTree`, `afterTree` | Compared tree IDs. Temporary trees can disappear when the command exits. |
 | `review` | Inventory, pass estimates, up to 100 named omissions and any supply checks. Absent for a scan or empty comparison. |
+| `review.context` | Optional search count, limits and sampled passes. Each `excerpts` entry contains a kind, path and line range. Source text stays out of the report. |
 | `changes`, `tests`, `callers`, `checks` | Paths, routes and local observations. A route marked `previous` comes from the earlier tree. |
 | `map`, `files` | Map coverage and limits. A full scan includes eligible files. Each `callers` index in a file points to a zero-based position in that list. |
 

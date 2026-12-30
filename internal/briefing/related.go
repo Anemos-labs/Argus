@@ -14,6 +14,7 @@ import (
 // improve ranking but cannot add a file to the screened revision.
 type Focus struct {
 	Patch     changes.Diff
+	Changed   []string // admitted edits across all passes, including this assignment
 	Neighbors []string
 	Tests     []string
 }
@@ -63,6 +64,11 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 		offset := lineOffset(f.data, target.Lines[0][0])
 		group["changed"] = append(group["changed"], candidate{location: location{f: f, offset: offset, kind: "changed"}})
 	}
+	guidance, err := l.guidance(ctx, focus, terms, assigned)
+	if err != nil {
+		return nil, err
+	}
+	group["guidance"] = guidance
 	type hit struct{ index, offset, quality, strength int }
 	hits := make([][]hit, len(l.files))
 	frequency := make([]int, len(terms))
@@ -70,7 +76,7 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if assigned[f.name] {
+		if assigned[f.name] || isGuide(f.name) {
 			continue
 		}
 		for j, term := range terms {
@@ -81,7 +87,7 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 		}
 	}
 	for i, f := range l.files {
-		if assigned[f.name] {
+		if assigned[f.name] || isGuide(f.name) {
 			continue
 		}
 		best, score, offset := 0, 0, 0
@@ -129,8 +135,8 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 	return group, ctx.Err()
 }
 
-// Related alternates between edits, callers or dependencies, tests, and
-// documentation. Many changes or many callers cannot crowd out every test.
+// Related alternates between edits, callers or dependencies, tests, local
+// guidance and docs. Many changes or callers cannot crowd out every test.
 func (l *Library) Related(ctx context.Context, focus Focus, budget int) (Selection, error) {
 	if err := ctx.Err(); err != nil {
 		return Selection{}, err
@@ -146,7 +152,7 @@ func (l *Library) Related(ctx context.Context, focus Focus, budget int) (Selecti
 	share := min(2800, max(768, b.limit/6))
 	for more := true; more; {
 		more = false
-		for _, k := range []string{"changed", "source", "test", "docs"} {
+		for _, k := range []string{"changed", "source", "test", "guidance", "docs"} {
 			list := groups[k]
 			if len(list) == 0 {
 				continue

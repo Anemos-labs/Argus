@@ -93,6 +93,47 @@ func more(b *strings.Builder, n int) {
 	}
 }
 
+func contextPreview(b *strings.Builder, c *review.ChangePreview) {
+	p := c.Context
+	if p == nil {
+		return
+	}
+	if p.Unavailable {
+		b.WriteString("\nContext preview unavailable. The pass estimate still applies.\n")
+		return
+	}
+	labels := map[string]string{"changed": "Edited code", "source": "Related code", "test": "Test", "docs": "Documentation", "guidance": "Guidance"}
+	fmt.Fprintf(b, "\nContext preview  ·  Parallel passes %d/%d  ·  %s\n", len(p.Passes), c.ParallelPasses, count(p.Searchable, "searchable file"))
+	n := 0
+	limited := p.Limited
+	for _, pass := range p.Passes {
+		limited = limited || pass.Limited
+		for _, excerpt := range pass.Excerpts {
+			n++
+			if n > rows {
+				continue
+			}
+			where := fmt.Sprintf("%s:%d", excerpt.Path, excerpt.Start)
+			if excerpt.End > excerpt.Start {
+				where += fmt.Sprintf("-%d", excerpt.End)
+			}
+			prefix := ""
+			if len(p.Passes) > 1 {
+				prefix = fmt.Sprintf("Pass %d  ·  ", pass.Number)
+			}
+			fmt.Fprintf(b, "  %s%-13s  %s\n", prefix, labels[excerpt.Kind], where)
+		}
+	}
+	more(b, n)
+	if n == 0 {
+		b.WriteString("  No optional excerpts selected for this sample.\n")
+	}
+	if limited {
+		b.WriteString("  Map, search or excerpt limits affected this sample.\n")
+	}
+	b.WriteString("  Local selection only. Project settings and model requests can change it.\n")
+}
+
 func impacts(b *strings.Builder, title string, items []localcheck.Impact) {
 	if len(items) == 0 {
 		return
@@ -174,6 +215,7 @@ func render(r localcheck.Report) string {
 		if len(r.Tests) == 0 {
 			fmt.Fprintf(&b, "\nNo related tests found within %d links. Check coverage manually.\n", r.Depth)
 		}
+		contextPreview(&b, r.Review)
 	}
 	m := r.Map
 	fmt.Fprintf(&b, "\nStatic map  ·  %s  ·  %s", count(m.Files, "file"), count(m.Links, "link"))

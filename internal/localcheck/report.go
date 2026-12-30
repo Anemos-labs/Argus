@@ -128,13 +128,15 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 		if err != nil {
 			return Report{}, errGit
 		}
-		preview := review.PreviewChange(ctx, s.private.dir, s.base, s.target, diff)
-		r.Review = &preview
-		r.Gaps = r.Gaps || !preview.InventoryComplete || preview.Binary != 0 || preview.Excluded != 0 || preview.Paths == 0
 	}
 	maps, err := codemap.ScanRevisions(ctx, s.private.dir, s.base, s.target)
 	if err != nil {
 		return Report{}, errors.New("could not build a local source map from the selected Git objects")
+	}
+	if req.Scope != Scan {
+		preview := review.PreviewChange(ctx, s.private.dir, s.base, s.target, diff, maps.After)
+		r.Review = &preview
+		r.Gaps = r.Gaps || !preview.InventoryComplete || preview.Binary != 0 || preview.Excluded != 0 || preview.Paths == 0
 	}
 	r.populate(maps, diff)
 	return r, ctx.Err()
