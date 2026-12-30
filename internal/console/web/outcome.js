@@ -49,6 +49,8 @@ function verdict(run,newer,urgent) {
       'This check passed with findings below the threshold. Review the remaining findings.', 'blue'];
   }
   if (run.findings?.length || run.unsavedFindings || run.unresolved) return ['Review the evidence',next,urgent?'orange':'blue'];
+  if (!Array.isArray(run.findings)) return [run.gateConclusion==='success'?'Merge check passed':'Review finished',
+    'Finding details are unavailable. Check the reviewed revision and coverage before relying on this report.','neutral'];
   if (run.gateConclusion==='success') return ['Merge check passed','This result covers the reviewed revision. Check the other branch requirements on GitHub.','green'];
   return ['Review finished','Argus recorded no findings. Check coverage and the latest GitHub revision.','neutral'];
 }

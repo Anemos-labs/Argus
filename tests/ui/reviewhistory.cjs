@@ -25,6 +25,102 @@ const remove = locator => locator.getByRole('button',{name:/^Delete run for /});
 const confirmation = page => page.getByRole('dialog',{name:'Delete run?',exact:true});
 const action = id => ({method:'POST',target:'/api/projects/p1/runs/'+encodeURIComponent(id)+'/delete',data:{confirm:id}});
 
+test('history search matches exact PR references, distinguishes saved evidence and reaches older matches',async t=>{
+  const state=history(
+    run('current',12,1,{gateConclusion:'success',unresolved:10,unconfirmed:[{path:'ui/checkout.js',line:82}]}),
+    run('similar',120,2,{gateConclusion:'action_required',unresolved:2}),
+    run('other',12,3,{projectId:'p2',repo:'Atlas/client',findings:null}),
+    run('limited',124,4,{gateConclusion:'failure',unsavedFindings:3,findings:[{severity:'high',title:'Repeated request'}]}),
+    run('earlier',12,5,{findings:[{severity:'medium',title:'Stale retry'}]}));
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'reviews');
+  const search=page.getByLabel('Search runs');
+  await search.fill('#12');
+  assert.deepEqual(await ids(page),['current','other']);
+  await row(page,'current').getByText('0 confirmed',{exact:true}).waitFor();
+  await row(page,'current').getByText('10 unconfirmed',{exact:true}).waitFor();
+  assert.equal(await row(page,'other').locator('td').nth(2).innerText(),'—');
+  for (const term of ['https://github.com/Lyra/merchant/pull/12/files?diff=split#work','LYRA/MERCHANT#12','merchant #12','ui/checkout.js:82']) {
+    await search.fill(term);
+    assert.deepEqual(await ids(page),['current']);
+    assert.equal(new URL(page.url()).hash,'#/reviews');
+  }
+  await search.fill('stale retry');
+  await role(page,'View all history').click();
+  assert.deepEqual(await ids(page),['earlier']);
+  assert.equal(await search.inputValue(),'stale retry');
+  await role(page,'Clear filters').click();
+  const outcome=page.getByLabel('Outcome',{exact:true});
+  for (const [value,expected] of [['unconfirmed',['current','similar']],['action',['similar']],['passed',['current']],['failed',['limited']]]) {
+    await outcome.selectOption(value);
+    assert.deepEqual(await ids(page),expected);
+  }
+  assert.match(await row(page,'limited').locator('td').nth(2).innerText(),/1 saved.*3 more/s);
+  await role(page,'Clear filters').click();
+  await row(page,'other').locator('.row-link').click();
+  await page.getByText(/Finding details are unavailable/).waitFor();
+  await page.getByText(/finding count is unavailable/).waitFor();
+  assert.doesNotMatch(await page.locator('main').innerText(),/recorded no findings|returned no findings/i);
+  assert.deepEqual(calls,[]);
+});
+
+test('history filters stay visible as removable choices on phones and the delete button stays inside the row',async t=>{
+  const state=history(run('first',12,1,{unresolved:3,gateConclusion:'action_required'}),run('next',13,2));
+  const {page,calls}=await session(t,{state,width:375});
+  await navigate(page,'reviews');
+  const toggle=role(page,'Filters');
+  const filters=page.getByLabel('Outcome',{exact:true});
+  assert.equal(await filters.isVisible(),false);
+  assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+  assert.ok((await row(page,'first').boundingBox()).y<400);
+  await toggle.press('Enter');
+  await filters.selectOption('unconfirmed');
+  await page.getByLabel('Date range').selectOption('14');
+  await toggle.click();
+  assert.equal(await filters.isVisible(),false);
+  assert.deepEqual(await ids(page),['first']);
+  await page.evaluate(axe.source);
+  for (const width of [320,375,600]) {
+    await page.setViewportSize({width,height:780});
+    await role(page,'Remove Last 14 days').waitFor();
+    const line=row(page,'first');
+    const bounds=await line.boundingBox(), trash=await remove(line).boundingBox();
+    const open=await line.getByRole('link',{name:/^View /}).boundingBox();
+    assert.ok(trash.x>=bounds.x && trash.x+trash.width<=bounds.x+bounds.width);
+    assert.ok(open.x-trash.x-trash.width>=16);
+    assert.deepEqual(await auditLayout(page),[]);
+  }
+  await role(page,'Remove Unconfirmed concerns').click();
+  assert.equal(new URL(page.url()).hash,'#/reviews?days=14');
+  assert.deepEqual(await ids(page),['first','next']);
+  assert.equal(await toggle.evaluate(el=>el===document.activeElement),true);
+  await page.setViewportSize({width:1360,height:900});
+  assert.equal(await filters.isVisible(),true);
+  assert.equal(await filters.inputValue(),'');
+  assert.equal(await toggle.isVisible(),false);
+  assert.deepEqual(calls,[]);
+});
+
+test('history search survives Back, Forward and Back without persisting the query',async t=>{
+  const state=history(run('first',5,1),run('second',6,2));
+  const {page}=await session(t,{state});
+  await navigate(page,'reviews?status=completed');
+  const search=page.getByLabel('Search runs');
+  await search.fill('merchant');
+  await row(page,'second').locator('.row-link').click();
+  await link(page,'All runs').waitFor();
+  await page.goBack();
+  assert.equal(await search.inputValue(),'merchant');
+  await page.goForward();
+  await link(page,'All runs').waitFor();
+  await page.goBack();
+  assert.equal(await search.inputValue(),'merchant');
+  assert.equal(await page.evaluate(()=>document.activeElement.hash),'#/reviews/second');
+  assert.equal(new URL(page.url()).hash,'#/reviews?status=completed');
+  await page.reload();
+  assert.equal(await search.inputValue(),'');
+});
+
 test('current PRs keep active jobs and maps, history keeps older results without reopening attention', async t => {
   const issue={gateConclusion:'failure'};
   const state=history(

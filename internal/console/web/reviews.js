@@ -9,6 +9,7 @@ import {projectNoteButton} from './knowledge.js';
 import {reviewSafety, replacementReport, pendingSupply, finishedWithGaps, coverageOmissions, checkLabel} from './revision.js';
 import {latestReviews, queueNavigation} from './triage.js';
 import {replacementPasses, runProgress} from './live.js';
+import {matchesRepo, pullReference} from './pullpicker.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
   critical:'red', high:'orange', medium:'amber', low:'blue'};
@@ -50,8 +51,9 @@ const filters = {
   days:[['','All dates'],...reviewRanges],
   status:[['','All statuses'],['active','Running or queued'],['finished','All passes finished'],
     ...['queued','running','completed','failed','partial','canceled','skipped'].map(x=>[x,capitalize(x)])],
-  focus:[['','All outcomes'],['attention','Latest check issues'],['rules','Safeguard failures'],
-    ['supply','Latest supply issues'],['critical','High or critical'],['findings','Any findings'],['usage','Reported usage']]
+  focus:[['','All outcomes'],['attention','Latest check issues'],['supply','Latest supply issues'],
+    ['action','Action required'],['failed','Check failed'],['passed','Check passed'],['rules','Safeguard failures'],
+    ['critical','High or critical'],['findings','Any findings'],['unconfirmed','Unconfirmed concerns'],['usage','Reported usage']]
 };
 
 function validFilter(key,value) {
@@ -123,13 +125,13 @@ function deleteButton(ctx,run) {
 }
 
 // Keep the search term in this tab only, outside the URL and browser storage.
-// A single return trip from a table row can restore the filtered page.
+// The list and the selected report can restore each other on Back and Forward.
 function rememberList(ctx,run,links) {
   if (!ctx?.navigationState || ctx.view?.focus === undefined) return;
   for (const link of links) link.addEventListener('click',event=>{
     if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    const {query,index}=ctx.view;
-    ctx.navigationState.list={id:run.id,path:reviewsPath(ctx.view),query,index};
+    const {query,index,filtersOpen}=ctx.view;
+    ctx.navigationState.list={id:run.id,path:reviewsPath(ctx.view),query,index,filtersOpen};
   });
 }
 
@@ -141,8 +143,10 @@ function runBadge(run) {
 }
 
 function runState(run) {
-  if (archived(run) && !running(run)) return runBadge(run);
   const check = checkLabel(run);
+  if (archived(run) && !running(run)) {
+    return h('div','run-state',runBadge(run),check && h('small','muted',check));
+  }
   if (check && needsAttention(run) && run.status==='completed') {
     return h('div','run-state',badge(check,run.gateConclusion==='failure'?'red':'amber'),muted('Completed'));
   }
@@ -150,13 +154,24 @@ function runState(run) {
     run.gateConclusion === 'success' ? 'green' : 'muted', check));
 }
 
+function findingCount(run) {
+  if (!run.number || running(run)) return muted('—');
+  const saved=run.findings || [];
+  const worst=severity.find(key=>saved.some(f=>findingLevel(f)===key));
+  const extra=run.unsavedFindings>0;
+  const known=Array.isArray(run.findings) && (run.status==='completed' || saved.length || extra);
+  const text=fmt(saved.length)+(extra?' saved':run.unresolved>0?' confirmed':'');
+  const total=worst ? badge(text+' · '+capitalize(worst),tone[worst],false) : muted(known?text:'—');
+  if (!extra && !run.unresolved) return total;
+  return h('div','run-evidence',total,extra && h('small','',fmt(run.unsavedFindings)+' more'),
+    run.unresolved>0 && h('small','',fmt(run.unresolved)+' unconfirmed'));
+}
+
 export function reviewTable(runs,ctx,latest = ctx?.system.pullStatus === true ? latestSet(ctx) : null) {
   const rows = runs.map(run => {
-    const findings = run.findings || [];
-    const worst = severity.find(key => findings.some(f => findingLevel(f) === key));
     const label = run.repo + ' ' + runName(run);
     const link = anchor(runPath(run),label,'row-link');
-    const view = h('a',{class:'icon-button',href:'#/'+runPath(run),'aria-label':'View '+label},icon('right'));
+    const view = h('a',{class:'icon-button',href:'#/'+runPath(run),'aria-label':'View '+label},h('span','','View'),icon('right'));
     rememberList(ctx,run,[link,view]);
     return [
       h('div', 'run-label', h('span', 'mini-icon', icon(run.number ? 'reviews' : 'map')),
@@ -165,9 +180,7 @@ export function reviewTable(runs,ctx,latest = ctx?.system.pullStatus === true ? 
           h('small', 'inline', run.number ? (run.panel ? 'Panel' : capitalize(run.depth)) : 'Index',
             run.head && h('span', 'inline', icon('commit', 13), hash(run.head)),pullLabel(run,latest)))),
       runState(run),
-      !run.number || running(run) ? muted('—') :
-        worst ? badge(fmt(findings.length) + ' · ' + capitalize(worst),tone[worst],false) :
-          muted(run.status==='completed' ? '0' : '—'),
+      findingCount(run),
       runDuration(run), relative(run.createdAt),
       canDelete(ctx,run) ? h('div','run-actions',deleteButton(ctx,run),view) : view
     ];
@@ -220,12 +233,39 @@ function findingEvidence(finding) {
     models.map(name => h('code', '', name)));
 }
 
+function searchText(run) {
+  return [run.repo,runName(run),run.head,run.base,
+    ...(run.findings || []).map(f=>[f.title,f.path,f.category].join(' ')),
+    ...(run.unconfirmed || []).map(item=>item.path+':'+item.line),
+    ...(run.policyFailures || []).map(f=>[f.name,f.path].join(' ')),
+    ...(run.supplyChain || []).map(f=>[f.name,f.path].join(' '))].join(' ').toLowerCase();
+}
+
+// Hash-prefixed numbers and GitHub references identify exactly one PR number.
+// Plain numbers still match commit fragments and path names.
+function searchRuns(term,cache) {
+  if (!term) return ()=>true;
+  const tests=term.split(/\s+/).map(word=>{
+    const ref=pullReference(word);
+    if (ref && (ref.repo || word.startsWith('#'))) return run=>ref.number===run.number && matchesRepo(ref,run);
+    return run=>{
+      if (!cache.has(run)) cache.set(run,searchText(run));
+      return cache.get(run).includes(word);
+    };
+  });
+  return run=>tests.every(test=>test(run));
+}
+
 export function reviews(ctx) {
   const view = ctx.view;
   const historyEnabled = ctx.system.pullStatus === true;
   if (!historyEnabled) view.scope='';
   const latest = latestSet(ctx);
-  const search = h('input', {type:'search', placeholder:'Repository, PR, commit, finding…', 'aria-label':'Search runs', value:view.query || ''});
+  const hint='Search by repository, #number, PR link, commit, finding or file.';
+  const search = h('input', {type:'search', placeholder:'PR, commit or file', 'aria-label':'Search runs',
+    'aria-description':hint,title:hint,
+    autocomplete:'off',autocapitalize:'off',spellcheck:'false',value:view.query || ''});
+  const cache=new Map();
   const failed = latestFailures(latest);
   function choose(key,value) {
     view[key] = value;
@@ -241,33 +281,63 @@ export function reviews(ctx) {
     ctx.update({...reviewFilters(),query:'',index:0});
     document.querySelector('.review-filters input')?.focus({preventScroll:true});
   },'close','small quiet');
-  const toolbar = h('div','filters review-filters',search,control('days','Date range'),
-    control('type','Run type'),control('status','Status'),control('focus','Outcome'),clear);
+  const controls = {days:control('days','Date range'),type:control('type','Run type'),
+    status:control('status','Status'),focus:control('focus','Outcome')};
+  const count=h('span',{'aria-hidden':'true'});
+  const toggle=button(['Filters',count],()=>{
+    view.filtersOpen=!view.filtersOpen;
+    toggle.setAttribute('aria-expanded',String(view.filtersOpen));
+  },'settings','run-filter-toggle');
+  toggle.setAttribute('aria-expanded',String(Boolean(view.filtersOpen)));
+  toggle.setAttribute('aria-controls','run-filters');
+  const applied=h('div','run-filter-tags');
+  const resultCount=h('small',{role:'status'});
+  const toolbar=h('div','filters review-filters',search,toggle,
+    h('div',{id:'run-filters'},Object.values(controls)),applied,h('div','run-filter-result',resultCount,clear));
+  function updateFilters() {
+    const keys=Object.keys(controls).filter(key=>view[key]);
+    count.textContent=keys.length || '';
+    applied.replaceChildren(...keys.map(key=>{
+      const label=controls[key].selectedOptions[0].textContent;
+      const remove=button(label,()=>{
+        controls[key].value='';
+        choose(key,'');
+        toggle.focus();
+      },'close','small');
+      remove.setAttribute('aria-label','Remove '+label);
+      return remove;
+    }));
+    clear.hidden=!view.query && !view.scope && !keys.length;
+  }
   function matches(run) {
     switch (view.focus) {
       case 'attention': return failed.has(run);
+      case 'passed': return run.gateConclusion==='success';
+      case 'failed': return run.gateConclusion==='failure';
+      case 'action': return run.gateConclusion==='action_required';
       case 'rules': return run.policyFailures?.length > 0 || pendingSupply(run);
       case 'supply': return failed.has(run) && pendingSupply(run);
       case 'critical': return run.findings?.some(f => ['high','critical'].includes(f.severity));
-      case 'findings': return run.findings?.length > 0;
+      case 'findings': return run.findings?.length > 0 || run.unsavedFindings>0;
+      case 'unconfirmed': return run.unresolved>0;
       case 'usage': return measuredTokens(run) || reportedCost(run);
       default: return true;
     }
   }
+  const description=h('span');
   const list = h('div', '');
   const size = 15;
   function filter(page = 0) {
     view.query = search.value;
-    const term = search.value.trim().toLowerCase();
-    clear.hidden = !view.query && !Object.keys(filters).some(key=>view[key]);
+    const searched=searchRuns(search.value.trim().toLowerCase(),cache);
+    updateFilters();
     const period = reviewPeriod(view.days);
     view.revalidateAt = period.until;
     let items = ctx.runs.filter(run => period.includes(run) && matches(run) &&
       (view.status==='active' ? running(run) : view.status==='finished' ? run.status==='completed' || finishedWithGaps(run) : !view.status || view.status===run.status) &&
       (!view.type || (run.number ? 'review' : 'map') === view.type) &&
-      [run.repo, runName(run), run.head, ...(run.findings || []).map(f => [f.title,f.path,f.category].join(' ')),
-        ...(run.policyFailures || []).map(f => [f.name,f.path].join(' ')),
-        ...(run.supplyChain || []).map(f => [f.name,f.path].join(' '))].join(' ').toLowerCase().includes(term));
+      searched(run));
+    const inHistory=items.length;
     if (scopes) {
       // Even an earlier or closed revision may still have a job to cancel.
       const subsets = {'':items.filter(run=>!run.number || running(run) || latest.has(run)),
@@ -278,6 +348,13 @@ export function reviews(ctx) {
       }
       items=subsets[view.scope];
     }
+    const scopeDescription=!historyEnabled ? 'Pull request reviews and code map builds.' :
+      view.scope==='closed' ? 'PRs marked closed or merged on GitHub.' :
+      view.scope==='all' ? 'Includes older revisions and closed PRs.' :
+      'Latest reviews for open PRs and PRs with unknown status, plus active jobs and code maps.';
+    if (description.textContent!==scopeDescription) description.textContent=scopeDescription;
+    const summary=clear.hidden ? '' : fmt(items.length)+(items.length===1?' matching run':' matching runs');
+    if (resultCount.textContent!==summary) resultCount.textContent=summary;
     if (view.restore) {
       const index = items.findIndex(run=>run.id===view.restore);
       if (index>=0) page=Math.floor(index/size);
@@ -286,8 +363,9 @@ export function reviews(ctx) {
     view.index = Math.min(Math.max(0, Math.ceil(items.length / size) - 1), page);
     const start = view.index * size;
     if (!items.length) {
-      list.replaceChildren(scopes && !view.scope && !view.query && clear.hidden && ctx.runs.length ?
-        empty('reviews','No current runs','Earlier reviews are available in All history.',
+      list.replaceChildren(scopes && inHistory ?
+        empty('reviews',clear.hidden?'No current runs':'No matching runs here',
+          fmt(inHistory)+(inHistory===1?' run matches':' runs match')+' in All history.',
           button('View all history',()=>choose('scope','all'),'clock','small')) :
         ctx.runs.length ? empty('search', 'No matching runs', 'Try another search term or clear the filters.') :
         empty('reviews', 'No runs yet', 'Your queued reviews, completed scans and code maps will appear here.'));
@@ -305,8 +383,7 @@ export function reviews(ctx) {
   search.addEventListener('input', () => filter());
   filter(view.index);
   return [
-    heading('Reviews', historyEnabled ? 'Current shows the latest run for each open or unconfirmed PR, all active jobs and code maps.' :
-      'Follow the queue and inspect each pull request review or code map build.', runControl(ctx)),
+    heading('Reviews',description,runControl(ctx)),
     reviewNotice(ctx),
     panel(null, null, scopes, toolbar, list)
   ];
@@ -707,7 +784,8 @@ export function reviewDetail(ctx, id) {
         filter.empty
       ] :
         waiting ? h('p','panel-copy','Awaiting review results.') :
-        empty('shield', 'No findings recorded', run.unresolved>0 ? 'Check the unconfirmed concerns separately.' :
+        empty('shield', 'No findings recorded', unknownCount && run.status==='completed' ?
+          'The finding count is unavailable for this run.' : run.unresolved>0 ? 'Check the unconfirmed concerns separately.' :
           run.status === 'completed' ? 'This run returned no findings.' :
           'An unfinished review cannot establish that a pull request is clear.'));
   const concerns=!active && run.number>0 && unconfirmedLocations(run,url);
