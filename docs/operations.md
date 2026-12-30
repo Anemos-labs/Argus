@@ -12,9 +12,22 @@ To act on an individual PR, open the **Review queue** on Overview. Within the se
 
 ## Why is my review taking so long?
 
-Open the run from **Live activity**. The **Waiting** clock measures time in the queue. A job slot runs a review or a map update. A review can then use several reviewers. Increasing the reviewer limit on a project does not add job slots.
+Open **Overview → Live activity** and select the run. If GitHub is still
+[waiting for a check](review-trust.md#when-github-is-waiting), first make
+sure the review covers the latest commit.
 
-Once a job starts, **Elapsed** includes fetching, mapping, selecting context, reviewing, verifying and publishing. **Stage** times only the current step. The deadline shows how much time the job has left before it times out. For a finished review, the report separates **Time in queue** from **Review time** when both intervals are available.
+| What you see | What to check |
+| --- | --- |
+| Waiting | A review or a map update occupies one job slot. Increasing the reviewer limit on a project cannot add slots. |
+| Elapsed | Time since the job started, including preparation and GitHub publication. The deadline shows time left on the job. |
+| Stage or This round | Time since the current step started. This clock resets when the same step starts again. |
+| Stage times | Expand the longest stage to compare time spent mapping, finding context, reviewing and checking the replies. Each bar shows a share of elapsed time. |
+| Finalizing the check | Argus is finishing the GitHub check. A completed review also checks discussions across the PR. |
+
+For example, two review rounds of 14 and 31 seconds add up to 45 seconds
+in **Stage times**. Eight reviewers working together for 31 seconds still
+take 31 seconds. Time in the queue stays separate. Older reports can show
+**Time in queue** and **Review time** without individual stage times.
 
 For a parallel review, look at the label above the progress bar. **Search replies**, **Reviewer replies** and **Verification replies** each count answers for the current step. The bar starts over for a new step or group of assignments. Argus shows it only when it has consistent counts for all groups.
 

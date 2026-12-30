@@ -208,6 +208,10 @@ test('sample snapshot shows an eight-reader review and one job slot without simu
   await detail.getByText('src/orders/pricing.go').waitFor();
   assert.match(await detail.innerText(),/Last event 6s ago/);
   assert.match(await detail.innerText(),/Elapsed 4m 0s/);
+  await role(detail,'Stage times').press('Enter');
+  await detail.locator('[data-stage="review"]').getByText('30s',{exact:true}).waitFor();
+  assert.match(await role(detail,'Stage times').innerText(),/Selecting context · 2m 8s/);
+  await role(detail,'Stage times').press('Space');
   await page.getByText('Duration',{exact:true}).locator('..').getByText('4m 0s').waitFor();
   await usageButton(detail).click();
   assert.equal(await metric(detail,'Worker replies').innerText(),'6 of 8');
@@ -564,4 +568,86 @@ test('comparing thresholds keeps the historical check and uses only supplied exa
     assert.equal(await toggle.count(),0);
   }
   assert.deepEqual(calls,[]);
+});
+
+test('stage times sum repeated rounds and keep the keyboard selection through finalization',async t=>{
+  const state=fixture(), now=Date.now(), iso=ms=>new Date(now+ms).toISOString();
+  const run=running(state.projects[0],{createdAt:iso(-106000),startedAt:iso(-91000),providerTurns:22,
+    coverage:{parallel:true,batch:2,started:4,planned:4,verified:1,paths:2}});
+  const times=[
+    {stage:'access',ms:150,visits:1},{stage:'fetch',ms:2850,visits:1},{stage:'map',ms:35000,visits:1},
+    {stage:'review',ms:14000,visits:2},{stage:'synthesis',ms:8000,visits:1}
+  ];
+  Object.assign(run.live,{stageTimes:times,since:iso(-31000),
+    groups:[{label:'Reader',expected:8,started:8,active:2,workers:6,responses:6,done:false}]});
+  state.runs=[run];
+  let version=1;
+  const {page,calls}=await session(t,{state,respondState:headers=>{
+    const tag='"timing'+version+'"';
+    return headers['if-none-match']===tag?{status:304,headers:{ETag:tag}}:{json:state,headers:{ETag:tag}};
+  }});
+  await page.clock.setFixedTime(new Date(now));
+  const timesButton=role(page,'Stage times');
+  assert.equal(await timesButton.count(),0);
+  await navigate(page,'reviews/active');
+  const table=page.locator('.stage-chart'), review=table.locator('[data-stage="review"]');
+  assert.equal(await timesButton.getAttribute('aria-expanded'),'false');
+  await timesButton.press('Enter');
+  await review.getByText('45s',{exact:true}).waitFor();
+  assert.match(await progress(page).innerText(),/This round 31s/);
+  assert.match(await progress(page).innerText(),/Waited 15s/);
+  assert.match(await timesButton.innerText(),/Longest so far · Reviewing changes · 45s/);
+  assert.match(await review.innerText(),/2 rounds/);
+  assert.equal(await review.locator('rect').getAttribute('width'),String(Math.round(45000/91)));
+  await review.getByText('Now').waitFor();
+  assert.equal(await table.locator('.longest').count(),1);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  for (const width of [860,560,345,320]) {
+    await page.setViewportSize({width,height:790});
+    assert.equal(await table.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
+  }
+  await page.clock.setFixedTime(new Date(now+21000));
+  await review.getByText('1m 6s',{exact:true}).waitFor();
+  assert.deepEqual(await auditLayout(page),[]);
+  times[3].ms=66000;
+  times.push({stage:'finalize',ms:0,visits:1});
+  Object.assign(run.live,{stage:'finalize',since:iso(21000)});
+  run.providerTurns=36;
+  version++;
+  await progress(page).locator('.live-stage').filter({hasText:'Finalizing the check'}).waitFor();
+  await table.locator('[data-stage="finalize"]').getByText('Now').waitFor();
+  assert.equal(await metric(progress(page),'Provider turns').innerText(),'36');
+  assert.doesNotMatch(await progress(page).innerText(),/Worker replies|Active workers|Assignments returned|Reader/);
+  assert.equal(await timesButton.evaluate(el=>document.activeElement===el),true);
+  times[5].ms=2000;
+  Object.assign(run,{status:'completed',finishedAt:iso(23000),stageTimes:times,live:null});
+  version++;
+  await heading(page,'No findings recorded').waitFor();
+  await table.locator('[data-stage="finalize"]').getByText('2s',{exact:true}).waitFor();
+  assert.equal(await table.locator('[data-stage="fetch"] strong').innerText(),'2.85s');
+  assert.match(await timesButton.innerText(),/Longest stage · Reviewing changes · 1m 6s/);
+  assert.equal(await table.locator('.stage-now').count(),0);
+  assert.equal(await timesButton.evaluate(el=>document.activeElement===el),true);
+  await timesButton.press('Space');
+  assert.equal(await timesButton.getAttribute('aria-expanded'),'false');
+  assert.equal(await table.isVisible(),false);
+  assert.deepEqual(calls,[]);
+});
+
+test('stage times require a complete, consistent record with known stage names',async t=>{
+  const state=fixture(), now=Date.now();
+  const base={startedAt:new Date(now-80000).toISOString(),finishedAt:new Date(now-20000).toISOString()};
+  const row={stage:'access',ms:60000,visits:1};
+  state.runs=[undefined,[],[row,row],[{...row,ms:59999}],[{...row,stage:'raw value'}],
+    [{...row,visits:-1}],[{...row,ms:0},{...row,stage:'<script>'}],[row]]
+    .map((stageTimes,i)=>running(state.projects[0],{...base,id:'saved-'+i,number:i+1,stageTimes,status:'failed',live:null}));
+  const {page}=await session(t,{state});
+  for (const [i,run] of state.runs.entries()){
+    await navigate(page,'reviews/'+run.id);
+    await heading(page,run.repo+' #'+run.number).waitFor();
+    assert.equal(await role(page,'Stage times').count(),i===state.runs.length-1?1:0);
+  }
+  await role(page,'Stage times').click();
+  await page.locator('.stage-chart').getByText('1m 0s').waitFor();
 });

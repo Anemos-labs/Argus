@@ -229,6 +229,29 @@ not verify artifact signatures or validate the operator's evidence. Other
    including `statuses:write`, a recent check run and an existing required
    check. Argus itself writes check runs using `checks:write`.
 
+## When GitHub is waiting
+
+Open **Argus / review** on the PR’s [latest commit](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks).
+
+- **Expected** with no check run yet. In Argus, look for that revision in
+  **Live activity**. A queued review still needs a slot. If no review is
+  queued or running, check the App permissions, project settings and whether
+  the revision needs [manual approval](first-review.md#review-a-real-pr).
+- **In progress**. The check starts after Argus verifies the revision.
+  Its title shows the last reported step. Open
+  [Stage times](operations.md#why-is-my-review-taking-so-long) in Argus for
+  the current step and outstanding replies.
+- **Completed**. Read the title and summary for the decision. For example,
+  a request to explain and resolve discussions can refer to earlier commits.
+  [Reply to each thread](#replying-to-a-finding), resolve it, then rerun.
+
+Progress updates use the original check, even if comments are off. They
+contain fixed labels and guidance. File paths, reviewer counts, timings,
+model responses and errors stay out of these updates. Argus samples the
+stage after 15 seconds, sends up to four changes and stops updating on
+the first error. Fast stages can pass between updates. Finalizing the
+check is a separate request. Turning the check off disables both.
+
 ## Reading the result
 
 **Completed** describes the run. Check the GitHub conclusion before merging.
@@ -303,8 +326,8 @@ For checks that started, Argus applies these outcomes in order.
 | Open Argus thread, missing reason or unverifiable discussion state | `action_required` |
 | No condition above applies | `success` |
 
-The check targets the PR head. If no review starts, a required check can
-stay pending. Preview and run the current revision manually. Argus does
+The check targets the PR head. If no review starts,
+[a required check can stay pending](#when-github-is-waiting). Argus does
 not handle [merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)
 `merge_group` commits.
 

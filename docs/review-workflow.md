@@ -1,7 +1,7 @@
 # Follow a review
 
 1. **Find the PR.** Paste its GitHub link into **Search** (Ctrl+K or ⌘ K). **Run review** also accepts `42`, `#42` or `owner/repo#42`. [Preview the commits](review-workflow.md#finding-a-pull-request) before approving the review.
-2. **Check progress.** Open **Overview → Live activity** to see [time in the queue and time spent reviewing](operations.md#why-is-my-review-taking-so-long). Open the job for its current step, deadline and team details. You can close the dashboard while it runs.
+2. **Check progress.** Open **Overview → Live activity** and select the run. Expand [Stage times](operations.md#why-is-my-review-taking-so-long) to see where the time went. You can close the dashboard and follow the [GitHub check](review-trust.md#when-github-is-waiting) if enabled.
 3. **Read the result.** The [report](review-workflow.md#reading-a-report) separates review completion from the GitHub check. A completed review can still block a merge. A failed review with zero findings can leave files unverified. Open the coverage count to inspect any recorded gaps.
 4. **Work through the queue.** Filter **Overview → Review queue** by project and category. **Previous PR** and **Next PR** keep those filters. Use **Reviews** for earlier attempts and [Performance](operations.md) for timing, outcomes and reported usage.
 

@@ -893,7 +893,7 @@ test('GitHub summaries, merge checks and review scheduling save and reopen indep
   await edit();
   await role(dialog,'GitHub').click();
   const policy=dialog.getByRole('region',{name:'Merge policy',exact:true});
-  assert.match(await describedBy(check),/Critical and high findings fail the check.*separately from PR comments.*Checks write.*Argus \/ review.*branch rules/);
+  assert.match(await describedBy(check),/Critical and high findings fail the check.*progress and the outcome separately from PR comments.*Checks write.*Argus \/ review.*branch rules/);
   assert.equal(await policy.getByRole('checkbox',{name:/Also block on unconfirmed concerns/}).isChecked(),false);
   assert.match(await describedBy(check),/Unconfirmed concerns are advisory/);
   await policy.getByText('What else can stop the check from passing?',{exact:true}).click();

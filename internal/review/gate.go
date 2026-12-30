@@ -87,49 +87,54 @@ func (o Outcome) CompareChecks() map[string]string {
 // gateResult cannot approve or merge. A repository administrator chooses
 // whether to make this App's check required in GitHub branch protection.
 func gateResult(mode string, out Outcome) (string, string) {
+	reason, summary := gateDecision(mode, out)
+	return reason.Conclusion(), summary
+}
+
+func gateDecision(mode string, out Outcome) (github.CheckReason, string) {
 	if out.Status == "canceled" || out.Status == "skipped" {
-		return "cancelled", "The pull request changed or the review was canceled."
+		return github.CheckCanceled, "The pull request changed or the review was canceled."
 	}
 	// Public check text stays independent of the local errors, paths and
 	// omission reasons, including on restricted pull requests.
 	if out.Status == "partial" {
-		return "action_required", "Review incomplete. Check coverage in Argus before retrying. Another review of the same revision may leave the same gaps."
+		return github.CheckIncomplete, "Review incomplete. Check coverage in Argus before retrying. Another review of the same revision may leave the same gaps."
 	}
 	if out.Status != "completed" {
-		return "action_required", "Review incomplete. Check the run error in Argus before retrying the current revision."
+		return github.CheckInterrupted, "Review incomplete. Check the run error in Argus before retrying the current revision."
 	}
 	if mode == "off" || !ValidGate(mode) {
-		return "action_required", "Check the required review policy."
+		return github.CheckPolicy, "Check the required review policy."
 	}
 	if len(out.PolicyFailures) > 0 {
-		return "failure", fmt.Sprintf("%d required project rules need attention. See Argus for details.", len(out.PolicyFailures))
+		return github.CheckRules, fmt.Sprintf("%d required project rules need attention. See Argus for details.", len(out.PolicyFailures))
 	}
 	if out.supplyPending() {
-		return "action_required", "Independent verification of dependency or build inputs is required in Argus for this revision."
+		return github.CheckSupply, "Independent verification of dependency or build inputs is required in Argus for this revision."
 	}
 	anySeverity := mode == "all" || mode == "all-strict"
 	for _, f := range out.Findings {
 		if anySeverity || f.Severity == "critical" || f.Severity == "high" {
 			if out.Restricted {
-				return "failure", "The review threshold was reached. Check the private results in Argus."
+				return github.CheckFinding, "The review threshold was reached. Check the private results in Argus."
 			}
-			return "failure", "A corroborated finding met the selected threshold. See the pull request review."
+			return github.CheckFinding, "A corroborated finding met the selected threshold. See the pull request review."
 		}
 	}
 	strict := mode == "high-strict" || mode == "all-strict"
 	if strict && (out.UnresolvedHigh > 0 || (anySeverity && out.Unresolved > 0)) {
-		return "action_required", "Strict mode blocks this check on an unconfirmed concern. Resolving GitHub threads cannot clear it. Inspect the revision in Argus and run the review again."
+		return github.CheckStrict, "Strict mode blocks this check on an unconfirmed concern. Resolving GitHub threads cannot clear it. Inspect the revision in Argus and run the review again."
 	}
 	if g := out.DiscussionGate; g != nil {
 		if g.Unavailable || g.Open < 0 || g.MissingReasons < 0 || g.Open > g.Total || g.MissingReasons > g.Total {
-			return "action_required", "Argus could not verify all review discussions. Check GitHub access and publication, then rerun the review."
+			return github.CheckDiscussionAccess, "Argus could not verify all review discussions. Check GitHub access and publication, then rerun the review."
 		}
 		if g.Open > 0 || g.MissingReasons > 0 {
-			return "action_required", fmt.Sprintf("Argus threads across all revisions. %d open, %d missing a reason. A maintainer must reply with Fixed, Intentional, False positive or Not applicable followed by a colon and an explanation. Resolve each thread and rerun the review.", g.Open, g.MissingReasons)
+			return github.CheckDiscussions, fmt.Sprintf("Argus threads across all revisions. %d open, %d missing a reason. A maintainer must reply with Fixed, Intentional, False positive or Not applicable followed by a colon and an explanation. Resolve each thread and rerun the review.", g.Open, g.MissingReasons)
 		}
 	}
 	if !strict {
-		return "success", "Required checks passed. No confirmed finding met the threshold. Unconfirmed concerns are advisory."
+		return github.CheckPassed, "Required checks passed. No confirmed finding met the threshold. Unconfirmed concerns are advisory."
 	}
-	return "success", "Required checks passed. No confirmed finding or unconfirmed concern met the strict threshold."
+	return github.CheckPassed, "Required checks passed. No confirmed finding or unconfirmed concern met the strict threshold."
 }

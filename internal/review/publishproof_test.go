@@ -47,9 +47,17 @@ func TestPublicationProofRestrictedConclusions(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"token": "fixture", "expires_at": time.Now().Add(time.Hour)})
 		case "POST /repos/" + repo + "/check-runs":
-			var start map[string]string
-			if json.NewDecoder(r.Body).Decode(&start) != nil || !maps.Equal(start, map[string]string{"name": github.CheckName, "status": "in_progress", "head_sha": sha}) {
-				t.Error("restricted check contained more than name, state and approved head")
+			var start struct {
+				Name, Status string
+				Head         string `json:"head_sha"`
+				Output       struct{ Title, Summary string }
+			}
+			d := json.NewDecoder(r.Body)
+			d.DisallowUnknownFields()
+			if d.Decode(&start) != nil || start.Name != github.CheckName || start.Status != "in_progress" || start.Head != sha ||
+				start.Output.Title != "Preparing the review" ||
+				start.Output.Summary != "Argus is fetching this revision and checking the commits. Follow the run under Live activity in Argus." {
+				t.Error("unexpected data in restricted check start")
 			}
 			_ = json.NewEncoder(w).Encode(map[string]int{"id": 88})
 		case "PATCH /repos/" + repo + "/check-runs/88":
@@ -113,8 +121,8 @@ func TestPublicationProofRestrictedConclusions(t *testing.T) {
 				if tc.severity != "" {
 					out.Findings = []Summary{{Severity: tc.severity, Path: issue.Path, Title: private, SupportingModels: []string{private}, Line: 41 + i, Confirms: 3 + i}}
 				}
-				result, summary := gateResult(tc.mode, out)
-				if result != tc.want || strings.Contains(summary, private) || strings.Contains(summary, "pull request review") {
+				result, summary := gateDecision(tc.mode, out)
+				if result.Conclusion() != tc.want || strings.Contains(summary, private) || strings.Contains(summary, "pull request review") {
 					t.Fatal("incorrect conclusion or a disclosure in the private review summary")
 				}
 				body = nil

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ func TestOptionalChecksAndReactionsUseSeparateTokens(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	var tokens, starts, finishes, reactions atomic.Int32
 	conclusions := []string{"success", "failure", "cancelled", "action_required"}
+	reasons := []CheckReason{CheckPassed, CheckFinding, CheckCanceled, CheckSupply}
 	a := apiFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
 		switch r.URL.Path {
@@ -40,9 +42,15 @@ func TestOptionalChecksAndReactionsUseSeparateTokens(t *testing.T) {
 			}
 		case "/repos/org/project/check-runs":
 			starts.Add(1)
-			var body map[string]string
-			if r.Method != http.MethodPost || auth != "Bearer checks" || json.NewDecoder(r.Body).Decode(&body) != nil ||
-				!maps.Equal(body, map[string]string{"name": "Argus / review", "head_sha": sha, "status": "in_progress"}) {
+			var body struct {
+				Name, Status string
+				Head         string `json:"head_sha"`
+				Output       checkOutput
+			}
+			d := json.NewDecoder(r.Body)
+			d.DisallowUnknownFields()
+			if r.Method != http.MethodPost || auth != "Bearer checks" || d.Decode(&body) != nil ||
+				body.Name != CheckName || body.Head != sha || body.Status != "in_progress" || body.Output != checkStages["fetch"] {
 				t.Error("incorrect check creation")
 			}
 			w.WriteHeader(201)
@@ -81,7 +89,7 @@ func TestOptionalChecksAndReactionsUseSeparateTokens(t *testing.T) {
 	if _, err := c.StartCheck(ctx, repo, sha); !errors.Is(err, errScope) {
 		t.Error("publishing client could start a check")
 	}
-	if err := c.FinishCheck(ctx, repo, 1, "success", "ok"); !errors.Is(err, errScope) {
+	if err := c.FinishCheck(ctx, repo, 1, CheckPassed, "ok"); !errors.Is(err, errScope) {
 		t.Error("publishing client could finish a check")
 	}
 	if tokens.Load() != 1 {
@@ -103,10 +111,10 @@ func TestOptionalChecksAndReactionsUseSeparateTokens(t *testing.T) {
 	if _, err := check.StartCheck(ctx, repo, "short"); !errors.Is(err, errInput) {
 		t.Error("check allowed abbreviated SHA")
 	}
-	if err := check.FinishCheck(ctx, repo, 1, "neutral", "ok"); !errors.Is(err, errInput) {
+	if err := check.FinishCheck(ctx, repo, 1, 0, "ok"); !errors.Is(err, errInput) {
 		t.Error("unsupported conclusion accepted")
 	}
-	if err := check.FinishCheck(ctx, repo, 0, "success", "ok"); !errors.Is(err, errInput) {
+	if err := check.FinishCheck(ctx, repo, 0, CheckPassed, "ok"); !errors.Is(err, errInput) {
 		t.Error("zero ID accepted")
 	}
 	for i, summary := range []string{"0 blocking findings.", "![image](https://example.invalid/)", strings.Repeat("a ", 200), "@team\nsecond line"} {
@@ -114,7 +122,7 @@ func TestOptionalChecksAndReactionsUseSeparateTokens(t *testing.T) {
 		if err != nil || id != 314 {
 			t.Fatalf("start check: %v", err)
 		}
-		if err := check.FinishCheck(ctx, repo, id, conclusions[i], summary); err != nil {
+		if err := check.FinishCheck(ctx, repo, id, reasons[i], summary); err != nil {
 			t.Fatalf("finish check: %v", err)
 		}
 	}
@@ -171,5 +179,58 @@ func TestAppSetupDiagnostics(t *testing.T) {
 	info.Events = append(info.Events, "pull_request")
 	if len(info.MissingPermissions()) != 0 || len(info.MissingEvents()) != 0 {
 		t.Error("optional permissions treated as prerequisites")
+	}
+}
+
+// Only fixed display text may leave the service between start and finish.
+// In particular an update may never write a status, conclusion or comment.
+func TestProgressUpdatesOnlyExistingCheckOutput(t *testing.T) {
+	const repo = "org/project"
+	var mu sync.Mutex
+	var titles []string
+	a := apiFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /app/installations/11/access_tokens":
+			issueFixture(w, "checks", time.Now())
+		case "PATCH /repos/org/project/check-runs/314":
+			var body struct{ Output checkOutput }
+			d := json.NewDecoder(r.Body)
+			d.DisallowUnknownFields()
+			if d.Decode(&body) != nil || body.Output.Title == "" || body.Output.Summary == "" || r.Header.Get("Authorization") != "Bearer checks" {
+				t.Error("invalid progress update")
+			}
+			mu.Lock()
+			titles = append(titles, body.Output.Title)
+			mu.Unlock()
+		default:
+			t.Error("unexpected request")
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	ctx := t.Context()
+	c, err := a.ChecksClientFor(ctx, 11, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary := Client{app: a, scope: scope{11, repo, publish}}
+	if !errors.Is(ordinary.UpdateCheck(ctx, repo, 314, "review"), errScope) ||
+		!errors.Is(c.UpdateCheck(ctx, "org/other", 314, "review"), errScope) ||
+		!errors.Is(c.UpdateCheck(ctx, repo, -1, "review"), errInput) {
+		t.Error("invalid check update permitted")
+	}
+	for _, stage := range []string{"unknown", "review\nprivate.go", "publish", "finalize", "success", ""} {
+		if !errors.Is(c.UpdateCheck(ctx, repo, 314, stage), errInput) {
+			t.Error("accepted unknown stage")
+		}
+	}
+	for _, stage := range []string{"map", "inventory", "search", "review", "synthesis"} {
+		if err := c.UpdateCheck(ctx, repo, 314, stage); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(titles, []string{"Mapping dependencies", "Checking the change list", "Selecting related code", "Reviewing changes", "Checking reviewer responses"}) {
+		t.Fatalf("unrecognized progress titles %v", titles)
 	}
 }

@@ -46,6 +46,8 @@ export function sample() {
     models:[model],team:128,providerTurns:1,inputTokens:6340,outputTokens:31,
     coverage:{parallel:true,paths:1,verified:0,started:1,planned:1,batch:1},
     live:{stage:'review',since:since(0.5),deadline:since(-86),lastEvent:since(0.1),
+      stageTimes:[['access',200],['fetch',3800],['map',76000],['inventory',2000],['search',128000],['review',0]]
+        .map(([stage,ms])=>({stage,ms,visits:1})),
       events:18,responses:6,inputTokens:40891,outputTokens:734,targets:[paths[7]],
       groups:[{label:model,expected:8,started:8,active:2,workers:6,responses:6,events:18,
         lastEvent:since(0.1),done:false}]}
