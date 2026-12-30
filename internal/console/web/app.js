@@ -521,6 +521,9 @@ window.addEventListener('hashchange', event => {
   // History traversal has no link click. Keep the directory for a direct
   // trip into a project, including Forward after returning with Back.
   const priorDirectory = event.oldURL?.endsWith('#/projects') && view.directory;
+  const priorList = view.returnToRun && event.oldURL?.endsWith('#/'+reviewsPath(view)) &&
+    location.hash==='#/reviews/'+encodeURIComponent(view.returnToRun) &&
+    {id:view.returnToRun,path:reviewsPath(view),query:view.query,index:view.index,filtersOpen:view.filtersOpen};
   view = {};
   const {queue,list,directory} = navigationState;
   const path = location.hash.slice(2) || 'overview';
@@ -529,8 +532,9 @@ window.addEventListener('hashchange', event => {
   const fromDirectory = directory && path==='projects';
   if (fromDirectory) view.directory = directory.options;
   if (fromQueue) view.triage = {...queue.options,restore:queue.id};
-  if (fromList) view = {query:list.query,index:list.index,restore:list.id};
+  if (fromList) view = {query:list.query,index:list.index,restore:list.id,returnToRun:list.id,filtersOpen:list.filtersOpen};
   if (priorDirectory && /^projects\/[^/?]+$/.test(path)) navigationState = {directory:{path,options:priorDirectory}};
+  else if (priorList) navigationState = {list:priorList};
   else if (directory || !path.startsWith('reviews/') || (list && path!=='reviews/'+encodeURIComponent(list.id))) navigationState = {};
   render(true);
   if (fromDirectory) {
