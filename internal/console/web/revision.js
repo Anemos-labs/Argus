@@ -36,6 +36,19 @@ const omissionReasons = new Map([
   ['unverified','Review did not verify this path']
 ]);
 
+// A fresh approval never transfers coverage from the previous run. Only
+// describe gaps supported by a partial report's own evidence.
+export function coverageCaution(run) {
+  const c=run?.coverage;
+  if (run?.status!=='partial' || !Number.isSafeInteger(c?.paths) || !Number.isSafeInteger(c.verified) ||
+      c.verified<0 || c.verified>=c.paths) return '';
+  const reasons=new Set(Array.isArray(c.omissions)?c.omissions.map(item=>item?.reason):[]);
+  const problem=reasons.has('withheld') ? 'Argus withheld some content from the model.' :
+    c.binary>0 || reasons.has('binary') ? 'Binary or non-UTF-8 files need manual inspection.' :
+    c.excluded>0 || reasons.has('incomplete') ? 'Some changes could not be supplied in full.' : '';
+  return problem ? problem+' Check the diff. A retry on the same revision may leave the same gaps.' : '';
+}
+
 // Show only the local, screened path labels and fixed reason text. The server
 // can omit labels even when it counted the corresponding paths.
 export function coverageOmissions(run) {
@@ -50,7 +63,7 @@ export function coverageOmissions(run) {
   return h('details','coverage-omissions discussion-details',
     h('summary','','Paths without verified coverage · ' + shown + ' shown'),
     hasCategories(run) && h('p','result-reasons','Supply-chain verification cannot fill these coverage gaps.'),
-    h('ul',{class:'revision-categories','aria-label':'Paths without verified coverage'},
+    h('ul',{class:'revision-categories',tabindex:0,'aria-label':'Paths without verified coverage'},
       items.map(item => h('li','',h('code','',item.path),h('span','',omissionReasons.get(item.reason))))));
 }
 
@@ -91,6 +104,7 @@ export function reviewHistoryFor(runs,project,revision) {
 }
 
 function reviewHistory(history,paid,dialog,leave) {
+  const caution=coverageCaution(history.find(({run})=>run.status==='partial')?.run);
   function entry({run,label,result,action}) {
     const link = anchor('reviews/'+encodeURIComponent(run.id),action,'text-link');
     link.addEventListener('click',event => {
@@ -103,6 +117,7 @@ function reviewHistory(history,paid,dialog,leave) {
   }
   return h('div','revision-history',
     history.map(entry),
+    caution && h('p','',caution),
     history.some(({run})=>run.status==='queued'||run.status==='running') &&
       h('p','','Starting again replaces any waiting review for this PR. A running review can finish first.'),
     h('p','',paid ? 'Another review can incur new charges.' : 'Another review can use more Astra quota.',

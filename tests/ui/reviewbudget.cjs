@@ -23,6 +23,41 @@ function previousReview(state,changes={}) {
     team:8,gateConclusion:'success',...changes};
 }
 
+test('partial coverage explains persistent omissions on this report and before repeating the same commits',async t=>{
+  const state=fixture();
+  const coverage={paths:4,verified:3,started:1,planned:1,completed:1,excluded:1,
+    omissions:[{path:'changes/file.go',reason:'withheld',detail:'synthetic detail'}]};
+  state.runs=[previousReview(state,{status:'partial',gateConclusion:'action_required',coverage,findings:[]})];
+  const {page,calls}=await session(t,{state,width:360});
+  const dialog=await confirmReview(page);
+  await dialog.getByText(/same gaps/i).waitFor();
+  assert.doesNotMatch(await dialog.innerText(),/changes\/file.go|synthetic detail/);
+  assert.equal(await role(dialog,'Start review').isDisabled(),true);
+  await dialog.getByRole('link',{name:'Open report'}).click();
+  const outcome=page.getByRole('region',{name:'Review outcome'});
+  await outcome.getByText(/withheld.*model/i).waitFor();
+  await outcome.getByRole('button',{name:/3 of 4 paths verified.*View gaps/}).click();
+  await page.getByRole('list',{name:'Paths without verified coverage'}).getByText('changes/file.go').waitFor();
+  assert.doesNotMatch(await page.content(),/synthetic detail/);
+  assert.deepEqual(posts(calls),[[preview,{number:31}]]);
+});
+
+test('coverage advice distinguishes binary changes, missing evidence and an interrupted pass',async t=>{
+  const state=fixture();
+  state.runs=['binary','incomplete','interrupted'].map((id,i)=>previousReview(state,{id,number:31+i,
+    status:'partial',coverage:{paths:2,verified:1,binary:i===0?1:0,excluded:i===1?1:0,started:1,planned:2}}));
+  const {page,calls}=await session(t,{state});
+  const outcome=page.getByRole('region',{name:'Review outcome'});
+  await navigate(page,'reviews/binary');
+  await outcome.getByText(/binary or non-UTF-8/i).waitFor();
+  await navigate(page,'reviews/incomplete');
+  await outcome.getByText(/supplied in full/i).waitFor();
+  await navigate(page,'reviews/interrupted');
+  await outcome.getByText(/Check the reported coverage/).waitFor();
+  assert.equal(await outcome.getByRole('button',{name:/View gaps/}).count(),0);
+  assert.deepEqual(calls,[]);
+});
+
 test('a matching review can be opened from approval without spending another review or reusing consent',async t=>{
   const state=fixture();
   state.system.heimdallm=true;

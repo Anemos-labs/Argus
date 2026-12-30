@@ -321,6 +321,9 @@ test('coverage gaps stay separate from supply checks and only screened labels an
   await summary.waitFor();
   assert.equal(await list.count(),0);
   await summary.click();
+  await summary.focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await list.evaluate(el=>document.activeElement===el),true);
   await page.getByText(/Supply-chain verification cannot fill these coverage gaps/).waitFor();
   assert.deepEqual(await list.locator('code').allTextContents(),omissions.slice(0,4).map(row=>row.path));
   assert.deepEqual(await list.locator('span').allTextContents(),['Binary or non-UTF-8 file','Content withheld from the model',
