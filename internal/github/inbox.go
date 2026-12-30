@@ -235,10 +235,10 @@ func (p *inboxPage) readPull(d *json.Decoder) (PullSummary, error) {
 	row := PullSummary{Number: pr.Number, Head: strings.ToLower(pr.Head.SHA), UpdatedAt: updated,
 		trustedOrigin: !pr.NeedsApproval(repo), privateBranches: base.privateOrigin() && head.privateOrigin()}
 	if w == nil {
-		if draft == nil || len(title) > 1024 || base.Archived || base.Disabled {
+		if draft == nil || base.Archived || base.Disabled {
 			return PullSummary{}, errResponse
 		}
-		row.Title = strings.Join(strings.FieldsFunc(title, inboxSeparator), " ")
+		row.Title = displayPullTitle(title)
 		if row.Title == "" {
 			return PullSummary{}, errResponse
 		}
@@ -252,6 +252,14 @@ func (p *inboxPage) readPull(d *json.Decoder) (PullSummary, error) {
 	}
 	w.previous = updated
 	return row, nil
+}
+
+// Use the same plain, single-line label in the open picker and review lists.
+func displayPullTitle(title string) string {
+	if len(title) > 1024 {
+		return ""
+	}
+	return strings.Join(strings.FieldsFunc(title, inboxSeparator), " ")
 }
 
 func inboxSeparator(r rune) bool {

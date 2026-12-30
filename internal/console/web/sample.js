@@ -68,6 +68,18 @@ export function sample() {
     6:{all:'success',high:'success','all-strict':'action_required','high-strict':'success'},
     9:{all:'action_required',high:'action_required','all-strict':'action_required','high-strict':'action_required'}
   };
+  const titles = {
+    832:'Calculate order totals before checkout',831:'Export receipts as a CSV',
+    830:'Retry a checkout after a timeout',828:'Route orders to the nearest store',
+    827:'Import invoices in batches',826:'Keep a copy of the latest receipt',
+    825:'Send delivery reminders',824:'Apply discounts to the order total',
+    823:'Round invoice totals once',822:'Save orders from a guest checkout',
+    818:'Apply a gift card at checkout',815:'Notify customers about a refund',
+    810:'Recover an interrupted payment',806:'Resume an order from a saved cart',
+    798:'Retry an order after reconnecting',794:'Add a shortcut to reorder items',
+    786:'Import a quote into checkout',782:'Finalize pending orders',
+    774:'Allow payment by invoice',770:'Submit an order from the cart',762:'Restore a previous checkout'
+  };
   let seq = 0;
   const runs = dayCounts.flatMap((count, day) => Array.from({length:count}, (_, index) => {
     const i = seq++;
@@ -82,6 +94,8 @@ export function sample() {
     const issue = ([severity,category,title],line) => ({severity,category,title,path:paths[0],line,
       confirms:p.depth === 'deep' ? 3 : 2,supportingModels:['Example model']});
     const findings = number && status === 'completed' && i%3 !== 0 ? [issue(finding,20+i)] : [];
+    if (number===822) findings[0].title='Guest orders lose their shipping address';
+    if (number===810) findings[0].title='Resuming a payment can charge the card twice';
     if (i===2) findings.push(issue(entries[3],64),
       issue(['low','Validation','An empty receipt number produces a blank link'],85));
     const feedback = [];
@@ -100,7 +114,8 @@ export function sample() {
     const active = p.memories.filter(item=>item.status==='active').length;
     const used = number>0 && status!=='queued' && status!=='running';
     return {
-      id:'run-' + i, projectId:p.id, repo:p.repo, number, reason:!number?'push':p.automatic?'synchronize':'manual', status,
+      id:'run-' + i, projectId:p.id, repo:p.repo, number, pullTitle:titles[number],
+      reason:!number?'push':p.automatic?'synchronize':'manual', status,
       createdAt:since(minutes), startedAt:status === 'queued' ? null : since(minutes-1),
       finishedAt:i < 2 ? null : since(minutes-8-i%12), head, base:map.base.padEnd(40,'0'),baseRef:'main',feedback,
       depth:p.depth, team:p.team, findings, posted:findings.length,

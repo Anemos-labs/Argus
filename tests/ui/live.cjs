@@ -980,3 +980,32 @@ test('stage times use the live clock without calling an unfinished review faster
   assert.deepEqual(calls,[]);
 });
 });
+
+test('PR status and title refreshes keep live replies connected to the activity feed',async t=>{
+  const state=fixture();
+  Object.assign(state.system,{activityFeed:true,pullStatus:true});
+  const row={number:13,base:'b'.repeat(40),head:'a'.repeat(40),baseRef:'main'};
+  const run=running(state.projects[0],{...row,coverage:{parallel:true,paths:1,verified:0,batch:1,started:1,planned:1}});
+  run.live.groups=[{label:'First',expected:8,started:8,active:8,workers:0,responses:0}];
+  state.runs=[run];
+  const next=structuredClone(run.live);
+  const {page,calls}=await session(t,{state,respond:({target})=>{
+    if (target==='/api/projects/p1/pull-status') return {json:{pulls:[{...row,state:'open',title:'Update pricing'}]}};
+    assert.equal(target,'/api/activity');
+    return {json:{runs:{active:next}}};
+  }});
+  await page.locator('.triage-title').getByText('Update pricing').waitFor();
+  const live=activity(page);
+  await live.locator('.live-link').getByText('Update pricing').waitFor();
+  assert.equal(await replies(live).getAttribute('aria-valuetext'),'0 of 8');
+  Object.assign(next.groups[0],{workers:5,active:3,responses:5});
+  await live.getByText('5 of 8',{exact:true}).first().waitFor({timeout:4500});
+  assert.equal(await replies(live).getAttribute('aria-valuetext'),'5 of 8');
+  await live.locator('.live-link').click();
+  await progress(page).waitFor();
+  Object.assign(next.groups[0],{workers:7,active:1,responses:7});
+  await progress(page).getByText('7 of 8',{exact:true}).first().waitFor({timeout:4500});
+  assert.equal(await replies(progress(page)).getAttribute('aria-valuetext'),'7 of 8');
+  assert.ok(calls.filter(c=>c.target==='/api/activity').length>=2);
+  assert.equal(calls.filter(c=>c.target.endsWith('/pull-status')).length,1);
+});

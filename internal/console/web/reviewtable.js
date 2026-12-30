@@ -22,6 +22,8 @@ export function runDuration(run,ctx) {
     h('time', {datetime:run.startedAt,'data-timer':true}, text) : text;
 }
 export const runName = run => run.number ? '#' + run.number : 'Code map';
+export const reviewTitle = run => run.number && run.pullTitle ?
+  h('bdi',{class:'review-title',title:run.pullTitle},run.pullTitle) : null;
 export function needsAttention(run) {
   return run.gateConclusion === 'failure' || run.gateConclusion === 'action_required' ||
     !!checkProblem(run) || run.policyFailures?.length > 0;
@@ -121,7 +123,7 @@ export function reviewTable(runs,ctx,latest = ctx?.system.pullStatus === true ? 
   const rows = runs.map(run => {
     const marked=followUps?.get(run);
     const label = run.repo + ' ' + runName(run);
-    const link = anchor(runPath(run),label,'row-link');
+    const link = anchor(runPath(run),[label,reviewTitle(run)],'row-link');
     const view = h('a',{class:'icon-button',href:'#/'+runPath(run),'aria-label':'View '+label},h('span','','View'),icon('right'));
     rememberList(ctx,run,[link,view]);
     return [

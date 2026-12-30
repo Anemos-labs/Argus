@@ -22,6 +22,7 @@ type PullState struct {
 	Head    string `json:"head"`
 	Base    string `json:"base"`
 	BaseRef string `json:"baseRef"`
+	Title   string `json:"title,omitempty"`
 }
 
 type pullStatePage struct {
@@ -59,7 +60,7 @@ func (c *Client) PullStates(ctx context.Context, repo Repository, numbers []int)
 		}
 		keys[key] = i
 		// The only interpolated values are checked positive GraphQL Ints.
-		fmt.Fprintf(&query, "    %s:pullRequest(number:%d){number state head:headRefOid base:baseRefOid baseRef:baseRefName}\n", key, n)
+		fmt.Fprintf(&query, "    %s:pullRequest(number:%d){number state head:headRefOid base:baseRefOid baseRef:baseRefName title}\n", key, n)
 	}
 	query.WriteString("  }\n}")
 	owner, name, _ := strings.Cut(repo.FullName, "/")
@@ -76,21 +77,30 @@ func (c *Client) PullStates(ctx context.Context, repo Repository, numbers []int)
 		string(fields["isDisabled"]) != "false" || string(fields["isArchived"]) != "false" {
 		return nil, errResponse
 	}
-	// A field error is local to its alias. Never consume the affected
-	// state or use an unscoped error as evidence for other rows.
+	// Only a title error can leave the complete revision usable. If GitHub
+	// nulled the whole PR, the identity checks below still reject it.
+	var omitTitle [PullStateBatch]bool
 	for _, issue := range page.Errors {
 		if len(issue.Path) < 2 || issue.Path[0] != "repository" {
 			return nil, errResponse
 		}
 		key, _ := issue.Path[1].(string)
-		if _, ok := keys[key]; !ok {
+		i, ok := keys[key]
+		if !ok {
 			return nil, errResponse
+		}
+		if len(issue.Path) == 3 && issue.Path[2] == "title" {
+			omitTitle[i] = true
+			continue
 		}
 		delete(fields, key)
 	}
 	rows := make([]PullState, len(numbers))
 	for key, i := range keys {
-		var row PullState
+		var row struct {
+			PullState
+			Label json.RawMessage `json:"title"`
+		}
 		if json.Unmarshal(fields[key], &row) != nil || row.Number != numbers[i] ||
 			!validSHA(row.Head) || !validSHA(row.Base) || len(row.Head) != len(row.Base) || !validBranch(row.BaseRef) {
 			continue
@@ -98,7 +108,11 @@ func (c *Client) PullStates(ctx context.Context, repo Repository, numbers []int)
 		switch row.State {
 		case "OPEN", "CLOSED", "MERGED":
 			row.State = strings.ToLower(row.State)
-			rows[i] = row
+			var title string
+			if !omitTitle[i] && json.Unmarshal(row.Label, &title) == nil {
+				row.Title = displayPullTitle(title)
+			}
+			rows[i] = row.PullState
 		}
 	}
 	return rows, nil

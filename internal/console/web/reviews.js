@@ -16,13 +16,13 @@ import {reviewSafety, recordedCheck, oldBuildCheck, finishedWithGaps, coverageOm
 import {latestReviews, queueNavigation} from './triage.js';
 import {queueTime, replacementPasses, runProgress} from './live.js';
 import {stageBreakdown} from './stagetimes.js';
-import {resultSearch} from './pullpicker.js';
+import {resultSearch,reviewSearchText} from './reviewsearch.js';
 import {measuredTokens, reportedCost, dollars, observedCost} from './usage.js';
 import {attemptsButton} from './prusage.js';
 import {fixPlan} from './fixplan.js';
 import {reviewSources} from './reviewcontext.js';
 import {localComparison, reviewUpdate, lostTestLinks} from './localreport.js';
-import {state, running, elapsed, runDuration, runName, needsAttention, closedPR, archived, latestSet,
+import {state, running, elapsed, runDuration, runName, reviewTitle, needsAttention, closedPR, archived, latestSet,
   pullLabel, canDelete, deleteRun, runBadge, reviewTable} from './reviewtable.js';
 
 function latestFailures(latest) {
@@ -102,16 +102,6 @@ function findingEvidence(finding) {
     models.map(name => h('code', '', name)));
 }
 
-function searchText(run,marked) {
-  const terms=[run.repo,runName(run),run.head,run.base,
-    ...(marked || run.findings || []).map(f=>[f.title,f.path,f.category].join(' '))];
-  if (!marked) terms.push(
-    ...(run.unconfirmed || []).map(item=>item.path+':'+item.line),
-    ...(run.policyFailures || []).map(f=>[f.name,f.path].join(' ')),
-    ...(run.supplyChain || []).map(f=>[f.name,f.path].join(' ')));
-  return terms.join(' ');
-}
-
 export function reviews(ctx) {
   const view = ctx.view;
   if (view.inbox) return findingsInbox(ctx,runControl(ctx));
@@ -125,9 +115,9 @@ export function reviews(ctx) {
   }
   const showFollowUps=followUps.size>0 || view.scope==='followups';
   const latest = latestSet(ctx);
-  const hint='Search by repository, #number, PR link, commit, finding or file.';
+  const hint='Search by title, repository, #number, PR link, target branch, commit, finding or file.';
   const search = h('input', {type:'search', placeholder:'PR, commit or file', 'aria-label':'Search runs',
-    'aria-description':hint,title:hint,
+    'aria-description':hint,title:hint,'data-pull-search':true,
     autocomplete:'off',autocapitalize:'off',spellcheck:'false',value:view.query || ''});
   const cache=new Map();
   const failed = latestFailures(latest);
@@ -174,7 +164,7 @@ export function reviews(ctx) {
   const size = 15;
   function filter(page = 0) {
     view.query = search.value;
-    const searched=resultSearch(search.value,cache,searchText);
+    const searched=resultSearch(search.value,cache,reviewSearchText);
     const applied=update();
     clear.hidden=!view.query && (!view.scope || view.scope==='followups') && !applied;
     const period = reviewPeriod(view.days);
@@ -693,7 +683,8 @@ export function reviewDetail(ctx, id, query) {
     [outcome,showLocal && local,stages,message,delivery,concerns,findingList,rules,gate,safety,check,coverage,omissions,sources,disclosure || [details,usage]];
   return [
     back,
-    heading(run.repo + ' ' + runName(run), h('span', 'inline', runBadge(run), pullLabel(run,latest), 'Requested ' + date(run.createdAt)),
+    heading(run.repo + ' ' + runName(run), [reviewTitle(run),
+      h('span', 'inline', runBadge(run), pullLabel(run,latest), 'Requested ' + date(run.createdAt))],
       !ctx.demo && gitLink,
       canDelete(ctx,run) && button('Delete run',()=>deleteRun(ctx,run,origin),null,'quiet danger-text'),
       canReport && button('Preview GitHub report',()=>previewReport(ctx,project,run),'eye'),

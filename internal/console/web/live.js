@@ -216,7 +216,8 @@ function job(ctx, run, detail, first, current) {
   const singlePass=parallel && pass && planned===1 && started===1 && batch===1;
   const header = h('div','live-line',
       !detail && h('a',{class:'live-link',href:'#/'+path(run),'aria-label':'Open live run for '+title},
-        icon(run.number ? 'reviews' : 'map',16),h('bdi','',title),icon('right',14)),
+        icon(run.number ? 'reviews' : 'map',16),h('span','live-reference',h('bdi','',title),
+          run.pullTitle && h('bdi',{class:'ellipsis',title:run.pullTitle},run.pullTitle)),icon('right',14)),
       h('strong','live-stage',h('span',{class:pulse ? 'live-dot pulsing' : 'live-dot','aria-hidden':'true'}),stage),
       !closing && pass && !singlePass && h('span','live-pass',(parallel ? 'Passes started ' : 'Pass ')+ratio(started,planned)),
       !closing && parallel && !singlePass && count(batch) && batch > 0 && h('span','live-wave',

@@ -76,9 +76,15 @@ projects are registered.
 **Overview → Review queue** and **Reviews → Current** start from saved runs.
 A read-only request checks every distinct PR in the enabled project's
 [retained reviews](data-lifecycle.md#retention). Argus asks GitHub for up to
-25 PRs at a time. It requests only status, revision and repository identity
-fields. It keeps open results for 30 seconds, closed results for two minutes
+25 PRs at a time. The same request reads each PR's title, state, head,
+base and target branch. Argus verifies the repository identity and access.
+Open results are valid for 30 seconds, closed results for two minutes
 and merged results for 15 minutes. A new review refreshes its own PR.
+
+The title is the latest one Argus could read for that PR. Renaming a PR
+can change the title on an old report. Its reviewed commits and findings
+stay the same. A missing title leaves the PR number and verified status
+available. These lookups skip descriptions, comments and author names.
 
 **Checking GitHub** means the first lookup is still running. If GitHub
 cannot confirm some PRs, the queue shows one notice. Saved issues stay
@@ -86,7 +92,12 @@ visible with a **PR status unknown** label. A missing status alone adds
 no task. See **All history** for every saved result. These lookups never
 start a review or change a check.
 
-The queue drops merged and closed PRs and results for superseded commits. A current review without findings can still link to earlier open discussions. **All history** keeps the original run and its feedback. **Closed & merged** narrows the list to those PRs. Historical activity totals still include retained runs.
+The queue drops merged and closed PRs and results for superseded commits.
+A current review without findings can still link to earlier open discussions.
+Choose **Search all reviews** under a queue search to include past reports.
+In Reviews, **All history** keeps the original run and its feedback.
+**Closed & merged** narrows the list to those PRs. Historical activity totals
+still include retained runs.
 
 To remove a finished run, use the trash button in its row or **Delete run** on its report. Check the project, commit and time in the confirmation. Deletion permanently removes the local record, findings and feedback. It preserves project memory, saved project maps, usage limits and GitHub checks, reviews and comments. Wait for any active review or publication to finish first. Deleting the latest run can make an earlier run for the same open revision current again.
 

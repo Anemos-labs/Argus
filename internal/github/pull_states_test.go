@@ -46,7 +46,7 @@ func TestPullStatesIdentityAndFieldErrors(t *testing.T) {
 				if r.Method != "POST" || r.URL.Path != "/graphql" || json.NewDecoder(r.Body).Decode(&req) != nil ||
 					req.Variables["owner"] != "team" || req.Variables["name"] != "project" ||
 					!strings.HasPrefix(req.Query, "query ArgusPullStates(") || strings.Count(req.Query, "pullRequest(") != 2 ||
-					!strings.Contains(req.Query, "pr33:pullRequest(number:33){number state head:headRefOid base:baseRefOid baseRef:baseRefName}") {
+					!strings.Contains(req.Query, "pr33:pullRequest(number:33){number state head:headRefOid base:baseRefOid baseRef:baseRefName title}") {
 					t.Error("wrong query")
 				}
 				_, _ = w.Write([]byte(tc.value))
@@ -65,6 +65,40 @@ func TestPullStatesIdentityAndFieldErrors(t *testing.T) {
 				t.Error("wrong PR state or failed to isolate missing row", rows, err)
 			}
 		})
+	}
+}
+
+func TestPullStateTitleCannotStandInForStatus(t *testing.T) {
+	repo := Repository{ID: 11, Installation: 7, FullName: inboxRepo, DefaultBranch: "main"}
+	rows := []string{`"  Replace\tcache \u202e key \n🧰 "`, `"<Fix> & test"`, `null`, `123`, `"` + strings.Repeat("é", 513) + `"`, `"ignored"`, `"bad head"`, `"errors"`}
+	a := apiFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/app/installations/7/access_tokens" {
+			issueFixture(w, "inbox-test", time.Now())
+			return
+		}
+		fmt.Fprint(w, `{"data":{"repository":{"databaseId":11,"nameWithOwner":"Team/Project","isPrivate":false,"isDisabled":false,"isArchived":false`)
+		for i, title := range rows {
+			fmt.Fprintf(w, `,"pr%d":{"number":%d,"state":"OPEN","head":%q,"base":%q,"baseRef":"main","title":%s}`,
+				i+1, i+1, strings.Repeat("a", 40), strings.Repeat("b", 40), title)
+		}
+		fmt.Fprint(w, `}},"errors":[{"path":["repository","pr6","title"]},{"path":["repository","pr7","head"]},
+			{"path":["repository","pr8","base"]},{"path":["repository","pr8","title"]}]}`)
+	})
+	c, err := a.InboxClientFor(t.Context(), 7, inboxRepo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.PullStates(t.Context(), repo, []int{1, 2, 3, 4, 5, 6, 7, 8})
+	if err != nil || len(got) != len(rows) {
+		t.Fatal(err, len(got))
+	}
+	for i, title := range []string{"Replace cache key 🧰", "<Fix> & test", "", "", "", ""} {
+		if got[i].Title != title || got[i].State != "open" || got[i].Number != i+1 {
+			t.Errorf("title changed state or displayed invalid text for PR %d", i+1)
+		}
+	}
+	if got[6] != (PullState{}) || got[7] != (PullState{}) {
+		t.Error("returned a title for an unverified PR")
 	}
 }
 

@@ -36,7 +36,7 @@ func newStatusConsole(t *testing.T) *statusConsole {
 			Variables map[string]string
 		}
 		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Variables["owner"] != "Atlas" || in.Variables["name"] != "Beacon" ||
-			!strings.HasPrefix(in.Query, "query ArgusPullStates(") || strings.Contains(in.Query, "title") || strings.Contains(in.Query, "body") {
+			!strings.HasPrefix(in.Query, "query ArgusPullStates(") || strings.Contains(in.Query, "body") || strings.Contains(in.Query, "author") {
 			t.Error("unexpected status query")
 			w.WriteHeader(400)
 			return
@@ -47,7 +47,7 @@ func newStatusConsole(t *testing.T) *statusConsole {
 		}
 		fields := map[string]any{"databaseId": 701, "nameWithOwner": "Atlas/Beacon", "isPrivate": true, "isDisabled": false, "isArchived": false}
 		matches := field.FindAllStringSubmatch(in.Query, -1)
-		if len(matches) == 0 || len(matches) > github.PullStateBatch {
+		if len(matches) == 0 || len(matches) > github.PullStateBatch || strings.Count(in.Query, " title}") != len(matches) {
 			t.Error("invalid status batch size", len(matches))
 		}
 		for _, parts := range matches {
@@ -126,6 +126,7 @@ func TestPullStatusScopeAndHistoryBound(t *testing.T) {
 	f.remote.mu.Lock()
 	f.edit = func(pr *github.PullState) {
 		counts[pr.Number]++
+		pr.Title = fmt.Sprintf("Fix\tPR label %d", pr.Number)
 	}
 	f.remote.mu.Unlock()
 	for range 2 {
@@ -135,10 +136,13 @@ func TestPullStatusScopeAndHistoryBound(t *testing.T) {
 		}
 		for i, row := range got {
 			if row.Number != i+1 || row.State != "open" || row.Head != strings.Repeat("d", 40) ||
-				row.Base != strings.Repeat("c", 40) || row.BaseRef != "main" {
+				row.Base != strings.Repeat("c", 40) || row.BaseRef != "main" || row.Title != fmt.Sprintf("Fix PR label %d", i+1) {
 				t.Fatal("PR order or current revision was lost")
 			}
 		}
+	}
+	if bytes.Contains(f.call("/api/state", nil, 200), []byte("Fix PR label")) {
+		t.Error("live PR titles appeared in the saved review data")
 	}
 	f.remote.mu.Lock()
 	defer f.remote.mu.Unlock()

@@ -8,7 +8,11 @@ reports with any finding, including lower severities. A report can have
 several findings. **Live jobs** includes running and waiting map updates
 across all dates. Use **Clear filters** to return to the full history.
 
-To act on an individual PR, open the **Review queue** on Overview. Within the selected organization it shows only the newest retained request per project and PR number. A new request supersedes the earlier one even while queued. A PR can have both an unmet rule and a failed check, so filter counts overlap. Select its report to inspect the exact revision. Confirm current branch rules and live status on GitHub. A missing queue entry does not establish that a PR has been reviewed.
+To investigate a PR, [search the review queue](review-workflow.md#finding-a-pull-request).
+The newest request replaces the previous one as soon as it enters the queue.
+Open the report to check the exact commits. If you can't find the PR, try
+[Open PRs](github-inbox.md#find-prs-that-need-a-review) to see if a review
+has started. Confirm branch rules and live status on GitHub.
 
 ## Why is my review taking so long?
 

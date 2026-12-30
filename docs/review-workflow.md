@@ -7,6 +7,23 @@
 
 ## Finding a pull request
 
+In **Overview → Review queue**, paste a GitHub PR link or search by title,
+project, commit, target branch, finding or file. Try `#42` for an exact
+number across projects or `owner/repo#42` for one PR. Combine terms to
+narrow the list. For example, `checkout address.ts` finds reviews that
+mention both words.
+
+The queue shows current work. A row can name the unmet rule, show a
+confirmed finding or explain why a file went unchecked. Select **High /
+critical** to focus on severe findings even if a rule failed too. Press
+Enter to open a single match or move to the first of several. Escape
+clears the search.
+
+If a PR has left the queue, choose **Search all reviews** below the results.
+This keeps your words and searches history across the selected organization.
+Titles come from the [latest GitHub lookup](github-inbox.md#current-work-and-history).
+Use the PR number if a title changed or is missing.
+
 - **Looking for unreviewed work?** Choose **Reviews → Open PRs → Needs review**. Search the loaded GitHub titles and target branches. Choose **Preview review** to verify the revision. Opening a saved report and returning to **Open PRs** keeps your filters.
 - **Have a link?** Open **Search** with Ctrl+K or ⌘ K and paste a GitHub PR link. A matching saved report appears first, with the reviewed commit and result. **Open picker** lets you request another review. Search stays inside the selected organization.
 - **Know the number?** Choose **Run review** and enter `42`, `#42`, `owner/repo#42` or the GitHub link. If the link identifies another available project, choose the named project to switch. You can also find an open PR by title, branch or commit. Enter or the arrow keys move you to a result. A partial list still allows direct number entry.
@@ -132,7 +149,9 @@ Looking for one comment? In [**Reviews → Findings**](finding-history.md#find-a
 
 For a recurring comment, choose [**Seen before**](finding-history.md#see-earlier-matches) to check earlier ratings, code and discussions on that PR. The history also tells you whether this review used discussion context when that information is available. A count cannot tell you which replies a reviewer saw.
 
-In **Reviews**, paste a GitHub PR link, enter `owner/repo#12` or search across projects with `#12`. Combine a repository name with a commit, finding or file. For example, `merchant #12` matches PR 12 in a project whose searchable text includes `merchant`. Search text stays in this view and clears on reload. If a match is on an older revision, choose **View all history**.
+In **Reviews**, choose **All history** to include earlier revisions.
+Use the [same search terms as the queue](#finding-a-pull-request).
+Search text stays in this tab and clears on reload.
 
 Use **Status** for job progress and **Outcome** for the result. A completed job can have a failed check. **Unconfirmed concerns** finds reports with concerns even if the check passed. A dash in the findings column means the count is unavailable or doesn’t apply. On small screens, open **Filters** to change the options. Close the controls and select a filter tag to remove it.
 
