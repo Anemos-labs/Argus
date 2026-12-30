@@ -407,3 +407,35 @@ test('finished passes with coverage gaps contribute to duration and keep a parti
   assert.equal(await page.getByLabel('Status',{exact:true}).inputValue(),'finished');
   await page.locator('main tbody').getByText('Partial coverage').waitFor();
 });
+
+test('the first review explains its effects and a paused project explains why it cannot start',async t=>{
+  const state=fixture();
+  state.projects=[state.projects[0]];
+  const {page,calls}=await session(t,{state,width:375});
+  await heading(page,'Review a pull request').waitFor();
+  await page.getByText(/can post comments on GitHub/).waitFor();
+  assert.equal(await page.getByRole('region',{name:'Review metrics'}).count(),0);
+  assert.ok(await role(page,'Run review').isEnabled());
+  state.projects[0].enabled=false;
+  await role(page,'Refresh state').click();
+  await page.getByText(/All projects are paused/).waitFor();
+  assert.ok(await role(page,'Run review').isDisabled());
+  assert.equal(await page.locator('.disabled-control').getAttribute('title'),'Enable a project in Projects first.');
+  assert.deepEqual(calls,[]);
+});
+
+test('the sample queue has distinct commits and a report to try the filters without writes',async t=>{
+  const {page,calls}=await session(t);
+  await role(page,'Explore sample data').click();
+  const list=page.getByRole('list',{name:'Matching PR reports'});
+  await list.getByRole('link').first().waitFor();
+  const commits=await list.locator('code').allTextContents();
+  assert.ok(commits.length>1);
+  assert.equal(new Set(commits).size,commits.length);
+  await list.getByRole('link').first().click();
+  await page.getByLabel('Finding severity').selectOption('medium');
+  assert.equal(await page.locator('#saved-findings li:visible').count(),1);
+  await role(page,'Clear finding filters').click();
+  assert.equal(await page.locator('#saved-findings li:visible').count(),3);
+  assert.deepEqual(calls,[]);
+});
