@@ -26,7 +26,7 @@ function previousReview(state,changes={}) {
 test('supporting context counts stay separate from path coverage and never infer use from a map',async t=>{
   const state=fixture();
   const coverage={paths:1,verified:1,parallel:true,started:1,planned:1,completed:1};
-  const sources={searchable:12000,changed:2,source:8,tests:3,docs:1,limited:true,clipped:true};
+  const sources={searchable:12000,changed:2,source:8,tests:3,docs:1,limited:true,clipped:true,searchPlans:2,searchUnavailable:1,lookups:4,matched:2};
   const run=previousReview(state,{coverage,findings:[],sources,map:{files:5400}});
   state.runs=[run,{...run,id:'prior',sources:undefined},{...run,id:'none',sources:{searchable:0}},
     {...run,id:'bad',sources:{searchable:42,docs:-7}}];
@@ -37,6 +37,7 @@ test('supporting context counts stay separate from path coverage and never infer
   assert.ok(await context.evaluate(el=>document.activeElement===el));
   await context.getByText(/14 excerpts prepared/).waitFor();
   assert.match(await context.innerText(),/12,000 searchable files/);
+  assert.match(await context.innerText(),/2 of 4 lookups.*No usable search response for 1 pass/);
   assert.match(await context.innerText(),/exceeded search limits.*selection fit/);
   assert.deepEqual(await context.locator('dd').allTextContents(),['2','8','3','1']);
   await page.getByRole('region',{name:'Review coverage'}).getByText('1 / 1').first().waitFor();

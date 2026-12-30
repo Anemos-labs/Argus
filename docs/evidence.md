@@ -40,7 +40,7 @@ On eligible private PRs against the default branch, Argus can include [verified 
 
 Open a review and select **Supporting context**. Searchable files are the screened files available to Argus at that revision. The four counts show excerpts prepared from edited files, related code, tests and documentation. A changed test counts under edited files. Repeated passes can include the same excerpt more than once. No count measures what a model understood. Only verified changes count toward coverage.
 
-Argus keeps the numbered changes in each pass. It searches [eligible files](briefing.md) for identifiers around the edits and removed names, then prioritizes connected files and nearby matches. A matching name can be incidental. The provider can miss an unstated rule or a caller that uses an alias. The optional map is a hint, and its displayed sample does not limit the search. **Revision and map** shows the comparison and links to the explorer.
+Argus keeps the numbered changes in each pass. It searches [eligible files](briefing.md) for identifiers around the edits and removed names, then prioritizes connected files and nearby matches. A matching name can be incidental. The provider can miss an unstated rule or a caller that uses an alias. The optional map is a hint, and its displayed sample does not limit the search. Parallel Heimdallm reviews reserve up to one third of the excerpt allowance for [model-requested lookups](briefing.md#additional-lookups). **Revision and map** shows the comparison and links to the explorer.
 
 ## Standalone panel evaluations
 

@@ -98,14 +98,14 @@ func newRunActivity(ctx context.Context, cfg review.Config, pr bool, start time.
 
 func (a *runActivity) stage(stage string) {
 	switch stage {
-	case "access", "fetch", "map", "inventory", "review", "synthesis", "verify", "publish":
+	case "access", "fetch", "map", "inventory", "search", "review", "synthesis", "verify", "publish":
 	default:
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	v := &a.view
-	if stage == "review" || stage == "synthesis" {
+	if stage == "search" || stage == "review" || stage == "synthesis" {
 		// Successive passes may both be named review. Each creates new
 		// processes with fresh cumulative counters at the same group indexes.
 		for i, g := range v.Groups {
@@ -121,7 +121,7 @@ func (a *runActivity) stage(stage string) {
 			v.Groups[i] = liveGroup{Label: g.Label, Expected: expected}
 		}
 		v.LastEvent = time.Time{}
-		if stage == "review" {
+		if stage == "review" || stage == "search" {
 			v.Targets = nil
 		}
 	} else if stage == v.Stage {
@@ -134,7 +134,7 @@ func (a *runActivity) observe(event harness.Activity) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	v := &a.view
-	if v.Stage != "review" && v.Stage != "synthesis" || event.Group < 0 || event.Group >= len(v.Groups) {
+	if v.Stage != "search" && v.Stage != "review" && v.Stage != "synthesis" || event.Group < 0 || event.Group >= len(v.Groups) {
 		return
 	}
 	g := &v.Groups[event.Group]

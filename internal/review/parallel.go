@@ -34,6 +34,7 @@ func (cfg Config) PRWorkerLimit() int {
 type batchPass struct {
 	diff     changes.Diff
 	evidence string
+	search   searchRoom
 	quotas   []int
 	workers  map[string]string
 	team     int
@@ -102,13 +103,24 @@ func (rn *Runner) dispatchBatch(ctx context.Context, input workerInput, tasks []
 	return result, ctx.Err()
 }
 
-// Only independent reviewers count as workers. Record the validation
-// round's tokens and spend too, including when a process exits early.
-func accountBatch(out *Outcome, responses []batchResponse, models []string, leads bool) {
+type batchRole uint8
+
+const (
+	readerRole batchRole = iota
+	verificationRole
+	searchRole
+)
+
+// Only independent reviewers count as workers. Record tokens and spend
+// for all stages, including when a process exits early.
+func accountBatch(out *Outcome, responses []batchResponse, models []string, role batchRole) {
 	if len(responses) == 0 {
 		return
 	}
 	teams := make([]TeamEvidence, len(models))
+	for i, model := range models {
+		teams[i] = TeamEvidence{Model: model, Focus: "Independent checks of assigned changes."}
+	}
 	for m, r := range responses {
 		s := r.usage
 		out.InputTokens += s.InputTokens
@@ -117,21 +129,24 @@ func accountBatch(out *Outcome, responses []batchResponse, models []string, lead
 		out.ProviderTurns += s.ProviderTurns
 		out.Cutoffs += s.Cutoffs
 		out.CostUSD += s.CostUSD
-		t := TeamEvidence{Model: models[m], Focus: "Independent checks of assigned changes.", InputTokens: s.InputTokens, OutputTokens: s.OutputTokens, CostUSD: s.CostUSD}
-		if !leads {
+		t := &teams[m]
+		t.InputTokens, t.OutputTokens, t.CostUSD = s.InputTokens, s.OutputTokens, s.CostUSD
+		if role == searchRole {
+			continue
+		}
+		if role == readerRole {
 			out.Workers += s.Workers
 			t.Responded = s.Workers
 		}
 		for _, raw := range r.answers {
 			if vote, ok := decodeAnswer(raw); ok {
-				if leads {
+				if role == verificationRole {
 					t.Nominated += len(distinctNominations(vote.Findings))
 				} else {
 					t.Usable++
 				}
 			}
 		}
-		teams[m] = t
 	}
 	out.Teams = mergePassTeams(out.Teams, teams)
 }
@@ -148,6 +163,9 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 	cfg.Restricted = true
 	n := len(cfg.Models)
 	assignments := assignmentsForBatch(cfg, len(work))
+	if err := rn.prepareLookups(ctx, input, work, assignments+len(work)*n, out, progress, launch); err != nil {
+		return nil, err
+	}
 	allocateBatch(work, assignments, n)
 	tasks := make([][]string, n)
 	var files []changes.File
@@ -174,7 +192,7 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 	// Reserve a proportional part of the remaining cap for verification.
 	workerBudget := balance * float64(assignments) / float64(assignments+len(work)*n)
 	responses, err := rn.dispatchBatch(ctx, input, tasks, workerBudget, launch)
-	accountBatch(out, responses, cfg.Models, false)
+	accountBatch(out, responses, cfg.Models, readerRole)
 	if len(responses) > 0 {
 		for i := range tasks {
 			out.Teams[i].Requested += len(tasks[i])
@@ -231,7 +249,7 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 	rn.stage("synthesis")
 	progress(fmt.Sprintf("Checking responses across %d passes.", len(eligible)))
 	checks, err := rn.dispatchBatch(ctx, input, leads, cfg.Budget-out.CostUSD, launch)
-	accountBatch(out, checks, cfg.Models, true)
+	accountBatch(out, checks, cfg.Models, verificationRole)
 	if err != nil {
 		return nil, err
 	}
@@ -393,12 +411,14 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 			}
 			cursor++
 			var text string
+			var search searchRoom
 			var err error
 			if input.parent == "" {
 				input, err = prepareWorker(ctx, cfg, src, "", base, out.Head, d, out)
 				text = input.evidence
+				search = input.search
 			} else {
-				text, err = cfg.buildEvidence(ctx, src, base, out.Head, d, out)
+				text, err = cfg.prepareEvidence(ctx, src, base, out.Head, d, out, &search)
 			}
 			if errors.Is(err, ErrEvidenceData) || errors.Is(err, ErrEvidenceDiff) {
 				c.excludePass(remaining, d.Files)
@@ -407,7 +427,7 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 			if err != nil {
 				return nil, err
 			}
-			work = append(work, batchPass{diff: d, evidence: removals.context(d, text)})
+			work = append(work, batchPass{diff: d, evidence: removals.context(d, text), search: search})
 			for _, f := range d.Files {
 				active[f.Path] = true
 			}

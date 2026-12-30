@@ -55,7 +55,7 @@ func TestParallelActivityOnlyCountsAssignedWork(t *testing.T) {
 	t.Parallel()
 	cfg := review.Config{Team: 128, Models: []string{"heimdallm/demo/a"}, FileOnly: true, Timeout: time.Hour}
 	a := newRunActivity(t.Context(), cfg, true, time.Now())
-	for _, stage := range []string{"access", "review", "synthesis", "review"} {
+	for _, stage := range []string{"access", "search", "review", "synthesis", "search", "review"} {
 		a.stage(stage)
 		if a.snapshot().Groups[0].Expected != 0 {
 			t.Fatal("capacity appeared as assignments before dispatch")
@@ -64,7 +64,7 @@ func TestParallelActivityOnlyCountsAssignedWork(t *testing.T) {
 			continue
 		}
 		n := 8
-		if stage == "synthesis" {
+		if stage == "synthesis" || stage == "search" {
 			n = 1
 		}
 		a.observe(harness.Activity{Expected: n, Events: 1, Started: 1, Active: 1})
