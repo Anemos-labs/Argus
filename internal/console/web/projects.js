@@ -1,16 +1,17 @@
 import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, field, select, table,
   muted, hash, capitalize, date, relative, fmt, formDialog, modal, fileOnlyInfo} from './ui.js';
 import {feedbackSummary} from './feedback.js';
+import {projectDirectory} from './directory.js';
 import {pullPicker} from './pullpicker.js';
 import {previewReview, validFixturePaths} from './revision.js';
 import {setup, registrationButton} from './registration.js';
 import {managedProviders, providerAction} from './providers.js';
-import {automationFields, readAutomation, automaticUsage, automaticQuotaLabel, commandStatus, startUsage, mapStatus} from './automation.js';
+import {reviewerAvailable, automationFields, readAutomation, automaticUsage, automaticQuotaLabel, commandStatus, startUsage, mapStatus} from './automation.js';
 import {ruleEditor, readRules} from './rules.js';
 import {depthGuide, dismissPolicy, policyPreview, reviewModes, savedMode, sectionNavigation, validModelID, validRoster,
   thresholdOf, strictGate} from './policy.js';
 
-export {setup};
+export {setup,reviewerAvailable};
 
 const projectPath = project => 'projects/' + encodeURIComponent(project.id);
 const setting = (label, value) => h('div', 'setting', h('dt', '', label), h('dd', '', value));
@@ -20,10 +21,6 @@ const checkbox = (name, label, text, checked, required = false) =>
     h('span', '', h('strong', '', label), h('small', '', text)));
 const numberField = (title, name, value, min, max, step = 1) =>
   field(title, h('input', {name, type:'number', value, min, max, step, required:true, inputmode: step < 1 ? 'decimal' : 'numeric'}));
-
-export function reviewerAvailable(system, p) {
-  return !system.modelPause?.paused && (p.models?.length ? Boolean(system.heimdallm) : Boolean(system.engine));
-}
 
 export function providerHelp(ctx, provider = '', editing = false) {
   const s = ctx.system;
@@ -854,11 +851,14 @@ function readMode(ctx, project, data) {
   return {automatic:value !== 'manual',...(polling || project.polling ? {polling} : {})};
 }
 
-function modeCell(ctx, project) {
+function modeCell(ctx, project, warning, overdue) {
   const mode = savedMode(project);
   const polling = mode === 'polling';
+  const watch = polling && watchState(ctx,project);
   return h('div','stack watch-cell',h('span','',polling ? 'Checks GitHub' : reviewModes[mode]),
-    polling && badge(...watchState(ctx,project).slice(0,2)),
+    warning && badge(warning,'amber'),
+    watch && !warning && project.enabled && badge(...watch.slice(0,2)),
+    watch && overdue && h('small','','Last check · ',h('span','',watch[0])),
     commandStatus(ctx.system,project,true),startUsage(project,true));
 }
 
@@ -1045,32 +1045,36 @@ function projectDetail(ctx, p) {
   ];
 }
 
+function directoryRow(ctx,{p,provider,warning,overdue,states}) {
+  const review=!ctx.demo && !blocked(ctx,'review',p) && (p.private || ctx.system.runtime==='file-only');
+  return [
+    h('div','stack',anchor(projectPath(p),p.repo,'row-link'),
+      h('small','inline',icon('branch',13),h('bdi','',p.branch || 'Default branch'),
+        typeof p.private==='boolean' && (p.private?'· Private':'· Public')),
+      !p.enabled && h('span','',badge('Paused','neutral',false))),
+    h('div','stack',modeCell(ctx,p,warning,overdue),
+      review && states.includes('capped') && h('small','','Manual reviews are outside this daily limit.')),
+    h('div','stack',capitalize(p.depth)+' · '+provider,
+      h('small','',fmt(p.team)+' workers · '+fmt(p.timeoutMinutes)+' min'),
+      h('small','','Merge check · '+gateLabel(p.gate)),
+      strictGate(p.gate) && h('small','amber','Unconfirmed concerns at this level also block.')),
+    h('div','stack',h('small','','Code map · ',p.mapAt ? relative(p.mapAt) : 'Not built'),
+      mapStatus(ctx,p,true),h('small','','Memory · '+fmt(p.memories?.length || 0))),
+    ctx.demo ? anchor(projectPath(p),'Details','text-link') :
+      h('div','inline',review && button('Review',()=>runDialog(ctx,p),'play','small'),
+        button('Edit',()=>editProject(ctx,p),'settings','small quiet'))
+  ];
+}
+
 export function projects(ctx, id) {
   const project = ctx.projects.find(p => p.id === id);
   if (project) return projectDetail(ctx, project);
-  const search = h('input', {type:'search', placeholder:'Filter projects', 'aria-label':'Filter projects', value:ctx.view.filter || ''});
-  const list = h('div', '');
-  const render = () => {
-    ctx.view.filter = search.value;
-    const term = search.value.trim().toLowerCase();
-    const filtered = ctx.projects.filter(p => p.repo.toLowerCase().includes(term));
-    list.replaceChildren(filtered.length ? table(['Repository', 'Status', 'Reviews', 'Policy', 'Code map', 'Memory', ''],
-      filtered.map(p => [
-        h('div', 'stack', anchor(projectPath(p), p.repo, 'row-link'), h('small', 'inline', icon('branch', 13), p.branch)),
-        ready(p.enabled, 'Enabled', 'Paused'), modeCell(ctx,p),
-        h('div', 'stack', capitalize(p.depth), h('small', '', p.team + ' workers · ' + (p.models?.length ? 'Heimdallm' : 'Astra')),
-          h('small','','Merge check · '+gateLabel(p.gate))),
-        h('div','stack',p.mapAt ? relative(p.mapAt) : muted('Not built'),mapStatus(ctx,p,true)), fmt(p.memories?.length || 0),
-        ctx.demo ? anchor(projectPath(p), 'Details', 'text-link') :
-          button('Edit', () => editProject(ctx, p), 'settings', 'small')
-      ]), 'projects-table') : empty('search', 'No matching projects', 'Try another repository or organization.'));
-  };
-  render();
   return [
-    heading('Projects', 'Manage repositories and choose how each one is reviewed.',
+    heading('Projects', ctx.projects.length ? 'Filter by repository, branch, visibility or provider. Select a name to see its review policy.' :
+      'Connect a repository and choose how Argus reviews it.',
       organizationButton(ctx),!ctx.demo && ctx.projects.length > 0 && connectButton(ctx)),
     reviewNotice(ctx),
-    ctx.projects.length ? panel('Repositories · ' + ctx.projects.length, search, list) :
+    ctx.projects.length ? projectDirectory(ctx,entry=>directoryRow(ctx,entry)) :
       panel(null, null, empty('projects', 'Add your first project',
         ctx.system.offline ? 'Repository discovery is unavailable offline.' :
           !ctx.system.github && ctx.system.setupLocked ? 'GitHub credentials are managed externally. Check their status in Settings.' :

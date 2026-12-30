@@ -28,6 +28,127 @@ const saved = (changes={}) => ({method:'POST',target:'/api/projects/p1/settings'
   gate:'off',rules:[],models:[],...changes
 }});
 
+test('project directory filters instantly and restores the selected repository on return',async t=>{
+  const state=fixture();
+  Object.assign(state.projects[0],{branch:'Release/2027',gate:'high-strict'});
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'projects');
+  const search=page.getByRole('searchbox',{name:'Filter projects'});
+  const repos=page.locator('.projects-table .row-link');
+  await search.fill('  LYRA/mer  ');
+  assert.deepEqual(await repos.allTextContents(),['Lyra/merchant']);
+  await search.fill('2027');
+  assert.deepEqual(await repos.allTextContents(),['Lyra/merchant']);
+  await page.getByLabel('Project merge rule').selectOption('strict');
+  await link(page,'Lyra/merchant').click();
+  await page.getByRole('heading',{name:'Lyra/merchant'}).waitFor();
+  await page.locator('main').getByRole('link',{name:'Projects',exact:true}).click();
+  await search.waitFor();
+  assert.equal(await search.inputValue(),'2027');
+  assert.equal(await page.getByLabel('Project merge rule').inputValue(),'strict');
+  assert.equal(await repos.evaluate(el=>document.activeElement===el),true);
+  await search.fill('Atlas');
+  await page.getByText('No matching projects').waitFor();
+  await role(page,'Clear filters').click();
+  assert.equal(await search.inputValue(),'');
+  assert.equal(await search.evaluate(el=>document.activeElement===el),true);
+  assert.deepEqual(await repos.allTextContents(),['Lyra/merchant','Atlas/client']);
+  assert.deepEqual(calls,[]);
+});
+
+test('project directory separates blocked delivery, a daily cap, a paused project and a missing provider',async t=>{
+  const state=fixture();
+  Object.assign(state.system,{runtime:'file-only',webhook:false});
+  state.projects=[
+    {...project('Lyra/hooks','hook'),automatic:true,gate:'all'},
+    {...project('Lyra/watched','watch'),automatic:true,polling:true,gate:'all-strict',
+      automaticUsage:usage({used:4,pending:0,blocked:true})},
+    {...project('Lyra/disabled','paused'),enabled:false},
+    {...project('Atlas/paid','paid'),models:['heimdallm/lyra/slot-1'],private:false},
+    project('Atlas/manual','manual')
+  ];
+  const {page,calls}=await session(t,{state,width:360});
+  await navigate(page,'projects');
+  const filters=role(page,'Filters');
+  const search=page.getByRole('searchbox',{name:'Filter projects'});
+  const repos=page.locator('.projects-table .row-link');
+  const status=page.getByLabel('Project status');
+  const mode=page.getByLabel('Project review mode');
+  assert.equal(await status.isVisible(),false);
+  await filters.press('Enter');
+  assert.equal(await filters.getAttribute('aria-expanded'),'true');
+  await status.selectOption('attention');
+  assert.deepEqual(await repos.allTextContents(),['Lyra/hooks','Atlas/paid']);
+  await page.getByText('Delivery off',{exact:true}).waitFor();
+  await page.getByText('Provider needed',{exact:true}).waitFor();
+  await mode.selectOption('signed');
+  await filters.press('Space');
+  assert.equal(await status.isVisible(),false);
+  await page.getByText('Needs attention (2) · Signed webhooks',{exact:true}).waitFor();
+  assert.deepEqual(await repos.allTextContents(),['Lyra/hooks']);
+  await role(page,'Clear filters').click();
+  await search.fill('Heimdallm public');
+  assert.deepEqual(await repos.allTextContents(),['Atlas/paid']);
+  assert.equal(await role(page,'Review').count(),0);
+  await search.fill('');
+  await filters.click();
+  await status.selectOption('paused');
+  assert.deepEqual(await repos.allTextContents(),['Lyra/disabled']);
+  assert.equal(await role(page,'Review').count(),0);
+  await status.selectOption('capped');
+  await mode.selectOption('polling');
+  await page.getByLabel('Project merge rule').selectOption('all');
+  await page.getByText('Limit reached',{exact:true}).waitFor();
+  await page.getByText(/Manual reviews are outside this daily limit/).waitFor();
+  await page.getByText(/Unconfirmed concerns at this level also block/).waitFor();
+  assert.deepEqual(await repos.allTextContents(),['Lyra/watched']);
+  await role(page,'Review').click();
+  const picker=page.getByRole('dialog',{name:'Run review'});
+  assert.equal(await picker.getByRole('combobox',{name:'Project'}).inputValue(),'watch');
+  await role(picker,'Cancel').click();
+  assert.deepEqual(calls.map(c=>[c.method,c.target]),[['GET','/api/projects/watch/pulls']]);
+  assert.ok(!page.url().includes('watch'));
+});
+
+test('project directory filters stay inside the chosen organization and reset when it changes',async t=>{
+  const {page,calls}=await session(t);
+  await navigate(page,'projects');
+  const search=page.getByRole('searchbox',{name:'Filter projects'});
+  await search.fill('lyra');
+  await link(page,'Lyra/merchant').click();
+  await page.getByRole('heading',{name:'Lyra/merchant'}).waitFor();
+  await page.goBack();
+  await search.waitFor();
+  assert.equal(await search.inputValue(),'lyra');
+  await page.getByLabel('Organization').selectOption('Atlas');
+  assert.equal(await search.inputValue(),'');
+  await search.fill('lyra');
+  await page.getByText('No matching projects').waitFor();
+  await role(page,'Clear filters').click();
+  assert.deepEqual(await page.locator('.projects-table .row-link').allTextContents(),['Atlas/client']);
+  assert.deepEqual(calls,[]);
+});
+
+test('project directory keeps row actions visible with long branch names on laptop and mobile',async t=>{
+  const state=fixture();
+  Object.assign(state.projects[0],{branch:'feature/'+'a'.repeat(110),gate:'high-strict',
+    repo:'Lyra/'+'shop'.repeat(22),automatic:true,allowCommands:true});
+  const {page}=await session(t,{state,width:1024});
+  await navigate(page,'projects');
+  await page.evaluate(axe.source);
+  for (const width of [1024,1366,780,375,320]) {
+    await page.setViewportSize({width,height:800});
+    assert.deepEqual(await auditLayout(page),[],String(width));
+    assert.equal(await page.locator('.projects-table').evaluate(el=>{
+      const scroller=el.parentElement;
+      return scroller.scrollWidth<=scroller.clientWidth+1 && [...el.querySelectorAll('a,button')].every(control=>{
+        const rect=control.getBoundingClientRect();
+        return rect.left>=0 && rect.right<=innerWidth && rect.width>0;
+      });
+    }),true,String(width));
+  }
+});
+
 async function setup(t,project={},system={}) {
   const state = fixture();
   Object.assign(state.system,{runtime:'file-only',webhook:false},system);

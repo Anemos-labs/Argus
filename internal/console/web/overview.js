@@ -1,6 +1,6 @@
 import {h, svg, icon, anchor, button, actions, panel, heading, note, badge, select, muted, fmt, duration, relative} from './ui.js';
 import {connectButton, runControl, reviewNotice, reviewerAvailable} from './projects.js';
-import {automaticUsage, automaticQuotaLabel} from './automation.js';
+import {automaticUsage, projectDelivery} from './automation.js';
 import {registrationButton} from './registration.js';
 import {serviceStatus} from './readiness.js';
 import {reviewTable, reviewRanges, reviewPeriod, reviewsPath, measuredTokens, reportedCost} from './reviews.js';
@@ -11,7 +11,6 @@ import {liveActivity} from './live.js';
 const localDay = ms => new Date(ms).toLocaleDateString(undefined,{month:'short',day:'numeric'});
 const compact = new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
 const plural = (n,unit) => fmt(n) + ' ' + unit + (n === 1 ? '' : 's');
-const overdueAfter = 15*60*1000;
 
 function onboarding(ctx) {
   const s = ctx.system;
@@ -113,37 +112,6 @@ function historyChart(runs, count) {
     caption);
 }
 
-// Project configuration and verified delivery are separate signals. A handler
-// can be ready while GitHub has never delivered a single event to it.
-export function projectDelivery(s, p) {
-  if (!p.enabled) return ['Paused','neutral'];
-  if (!p.private) return ['Approval required','neutral'];
-  if (!p.automatic && !p.allowCommands) return ['Manual','neutral'];
-  if (s.offline || !s.github) return ['GitHub unavailable','amber'];
-  if (s.modelPause?.paused) return ['Model work paused','amber'];
-  if (s.providerSetup?.busy && s.providerSetup.phase !== 'idle' &&
-      !['complete','failed'].includes(s.providerSetup.phase)) return ['Provider setup','amber'];
-  if (!reviewerAvailable(s,p)) return ['Provider needed','amber'];
-  if (p.polling && s.runtime !== 'file-only') return ['Mode unavailable','amber'];
-  if (!p.polling && !s.webhook) return ['Delivery off','amber'];
-  const watch = p.polling && p.watchStatus;
-  if (!watch?.inFlight && watch?.reason === 'capacity') return ['History full','amber'];
-  if (!watch?.inFlight && ['unavailable','incomplete','storage'].includes(watch?.reason)) return ['Check failed','amber'];
-  const usage = automaticUsage(p);
-  if (usage?.blocked) return [automaticQuotaLabel(usage),'amber','quota'];
-  if (!p.polling) return [p.automatic ? 'Webhooks' : 'Commands only','blue'];
-  if (watch?.inFlight) return ['Checking','blue'];
-  if (watch?.reason === 'stale') return ['Policy changed','blue'];
-  const age = Date.now() - Date.parse(watch?.lastSuccess);
-  if (age >= overdueAfter) return ['Check overdue','amber'];
-  if (watch?.reason === 'limited') return ['More pending','blue'];
-  if (watch?.reason === 'busy') return ['Project busy','blue'];
-  if (watch?.baseline === false) return ['Baseline pending','blue'];
-  if (!Number.isFinite(age) || age < -60000) return ['Waiting for check','neutral'];
-  if (!['current','baseline','queued'].includes(watch.reason)) return ['Status unavailable','neutral'];
-  return ['Watching','green'];
-}
-
 function deliveryDetail(p) {
   if (!p.enabled || !p.private || !(p.automatic || p.allowCommands)) return null;
   const usage = automaticUsage(p);
@@ -157,9 +125,7 @@ function deliveryDetail(p) {
 
 function delivery(ctx) {
   const ordered = ctx.projects.map(p => {
-    const [label,tone,reason] = projectDelivery(ctx.system,p);
-    const deadline = Date.parse(p.watchStatus?.lastSuccess)+overdueAfter;
-    if (p.polling && deadline > Date.now()) ctx.view.revalidateAt = Math.min(ctx.view.revalidateAt,deadline);
+    const [label,tone,reason] = projectDelivery(ctx,p);
     return {p,label,tone,reason};
   });
   const auto = ordered.filter(({p}) => p.enabled && p.private && p.automatic);

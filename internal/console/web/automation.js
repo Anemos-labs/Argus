@@ -99,6 +99,45 @@ export function automaticQuotaLabel({used,pending,limit,blocked}) {
   return used >= limit ? 'Limit reached' : pending >= limit - used ? 'Fully reserved' : 'Starts blocked';
 }
 
+export function reviewerAvailable(system, p) {
+  return !system.modelPause?.paused && (p.models?.length ? Boolean(system.heimdallm) : Boolean(system.engine));
+}
+
+// Project configuration and verified delivery are separate signals. A handler
+// can be ready while GitHub has never delivered a single event to it.
+export function projectDelivery(ctx, p) {
+  const s = ctx.system;
+  const now = Date.now();
+  const last = Date.parse(p.watchStatus?.lastSuccess);
+  const deadline = last+15*60*1000;
+  if (p.polling && deadline > now) ctx.view.revalidateAt = Math.min(ctx.view.revalidateAt ?? Infinity,deadline);
+  if (!p.enabled) return ['Paused','neutral'];
+  if (s.offline || !s.github) return ['GitHub unavailable','amber'];
+  if (s.modelPause?.paused) return ['Model work paused','amber'];
+  if (s.providerSetup?.busy && s.providerSetup.phase !== 'idle' &&
+      !['complete','failed'].includes(s.providerSetup.phase)) return ['Provider setup','amber'];
+  if (!reviewerAvailable(s,p)) return ['Provider needed','amber'];
+  if (!p.private) return s.runtime==='file-only' ? ['Approval required','neutral'] : ['File-only needed','amber'];
+  if (!p.automatic && !p.allowCommands) return ['Manual','neutral'];
+  if (p.polling && s.runtime !== 'file-only') return ['Mode unavailable','amber'];
+  if (!p.polling && !s.webhook) return ['Delivery off','amber'];
+  const watch = p.polling && p.watchStatus;
+  if (!watch?.inFlight && watch?.reason === 'capacity') return ['History full','amber'];
+  if (!watch?.inFlight && ['unavailable','incomplete','storage'].includes(watch?.reason)) return ['Check failed','amber'];
+  const usage = automaticUsage(p);
+  if (usage?.blocked) return [automaticQuotaLabel(usage),'amber','quota'];
+  if (!p.polling) return [p.automatic ? 'Webhooks' : 'Commands only','blue'];
+  if (watch?.inFlight) return ['Checking','blue'];
+  if (watch?.reason === 'stale') return ['Policy changed','blue'];
+  if (deadline <= now) return ['Check overdue','amber','overdue'];
+  if (watch?.reason === 'limited') return ['More pending','blue'];
+  if (watch?.reason === 'busy') return ['Project busy','blue'];
+  if (watch?.baseline === false) return ['Baseline pending','blue'];
+  if (!Number.isFinite(last) || last > now+60000) return ['Waiting for check','neutral'];
+  if (!['current','baseline','queued'].includes(watch.reason)) return ['Status unavailable','neutral'];
+  return ['Watching','green'];
+}
+
 export function startUsage(project, compact = false) {
   const u = automaticUsage(project);
   if (!u) return null;
