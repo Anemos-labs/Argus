@@ -26,6 +26,7 @@ type graph struct {
 }
 
 type resolver struct {
+	embedVisits    int
 	cs             *csIndex
 	rustLookups    int
 	cargo          map[string]cargoPackage
@@ -111,13 +112,16 @@ func resolveProgress(ctx context.Context, files map[string]*file, progress *acti
 		switch parserKind(p) {
 		case "Go":
 			r.goEdges(p, f, add)
+			if len(f.Embeds) != 0 {
+				r.embedEdges(p, f, g.paths, add)
+			}
 		case "Java":
 			r.javaEdges(p, f, add)
 		case "C#", "csproj":
 			r.csEdges(p, f, add)
 		case "Rust":
 			r.rustEdges(p, f, add)
-		case "TypeScript", "JavaScript":
+		case "TypeScript", "JavaScript", "Vue", "Svelte", "HTML", "CSS":
 			r.jsEdges(p, f, add)
 		case "Python":
 			r.pythonEdges(p, f, add)
@@ -294,7 +298,7 @@ func (r *resolver) scriptTarget(p string) string {
 	if p == "" || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "../") {
 		return ""
 	}
-	if r.files[p] != nil && (parserKind(p) == "TypeScript" || parserKind(p) == "JavaScript") {
+	if r.files[p] != nil && (webFile(p) || parserKind(p) == "TypeScript" || parserKind(p) == "JavaScript") {
 		return p
 	}
 	base := p
@@ -313,8 +317,22 @@ func (r *resolver) scriptTarget(p string) string {
 	return ""
 }
 
+func (r *resolver) relativeTarget(p string, ref reference) string {
+	target := path.Join(path.Dir(p), ref.Path)
+	if ref.Name == exactAsset {
+		if r.files[target] != nil {
+			return target
+		}
+		return ""
+	}
+	return r.scriptTarget(target)
+}
+
 func (r *resolver) jsEdges(p string, f *file, add func(string, string)) {
-	config := r.ancestor(p, "tsconfig.json", "jsconfig.json")
+	var config string
+	if kind := parserKind(p); kind != "HTML" && kind != "CSS" {
+		config = r.ancestor(p, "tsconfig.json", "jsconfig.json")
+	}
 	if config != "" {
 		add(config, "config")
 	}
@@ -324,8 +342,8 @@ func (r *resolver) jsEdges(p string, f *file, add func(string, string)) {
 			return
 		}
 		spec := ref.Path
-		if strings.HasPrefix(spec, "./") || strings.HasPrefix(spec, "../") || spec == "." || spec == ".." {
-			add(r.scriptTarget(path.Join(path.Dir(p), spec)), "imports")
+		if relativeImport(spec) || spec == "." || spec == ".." {
+			add(r.relativeTarget(p, ref), "imports")
 			continue
 		}
 		if config == "" {

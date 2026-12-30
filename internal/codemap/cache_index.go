@@ -11,6 +11,7 @@ import (
 // It can be opened without deserializing per-file symbol tables or resolving
 // every dependency. Each link uses two 16-bit path indices plus one kind.
 type searchIndex struct {
+	Parser        int
 	Version       int
 	Scope, Base   string
 	Partial       bool
@@ -23,7 +24,7 @@ type searchIndex struct {
 const edgeBytes = 5
 
 // The order is part of the versioned snapshot format.
-var linkKinds = []string{"imports", "uses", "module", "config", "candidate"}
+var linkKinds = []string{"imports", "uses", "module", "config", "candidate", "embeds"}
 
 func (s *snapshot) encodeIndex() ([]byte, error) {
 	g := s.resolved
@@ -31,7 +32,7 @@ func (s *snapshot) encodeIndex() ([]byte, error) {
 		return nil, errors.New("codemap: graph exceeds index limit")
 	}
 	view := searchIndex{Version: cacheVersion, Scope: s.Scope, Base: s.Base, Paths: g.paths, Partial: g.partial,
-		ResolutionGap: g.resolutionGap, Unresolved: g.unresolved}
+		ResolutionGap: g.resolutionGap, Unresolved: g.unresolved, Parser: s.parser}
 	index := make(map[string]uint16, len(g.paths))
 	for i, p := range g.paths {
 		index[p] = uint16(i)
@@ -95,5 +96,5 @@ func (c *cache) decodeIndex(data []byte, mode cacheRead) *snapshot {
 			g.links = append(g.links, Link{g.paths[from], g.paths[to], linkKinds[kind]})
 		}
 	}
-	return &snapshot{Version: view.Version, Scope: view.Scope, Base: view.Base, resolved: g}
+	return &snapshot{Version: view.Version, Scope: view.Scope, Base: view.Base, resolved: g, parser: view.Parser}
 }

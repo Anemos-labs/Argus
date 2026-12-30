@@ -35,6 +35,11 @@
 .scan-file:hover,.scan-member:hover {background:var(--rail)}
 .scan-record {display:grid;min-width:0;gap:4px}
 .scan-row small,.scan-distance,.scan-plan-bar {font-size:12.5px}
+.scan-distance {display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:5px 8px;background:var(--tint-blue);border:1px solid transparent;border-radius:7px;font-weight:600}
+.scan-distance:is(:hover,[aria-expanded=true]) {border-color:currentColor}
+.scan-distance[aria-expanded=true] .icon:last-child {transform:rotate(180deg)}
+.scan-nearest:not([hidden]) {grid-column:2/-1;display:grid;gap:10px;min-width:0;padding:12px 14px;margin:4px 0;background:var(--panel);border-left:2px solid var(--blue);font-size:13px}
+.scan-nearest strong {width:fit-content}
 .scan-link {color:var(--soft);width:fit-content;max-width:100%;overflow-wrap:anywhere}
 .scan-path {font-size:13px;font-weight:560;color:var(--text)}
 .scan-link>.icon {display:inline-block;margin-left:6px;color:var(--muted);vertical-align:middle}
@@ -71,7 +76,10 @@
   .scan-cards button strong {font-size:18px}
   .scan-cards button:last-child {grid-column:span 2}
   .scan-file {grid-template-columns:auto minmax(0,1fr);align-items:start}
-  .scan-file>:last-child {grid-column:2;justify-self:start}
+  .scan-file>:nth-child(3) {grid-column:2;justify-self:start}
+  .scan-nearest .scan-route {display:grid;gap:8px}
+  .scan-nearest .scan-route li:not(:first-child)>.icon {transform:rotate(90deg)}
+  .scan-nearest .scan-route li:first-child {padding-left:20px}
   .scan-filters {flex:1 1 100%;gap:9px}
   .scan-selection>.actions {margin-left:0}
 }

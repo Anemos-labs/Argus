@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"path"
 	"slices"
 	"strings"
 )
@@ -17,11 +16,12 @@ type Revisions struct {
 	ImportLimit   bool
 }
 
-// LostImport identifies a local script import still present in the same
+// LostImport identifies a local import or resource still present in the same
 // caller that previously resolved to Target and has no current static match.
 type LostImport struct {
 	Caller string `json:"caller"`
 	Target string `json:"target"`
+	Asset  bool   `json:"asset,omitempty"`
 }
 
 // ScanRevisions shares parsed facts only for identical objects and parser
@@ -74,6 +74,24 @@ func (g git) localScan(ctx context.Context, rev string, old *snapshot) (*snapsho
 	return snap, report, err
 }
 
+func localReferences(name string, f *file) []reference {
+	switch parserKind(name) {
+	case "Go":
+		// Only a literal file has a single unambiguous target. A wildcard
+		// or directory may still match files outside the source map.
+		var paths []reference
+		for _, spec := range f.Embeds {
+			if !strings.ContainsAny(spec, "*?[") {
+				paths = append(paths, reference{"./" + strings.TrimPrefix(spec, "all:"), exactAsset})
+			}
+		}
+		return paths
+	case "JavaScript", "TypeScript", "Vue", "Svelte", "CSS", "HTML":
+		return f.Imports
+	}
+	return nil
+}
+
 func (r *Revisions) lostImports(ctx context.Context, base, head *snapshot) {
 	before := resolver{files: base.Files}
 	after := resolver{files: head.Files}
@@ -87,23 +105,24 @@ func (r *Revisions) lostImports(ctx context.Context, base, head *snapshot) {
 		}
 		name := src.Path
 		a, b := base.Files[name], head.Files[name]
-		if !visible[name] || a == nil || b == nil || a.Partial || b.Partial || len(a.Imports) == 0 ||
-			(parserKind(name) != "JavaScript" && parserKind(name) != "TypeScript") {
+		if !visible[name] || a == nil || b == nil || a.Partial || b.Partial {
 			continue
 		}
-		previous := make(map[string]bool, len(a.Imports))
-		for _, imp := range a.Imports {
-			previous[imp.Path] = true
+		oldRefs := localReferences(name, a)
+		if len(oldRefs) == 0 {
+			continue
+		}
+		previous := make(map[reference]bool, len(oldRefs))
+		for _, imp := range oldRefs {
+			previous[imp] = true
 		}
 		seen := map[string]bool{}
-		for _, imp := range b.Imports {
-			spec := imp.Path
-			if !previous[spec] || !(strings.HasPrefix(spec, "./") || strings.HasPrefix(spec, "../")) {
+		for _, imp := range localReferences(name, b) {
+			if !previous[imp] || !relativeImport(imp.Path) {
 				continue
 			}
-			candidate := path.Join(path.Dir(name), spec)
-			old := before.scriptTarget(candidate)
-			next := after.scriptTarget(candidate)
+			old := before.relativeTarget(name, imp)
+			next := after.relativeTarget(name, imp)
 			if before.partial || after.partial {
 				r.ImportLimit = true
 				return
@@ -111,8 +130,15 @@ func (r *Revisions) lostImports(ctx context.Context, base, head *snapshot) {
 			if old == "" || next != "" || !visible[old] || seen[old] {
 				continue
 			}
+			if parserKind(name) == "Go" {
+				i, _ := slices.BinarySearch(head.resolved.paths, old+"/")
+				if i < len(head.resolved.paths) && strings.HasPrefix(head.resolved.paths[i], old+"/") ||
+					before.ancestor(old, "go.mod") != before.ancestor(name, "go.mod") {
+					continue
+				}
+			}
 			seen[old] = true
-			r.LostImports = append(r.LostImports, LostImport{Caller: name, Target: old})
+			r.LostImports = append(r.LostImports, LostImport{Caller: name, Target: old, Asset: imp.Name == exactAsset || webFile(old)})
 		}
 	}
 	slices.SortFunc(r.LostImports, func(a, b LostImport) int {

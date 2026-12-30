@@ -47,6 +47,8 @@ opening a PR**, **Repository scan** or **Plan fixes** in the console.
    For example, deleting a module can leave an unchanged caller importing it.
    Choose **All paths** to search across the whole change report.
 2. Select a path. Follow the links to tests, callers and dependencies.
+   In a repository scan, **Nearest test path** shows how an indirect
+   test reaches the file. A direct test appears under **Direct tests**.
    Argus labels routes found in the previous revision. Use **Back** to
    return to your file and filters. In a long list, filter callers or tests
    by a piece of the path.
@@ -165,9 +167,12 @@ Missing optional context leaves the review gap exit code unchanged.
   The standard count uses the shared change size limit. Project exclusions,
   approval limits, regrouping, provider availability and budget can change
   the actual run. The preview cannot approve a merge or record human verification.
-- **What to check** includes earlier relative JavaScript and TypeScript imports
-  whose target was deleted and no longer resolves, changed import groups,
-  exact copies of at least 256 bytes, removed tests and changes to test reach.
+- **What to check** flags a relative import or [web reference](codemap.md#coverage-and-limits)
+  when the caller keeps the same path and the target was deleted with no
+  remaining match. It also checks literal filenames in `//go:embed`.
+  Removing one match from a directory or wildcard is insufficient evidence.
+  Other checks include changed import groups, exact copies of at least 256
+  bytes, removed tests and changes to test reach.
   A surviving subset of an old cycle or copy group stays out of this list.
   Review dynamic loading, aliases and moves manually.
 - **Change history** suggests [files often edited together](repository-scan.md#find-files-that-change-together).

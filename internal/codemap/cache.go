@@ -17,8 +17,10 @@ import (
 )
 
 const (
-	cacheVersion  = 9
-	maxCacheBytes = 40 << 20
+	cacheVersion = 9
+	// Read older maps until the next verified build, then refresh facts.
+	parserRevision = 1
+	maxCacheBytes  = 40 << 20
 )
 
 var repoName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,100}/[a-zA-Z0-9_.-]{1,100}$`)
@@ -26,14 +28,14 @@ var repoName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,100}/[a-zA-Z0-9_.-]{1,100}$
 // snapshot stores metadata, never worktree contents or a PR head. Loading
 // another commit's snapshot is only a hint for reusing matching blob IDs.
 type snapshot struct {
-	resolved    graph
-	Version     int              `json:"version"`
-	Scope       string           `json:"scope"`
-	Base        string           `json:"base"`
-	Files       map[string]*file `json:"files"`
-	Skipped     int              `json:"skipped"`
-	Recent      *changeWindow    `json:"recent,omitempty"`
-	RunnerFacts bool             `json:"runnerFacts,omitempty"`
+	resolved graph
+	Version  int              `json:"version"`
+	Scope    string           `json:"scope"`
+	Base     string           `json:"base"`
+	Files    map[string]*file `json:"files"`
+	Skipped  int              `json:"skipped"`
+	Recent   *changeWindow    `json:"recent,omitempty"`
+	parser   int              // stored in the compact search index
 }
 
 type cache struct {
@@ -166,6 +168,7 @@ func (c *cache) load(mode cacheRead) (*snapshot, error) {
 		}
 	}
 	s.resolved = view.resolved
+	s.parser = view.parser
 	if !s.Recent.valid(len(view.resolved.paths)) {
 		s.Recent = nil
 	}

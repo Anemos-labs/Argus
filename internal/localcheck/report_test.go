@@ -344,3 +344,62 @@ func TestNearestTestForEveryEditedFileEvenWhenTheTestAlsoChanged(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalWebEditsFindTestsAndLostReferences(t *testing.T) {
+	r := newRepo(t)
+	r.write("serve.go", "package site\nimport _ \"embed\"\n//go:embed web/index.html\nvar Home string\n")
+	r.write("serve_test.go", "package site\nfunc TestHome(){_=Home}\n")
+	r.write("web/index.html", `<link rel=stylesheet href="page.css?v=1"><script src="./app.js"></script>`)
+	r.write("web/page.css", `@import "palette.css";`)
+	r.write("web/palette.css", ":root {--color:red}")
+	r.write("web/app.js", `import './Cart.vue';`)
+	r.write("web/app.ts", "export const separate=true;")
+	r.write("web/Cart.vue", `<script>import './Totals.svelte';</script>`)
+	r.write("web/Totals.svelte", `<strong>10</strong>`)
+	r.save()
+	r.write("web/page.css", `@import "palette.css"; .total{color:var(--color)}`)
+	current := r.report(Tracked)
+	want := []string{"serve_test.go", "serve.go", "web/index.html", "web/page.css"}
+	if current.Gaps || len(current.Changes) != 1 || !slices.Equal(current.Changes[0].TestRoute, want) || len(current.Tests) != 1 || !slices.Equal(current.Tests[0].Route, want) {
+		t.Fatalf("missing local test path: %+v", current)
+	}
+	r.cmd("mv", "web/palette.css", "web/tokens.css")
+	r.cmd("rm", "web/app.js", "web/Totals.svelte")
+	p := r.report(Tracked)
+	for _, caller := range []string{"web/index.html", "web/Cart.vue", "web/page.css"} {
+		if !hasCheck(p, "lost_import", caller) {
+			t.Errorf("%s missing from %+v", caller, p.Checks)
+		}
+	}
+	r.write("web/page.css", `@import "tokens.css";`)
+	r.write("web/index.html", `<link rel=stylesheet href="page.css?v=2"><script type=module src="./app.ts"></script>`)
+	r.write("web/Cart.vue", `<template>Empty</template>`)
+	for _, c := range r.report(Tracked).Checks {
+		if c.Kind == "lost_import" {
+			t.Errorf("reported a repaired reference: %+v", c)
+		}
+	}
+}
+
+func TestLostEmbedNeedsLiteralFile(t *testing.T) {
+	r := newRepo(t)
+	create := func(name, pat string) {
+		r.write(name, "package main\nimport \"embed\"\n//go:embed "+pat+"\nvar Files"+strings.Split(name, ".")[0]+" embed.FS\n")
+	}
+	create("exact.go", "web/page.html")
+	create("recursive.go", "web")
+	create("pattern.go", "web/*.html")
+	r.write("web/page.html", "<title>Page</title>")
+	r.write("web/other.html", "<title>Keep</title>")
+	r.save()
+	r.cmd("rm", "web/page.html")
+	p := r.report(Staged)
+	if !hasCheck(p, "lost_import", "exact.go") || hasCheck(p, "lost_import", "recursive.go") || hasCheck(p, "lost_import", "pattern.go") {
+		t.Fatalf("literal check %+v", p.Checks)
+	}
+	r.write("web/page.html/index.html", "<title>New directory</title>")
+	r.cmd("add", "web")
+	if p := r.report(Staged); hasCheck(p, "lost_import", "exact.go") {
+		t.Fatalf("path now names a directory: %+v", p.Checks)
+	}
+}

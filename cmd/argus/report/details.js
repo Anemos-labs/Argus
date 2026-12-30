@@ -53,6 +53,20 @@ function list(parent,items,render) {
   append(false);
 }
 
+// Expand only the selected file. Materializing every complete path can
+// turn a single long chain in a repository scan into a quadratic report.
+function nearestTestPath(files,source) {
+  const paths=[source.path];
+  for (let n=source.testDistance;n>0;n--) {
+    const id=source.callers?.find(i=>n===1 ? files[i].test :
+      !files[i].test && files[i].testDistance===n-1);
+    if (id===undefined) return [];
+    source=files[id];
+    paths.push(source.path);
+  }
+  return paths.reverse();
+}
+
 function details(parent,f,model,data,visit) {
   const {report:r,reasons}=data;
   function path(p) {
@@ -156,6 +170,11 @@ function details(parent,f,model,data,visit) {
       route(paths),previous?element('p','','Check whether this path still applies to the change.'):null);
     else if (r.followUp) block('Test to try',element('p','','This test is in the fix plan. Check the original finding and run the test.'));
     else block('Test to try',element('p','','This test changed. Run it and check the affected behavior.'));
+  }
+  if (model.scan && src?.testDistance>1) {
+    const paths=nearestTestPath(r.files,src);
+    if (paths.length) block('Nearest test path',route(paths),
+      element('small','','Run the test to check this behavior. A link alone cannot show coverage.'));
   }
   links(model.scan?'Direct tests':'Tests to try',f.tests);
   links(model.scan?'Direct callers':'Callers to inspect',f.callers);

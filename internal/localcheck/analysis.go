@@ -66,8 +66,13 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff, changeset, 
 		for _, lost := range maps.LostImports {
 			// A missing map entry alone is insufficient to infer removal.
 			if deleted[lost.Target] {
-				r.Checks = append(r.Checks, Check{"lost_import", lost.Caller, []string{lost.Target},
-					"A relative import still names a removed module. Check its new path or replacement."})
+				message := "A relative import still names a removed module. Check its new path or replacement."
+				if strings.HasSuffix(lost.Caller, ".go") {
+					message = "A //go:embed directive still names the removed file. Check the pattern before building."
+				} else if lost.Asset {
+					message = "A local reference still points to a removed asset. Update the path or restore the file."
+				}
+				r.Checks = append(r.Checks, Check{"lost_import", lost.Caller, []string{lost.Target}, message})
 			}
 		}
 		r.impact(before, after, now, targets)
