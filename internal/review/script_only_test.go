@@ -2,13 +2,11 @@ package review
 
 import (
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/anemos-labs/argus/internal/changes"
 	"github.com/anemos-labs/argus/internal/policy"
-	"github.com/anemos-labs/argus/internal/webhook"
 )
 
 func TestScriptOnlyReviewUsesSelectedCommitPair(t *testing.T) {
@@ -48,17 +46,16 @@ func TestScriptOnlyReviewUsesSelectedCommitPair(t *testing.T) {
 		{base, invalid, 0, 0, true},
 	} {
 		out.Base, out.Head = tc.base, tc.head
-		job := webhook.Job{Head: tc.head, Reason: "synchronize"}
-		if !rn.requirements(t.Context(), dir, tc.base, job, &out) || !out.supplyPending() ||
+		if !rn.requirements(t.Context(), dir, tc.base, &out) || len(out.SupplyChain) != 1 ||
 			len(out.PolicyFailures) != 1 || out.PolicyFailures[0].Name != "Companion" {
 			t.Fatal("manifest classification bypassed a required check")
 		}
-		want := []string{"full_diff", "publishers", "versions_integrity"}
+		want := "Dependency manifests and locks"
 		if tc.scripts != 0 {
-			want = []string{"full_diff", "build_sources"}
+			want = "Build and release automation"
 		}
-		if out.ScriptOnlyCount != tc.scripts || !slices.Equal(policy.SupplyChecklist(out.SupplyChain), want) {
-			t.Fatalf("unexpected script count %d or required checks %+v", out.ScriptOnlyCount, out.SupplyChain)
+		if out.ScriptOnlyCount != tc.scripts || out.SupplyChain[0].Name != want {
+			t.Fatalf("unexpected script count %d or category %+v", out.ScriptOnlyCount, out.SupplyChain)
 		}
 		s := out.Dependencies
 		if s == nil || s.Partial != tc.partial || s.Total != tc.rows || len(s.Changes) != tc.rows {
@@ -76,10 +73,10 @@ func TestRemovedTestCommandsRequireMatchingGitDeletions(t *testing.T) {
 	const after = `{"scripts":{"test":"node --test --test-concurrency=1 keep.cjs"}}`
 	original := replaySnapshot{manifest: before, "tests/ui/keep.cjs": "kept\n", "tests/ui/old.cjs": "old\n", "tests/ui/nested/drop.js": "drop\n", "nested/drop.js": "unrelated\n"}
 	for _, tc := range []struct {
-		name    string
-		extra   replaySnapshot
-		count   int
-		pending bool
+		name        string
+		extra       replaySnapshot
+		count       int
+		hasCategory bool
 	}{
 		{"deleted", nil, 2, false},
 		{"one remains", replaySnapshot{"tests/ui/nested/drop.js": "drop\n"}, 0, true},
@@ -98,13 +95,12 @@ func TestRemovedTestCommandsRequireMatchingGitDeletions(t *testing.T) {
 			dir, base, head := replayHistory(t, original, updated)
 			rn := Runner{}
 			out := Outcome{Status: "running", Base: base, Head: head, BaseRef: "main", RemovedTestCount: 99}
-			job := webhook.Job{Head: head, Reason: "synchronize"}
-			if !rn.requirements(t.Context(), dir, base, job, &out) || out.RemovedTestCount != tc.count || out.supplyPending() != tc.pending || out.SupplyReviewed != "" {
+			if !rn.requirements(t.Context(), dir, base, &out) || out.RemovedTestCount != tc.count || (len(out.SupplyChain) > 0) != tc.hasCategory {
 				t.Fatalf("unexpected removal count %d, categories %+v", out.RemovedTestCount, out.SupplyChain)
 			}
 			out.Status = "completed"
 			result, _ := gateResult("high", out)
-			if (result == "success") == tc.pending {
+			if result != "success" {
 				t.Fatalf("unexpected check %q", result)
 			}
 			if tc.name != "deleted" {
@@ -118,15 +114,15 @@ func TestRemovedTestCommandsRequireMatchingGitDeletions(t *testing.T) {
 				t.Fatal(err)
 			}
 			rn.Cfg.Rules = []policy.Rule{{Name: "Test policy", When: manifest, Require: "plan.md"}}
-			if !rn.checkRequirements(t.Context(), dir, base, job, &out, d) || len(out.PolicyFailures) != 1 || out.supplyPending() {
+			if !rn.checkRequirements(t.Context(), dir, base, &out, d) || len(out.PolicyFailures) != 1 || len(out.SupplyChain) > 0 {
 				t.Fatal("lost project rule")
 			}
 			if conclusion, _ := gateResult("high", out); conclusion != "failure" {
 				t.Fatal("ignored project rule")
 			}
 			d.Partial = true
-			rn.checkRequirements(t.Context(), dir, base, job, &out, d)
-			if !out.supplyPending() || out.RemovedTestCount != 0 {
+			rn.checkRequirements(t.Context(), dir, base, &out, d)
+			if len(out.SupplyChain) == 0 || out.RemovedTestCount != 0 {
 				t.Fatal("partial diff classified as only test deletions")
 			}
 			d.Partial = false
@@ -135,8 +131,8 @@ func TestRemovedTestCommandsRequireMatchingGitDeletions(t *testing.T) {
 					d.Files[i].ModeChanged = true
 				}
 			}
-			rn.checkRequirements(t.Context(), dir, base, job, &out, d)
-			if !out.supplyPending() {
+			rn.checkRequirements(t.Context(), dir, base, &out, d)
+			if len(out.SupplyChain) == 0 {
 				t.Fatal("mode change lost")
 			}
 			report := savedReportExample()
@@ -161,7 +157,7 @@ func TestRemovedTestCountUsesDistinctRepositoryPaths(t *testing.T) {
 	dir, base, head := replayHistory(t, before, after)
 	rn := Runner{}
 	out := Outcome{Status: "running", Base: base, Head: head, BaseRef: "main"}
-	if !rn.requirements(t.Context(), dir, base, webhook.Job{Head: head, Reason: "synchronize"}, &out) || out.RemovedTestCount != 1 || out.supplyPending() {
+	if !rn.requirements(t.Context(), dir, base, &out) || out.RemovedTestCount != 1 || len(out.SupplyChain) > 0 {
 		t.Fatalf("one file referenced twice counted as %d deleted tests", out.RemovedTestCount)
 	}
 }

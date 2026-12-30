@@ -12,7 +12,6 @@ function overview(r,scan) {
   if (v && !v.inventoryComplete) notice('The change list is incomplete. A live review would stop before the first pass.');
   if (v && v.binary+v.excluded) notice('Inspect '+amount(v.binary+v.excluded,'omitted path')+' manually.');
   if (r.gaps && !r.filtered && v?.inventoryComplete && !v.excluded && !v.binary) notice('Review evidence is incomplete. Compare against the Git changes directly.');
-  if (v?.requirements?.length) notice('GitHub needs human verification. Select “To check” for affected paths.');
   if (m?.partial || m?.previousPartial || m?.importLimit) notice(r.comparison?
     'One or both maps are incomplete. Missing files or links can explain a difference.':
     'The static map is incomplete. Check unlisted dependencies manually.');
@@ -48,7 +47,7 @@ function checklist(data,rows,group,viewed) {
   for (const file of rows) {
     lines.push((viewed.has(file)?'[x] ':'[ ] ')+file.path);
     for (const g of file.gaps) lines.push('    '+data.reasons[g.reason]);
-    for (const item of file.requirements) lines.push('    Human verification · '+item.name);
+    for (const item of file.requirements) lines.push('    Dependency or build change · '+item.name);
     for (const item of file.findings) lines.push('    '+findingState(item));
     if (file.lost) lines.push('    Lost test link · Check whether a test still covers this behavior.');
     if (file.gained) lines.push('    Gained a test link · Run the test to verify coverage.');

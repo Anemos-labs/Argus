@@ -18,7 +18,7 @@ func TestOptionalChecksAndReactionsUseSeparateTokens(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	var tokens, starts, finishes, reactions atomic.Int32
 	conclusions := []string{"success", "failure", "cancelled", "action_required"}
-	reasons := []CheckReason{CheckPassed, CheckFinding, CheckCanceled, CheckSupply}
+	reasons := []CheckReason{CheckPassed, CheckFinding, CheckCanceled, CheckIncomplete}
 	a := apiFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
 		switch r.URL.Path {

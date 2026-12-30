@@ -17,7 +17,6 @@ const (
 	CheckInterrupted
 	CheckPolicy
 	CheckRules
-	CheckSupply
 	CheckFinding
 	CheckStrict
 	CheckDiscussionAccess
@@ -31,7 +30,6 @@ var checkResult = map[CheckReason]struct{ conclusion, title string }{
 	CheckInterrupted:      {"action_required", "Review stopped · Check the run in Argus"},
 	CheckPolicy:           {"action_required", "Check the review policy in Argus"},
 	CheckRules:            {"failure", "Required project rules unmet"},
-	CheckSupply:           {"action_required", "Verify dependencies or build inputs in Argus"},
 	CheckFinding:          {"failure", "Confirmed finding meets the blocking threshold"},
 	CheckStrict:           {"action_required", "Strict mode · Check unconfirmed concerns"},
 	CheckDiscussionAccess: {"action_required", "Could not verify Argus discussions"},

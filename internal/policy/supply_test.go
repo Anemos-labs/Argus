@@ -53,8 +53,8 @@ func TestSupplyChainInputs(t *testing.T) {
 	for _, group := range groups {
 		for _, name := range strings.Fields(group.paths) {
 			got := SupplyChain([]string{name})
-			if len(got) != 1 || got[0].Name != group.name || got[0].Path != name || !strings.Contains(got[0].Reason, "Human review required") {
-				t.Errorf("%q got %+v, want a human check for %s", name, got, group.name)
+			if len(got) != 1 || got[0].Name != group.name || got[0].Path != name || !IsBuildInput(name) || got[0].Reason == "" || strings.Contains(got[0].Reason, "required") {
+				t.Errorf("%q got %+v, want category %s", name, got, group.name)
 			}
 		}
 	}
@@ -86,7 +86,7 @@ func TestGitlinkPolicyMergesCustomAndConventionalPaths(t *testing.T) {
 	paths := append(slices.Clone(custom), "vendor/one", "pkg/package.json", "modules/.gitmodules")
 	want := SupplyChainWithGitlinks(paths, custom)
 	if len(want) != 2 || want[0].Path != "pkg/package.json" || want[1].Name != "Vendored code and submodules" ||
-		want[1].Path != "assets/other" || !strings.Contains(want[1].Reason, "were not inspected") {
+		want[1].Path != "assets/other" || !strings.Contains(want[1].Reason, "cannot read its external files") {
 		t.Fatalf("wrong check or duplicate category: %+v", want)
 	}
 	slices.Reverse(paths)
@@ -123,7 +123,7 @@ func TestSupplyChainAggregation(t *testing.T) {
 		t.Fatalf("got %+v, want %d categories", got, len(want))
 	}
 	for i, w := range want {
-		if f := got[i]; f.Name != w.name || f.Path != w.path || !strings.Contains(f.Reason, "Human review required") {
+		if f := got[i]; f.Name != w.name || f.Path != w.path || f.Reason == "" || strings.Contains(f.Reason, "required") {
 			t.Errorf("category %d got %+v, want %+v", i, f, w)
 		}
 	}
@@ -147,7 +147,7 @@ func TestSupplyChainMovesAndCompanionFiles(t *testing.T) {
 	} {
 		got := SupplyChain(paths)
 		if len(got) != 1 || got[0].Path != "app/go.mod" {
-			t.Errorf("%v: lost manual check %+v", paths, got)
+			t.Errorf("%v: lost category %+v", paths, got)
 		}
 	}
 }

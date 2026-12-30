@@ -1,52 +1,60 @@
-# Human review of supply-chain changes
+# Dependency and build changes
 
-Argus flags changes to recognized dependency sources, registries, build automation and imported code for a human decision. The rule applies equally to people and update bots. A passing model review, a companion lockfile or another changed file cannot satisfy it.
+Argus automatically reviews these files when a PR review starts. This
+applies to every project, including changes from update bots. No extra
+approval is needed. [Permission to start a review](trust-matrix.md) still
+depends on the PR and repository.
 
-Complete the [verification checklist](verification-checklist.md) for the specific revision. Use the **full diff for the current revision**. Each category shows one example path when available. Check every relevant file in that category, including deleted files and the original locations of renamed files.
+For example, a PR that only changes a GitHub Actions cache can pass on the
+first run. If the change causes an existing test job to skip tests, reviewers
+can report that regression. The project's [normal merge rules](review-trust.md#enforcing-a-check-on-github)
+decide whether to block.
 
-| Review category | Examples of matched paths | What to verify |
-| --- | --- | --- |
-| Dependency manifests and locks | `package.json`, `pnpm-lock.yaml`, `requirements/dev.txt`, `uv.lock`, `go.mod`, `go.sum`, `Cargo.lock`, `pom.xml`, `build.gradle.kts`, `*.csproj`, `Gemfile.lock`, `composer.lock`, `Package.resolved`, `Chart.lock` | Check intended versions and transitive changes. Compare the publisher and artifact checksums with an independent upstream record. |
-| Package registry configuration | `.npmrc`, `.yarnrc.yml`, `pip.conf`, `.cargo/config.toml`, `NuGet.Config`, `.m2/settings.xml`, `.docker/config.json` | Compare the destination, mirrors and package scopes with the project's approved registry list. |
-| Build and release automation | `.github/workflows/`, `.github/actions/`, `action.yml`, `.gitlab-ci.yml`, `Makefile`, `Dockerfile.release`, `compose.yaml`, `*.tf`, `deploy/*.sh` | Confirm the action publisher, tool revision, image digest and release provenance against the intended source. Check the effect on the build and deployment steps. |
-| Vendored code and submodules | Any changed Git submodule pointer, `.gitmodules`, `submodules/`, `vendor/`, `third_party/`, `node_modules/`, `.yarn/patches/` | Compare the imported tree or pinned revision with the intended upstream release. Account for any local patches. |
+## What the report shows
 
-A changed `.github/actions/report/package.json` can trigger both a dependency check and an automation check. A change to `go.sum` still requires review when `go.mod` changes with it.
+Open **Dependencies and builds** on the report. It shows one example file
+per category. A file can appear in more than one group.
 
-## Submodules at custom paths
+| Category | Examples |
+| --- | --- |
+| Dependency manifests and locks | `package.json`, `pnpm-lock.yaml`, `requirements/dev.txt`, `go.mod`, `Cargo.lock` |
+| Package registry configuration | `.npmrc`, `pip.conf`, `NuGet.Config` |
+| Build and release automation | `.github/workflows/`, `Makefile`, `Dockerfile`, `compose.yaml` |
+| Vendored code and submodules | `vendor/`, `third_party/`, Git submodule pointers at any path |
 
-Argus checks Git tree mode `160000` on **both sides** of each change. This mode identifies a gitlink, the parent repository's pointer to an external commit. For example, a new revision at `runtime/engine` requires verification even when `.gitmodules` is unchanged or absent. The check covers additions, updates, removals, both paths of a move and replacements between a pointer and a regular file.
+For supported formats, compare [versions](dependency-delta.md), [base images](docker-declarations.md)
+and [GitHub Actions references](action-declarations.md). **Partial list**
+means some declarations are missing from this table. **Review coverage**
+separately shows how much of the change the AI reviewed.
 
-**External code remains unexamined.** The Git reader labels the pointer and records the old and new IDs where present in the bounded diff excerpt. Detection uses the two verified commit trees, without fetching a submodule or interpreting `.gitmodules` as configuration. Pointers supply no source lines, project-rule evidence or mapped external code. A regular file on the other side of a replacement receives the usual text checks.
+## What the AI checks
 
-Compare each changed pointer with an independently trusted upstream revision and review the corresponding upstream changes. A completed review still requires a separate human decision in Argus. Only a manual rerun tied to the same project, pull request, head, base, target branch and review restrictions can use that decision. With the GitHub check enabled, it cannot pass while verification is pending. Argus shows the warning even with the check disabled. An optional [GitHub report](review-trust.md#github-reports-for-restricted-reviews) can show the pending count. Posting a report leaves verification pending. Human verification cannot override incomplete coverage from unsupported file types, binary data or omitted paths.
+Reviewers working on these files compare the old and new behavior. They
+trace version changes, build commands and test selection to the code that
+uses them. A changed path or version alone is insufficient for a finding.
+The AI can miss issues. Argus does not install packages, run the workflow,
+verify external publishers or inspect the contents of a submodule.
 
-The Git reader retains changed paths of at most 1,024 bytes each within the metadata budget. When it detects a pointer outside those limits or at an unsafe path, it keeps the manual warning and omits that path. If the raw tree diff exceeds 2 MiB, Argus cannot classify it reliably and blocks the incomplete review.
+- **Renames and removals** count on both sides. The [classifier](../internal/policy/supply.go)
+  recognizes common names in nested projects. Custom names can go unlabelled.
+  A path that cannot be displayed safely stays anonymous.
+- **Submodules** are identified from Git mode `160000` on either side.
+  Reviewers see the changed pointer. Argus never fetches the external tree.
+- **npm scripts** count as build changes when only scripts changed. If
+  `scripts.test` only drops references to JavaScript test files deleted in
+  the same PR, Argus shows the number of tests removed. It checks both
+  versions of the manifest and the files in the diff.
+- **Project rules** still apply to the full path list. Incomplete reviews,
+  confirmed findings at the selected threshold and unresolved discussions
+  still block a required check. Strict mode adds unconfirmed concerns at
+  that threshold.
 
-## Script changes and coverage
+## An older check still asks for verification
 
-A supported `package.json` edit can change a test command without changing any dependencies. Argus compares both Git blobs, validates the script maps and requires every other field to be unchanged. Script-only edits normally require a build automation check. Missing, malformed or ambiguous snapshots keep the dependency warning. Other changed manifests and directory rules still apply independently. A parser returning zero version changes does not settle any of these decisions.
-
-Argus reports a test coverage change when the only edit to a manifest removes references to deleted JavaScript test files from `scripts.test`. Both commands must use `node --test` with the same optional `--test-concurrency=N` flag and explicit filenames. At least one filename must remain, in the original order. Argus checks each removed path relative to the package directory against regular file deletions in the same Git comparison. It does not run either command.
-
-If a named test still exists, a hook is present, a command or flag changes, or the inventory is incomplete, the manual check stays in place. Project rules and checks for other files apply independently. No operator approval is recorded for a coverage note.
-
-A run can finish all model passes and still have partial coverage. The coverage details name omitted paths where available. See [supply-chain evidence](review-trust.md#supply-chain-evidence) for the separate operator checklist.
-
-## Matching and display
-
-[`policy.SupplyChain`](../internal/policy/supply.go) accepts repository-relative file paths. [Review admission](../internal/review/admission.go) uses `policy.SupplyChainWithGitlinks` with the full path list and the subset marked by [the Git reader](../internal/changes/changes.go). The caller supplies additions, edits, removals and **both** names of a move. An incomplete diff needs separate handling by the caller. The classifier cannot infer missing paths.
-
-- Match names and directory components case-insensitively, including nested projects. The classifier uses specific filename conventions and directory contexts. Arbitrary `.json`, `.yaml` and `.lock` files alone do not trigger a check.
-- Return one result per category in the order shown. The example is the first original path in bytewise order. Its display preserves case and clips the middle of paths longer than 512 UTF-8 bytes. Results are plain text. Escape them for their rendering context.
-- Prepend one additional manual check for invalid input. This includes non-relative paths, empty or dot components, Windows drive prefixes, backslashes, leading or trailing component spaces, invalid UTF-8, nonprinting characters and paths over 4,096 bytes. Invalid input bytes are omitted from the report.
-- The classifier reads only path strings. It opens no files, runs no commands and makes no network requests. It keeps at most five results and uses bounded working storage. Processing time scales linearly with the number of paths and their total size.
-
-## Limits
-
-A match is a request for verification. It establishes nothing about the contents, correctness or trustworthiness of a package. An example or fixture using a conventional filename can produce a check. Custom filenames, dependency declarations embedded in ordinary source and build tools referenced indirectly may be outside the recognized conventions.
-
-Callers that have only path strings can recognize conventional locations. They need Git mode metadata for custom submodule pointers. Use [project rules](../internal/policy/README.md) to cover other project-specific inputs.
+Choose **Run again** on the current PR. The new review uses the project’s
+usual rules. Earlier reports keep their original GitHub results and any
+recorded decisions. The upgrade does not spend provider credits rerunning
+old PRs automatically.
 
 ## Verify locally
 

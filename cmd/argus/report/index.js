@@ -74,8 +74,8 @@ function indexReport(report) {
     if (f.source?.testViaEmbed) f.viaEmbed=true;
     const route=f.source?.testRoute;
     if (route && !f.tests.some(t=>t.path===route[0])) f.tests.unshift({path:route[0],route});
-    f.needsCheck=Boolean(f.checks.length || f.requirements.length || f.gaps.length || f.missed || f.lost);
-    f.priority=f.gaps.length?0:f.requirements.length?1:f.missed?2:f.checks.length?3:f.changed?4:5;
+    f.needsCheck=Boolean(f.checks.length || f.gaps.length || f.missed || f.lost);
+    f.priority=f.gaps.length?0:f.missed?1:f.checks.length?2:f.changed?3:4;
   }
   // Do not sort the original file array. Callers are indices into it.
   const order=(a,b)=>a.path<b.path?-1:a.path>b.path?1:0;

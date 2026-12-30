@@ -140,7 +140,7 @@ After checking the evidence, the PR author or a user with write access can
 choose [**Resolve conversation**](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/commenting-on-a-pull-request#resolving-conversations).
 Then **run the review again**. Argus checks all revisions, including outdated
 threads, even if the new review has no findings. A reply cannot override
-a required rule, a severity threshold or a missing supply-chain check.
+a required rule or a severity threshold.
 The check reflects the discussion state when the review finished. Rerun
 after editing or deleting an explanation. Argus never resolves discussions
 automatically or sends model replies.
@@ -156,7 +156,7 @@ Open a thread on GitHub, [reply in that thread](#replying-to-a-finding) and
 resolve the conversation as appropriate. Choose **Check again** to verify
 the current list. If GitHub returns an incomplete list, inspect the PR directly.
 The saved result stays unchanged until a new review publishes a new check.
-Project rules, findings and supply verification still apply.
+Project rules and finding thresholds still apply.
 
 The console's `POST /api/runs/{id}/discussions/check` uses the saved project's
 read-only installation access. It returns counts and the original comment IDs
@@ -173,7 +173,7 @@ was fixed.
 
 Summary delivery and inline delivery can succeed separately. If either is
 unconfirmed, inspect the PR before retrying. Publishing and syncing cannot
-record supply-chain verification or change a check conclusion. A partial
+change a check conclusion. A partial
 review still produces `action_required` when the merge check is enabled.
 
 ## Scope of model review
@@ -182,22 +182,17 @@ Restricted manual reviews on file-only workers can exclude [synthetic example di
 
 ## Supply-chain evidence
 
-**Review safeguards** shows up to one path per flagged category. Inspect the
-full diff, including removals and renames, for manifests, lockfiles,
-registry settings, build or release automation, vendored code and submodules.
-Matching known paths can miss other inputs.
+Argus reviews [dependency and build files](supply-chain.md) automatically on
+all projects. **Dependencies and builds** shows one example path per category
+and supported version changes. These labels never decide whether a PR passes.
 
-Independently check publishers, sources, checksums, image digests and
-upstream revisions as applicable. Only then confirm every item on the
-[verification checklist](verification-checklist.md) in a fresh preview.
-Leave all items empty to review again without recording verification.
-Use **Run again** to preview a checklist for the same project, PR, head, base, target branch and restriction level. A completed review qualifies. A partial review qualifies only when Argus inventoried the entire change, verified at least one path and reconfirmed the revision and project at the end. Earlier partial reviews without that inventory record need a new review.
+An earlier GitHub check can still ask for manual verification. Choose
+**Run again** for a new decision on the current revision. Older decisions
+remain in the saved report. Argus never records a new human decision.
 
-Argus rechecks the selected evidence at dispatch and compares answers with the categories in the fresh diff. A verified inventory can retain the operator’s decision even when the model could not inspect a binary or a withheld file. Coverage remains partial and the merge check remains `action_required`. A failed or canceled run cannot record the decision.
-
-For new reviews, expand the omitted paths in the coverage section to inspect up to 100 screened filenames and the reason each was omitted. GitHub receives only the counts. Argus does
-not verify artifact signatures or validate the operator's evidence. Other
-[project rules](../internal/policy/README.md) and review thresholds still apply.
+If coverage is incomplete, expand the omitted paths in **Review coverage**.
+Argus shows up to 100 screened file labels and why each was omitted.
+GitHub receives counts only.
 
 ## Enforcing a check on GitHub
 
@@ -269,8 +264,7 @@ in the result when Argus has retained path labels. Check the full diff if
 the list is incomplete. A file can be binary, withheld from the model, missing
 part of the change evidence or awaiting a verified result. Repeating the same
 revision can leave the same gaps and use more quota. Inspect the changes
-privately before deciding whether to retry. A manual inspection or a completed
-supply checklist cannot turn a partial review into a passing check.
+privately before deciding whether to retry. A partial review cannot pass the merge check.
 
 The GitHub check gives general guidance for an incomplete review. Path labels
 and omission reasons stay in the console. If a review failed, check the run
@@ -309,8 +303,8 @@ Open **Compare merge rules** in the report to see how the current check
 logic would treat the evidence recorded for that review. Each row shows a
 severity threshold. **Confirmed only** treats unconfirmed concerns as
 advisory. **Strict** also requires action for unconfirmed concerns at that
-severity. Both columns include the saved project rule results, supply
-verification and discussion status. Comparing options leaves the saved
+severity. Both columns include the saved project rule results
+and discussion status. Comparing options leaves the saved
 result, GitHub and the project settings unchanged.
 
 New completed checks name the policy used in the local run message. Older
@@ -325,7 +319,6 @@ For checks that started, Argus applies these outcomes in order.
 | Canceled or skipped review | `cancelled` |
 | Incomplete or failed review | `action_required` |
 | Unmet project rule | `failure` |
-| Pending supply-chain verification | `action_required` |
 | Confirmed finding at the selected threshold | `failure` |
 | Strict mode enabled and an unconfirmed concern at that threshold | `action_required` |
 | Open Argus thread, missing reason or unverifiable discussion state | `action_required` |
@@ -341,7 +334,7 @@ not handle [merge queue](https://docs.github.com/en/repositories/configuring-bra
 The saved `all` and `high` settings now treat unconfirmed concerns as
 advisory. The change applies to future runs. Earlier GitHub conclusions stay
 on their original checks. Run a fresh review of the current revision to
-apply the new behavior. Coverage, project rules, supply verification and
+apply the new behavior. Coverage, project rules and
 discussion requirements still apply in both modes.
 
 To retain the previous blocking behavior, enable the strict option before

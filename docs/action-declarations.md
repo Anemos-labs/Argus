@@ -67,7 +67,6 @@ Each side is limited to 1 MiB of printable ASCII text with LF or CRLF line
 endings, 8,192 bytes per line and 8,192 nonempty fields. Up to 64 distinct
 rows are shown per comparison. Truncation also marks the result partial.
 
-Use the source diff to verify each reference and its intended provenance.
 Argus never resolves a tag, downloads an action or runs a workflow to build
-this inventory. [Supply-chain review](supply-chain.md) applies independently
-of the row count and coverage.
+this inventory. A changed action reference follows the [usual review rules](supply-chain.md).
+The comparison cannot verify who published an action.

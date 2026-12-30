@@ -150,7 +150,7 @@ func TestTrustedPrivateDeliveriesCannotAttachManualApproval(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"Approval":{"Restricted":true,"SupplyRun":"fixture"}}`), &job); err != nil || job.Approval != nil {
 		t.Fatal("approval is writable through JSON")
 	}
-	job.Approval = &Approval{Restricted: true, SupplyRun: "fixture"}
+	job.Approval = &Approval{Restricted: true, Head: "fixture"}
 	if raw, err := json.Marshal(job); err != nil || strings.Contains(string(raw), "fixture") {
 		t.Fatal("approval appeared in job JSON")
 	}

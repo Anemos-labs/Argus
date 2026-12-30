@@ -996,7 +996,7 @@ test('synthetic fixture directories are opt-in on live file-only deployments and
   await submit(page,'Save settings');
   assert.deepEqual(calls,[saved()]);
   await edit();
-  await dialog.getByText(/intentional examples.*origin requires approval.*project rules and supply-chain checks/).waitFor();
+  await dialog.getByText(/intentional examples.*origin requires approval.*applies project rules/).waitFor();
   const fixturePaths=['benchmarks/*/*/head/**','tests/example-1.seed_v2/**'];
   await field.fill(fixturePaths.join('\n\n')+'\n');
   await submit(page,'Save settings');
@@ -1051,7 +1051,7 @@ test('the operator sees fixture exclusions only on restricted approvals and neve
   await preview(41);
   await dialog.getByText(/Excluded from model coverage.*2 fixture patterns/).waitFor();
   for (const path of fixturePaths) await dialog.getByText(path,{exact:true}).waitFor();
-  await dialog.getByText(/every change.*project rules and supply-chain checks.*GitHub reports omit/).waitFor();
+  await dialog.getByText(/every change.*project rules.*GitHub reports omit/).waitFor();
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
   await dialog.getByLabel(/I approve reviewing PR/).check();

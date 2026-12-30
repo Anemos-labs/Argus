@@ -18,7 +18,6 @@ function amount(n,unit,plural=unit+'s') {
 function flagFor(f,done) {
   if (done) return 'Viewed';
   if (f.gaps.length) return 'Omitted';
-  if (f.requirements.length) return 'Verify';
   if (f.lost) return 'Lost test link';
   if (f.fresh) return 'New check';
   if (f.regrouped) return 'Changed group';
@@ -157,12 +156,14 @@ function details(parent,f,model,data,visit,selection) {
     parent.append(element('p','','Outside the static map. Check callers and tests manually.'));
   }
 
-  if (f.gaps.length || f.requirements.length) {
-    const section=block('Review requirements');
+  if (f.gaps.length) {
+    const section=block('Review gaps');
     for (const g of f.gaps) section.append(element('p','alert',
       (g.line?'Line '+g.line+' · ':'')+(reasons[g.reason] || 'Check the omitted change manually.')));
-    for (const req of f.requirements) section.append(element('p','alert',
-      req.name+' requires human verification on GitHub. Checking a path here does not satisfy it.'));
+  }
+  if (f.requirements.length) {
+    const section=block('Dependencies and builds');
+    for (const req of f.requirements) section.append(element('p','',req.name));
   }
   if (f.findings.length) {
     const section=block('Findings to recheck',element('p','','Verify the behavior. A line edit alone cannot confirm a fix.'));

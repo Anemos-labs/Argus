@@ -1,9 +1,9 @@
 import {h, icon, iconButton, anchor, badge, select, relative} from './ui.js';
-import {pendingSupply, finishedWithGaps} from './revision.js';
+import {oldBuildCheck, finishedWithGaps} from './revision.js';
 import {discussionStatus} from './outcome.js';
 
 const baseFilters = [
-  ['all','All'], ['supply','Verification'], ['rules','Rules'], ['checks','Merge checks'],
+  ['all','All'], ['rules','Rules'], ['checks','Merge checks'],
   ['high','High / critical'], ['incomplete','Incomplete'], ['active','Active']
 ];
 const orders = [['priority','Priority'],['newest','Newest first'],['oldest','Oldest first']];
@@ -93,8 +93,6 @@ export function reviewTasks({run,requested,previous,unknown}) {
   const reasons = [];
   const add = (key,label,tone,action) => reasons.push({key,label,tone,action});
   const active = run.status === 'running' || run.status === 'queued';
-  if (pendingSupply(run)) add('supply','Supply verification pending','amber',
-    'Check the full diff and verify sources independently.');
   const rules = run.policyFailures?.length;
   if (rules) add('rules',fmt(rules) + (rules === 1 ? ' unmet rule' : ' unmet rules'),'orange',
     'Inspect the project rules and the changes they require.');
@@ -108,6 +106,10 @@ export function reviewTasks({run,requested,previous,unknown}) {
     let action=safeguard || requirement?.action;
     if (run.status==='partial') action='Check coverage before retrying this revision.';
     else if (run.status==='failed') action='Check the run error before retrying.';
+    else if (!action && oldBuildCheck(run)) {
+      label='Earlier check';
+      action='Run the review again. Argus now checks dependency and build files automatically.';
+    }
     else if (!action && run.status==='completed' && Number.isSafeInteger(run.unresolved) && run.unresolved>0) {
       label+=' · '+fmt(run.unresolved)+' unconfirmed';
       action='Resolving discussions alone cannot clear this check. Inspect the unconfirmed concerns.';
@@ -261,7 +263,7 @@ export function safeguardsOverview(ctx,latest = latestReviews(ctx)) {
   const next = iconButton('right','Next queue page',() => draw(view.page+1));
   const attention = rows.filter(item => item.attention).length;
   const link = attention > 0 && anchor('reviews?focus=attention',fmt(attention) +
-    (attention === 1 ? ' PR needs' : ' PRs need') + ' a merge check or safeguard review','text-link');
+    (attention === 1 ? ' PR needs' : ' PRs need') + ' attention before merging','text-link');
   const explanation = h('p',{id:'triage-scope',class:'triage-scope',hidden:!view.help},
     'Latest review per PR across all dates. Categories overlap. ',
     tracked ? 'Find merged and closed PRs and earlier revisions in review history.' :

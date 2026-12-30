@@ -12,7 +12,7 @@ import {discussionStatus, replyShortfall, reviewOutcome} from './outcome.js';
 import {checkThreads, replyHelp} from './threadcheck.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
-import {reviewSafety, replacementReport, pendingSupply, finishedWithGaps, coverageOmissions} from './revision.js';
+import {reviewSafety, oldBuildCheck, finishedWithGaps, coverageOmissions} from './revision.js';
 import {latestReviews, queueNavigation} from './triage.js';
 import {queueTime, replacementPasses, runProgress} from './live.js';
 import {stageBreakdown} from './stagetimes.js';
@@ -45,7 +45,7 @@ function unconfirmedLocations(run,url) {
     const href=url && sourceURL(run.repo,run.head,path,line ?? 0);
     return href ? h('a',{class:'text-link',target:'_blank',rel:'noopener noreferrer',href},text,icon('external',13)) : text;
   }
-  return h('details',{class:'panel discussion-details unconfirmed',open:run.gateConclusion==='action_required' && !pendingSupply(run)},
+  return h('details',{class:'panel discussion-details unconfirmed',open:run.gateConclusion==='action_required'},
     h('summary','',rows.length?'Unconfirmed locations · '+fmt(rows.length)+' shown':'Unconfirmed concerns · '+fmt(run.unresolved)),
     h('p','panel-copy','Reviewers lacked independent agreement. These are separate from GitHub discussions. ',
       rows.length ? 'Check the cited lines in the reviewed revision.' : 'No locations were retained. Check the full diff for this revision.',
@@ -134,8 +134,8 @@ export function reviews(ctx) {
       case 'passed': return run.gateConclusion==='success';
       case 'failed': return run.gateConclusion==='failure';
       case 'action': return run.gateConclusion==='action_required';
-      case 'rules': return run.policyFailures?.length > 0 || pendingSupply(run);
-      case 'supply': return failed.has(run) && pendingSupply(run);
+      case 'rules': return run.policyFailures?.length > 0;
+      case 'supply': return run.supplyChain?.length > 0;
       case 'critical': return findings?.some(f => ['high','critical'].includes(f.severity));
       case 'findings': return run.findings?.length > 0 || run.unsavedFindings>0;
       case 'unconfirmed': return run.unresolved>0;
@@ -550,7 +550,7 @@ export function reviewDetail(ctx, id, query) {
   const item = (name, value) => h('div', 'setting', h('dt', '', name), h('dd', '', value));
   const shortfall=run.number>0 && replyShortfall(run);
   const queuedHint=run.status==='queued' && run.message==='Waiting for an available worker.';
-  const message=run.message && !shortfall && !queuedHint && !(active && run.coverage?.parallel) &&
+  const message=run.message && !oldBuildCheck(run) && !shortfall && !queuedHint && !(active && run.coverage?.parallel) &&
     note(run.message, run.status === 'failed' ? 'red' : run.status === 'partial' ? 'amber' : 'blue');
   const waited=queueTime(run);
   const seconds=elapsed(run,ctx);
@@ -581,8 +581,7 @@ export function reviewDetail(ctx, id, query) {
   const check=run.gateConclusion && panel('Merge check', badge(capitalize(run.gateConclusion.replaceAll('_', ' ')),
       run.gateConclusion === 'success' ? 'green' : run.gateConclusion === 'failure' ? 'red' : 'amber'),
       h('p', 'panel-copy', 'GitHub enforces this result only when Argus / review is required by branch rules.'));
-  const replacement=replacementReport(ctx.runs,run);
-  const safety=run.number > 0 && reviewSafety(ctx,run,replacement);
+  const safety=run.number > 0 && reviewSafety(ctx,run);
   const rules=run.policyFailures?.length > 0 && panel('Safeguard failures', badge(fmt(run.policyFailures.length),'red'),
       h('ul', 'findings', run.policyFailures.map(rule => h('li','', icon('warning'),
         h('div', 'stack', h('strong','', rule.name), h('code','',rule.path), h('p','',rule.reason))))));
@@ -631,8 +630,8 @@ export function reviewDetail(ctx, id, query) {
   const gate=run.number>0 && discussionRequirements(ctx,project,run,url);
   const delivery=run.number>0 && reportDelivery(ctx,run,discussions,filter.jump);
   const newer = !active && run.number>0 && !closedPR(run) &&
-    (current.find(({run:item})=>item.id!==run.id && item.repo===run.repo &&
-      item.projectId===run.projectId && item.number===run.number)?.run || replacement);
+    current.find(({run:item})=>item.id!==run.id && item.repo===run.repo &&
+      item.projectId===run.projectId && item.number===run.number)?.run;
   const disclosure = discussions.entries.size>0 && h('details','panel discussion-details',
     h('summary','', 'Review details, code context and usage'),details,usage);
   const outcome = !active && run.number>0 && reviewOutcome(run,newer,{

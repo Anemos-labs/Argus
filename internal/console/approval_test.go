@@ -3,7 +3,6 @@ package console
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -273,7 +272,7 @@ func TestApprovalExactRevisionSingleUse(t *testing.T) {
 		len(fields) != 10 || v.PolicyRevision == "" || fields["policyRevision"] != v.PolicyRevision ||
 		v.Number != 42 || !v.Allowed || !v.Private || !v.Draft || v.Restricted ||
 		v.Head != strings.Repeat("d", 40) || v.Base != strings.Repeat("c", 40) || v.BaseRef != "release/next" ||
-		len(v.Permit) < 22 || v.SupplyRun != "" || strings.Contains(w.Body.String(), "private-fixture-") {
+		len(v.Permit) < 22 || strings.Contains(w.Body.String(), "private-fixture-") {
 		t.Fatal("preview disclosed unnecessary fields or failed to identify the live revision")
 	}
 	if len(f.state().Runs) != 0 {
@@ -325,7 +324,7 @@ func TestApprovalFreshProvenanceAndVisibility(t *testing.T) {
 		f.remote.editPR = change
 		f.remote.mu.Unlock()
 		v := f.preview(atlasAPI, 1)
-		if v.Allowed || !v.Restricted || !v.Private || v.Permit != "" || v.SupplyRun != "" {
+		if v.Allowed || !v.Restricted || !v.Private || v.Permit != "" {
 			t.Fatal("restricted contribution received permission without file-only mode")
 		}
 	}
@@ -542,329 +541,35 @@ func TestApprovalRevocationWhileQueued(t *testing.T) {
 	}
 }
 
-func TestApprovalSupplyEvidence(t *testing.T) {
+func TestBuildChangesNeedOnlyTheCurrentRevisionPermit(t *testing.T) {
 	f := newGitHubConsole(t)
 	f.register(71, "Atlas/Beacon", 200)
 	v := f.preview(atlasAPI, 13)
-	if v.SupplyRun != "" {
-		t.Fatal("no prior evidence exists")
-	}
 	f.call(atlasAPI+"run", approvedRun(v), 200)
 	prior := f.next()
 	prior.result <- review.Outcome{
 		Status: "completed", Head: v.Head, Base: v.Base, BaseRef: v.BaseRef, Restricted: v.Restricted,
-		SupplyChain: policy.SupplyChain([]string{"package-lock.json", ".npmrc"}),
+		SupplyChain: policy.SupplyChain([]string{"package-lock.json", ".npmrc", ".github/workflows/test.yml"}),
 	}
-	evidence := f.idle().Runs[0]
-	if evidence.ID != prior.job.ID {
-		t.Fatal("missing evidence fixture")
+	if old := f.idle().Runs[0]; old.ID != prior.job.ID || len(old.SupplyChain) != 3 {
+		t.Fatal("missing build change summary")
 	}
-	v = f.preview(atlasAPI, 13)
-	checks := []string{"full_diff", "publishers", "versions_integrity", "registries"}
-	if v.SupplyRun != evidence.ID || !slices.Equal(v.SupplyChecks, checks) {
-		t.Fatal("eligible completed evidence missing from preview")
+	w := approvalPost(f, atlasAPI+"preview", `{"number":13}`)
+	if w.Code != 200 || strings.Contains(w.Body.String(), "supply") || json.Unmarshal(w.Body.Bytes(), &v) != nil || v.Permit == "" {
+		t.Fatal("preview must only request permission to review the current revision")
 	}
-	// An omitted checklist omits supplyRun. The worker must not
-	// infer independent verification merely from the prior report.
+	obsolete := approvedRun(v)
+	obsolete["supplyRun"] = prior.job.ID
+	obsolete["supplyChecks"] = []string{"full_diff", "publishers", "versions_integrity", "registries", "build_sources"}
+	f.call(atlasAPI+"run", obsolete, 400)
 	f.call(atlasAPI+"run", approvedRun(v), 200)
-	unchecked := f.next()
-	if unchecked.job.Approval == nil || unchecked.job.Approval.SupplyRun != "" || unchecked.job.Approval.SupplyChecks != nil {
-		t.Fatal("supply verification was implicitly granted")
+	work := f.next()
+	if a := work.job.Approval; a == nil || a.Head != v.Head || a.Base != v.Base || a.BaseRef != v.BaseRef {
+		t.Fatal("lost revision approval")
 	}
-	unchecked.result <- review.Outcome{Status: "completed", Head: v.Head, Base: v.Base, BaseRef: v.BaseRef, Restricted: v.Restricted}
-	f.idle()
-
-	// A complete new classification with zero categories supersedes
-	// the old inventory, even without test removal or dependency metadata.
-	if fresh := f.preview(atlasAPI, 13); fresh.SupplyRun != "" || len(fresh.SupplyChecks) > 0 {
-		t.Fatal("a complete, empty inventory revived a stale checklist")
-	}
-	// Model a failed refresh for the remaining checks. A failed attempt
-	// has no classification and cannot replace the prior evidence.
-	f.s.mu.Lock()
-	f.s.db.run(unchecked.job.ID).Status = "failed"
-	f.s.mu.Unlock()
-	v = f.preview(atlasAPI, 13)
-	if v.SupplyRun != evidence.ID {
-		t.Fatal("failed attempt removed valid evidence")
-	}
-	request := approvedRun(v)
-	request["supplyRun"] = unchecked.job.ID
-	request["supplyChecks"] = checks
-	f.call(atlasAPI+"run", request, 409)
-	// The entire checklist is optional, but a partial or mismatched
-	// submission can never be downgraded into an ordinary review.
-	for _, selection := range []map[string]any{
-		{"supplyRun": evidence.ID},
-		{"supplyChecks": checks},
-		{"supplyRun": evidence.ID, "supplyChecks": checks[:3]},
-		{"supplyRun": evidence.ID, "supplyChecks": []string{"full_diff", "publishers", "versions_integrity", "build_sources"}},
-		{"supplyRun": evidence.ID, "supplyChecks": []string{"full_diff", "publishers", "versions_integrity", "publishers"}},
-		{"supplyRun": evidence.ID, "supplyChecks": []string{"full_diff", "registries", "versions_integrity", "publishers"}},
-	} {
-		v = f.preview(atlasAPI, 13)
-		selection["number"], selection["permit"] = v.Number, v.Permit
-		f.call(atlasAPI+"run", selection, 409)
-		f.call(atlasAPI+"run", approvedRun(v), 409)
-	}
-	for _, edit := range []func(*Run){
-		func(r *Run) { r.ProjectID = "72-801" },
-		func(r *Run) { r.Repo = "Hera/Beacon" },
-		func(r *Run) { r.Restricted = !r.Restricted },
-		func(r *Run) { r.Number++ },
-		func(r *Run) { r.Head = strings.Repeat("f", 40) },
-		func(r *Run) { r.Base = strings.Repeat("e", 40) },
-		func(r *Run) { r.BaseRef = "different-branch" },
-		func(r *Run) { r.BaseRef = "" },
-		func(r *Run) { r.Status = "partial" },
-		func(r *Run) { r.FinishedAt = nil },
-		func(r *Run) { r.SupplyChain = nil },
-		func(r *Run) { r.SupplyReviewed = "already-reviewed" },
-		func(r *Run) { r.SupplyChecks = checks },
-		func(r *Run) { r.SupplyChain = []policy.Failure{{Name: "unknown"}} },
-	} {
-		v = f.preview(atlasAPI, 13)
-		request = approvedRun(v)
-		request["supplyRun"] = evidence.ID
-		request["supplyChecks"] = checks
-		f.s.mu.Lock()
-		edit(f.s.db.run(evidence.ID))
-		f.s.mu.Unlock()
-		f.call(atlasAPI+"run", request, 409)
-		if f.preview(atlasAPI, 13).SupplyRun != "" {
-			t.Fatal("ineligible supply evidence offered for verification")
-		}
-		f.s.mu.Lock()
-		*f.s.db.run(evidence.ID) = evidence
-		f.s.mu.Unlock()
-	}
-	v = previewWithPassLimit(t, f, 13, 3)
-	request = approvedRun(v)
-	request["supplyRun"] = evidence.ID
-	request["supplyChecks"] = checks
-	f.call(atlasAPI+"run", request, 200)
-	verified := f.next()
-	if verified.job.Approval == nil || verified.job.Approval.Passes != 3 || verified.job.Approval.SupplyRun != evidence.ID ||
-		!slices.Equal(verified.job.Approval.SupplyChecks, checks) ||
-		verified.job.Approval.BaseRef != v.BaseRef || v.BaseRef != evidence.BaseRef {
-		t.Fatal("explicit supply verification did not reach the worker")
-	}
-	verified.result <- review.Outcome{Status: "completed", Head: v.Head, Base: v.Base, BaseRef: v.BaseRef,
-		SupplyReviewed: evidence.ID, SupplyChain: evidence.SupplyChain, SupplyChecks: checks}
-	latest := f.idle().Runs[0]
-	if latest.SupplyReviewed != evidence.ID || !slices.Equal(latest.SupplyChecks, checks) {
-		t.Fatal("verification missing from the exact review")
-	}
-}
-
-func TestApprovalSupplyEvidencePrunedWhileQueued(t *testing.T) {
-	f := newGitHubConsole(t)
-	f.register(71, "Atlas/Beacon", 200)
-	f.manual(atlasAPI, 17)
-	prior := f.next()
-	grant := prior.job.Approval
-	prior.result <- review.Outcome{
-		Status: "completed", Head: grant.Head, Base: grant.Base, BaseRef: grant.BaseRef,
-		SupplyChain: policy.SupplyChain([]string{"go.mod"}),
-	}
-	f.idle()
-	f.manual(atlasAPI, 18)
-	blocker := f.next()
-	v := f.preview(atlasAPI, 17)
-	req := approvedRun(v)
-	req["supplyRun"] = prior.job.ID
-	req["supplyChecks"] = v.SupplyChecks
-	f.call(atlasAPI+"run", req, 200)
-
-	// Other workers may finish enough work to rotate the original report
-	// before this approval reaches the front of its queue.
-	f.s.mu.Lock()
-	evidence := *f.s.db.run(prior.job.ID)
-	f.s.db.Runs = f.s.db.Runs[:len(f.s.db.Runs)-1]
-	for i := range maxHistory {
-		f.s.db.Runs = append(f.s.db.Runs, Run{ID: fmt.Sprintf("retained-%d", i), ProjectID: evidence.ProjectID,
-			Repo: evidence.Repo, Number: 19, FinishedAt: evidence.FinishedAt, Outcome: review.Outcome{Status: "completed"}})
-	}
-	f.s.db.Runs = append(f.s.db.Runs, evidence)
-	f.s.persist()
-	pruned := f.s.db.run(evidence.ID) == nil
-	f.s.mu.Unlock()
-
-	blocker.result <- review.Outcome{Status: "completed"}
-	runs := f.idle().Runs
-	if !pruned || runs[0].Number != 17 || runs[0].StartedAt != nil || runs[0].Status != "canceled" {
-		t.Fatal("job retained verification after its prior evidence was pruned")
-	}
-}
-
-func TestApprovalChecklistBoundWhileQueued(t *testing.T) {
-	for _, mutate := range []string{"queued answers", "changed categories", "queued pass limit"} {
-		t.Run(mutate, func(t *testing.T) {
-			t.Parallel()
-			f := newGitHubConsole(t)
-			f.register(71, "Atlas/Beacon", 200)
-			f.manual(atlasAPI, 21)
-			prior := f.next()
-			grant := prior.job.Approval
-			prior.result <- review.Outcome{Status: "completed", Head: grant.Head, Base: grant.Base,
-				BaseRef: grant.BaseRef, SupplyChain: policy.SupplyChain([]string{"Dockerfile"})}
-			f.idle()
-			f.manual(atlasAPI, 22)
-			blocker := f.next()
-			v := f.preview(atlasAPI, 21)
-			req := approvedRun(v)
-			req["supplyRun"], req["supplyChecks"] = prior.job.ID, v.SupplyChecks
-			f.call(atlasAPI+"run", req, 200)
-			independent := false
-			f.s.mu.Lock()
-			for approval, a := range f.s.approvedJobs {
-				if approval.SupplyRun != prior.job.ID || len(approval.SupplyChecks) != 2 {
-					continue
-				}
-				independent = &approval.SupplyChecks[0] != &a.approval.SupplyChecks[0]
-				switch mutate {
-				case "queued answers":
-					approval.SupplyChecks[1] = "registries"
-				case "queued pass limit":
-					approval.Passes = 3
-				case "changed categories":
-					f.s.db.run(prior.job.ID).SupplyChain = policy.SupplyChain([]string{".npmrc"})
-				}
-			}
-			f.s.mu.Unlock()
-			blocker.result <- review.Outcome{Status: "completed"}
-			r := f.idle().Runs[0]
-			if !independent || r.Number != 21 || r.Status != "canceled" || r.StartedAt != nil || len(r.SupplyChecks) > 0 || r.SupplyReviewed != "" {
-				t.Fatal("the queued review did not retain an independent, exact checklist")
-			}
-		})
-	}
-}
-
-func TestPartialChecklistRequiresARevalidatedInventory(t *testing.T) {
-	f := trustConsole(t, true, false)
-	f.register(71, "Atlas/Library", 200)
-	f.manual(libraryAPI, 4)
-	job := f.next()
-	job.result <- review.Outcome{Status: "partial", Restricted: true, Head: job.job.Approval.Head, Base: job.job.Approval.Base, BaseRef: job.job.Approval.BaseRef,
-		SupplyInventory: true, SupplyChain: policy.SupplyChain([]string{"package.json"}), Coverage: &review.ReviewCoverage{Paths: 2, Verified: 1, Binary: 1}}
-	run := f.idle().Runs[0]
-	v := f.preview(libraryAPI, 4)
-	if v.SupplyRun != run.ID || len(v.SupplyChecks) < 2 {
-		t.Fatal("verified inventory missing from preview")
-	}
-	f.s.mu.Lock()
-	f.s.db.run(run.ID).SupplyInventory = false
-	f.s.mu.Unlock()
-	request := approvedRun(v)
-	request["supplyRun"], request["supplyChecks"] = v.SupplyRun, v.SupplyChecks
-	f.call(libraryAPI+"run", request, 409)
-	if fresh := f.preview(libraryAPI, 4); fresh.SupplyRun != "" || len(fresh.SupplyChecks) != 0 {
-		t.Fatal("missing inventory proof still offered")
-	}
-}
-
-func TestMatchingPartialPreservesOnlyTheSameVerifiedInventory(t *testing.T) {
-	f := trustConsole(t, true, false)
-	f.register(71, "Atlas/Library", 200)
-	f.manual(libraryAPI, 8)
-	original := f.next()
-	a := original.job.Approval
-	supply := policy.SupplyChain([]string{"go.mod"})
-	original.result <- review.Outcome{Status: "completed", Restricted: true, Head: a.Head, Base: a.Base, BaseRef: a.BaseRef, SupplyChain: supply}
-	f.idle()
-	f.manual(libraryAPI, 8)
-	attempt := f.next()
-	attempt.result <- review.Outcome{Status: "partial", Restricted: true, Head: a.Head, Base: a.Base, BaseRef: a.BaseRef, SupplyChain: slices.Clone(supply)}
-	f.idle()
-	v := f.preview(libraryAPI, 8)
-	if v.SupplyRun != original.job.ID || len(v.SupplyChecks) == 0 {
-		t.Fatal("incomplete attempt hid identical completed evidence")
-	}
-	// A mixed change can drop old test names AND change a dependency.
-	// Preserve the dependency checklist only for the same classification.
-	f.s.mu.Lock()
-	f.s.db.run(attempt.job.ID).RemovedTestCount = 5
-	f.s.mu.Unlock()
-	if f.preview(libraryAPI, 8).SupplyRun != "" {
-		t.Fatal("different removal counts retained an old checklist")
-	}
-	f.s.mu.Lock()
-	f.s.db.run(original.job.ID).RemovedTestCount = 5
-	f.s.mu.Unlock()
-	if f.preview(libraryAPI, 8).SupplyRun != original.job.ID {
-		t.Fatal("identical test removals hid an unrelated dependency checklist")
-	}
-
-	f.s.mu.Lock()
-	f.s.db.run(attempt.job.ID).SupplyChain = policy.SupplyChain([]string{"package-lock.json"})
-	f.s.mu.Unlock()
-	if f.preview(libraryAPI, 8).SupplyRun != "" {
-		t.Fatal("similar categories for a different file reused old evidence")
-	}
-	req := approvedRun(v)
-	req["supplyRun"], req["supplyChecks"] = v.SupplyRun, v.SupplyChecks
-	f.call(libraryAPI+"run", req, 409)
-}
-
-func TestReclassifiedTestRemovalsRetireOldChecklist(t *testing.T) {
-	for _, status := range []string{"completed", "partial"} {
-		t.Run(status, func(t *testing.T) {
-			t.Parallel()
-			f := trustConsole(t, true, false)
-			f.register(71, "Atlas/Library", 200)
-			f.manual(libraryAPI, 8)
-			old := f.next()
-			a := old.job.Approval
-			const path = "tests/ui/package.json"
-			old.result <- review.Outcome{Status: "completed", Restricted: true, Head: a.Head, Base: a.Base, BaseRef: a.BaseRef,
-				SupplyChain: policy.SupplyChainWithScripts([]string{path}, nil, map[string]policy.ScriptEdit{path: policy.ScriptAutomation})}
-			f.idle()
-			v := f.preview(libraryAPI, 8)
-			if v.SupplyRun != old.job.ID || len(v.SupplyChecks) == 0 {
-				t.Fatal("missing original automation checklist")
-			}
-
-			// Another tab reruns these commits with the corrected classifier.
-			f.manual(libraryAPI, 8)
-			fresh := f.next()
-			fresh.result <- review.Outcome{Status: status, Restricted: true, Head: a.Head, Base: a.Base, BaseRef: a.BaseRef, RemovedTestCount: 5}
-			f.idle()
-			if next := f.preview(libraryAPI, 8); next.SupplyRun != "" || len(next.SupplyChecks) != 0 {
-				t.Fatal("preview brought back a superseded checklist")
-			}
-			req := approvedRun(v)
-			req["supplyRun"], req["supplyChecks"] = v.SupplyRun, v.SupplyChecks
-			f.call(libraryAPI+"run", req, 409)
-
-			// An unrelated dependency still gets its own checklist.
-			f.s.mu.Lock()
-			mixed := f.s.db.run(fresh.job.ID)
-			// The new categories must stand on their own, even if the
-			// classifier no longer reports a test removal.
-			mixed.RemovedTestCount = 0
-			mixed.SupplyChain = policy.SupplyChain([]string{"go.mod"})
-			f.s.mu.Unlock()
-			if status == "partial" {
-				if next := f.preview(libraryAPI, 8); next.SupplyRun != "" || len(next.SupplyChecks) != 0 {
-					t.Fatal("an incomplete mixed inventory revived the obsolete automation checklist")
-				}
-				f.s.mu.Lock()
-				f.s.db.run(fresh.job.ID).SupplyInventory = true
-				f.s.mu.Unlock()
-			}
-			if next := f.preview(libraryAPI, 8); next.SupplyRun != fresh.job.ID || !slices.Contains(next.SupplyChecks, "versions_integrity") {
-				t.Fatal("lost the current dependency checklist")
-			}
-
-			// Reclassification on another commit must not affect this one.
-			f.s.mu.Lock()
-			f.s.db.run(fresh.job.ID).Base = strings.Repeat("f", 40)
-			f.s.mu.Unlock()
-			if next := f.preview(libraryAPI, 8); next.SupplyRun != old.job.ID {
-				t.Fatal("another revision suppressed the original checklist")
-			}
-		})
+	work.result <- review.Outcome{Status: "completed"}
+	if run := f.idle().Runs[0]; run.SupplyReviewed != "" || len(run.SupplyChecks) > 0 || run.SupplyInventory {
+		t.Fatal("new run recorded a human decision")
 	}
 }
 

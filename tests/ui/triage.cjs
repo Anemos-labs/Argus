@@ -26,8 +26,8 @@ function history() {
   data.runs = [
     run('earlier',21,98,{policyFailures:[rule],gateConclusion:'failure',findings:[critical]}),
     run('newest',21,7,{gateConclusion:'success',supplyChain:[previous],supplyReviewed:'earlier'}),
-    run('independent',21,81,{repo:'Atlas/client',projectId:'p2',supplyChain:[previous]}),
-    run('pending',22,9,{supplyChain:[previous],gateConclusion:'action_required'}),
+    run('independent',21,81,{repo:'Atlas/client',projectId:'p2',supplyChain:[previous],gateConclusion:'failure'}),
+    run('pending',22,9,{supplyChain:[previous],supplyInventory:true,gateConclusion:'action_required'}),
     run('rules/old?report',23,11,{policyFailures:[rule,rule],gateConclusion:'failure',findings:[high,critical]}),
     run('risk',24,66*1440,{findings:[high],message:raw,head:raw}),
     run('waiting',25,3,{status:'queued',finishedAt:null}),
@@ -51,7 +51,7 @@ test('review queue separates overlapping outcomes and links the exact retained r
   await panel.getByText(/across all dates.*overlap.*current PR status/).waitFor();
   await help.click();
   await panel.getByText(/across all dates.*overlap/).waitFor({state:'hidden'});
-  const counts = {all:7,supply:2,rules:1,checks:2,high:2,incomplete:1,active:2};
+  const counts = {all:7,rules:1,checks:3,high:2,incomplete:1,active:2};
   for (const [key,n] of Object.entries(counts)) {
     assert.equal(await filter(page,key).locator('span').textContent(),String(n));
   }
@@ -67,14 +67,12 @@ test('review queue separates overlapping outcomes and links the exact retained r
   await panel.getByText('Running',{exact:true}).waitFor();
   await filter(page,'incomplete').click();
   assert.deepEqual(await ids(page),['partial']);
-  await filter(page,'supply').click();
-  assert.deepEqual(await ids(page),['pending','independent']);
-  assert.equal(await panel.getByText('Supply verification pending').count(),2);
-  assert.equal(await panel.getByText(/verify sources independently/).count(),2);
+  assert.equal(await filter(page,'supply').count(),0);
   await filter(page,'checks').click();
-  assert.deepEqual(await ids(page),['rules/old?report','pending']);
-  await panel.getByText('Action required').waitFor();
-  await panel.getByText('Check failed').waitFor();
+  assert.deepEqual(await ids(page),['rules/old?report','pending','independent']);
+  await panel.getByText('Earlier check').waitFor();
+  await panel.getByText(/Argus now checks dependency and build files automatically/).waitFor();
+  assert.equal(await panel.getByText('Check failed').count(),2);
   await filter(page,'high').click();
   await page.getByLabel('Date range').selectOption('7');
   assert.equal(await filter(page,'high').getAttribute('aria-pressed'),'true');
@@ -111,7 +109,7 @@ test('GitHub discussions distinguish delivery and last sync from merge checks an
   await panel.getByText('GitHub delivery unconfirmed').waitFor();
   await panel.getByText('Some discussions unconfirmed').waitFor();
   await panel.getByText('Last sync · 1 resolved',{exact:true}).waitFor();
-  await link(panel,'1 PR needs a merge check or safeguard review').waitFor();
+  await link(panel,'1 PR needs attention before merging').waitFor();
   assert.ok(!(await panel.innerHTML()).includes(raw));
   await filter(page,'checks').click();
   assert.deepEqual(await ids(page),['synced']);
@@ -246,8 +244,8 @@ test('the queue counts current PRs and keeps earlier discussions only while a cu
   assert.equal(await panel.getByText('PR status unknown',{exact:true}).count(),0);
   await panel.getByText(/GitHub status unavailable for 2 PRs/).waitFor();
   await panel.getByText('Earlier discussions').waitFor();
-  await link(panel,'1 PR needs a merge check or safeguard review').waitFor();
-  for (const [key,n] of Object.entries({supply:0,rules:0,checks:1,high:0,discussions:1})) {
+  await link(panel,'1 PR needs attention before merging').waitFor();
+  for (const [key,n] of Object.entries({rules:0,checks:1,high:0,discussions:1})) {
     assert.equal(await filter(page,key).locator('span').textContent(),String(n));
   }
   await filter(page,'discussions').click();
@@ -261,7 +259,7 @@ test('the queue counts current PRs and keeps earlier discussions only while a cu
 
 test('organization scope, latest success and earlier attempts agree with Reviews attention', async t => {
   const {page,calls} = await session(t,{state:history()});
-  await link(queue(page),'3 PRs need a merge check or safeguard review').waitFor();
+  await link(queue(page),'3 PRs need attention before merging').waitFor();
   await page.getByLabel('Organization').selectOption('Atlas');
   await queue(page).getByText('1 of 1 PR').waitFor();
   assert.deepEqual(await ids(page),['independent']);
@@ -274,7 +272,7 @@ test('organization scope, latest success and earlier attempts agree with Reviews
   await queue(page).getByText('6 of 7 PRs').waitFor();
   assert.equal(await filter(page,'all').getAttribute('aria-pressed'),'true');
   assert.ok(!(await queue(page).innerText()).includes('Atlas'));
-  await link(queue(page),'2 PRs need a merge check or safeguard review').click();
+  await link(queue(page),'2 PRs need attention before merging').click();
   await page.getByLabel('Outcome').waitFor();
   assert.equal(await page.getByLabel('Outcome').inputValue(),'attention');
   assert.equal(await page.locator('tbody tr').count(),2);

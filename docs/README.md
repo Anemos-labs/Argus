@@ -27,7 +27,7 @@
 - [Try a policy](review-workflow.md#trying-project-settings), [require specific files](../internal/policy/README.md) and [configure merge checks](review-trust.md).
 - See [who can start a review](trust-matrix.md). For eligible private projects, choose [outbound polling](outbound-reviews.md) or [signed webhooks](webhooks.md).
 - [Rate a finding privately](feedback.md), [reuse explanations from this PR or merged PRs](briefing.md#resolved-discussions) or [keep a project note](memory.md).
-- [Verify a dependency or build change](verification-checklist.md). Check [dependency versions](dependency-delta.md), [container images](docker-declarations.md), [workflow actions](action-declarations.md) and [which paths require review](supply-chain.md).
+- [Understand dependency and build changes](supply-chain.md). See [dependency versions](dependency-delta.md), [container images](docker-declarations.md), and [workflow actions](action-declarations.md).
 
 ## Understand an AI review
 

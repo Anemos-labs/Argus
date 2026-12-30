@@ -326,7 +326,7 @@ project settings, a different target branch or retries. See
   Parallel passes account for the file list in the model response budget.
   The standard count uses the shared change size limit. Project exclusions,
   approval limits, regrouping, provider availability and budget can change
-  the actual run. The preview cannot approve a merge or record human verification.
+  the actual run. The preview cannot approve a merge.
 - **What to check** flags a relative import or [web reference](codemap.md#coverage-and-limits)
   when the caller keeps the same path and the target was deleted with no
   remaining match. It also checks literal filenames in `//go:embed`.
@@ -369,7 +369,7 @@ Treat reports as project data. They include paths and Git IDs.
 | `coverage` | Optional [imported measurements](test-coverage.md#data-and-limits), with separate counts for recorded lines and Go blocks. |
 | `head`, `mergeBase` | Real commit IDs when available |
 | `beforeTree`, `afterTree` | Compared tree IDs. Temporary trees can disappear when the command exits. |
-| `review` | Inventory, pass estimates, up to 100 named omissions and any supply checks. Absent for a scan or empty comparison. |
+| `review` | Inventory, pass estimates, up to 100 named omissions and examples of dependency or build changes. The `requirements` key keeps its existing name for compatibility. Absent for a scan or empty comparison. |
 | `review.groups` | Optional parallel plan. Each `passes[].changes` list contains zero-based indices into `changes`. The optional `noExcerpts` reason is `screened` or `size`. Each `links` pair gives caller and dependency indices. `across` counts links crossing passes. `limited` flags an incomplete map or link sample. |
 | `review.context` | Optional search count, limits and sampled passes. Each `excerpts` entry contains a kind, path and line range. Source text stays out of the report. |
 | `followUp` | For `--plan`, the reviewed commit and findings in plan order. The `current` line appears only for `unchanged` and `shifted`. Other states are `edited`, `line_removed`, `path_removed` and `unknown`. |
@@ -390,7 +390,7 @@ Treat reports as project data. They include paths and Git IDs.
 The default exit code is 0 for a report. With `check --fail-on-gaps`, code 1
 means an incomplete inventory, binary or withheld work, a filtered working
 path or an unverifiable line in a fix plan. History hints, test suggestions
-and human verification reminders stay advisory.
+and dependency or build labels stay advisory.
 Code 2 means invalid arguments or a failed command.
 
 ## Local data and limits
@@ -410,5 +410,5 @@ a working comparison. Git metadata is bounded at 32 MiB per command.
 `--base` requires locally available commits with one unambiguous merge base.
 
 This tool makes no semantic AI judgment. A live PR review checks project
-rules, revision authorization, provider findings, human requirements and
+rules, revision authorization, provider findings and
 GitHub discussions separately.

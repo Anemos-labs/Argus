@@ -1,5 +1,5 @@
 import {h, icon, anchor, fmt} from './ui.js';
-import {pendingSupply,coverageCaution} from './revision.js';
+import {oldBuildCheck,coverageCaution} from './revision.js';
 
 // These are the PR-wide counts captured by the merge check. The per-finding
 // discussion sync describes a different scope and can be more recent.
@@ -61,9 +61,9 @@ function verdict(run,newer,urgent,sections) {
   const blocked = failed || run.gateConclusion==='action_required';
   const rules = run.policyFailures?.length;
   const next = rules ? 'Check '+(rules===1?'the unmet path rule':'the unmet path rules')+' against the changed files.' :
-    pendingSupply(run) ? 'Verify the dependency or build changes for these commits.' :
     gate?.unavailable ? 'Check GitHub access and rerun the review to verify discussion status.' :
     gate?.blocked ? 'Check the required replies and resolutions across all revisions.' :
+    oldBuildCheck(run) ? 'Run the review again. Argus now checks dependency and build files automatically.' :
     run.gateConclusion==='action_required' && run.unresolved>0 ?
       'Inspect the unconfirmed concerns and rerun the review. Resolving GitHub threads alone cannot clear this check.' :
     urgent ? 'Start with the high or critical findings and verify the cited lines.' :
@@ -71,7 +71,7 @@ function verdict(run,newer,urgent,sections) {
     run.findings?.length ? 'Check the findings against the reviewed commit.' :
     'Check the saved result and the branch rules on GitHub.';
   if (blocked) return [failed?'Merge check failed':'Merge check needs action',next,failed?'red':'amber'];
-  if (rules || pendingSupply(run) || gate?.blocked) return ['Manual checks remain',next,'amber'];
+  if (rules || gate?.blocked) return ['Manual checks remain',next,'amber'];
   if (run.gateConclusion==='cancelled') return ['Merge check canceled','Confirm whether this revision needs a new check.','amber'];
   if (run.gateConclusion==='success' && (run.findings?.length || run.unsavedFindings || run.unresolved)) {
     return ['Merge check passed',run.unresolved ?
@@ -141,7 +141,6 @@ export function reviewOutcome(run,newer,sections,view) {
   const c = run.coverage;
   const measured = c?.paths>0 && Number.isSafeInteger(c.paths) && Number.isSafeInteger(c.verified) &&
     c.verified>=0 && c.verified<=c.paths;
-  const historical = newer || ['closed','merged','outdated'].includes(run.pullState);
   const rules = run.policyFailures?.length;
   const knownEmpty=run.status==='completed' && Array.isArray(run.findings) &&
     !findings.length && !run.unsavedFindings;
@@ -156,7 +155,7 @@ export function reviewOutcome(run,newer,sections,view) {
       knownEmpty && run.unresolved>0 && jump(sections.findings,'reviews','0 confirmed findings'),
       jump(sections.concerns,'warning',count(run.unresolved,'unconfirmed concern')),
       rules>0 && jump(sections.rules,'shield',count(rules,'unmet rule')),
-      !historical && pendingSupply(run) && jump(sections.safety,'shield','Verify changes'),
+      run.supplyChain?.length>0 && jump(sections.safety,'branch','Dependencies and builds'),
       run.discussionGate && discussionStatus(run.discussionGate).blocked && jump(sections.gate,'branch','Discussion requirements'),
       run.status!=='completed' && run.gateConclusion==='action_required' && jump(sections.check,'branch','GitHub · Action required'),
       measured && jump(sections.omissions || sections.coverage || sections.details,'activity',
