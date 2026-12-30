@@ -615,6 +615,7 @@ func TestApprovalSupplyEvidencePrunedWhileQueued(t *testing.T) {
 func TestApprovalChecklistBoundWhileQueued(t *testing.T) {
 	for _, mutate := range []string{"queued answers", "changed categories", "queued pass limit"} {
 		t.Run(mutate, func(t *testing.T) {
+			t.Parallel()
 			f := newGitHubConsole(t)
 			f.register(71, "Atlas/Beacon", 200)
 			f.manual(atlasAPI, 21)
@@ -724,6 +725,7 @@ func TestMatchingPartialPreservesOnlyTheSameVerifiedInventory(t *testing.T) {
 func TestReclassifiedTestRemovalsRetireOldChecklist(t *testing.T) {
 	for _, status := range []string{"completed", "partial"} {
 		t.Run(status, func(t *testing.T) {
+			t.Parallel()
 			f := trustConsole(t, true, false)
 			f.register(71, "Atlas/Library", 200)
 			f.manual(libraryAPI, 8)

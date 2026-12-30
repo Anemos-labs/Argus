@@ -212,31 +212,13 @@ type githubConsole struct {
 	jobs   chan consoleExecution
 }
 
-// The mock App has one identity (App ID 37) for this test process. Only
-// its read-only verification key and encoded setup input are shared. Each
-// console parses the input through /api/setup and gets its own server,
-// grants, webhook secret, workers and state directory.
-type mockAppIdentity struct {
-	public *rsa.PublicKey
-	setup  string
-}
-
-var githubTestIdentity = sync.OnceValues(func() (mockAppIdentity, error) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		return mockAppIdentity{}, err
-	}
-	pk := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
-	return mockAppIdentity{public: &key.PublicKey, setup: string(pk)}, nil
-})
-
 func newGitHubConsole(t *testing.T) *githubConsole {
 	t.Helper()
-	identity, err := githubTestIdentity()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := &localGitHub{public: identity.public, grants: make(map[string]localGrant), repos: []github.Repository{
+	g := &localGitHub{public: &key.PublicKey, grants: make(map[string]localGrant), repos: []github.Repository{
 		{Installation: 71, ID: 701, FullName: "Atlas/Beacon", DefaultBranch: "main", Private: true},
 		{Installation: 71, ID: 702, FullName: "Atlas/Library", DefaultBranch: "trunk"},
 		{Installation: 71, ID: 703, FullName: "Atlas/Archive", DefaultBranch: "main", Archived: true},
@@ -259,7 +241,8 @@ func newGitHubConsole(t *testing.T) *githubConsole {
 	}
 	f.open()
 	t.Cleanup(func() { f.s.Close() })
-	f.call("/api/setup", map[string]any{"appId": 37, "privateKey": identity.setup, "webhookSecret": f.secret}, 200)
+	pk := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	f.call("/api/setup", map[string]any{"appId": 37, "privateKey": string(pk), "webhookSecret": f.secret}, 200)
 	return f
 }
 
