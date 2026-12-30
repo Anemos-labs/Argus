@@ -53,7 +53,7 @@ type watchState struct {
 	moved    bool
 }
 
-// Keep the extra visibility checks local to unattended reads. A missing
+// Polling needs stricter visibility checks than interactive reviews. A missing
 // fork flag is ambiguous. An optional visibility must agree with private.
 type watchRepo struct {
 	Repository
@@ -115,41 +115,6 @@ func (fields watchFields) decodePage(data []byte, status int, _ []string) error 
 		return errResponse
 	}
 	return nil
-}
-
-func (w *watchState) read(d *json.Decoder, repo *Repository) (PullSummary, error) {
-	var pr PullRequest
-	var base, head watchRepo
-	var draft *bool
-	var updated time.Time
-	fields := watchFields{
-		"number": &pr.Number, "state": &pr.State, "updated_at": &updated, "draft": &draft,
-		"author_association": &pr.AuthorAssociation,
-		"user":               &watchFields{"id": &pr.User.ID, "type": &pr.User.Type, "login": &pr.User.Login},
-		"head":               &watchFields{"sha": &pr.Head.SHA, "repo": head.fields()},
-		"base":               &watchFields{"sha": &pr.Base.SHA, "ref": &pr.Base.Ref, "repo": base.fields()},
-	}
-	if err := fields.read(d); err != nil {
-		return PullSummary{}, err
-	}
-	updated = updated.UTC()
-	if pr.State != "open" || pr.Number < 1 || pr.Number > 2147483647 ||
-		updated.Year() < 1970 || updated.Year() > 9999 ||
-		!validSHA(pr.Head.SHA) || !validSHA(pr.Base.SHA) || len(pr.Head.SHA) != len(pr.Base.SHA) ||
-		!validBranch(pr.Base.Ref) || strings.IndexFunc(pr.Base.Ref, inboxSeparator) >= 0 ||
-		base.ID != repo.ID || !ValidRepo(base.FullName) || !strings.EqualFold(base.FullName, repo.FullName) {
-		return PullSummary{}, errResponse
-	}
-	pr.Head.Repo.ID, pr.Head.Repo.FullName, pr.Head.Repo.Private = head.ID, head.FullName, head.Private
-	pr.Base.Repo.ID, pr.Base.Repo.FullName, pr.Base.Repo.Private = base.ID, base.FullName, base.Private
-	_, repeated := w.eligible[pr.Number]
-	w.eligible[pr.Number] = !repeated && draft != nil && !*draft && base.privateOrigin() &&
-		head.privateOrigin() && !pr.NeedsApproval(repo)
-	if !w.previous.IsZero() && updated.After(w.previous) {
-		w.moved = true
-	}
-	w.previous = updated
-	return PullSummary{Number: pr.Number, Head: strings.ToLower(pr.Head.SHA), UpdatedAt: updated}, nil
 }
 
 // Decode only the exact fields used in admission. Ordinary struct decoding

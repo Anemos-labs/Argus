@@ -33,6 +33,7 @@ type permit struct {
 }
 
 type revisionPreview struct {
+	ReviewStart       string        `json:"reviewStart,omitempty"`
 	Size              *revisionSize `json:"size,omitempty"`
 	DiscussionContext bool          `json:"discussionContext,omitempty"`
 	MergedDiscussions bool          `json:"mergedDiscussions,omitempty"`
@@ -266,6 +267,8 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.Allowed = out.Allowed && s.canStart(project, req.number)
+	origin := !restricted && (!project.Polling || pr.Base.Repo.Private && pr.Head.Repo.Private)
+	out.ReviewStart = s.db.startHint(project, out.Number, out.Head, origin, time.Now())
 	if out.Allowed {
 		a.approval = webhook.Approval{Head: out.Head, Base: out.Base, BaseRef: out.BaseRef, Restricted: restricted, Passes: out.Passes}
 		a.expires = time.Now().Add(permitLifetime)

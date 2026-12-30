@@ -111,6 +111,54 @@ export function reviewerAvailable(system, p) {
     (p.models?.length ? Boolean(system.heimdallm) : Boolean(system.engine));
 }
 
+// Explain a list snapshot. A recorded head can come from the first check
+// or a canceled job. Only a matching run can say that a review finished.
+export function reviewStartHint(ctx,p,pr,partial=false) {
+  const hint=(label,detail,tone='neutral')=>({label,detail,tone});
+  const s=ctx.system;
+  if (p.private===false || pr.private===false) return hint('Approval required','Public PRs need your approval.');
+  if (!p.automatic) return hint('No saved review','Automatic reviews are off.');
+  if (pr.reviewStart==='preview' || pr.restricted) {
+    return hint('Manual start','Argus couldn’t confirm automatic access.');
+  }
+  if (p.polling && pr.reviewStart==='recorded') {
+    return hint('Manual start','Argus already saw this commit. Start a review manually.');
+  }
+  if (pr.reviewStart==='started') return hint('Started earlier','An automatic review already started for this commit.');
+  const paused=detail=>hint('Automatic reviews paused',detail,'amber');
+  if (!reviewerAvailable(s,p)) return paused('Check the provider in Settings.');
+  if (p.polling && s.runtime!=='file-only') return paused('Scheduled checks need a file-only worker.');
+  if (!p.polling && !s.webhook) return paused('GitHub events are off. Review manually.');
+  const w=p.polling && p.watchStatus;
+  if (w && !w.inFlight) {
+    if (w.reason==='capacity') return paused('Review history is full.');
+    if (w.reason==='storage') return paused('Argus couldn’t save the last check. Check storage.');
+    if (w.reason==='unavailable') return hint('Check failed','Argus couldn’t reach GitHub on its last check.','amber');
+    if (w.reason==='incomplete') return hint('Incomplete check','The last check missed some PRs. No reviews started.','amber');
+  }
+  const u=automaticUsage(p);
+  if (u?.blocked) {
+    if (u.used>=u.limit) return hint('Daily limit reached','Resets at 00:00 UTC. Manual reviews still work.','amber');
+    if (u.pending>=u.limit-u.used) return hint('Fully reserved','Queued reviews hold the remaining starts today.');
+    return paused('Check the project limit.');
+  }
+  if (p.polling && partial) return hint('Incomplete list','Argus needs a full list of open PRs to start reviews.','amber');
+  if (pr.draft) return hint('Draft',w?.baseline===false ? 'Wait for the first check before marking ready on GitHub.' :
+    'On GitHub, choose Ready for review. No new push needed.');
+  if (!p.polling) return hint('No saved review','A new push or reopening the PR can start a review.');
+  if (w?.baseline===false) return hint('Manual start','The first check skips existing PRs. Review this one manually.');
+  if (w?.inFlight) return hint('Checking GitHub','Argus is checking open PRs now.','blue');
+  if (projectDelivery(ctx,p)[2]==='overdue') return hint('Check overdue','Check the schedule in Projects.','amber');
+  if (w?.reason==='busy') return hint('Project busy','Another job is using this project. Argus will check again.','blue');
+  if (w?.reason==='limited') return hint('More PRs waiting','Argus starts up to one review per check.','blue');
+  const next=Date.parse(w?.nextDue);
+  if (next>Date.now()) {
+    const time=new Date(next).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});
+    return hint('Watching','Next check around '+time+'. Up to one review per check.','blue');
+  }
+  return hint('Waiting','Waiting for Argus to check open PRs.','blue');
+}
+
 // Project configuration and verified delivery are separate signals. A handler
 // can be ready while GitHub has never delivered a single event to it.
 export function projectDelivery(ctx, p) {

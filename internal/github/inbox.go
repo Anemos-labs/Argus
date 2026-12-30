@@ -20,7 +20,7 @@ const (
 	inboxPages    = 4
 )
 
-// PullSummary is the entire PR metadata contract for the admin inbox.
+// PullSummary contains the GitHub fields for the admin inbox.
 // Titles and refs are untrusted plain text. Never render them as HTML.
 type PullSummary struct {
 	Number    int       `json:"number"`
@@ -30,6 +30,17 @@ type PullSummary struct {
 	Base      string    `json:"base"`
 	BaseRef   string    `json:"baseRef"`
 	UpdatedAt time.Time `json:"updatedAt"`
+
+	// Read-only hints. Never serialize the underlying identity fields.
+	trustedOrigin   bool
+	privateBranches bool
+}
+
+// AutomaticOrigin describes only the origin at list time, independent of
+// draft status. It cannot authorize a review, reserve work or prove that
+// GitHub delivered an event.
+func (p PullSummary) AutomaticOrigin(polling bool) bool {
+	return p.trustedOrigin && (!polling || p.privateBranches)
 }
 
 // Inbox is ordered by most recent update. Partial means the bound was
@@ -174,51 +185,11 @@ func (p *inboxPage) decodePage(data []byte, status int, links []string) error {
 		if len(p.pulls) >= inboxPageSize {
 			return errSize
 		}
-		if p.watch != nil {
-			pr, err := p.watch.read(d, p.repo)
-			if err != nil {
-				return err
-			}
-			p.pulls = append(p.pulls, pr)
-			continue
+		pr, err := p.readPull(d)
+		if err != nil {
+			return err
 		}
-		var row struct {
-			Number    int       `json:"number"`
-			Title     string    `json:"title"`
-			State     string    `json:"state"`
-			Draft     *bool     `json:"draft"`
-			UpdatedAt time.Time `json:"updated_at"`
-			Head      struct {
-				SHA string `json:"sha"`
-			} `json:"head"`
-			Base struct {
-				SHA  string `json:"sha"`
-				Ref  string `json:"ref"`
-				Repo struct {
-					ID       int64  `json:"id"`
-					FullName string `json:"full_name"`
-					Archived bool   `json:"archived"`
-					Disabled bool   `json:"disabled"`
-				} `json:"repo"`
-			} `json:"base"`
-		}
-		if d.Decode(&row) != nil || row.State != "open" || row.Number < 1 || row.Number > 2147483647 ||
-			row.Draft == nil || row.UpdatedAt.IsZero() || len(row.Title) > 1024 ||
-			!validSHA(row.Head.SHA) || !validSHA(row.Base.SHA) || len(row.Head.SHA) != len(row.Base.SHA) ||
-			!validBranch(row.Base.Ref) || strings.IndexFunc(row.Base.Ref, inboxSeparator) >= 0 ||
-			row.Base.Repo.ID != p.repo.ID || row.Base.Repo.Archived || row.Base.Repo.Disabled || !ValidRepo(row.Base.Repo.FullName) ||
-			!strings.EqualFold(row.Base.Repo.FullName, p.repo.FullName) {
-			return errResponse
-		}
-		title := strings.Join(strings.FieldsFunc(row.Title, inboxSeparator), " ")
-		updated := row.UpdatedAt.UTC()
-		if title == "" || updated.Year() < 1970 || updated.Year() > 9999 {
-			return errResponse
-		}
-		p.pulls = append(p.pulls, PullSummary{
-			Number: row.Number, Title: title, Draft: *row.Draft, UpdatedAt: updated,
-			Head: strings.ToLower(row.Head.SHA), Base: strings.ToLower(row.Base.SHA), BaseRef: row.Base.Ref,
-		})
+		p.pulls = append(p.pulls, pr)
 	}
 	// More also returns false at EOF. Require an actual closing bracket and
 	// permit only JSON whitespace after the array.
@@ -226,6 +197,61 @@ func (p *inboxPage) decodePage(data []byte, status int, links []string) error {
 		return errResponse
 	}
 	return p.pagination(links)
+}
+
+// Decode identity once, using the same strict fields for the interactive
+// hint and the background watcher. Only the picker ever reads the title.
+// A draft can become eligible without another commit.
+func (p *inboxPage) readPull(d *json.Decoder) (PullSummary, error) {
+	repo, w := p.repo, p.watch
+	var title string
+	var pr PullRequest
+	var base, head watchRepo
+	var draft *bool
+	var updated time.Time
+	fields := watchFields{
+		"number": &pr.Number, "state": &pr.State, "updated_at": &updated, "draft": &draft,
+		"author_association": &pr.AuthorAssociation,
+		"user":               &watchFields{"id": &pr.User.ID, "type": &pr.User.Type, "login": &pr.User.Login},
+		"head":               &watchFields{"sha": &pr.Head.SHA, "repo": head.fields()},
+		"base":               &watchFields{"sha": &pr.Base.SHA, "ref": &pr.Base.Ref, "repo": base.fields()},
+	}
+	if w == nil {
+		fields["title"] = &title
+	}
+	if err := fields.read(d); err != nil {
+		return PullSummary{}, err
+	}
+	updated = updated.UTC()
+	if pr.State != "open" || pr.Number < 1 || pr.Number > 2147483647 ||
+		updated.Year() < 1970 || updated.Year() > 9999 ||
+		!validSHA(pr.Head.SHA) || !validSHA(pr.Base.SHA) || len(pr.Head.SHA) != len(pr.Base.SHA) ||
+		!validBranch(pr.Base.Ref) || strings.IndexFunc(pr.Base.Ref, inboxSeparator) >= 0 ||
+		base.ID != repo.ID || !ValidRepo(base.FullName) || !strings.EqualFold(base.FullName, repo.FullName) {
+		return PullSummary{}, errResponse
+	}
+	pr.Head.Repo.ID, pr.Head.Repo.FullName, pr.Head.Repo.Private = head.ID, head.FullName, head.Private
+	pr.Base.Repo.ID, pr.Base.Repo.FullName, pr.Base.Repo.Private = base.ID, base.FullName, base.Private
+	row := PullSummary{Number: pr.Number, Head: strings.ToLower(pr.Head.SHA), UpdatedAt: updated,
+		trustedOrigin: !pr.NeedsApproval(repo), privateBranches: base.privateOrigin() && head.privateOrigin()}
+	if w == nil {
+		if draft == nil || len(title) > 1024 || base.Archived || base.Disabled {
+			return PullSummary{}, errResponse
+		}
+		row.Title = strings.Join(strings.FieldsFunc(title, inboxSeparator), " ")
+		if row.Title == "" {
+			return PullSummary{}, errResponse
+		}
+		row.Draft, row.Base, row.BaseRef = *draft, strings.ToLower(pr.Base.SHA), pr.Base.Ref
+		return row, nil
+	}
+	_, repeated := w.eligible[pr.Number]
+	w.eligible[pr.Number] = !repeated && draft != nil && !*draft && row.AutomaticOrigin(true)
+	if !w.previous.IsZero() && updated.After(w.previous) {
+		w.moved = true
+	}
+	w.previous = updated
+	return row, nil
 }
 
 func inboxSeparator(r rune) bool {

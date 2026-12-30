@@ -699,13 +699,18 @@ func (s *Service) pullRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	p = s.db.project(project.ID)
-	current := app == s.app && p != nil && p.Enabled && p.scope() == project.scope()
+	current := app == s.app && p != nil && p.Enabled && p.scope() == project.scope() &&
+		p.PolicyRevision == project.PolicyRevision && p.Private == project.Private
+	var view pullList
+	if current {
+		view = s.db.listedPulls(*p, list, time.Now())
+	}
 	s.mu.Unlock()
 	if !current {
 		reject(w, 409, "Project access changed. Refresh the project list.")
 		return
 	}
-	response(w, 200, list)
+	response(w, 200, view)
 }
 
 func (s *Service) neighborhood(w http.ResponseWriter, r *http.Request) {

@@ -36,6 +36,26 @@ separately. Retry a failed project to keep other results. If GitHub asks
 Argus to wait, loading stops and the console shows the delay. Browsing and
 filtering never call a model or post to GitHub.
 
+## Why hasn’t a review started?
+
+Find the PR in **Open PRs**. If you need a review now, choose **Preview
+review**. The preview checks GitHub again. It can show a different commit
+or a different reason if the PR changed.
+
+| What you see | What to do |
+| --- | --- |
+| **Draft** | On GitHub choose **Ready for review**. For an eligible draft, no extra push is needed. If Argus is still setting up scheduled checks, let the first check finish first. |
+| **Watching** | Look for the next check time in your time zone. Argus can start one PR per check, so other PRs may go first. |
+| **Manual start** | Preview this PR. The first check records existing PRs without reviewing them. Later checks skip a head commit they already saw for that PR, even after a canceled job or a base change. A PR whose origin Argus couldn’t confirm also needs a manual start. |
+| **Started earlier** | An automatic review started for this commit. Look in **Reviews** for the result. The base may have changed or the report may have expired. |
+| **Daily limit reached** | You can start a manual review now. Automatic starts reset at midnight UTC. [Scheduled checks](outbound-reviews.md#when-the-daily-limit-is-reached) skip the backlog after a pause. |
+| **Approval required** | Preview the current revision and approve it if you want a review. Public PRs always need approval. |
+
+For projects using GitHub events, opening, reopening, pushing or marking
+ready can start a review. Argus can show which events qualify even when
+it cannot tell whether GitHub delivered a particular event. After making
+a change on GitHub, use **Refresh list** to update the snapshot.
+
 ## Connect projects across organizations
 
 Argus uses one GitHub App ID across its registered projects. **Register App**
@@ -187,8 +207,15 @@ delay in whole seconds in `Retry-After`. GitHub's response body stays private.
 }
 ```
 
-GitHub can include descriptions, authors and URLs in the upstream response.
-The inbox decoder skips those fields. Argus keeps the list out of the project
+For automatic projects, an entry or a fresh preview can include an optional
+`reviewStart` hint. `recorded` means scheduled checks know this PR and head,
+`started` means Argus counted an automatic start for the head today, and
+`preview` means Argus could not confirm automatic eligibility. None proves
+completion or grants permission to queue a review.
+
+Argus skips descriptions and URLs. It checks author membership and branch
+origins in memory without returning author details or the history of other
+commits. Argus keeps the list out of the project
 catalog and review history. Treat titles and branch names as untrusted text.
 The list limits titles to 1,024 bytes and normalizes whitespace and control
 characters for display.

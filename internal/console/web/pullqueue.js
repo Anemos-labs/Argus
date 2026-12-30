@@ -1,6 +1,6 @@
 import {h,icon,anchor,button,heading,panel,select,badge,empty,note,hash,relative,fmt,modal,pullURL} from './ui.js';
 import {blocked,reviewNotice} from './projects.js';
-import {providerChanging} from './automation.js';
+import {providerChanging,reviewStartHint} from './automation.js';
 import {reviewToolbar,openPath} from './reviewfilters.js';
 import {resultSearch} from './pullpicker.js';
 import {reviewHistoryFor,validRunId,previewReview} from './revision.js';
@@ -107,9 +107,9 @@ function openRow(ctx,item) {
   const disabled=blocked(ctx,'review',project);
   const setup=ctx.system.modelPause?.paused ? 'Reviews paused' : providerChanging(ctx.system) ? 'Setting up provider' :
     (project.models?.length ? 'Heimdallm' : 'Astra')+' unavailable';
-  const policy=project.private===false ? 'Public · approval required' : draft ? 'Automatic reviews skip drafts' :
-    !project.automatic ? 'Manual reviews' : '';
-  const hint=item.detail || (item.preview && policy);
+  const hint=item.preview && reviewStartHint(ctx,project,item,ctx.view.openPulls.lists.get(project.id)?.partial);
+  const state=hint && !run ? hint : {label,tone};
+  const detail=item.detail || hint?.detail;
   const start=item.preview && !ctx.demo && (disabled ?
     h('span',{title:disabled},anchor('settings',setup,'text-link')) :
     button('Preview review',()=>preview(ctx,item),'eye','small'));
@@ -118,8 +118,8 @@ function openRow(ctx,item) {
       h('div','inline',source,relative(updatedAt)),
       h('strong','',h('bdi','',title)),
       h('div','inline',icon('commit',14),hash(head),icon('arrow',13),h('bdi','',baseRef))),
-    h('div','pull-queue-state',draft && badge('Draft','neutral',false),badge(label,tone,false),
-      hint && h('small','',hint)),
+    h('div','pull-queue-state',draft && state.label!=='Draft' && badge('Draft','neutral',false),badge(state.label,state.tone,false),
+      detail && h('small','',detail)),
     h('div','pull-queue-actions',start,action && report(run,action),previous && report(previous,'Earlier discussions')));
   source.id=row.id+'-ref';
   for (const el of row.querySelectorAll('.pull-queue-actions :is(button,a)')) {
@@ -206,7 +206,7 @@ export function pullQueue(ctx,runControl) {
   const view=ctx.view.openPulls;
   const projects=eligibleProjects(ctx);
   const first=prepareLists(ctx,projects);
-  const title=heading('Open PRs','See which GitHub PRs still need an Argus review.',
+  const title=heading('Open PRs','See what Argus reviewed and why a review hasn’t started.',
     anchor('reviews','All runs','button','clock'),runControl);
   const notice=reviewNotice(ctx);
   if (!ctx.system.github || ctx.system.offline || ctx.failure) {
