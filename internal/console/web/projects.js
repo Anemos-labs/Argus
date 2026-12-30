@@ -697,7 +697,7 @@ function mergeCheck(project) {
     h('details','',
       h('summary','','What else can stop the check from passing?'),
       h('div','mode-detail',
-        h('p','','Both thresholds require a complete review and passing project rules. Argus reviews build and dependency files automatically.'),
+        h('p','','Missed files and reviewer failures alone leave a neutral check. GitHub lets the PR merge. Blocking findings and project rules still apply. Argus reviews build and dependency files automatically.'),
         h('p','','Every Argus discussion, including those on earlier revisions, needs a maintainer reply explaining the decision. Start with ',
           h('code','','Fixed:'),', ',h('code','','Intentional:'),', ',h('code','','False positive:'),' or ',h('code','','Not applicable:'),
           ' and give at least three meaningful words. Mark the discussion resolved and run the review again.'))));

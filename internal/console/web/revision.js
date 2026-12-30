@@ -19,6 +19,8 @@ const ruleNames = new Map([
 ]);
 const decisions = new Map([
   ['passed',['success','Check passed']],
+  ['incomplete',['neutral','Not blocking']],
+  ['interrupted',['neutral','Not blocking']],
   ['rules',['failure','Rule failed']],
   ['finding',['failure','Finding blocked check']],
   ['strict',['action_required','Strict mode blocked check']],
@@ -32,7 +34,9 @@ export function recordedCheck(run) {
   const {mode,reason}=run.checkDecision || {};
   const rule=ruleNames.get(mode);
   const result=decisions.get(reason);
-  if (run.status!=='completed' || !rule || !result || result[0]!==run.gateConclusion) return null;
+  if (!['completed','failed','partial'].includes(run.status) || !rule || !result || result[0]!==run.gateConclusion) return null;
+  if (reason==='passed' && run.status!=='completed' || reason==='incomplete' && run.status!=='partial' ||
+      reason==='interrupted' && run.status!=='failed') return null;
   const strict=mode.endsWith('-strict');
   if (reason==='strict' && !strict) return null;
   const any=mode==='all' || mode==='all-strict';
@@ -43,7 +47,7 @@ export function recordedCheck(run) {
 export function checkLabel(run) {
   const decision=recordedCheck(run);
   if (decision) return decision.label;
-  const label = {success:'Check passed', failure:'Check failed', action_required:'Action required', cancelled:'Check canceled'};
+  const label = {success:'Check passed', neutral:'Not blocking', failure:'Check failed', action_required:'Action required', cancelled:'Check canceled'};
   return label[run.gateConclusion] ||
     (run.policyFailures?.length ? 'Safeguard failed' : '');
 }
@@ -108,6 +112,8 @@ export const validRunId = id => typeof id === 'string' && id && id.trim() === id
 
 function priorResult(run) {
   if (run.status === 'completed') return checkLabel(run) || 'Completed';
+  if (run.gateConclusion==='neutral') return (run.status==='partial'?'Partial review':'Review failed')+' · Not blocking';
+  if (recordedCheck(run)) return checkLabel(run);
   return {failed:'Review failed',partial:'Partial coverage',
     cancelled:'Review canceled',canceled:'Review canceled'}[run.status] || 'Earlier review';
 }

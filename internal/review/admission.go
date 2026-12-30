@@ -44,7 +44,7 @@ func admitted(j webhook.Job, pr *github.PullRequest, repo *github.Repository, fi
 
 // Describe dependency and build changes from the complete path list.
 // Only actual edited text can satisfy a companion rule. A missing
-// inventory remains a separate, blocking outcome.
+// inventory stops model work without claiming a clean review.
 func (rn *Runner) checkRequirements(ctx context.Context, src, base string, out *Outcome, diff changes.Diff) bool {
 	var paths, evidence []string
 	for _, f := range diff.Files {

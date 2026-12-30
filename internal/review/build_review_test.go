@@ -28,8 +28,8 @@ func TestInputChangesNeverReplaceTheReviewDecision(t *testing.T) {
 			{"completed", "", true, false, false, "success", "action_required"},
 			{"completed", "", false, true, false, "failure", "failure"},
 			{"completed", "", false, false, true, "action_required", "action_required"},
-			{"partial", "", false, false, false, "action_required", "action_required"},
-			{"failed", "", false, false, false, "action_required", "action_required"},
+			{"partial", "", false, false, false, "neutral", "neutral"},
+			{"failed", "", false, false, false, "neutral", "neutral"},
 			{"canceled", "", false, false, false, "cancelled", "cancelled"},
 		} {
 			o := Outcome{Status: tc.status, Restricted: restricted, GateConclusion: tc.normal, DiscussionGate: &DiscussionGate{}, SupplyChain: categories}

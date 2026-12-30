@@ -41,7 +41,8 @@ func TestPublicationAndCheckPrecedence(t *testing.T) {
 		{"strict with a dependency edit", "all-strict", ballots{severity: "high", split: true}, true, false, false, "completed", "action_required", 0},
 		{"advisory with unmet rule", "high", ballots{severity: "high", split: true}, false, false, true, "completed", "failure", 0},
 		{"unresolved below threshold", "high", ballots{severity: "medium", split: true}, false, false, false, "completed", "success", 0},
-		{"incomplete before rule", "high", ballots{severity: "high", partial: true}, true, false, true, "partial", "action_required", 0},
+		{"incomplete with rule", "high", ballots{severity: "high", partial: true}, true, false, true, "partial", "failure", 0},
+		{"incomplete nonblocking", "high", ballots{severity: "high", partial: true}, true, false, false, "partial", "neutral", 0},
 		{"rule with dependency edit", "high", ballots{}, true, false, true, "completed", "failure", 0},
 		{"automatic dependency finding", "high", high, true, false, false, "completed", "failure", 1},
 		{"automatic dependency edit", "high", ballots{}, true, false, false, "completed", "success", 0},
@@ -129,7 +130,7 @@ func TestReleaseRequiresFreshRefsAndPolicy(t *testing.T) {
 			out := f.runner.Run(t.Context(), f.job)
 			status, check := "skipped", "cancelled"
 			if name == "read denied" {
-				status, check = "failed", "action_required"
+				status, check = "failed", "neutral"
 			}
 			f.api.verify(t, out, status, check, 0)
 			if !changed || out.Workers != 8 || len(out.Findings) != 0 || f.api.prReads != 2 {
@@ -204,7 +205,7 @@ func TestRestrictedDisposition(t *testing.T) {
 					if approved {
 						status = "failed"
 						if route == "approved" {
-							check = "action_required"
+							check = "neutral"
 						}
 					}
 					f.api.verify(t, out, status, check, 0)

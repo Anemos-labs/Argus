@@ -69,6 +69,20 @@ function verdict(run,newer,urgent,sections,check) {
     'This pull request is '+run.pullState+'. The report describes the revision reviewed at the time.','neutral'];
   if (newer || run.pullState==='outdated') return ['Earlier review',
     'These findings belong to an earlier run. Check the latest revision before acting on them.','neutral'];
+  if (run.status==='partial' || run.status==='failed') {
+    if (run.gateConclusion==='neutral') {
+      const c=run.coverage;
+      const missed=Number.isSafeInteger(c?.paths) && Number.isSafeInteger(c.verified) && c.verified>=0 && c.verified<c.paths ?
+        'Argus couldn’t verify '+count(c.paths-c.verified,'file')+'. ' : '';
+      return [run.status==='partial'?'Partial review · Not blocking':'Review failed · Not blocking',
+        missed+'GitHub accepts this check as neutral. '+(run.status==='partial'?
+          'Check the remaining changes. No rerun is required.':'Check the run details to see what went wrong.'),'amber'];
+    }
+    if (check) {
+      const failed=run.gateConclusion==='failure';
+      return [failed?'Merge check failed':'Merge check needs action',decisionAdvice(run,check),failed?'red':'amber'];
+    }
+  }
   if (sections.shortfall) return ['Too few usable reviews',sections.canRerun ?
     'Check the diff or choose Run again to preview a new review.' : 'Check the unverified changes manually.','red'];
   if (terminal.has(run.status)) {
@@ -184,7 +198,10 @@ export function reviewOutcome(run,newer,sections,view) {
     finding:findings.length>0 && jump(sections.findings,'reviews',count(findings.length,'saved finding')+(urgent?' · '+fmt(urgent)+' high or critical':'')),
     empty:knownEmpty && run.unresolved>0 && jump(sections.findings,'reviews','0 confirmed findings'),
     strict:jump(sections.concerns,'warning',count(run.unresolved,'unconfirmed concern')),
-    discussions:run.discussionGate && discussionStatus(run.discussionGate).blocked && jump(sections.gate,'branch','Discussion requirements')
+    discussions:run.discussionGate && discussionStatus(run.discussionGate).blocked && jump(sections.gate,'branch','Discussion requirements'),
+    incomplete:measured && jump(sections.omissions || sections.coverage || sections.details,'activity',
+      (c.paths===1 ? c.verified===1?'1 file verified':'1 file unverified' : fmt(c.verified)+' of '+fmt(c.paths)+' paths verified')+
+      (sections.omissions?' · View gaps':''))
   };
   const key=check?.reason==='discussion_access'?'discussions':check?.reason;
   const primary=key==='finding' && jumps.blocking ? jumps.blocking : jumps[key];
@@ -200,9 +217,6 @@ export function reviewOutcome(run,newer,sections,view) {
       primary,Object.values(jumps).filter(btn=>btn!==primary),
       run.supplyChain?.length>0 && jump(sections.safety,'branch','Dependencies and builds'),
       run.status!=='completed' && run.gateConclusion==='action_required' && jump(sections.check,'branch','GitHub · Action required'),
-      measured && jump(sections.omissions || sections.coverage || sections.details,'activity',
-        (c.paths===1 ? c.verified===1?'1 file verified':'1 file unverified' : fmt(c.verified)+' of '+fmt(c.paths)+' paths verified')+
-        (sections.omissions?' · View gaps':'')),
       jump(sections.sources,'file',sections.sourceLabel),
       jump(sections.details,'clock','Run details and usage')),
     compareChecks(run,view,check));

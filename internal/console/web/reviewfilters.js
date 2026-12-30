@@ -62,7 +62,7 @@ export const filters = {
   status:[['','All statuses'],['active','Running or queued'],['finished','All passes finished'],
     ...['queued','running','completed','failed','partial','canceled','skipped'].map(x=>[x,capitalize(x)])],
   focus:[['','All outcomes'],['attention','Latest check issues'],['supply','Dependencies and builds'],
-    ['action','Action required'],['failed','Check failed'],['passed','Check passed'],['rules','Safeguard failures'],
+    ['action','Action required'],['failed','Check failed'],['passed','Check passed'],['neutral','Neutral · Not blocking'],['rules','Safeguard failures'],
     ['critical','High or critical'],['findings','Any findings'],['unconfirmed','Unconfirmed concerns'],['usage','Reported usage']]
 };
 

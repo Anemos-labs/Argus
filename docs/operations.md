@@ -137,7 +137,7 @@ The median is the average of the middle two durations for an even sample. The 95
 
 ## Checks and provider usage
 
-**Checks** counts recorded GitHub conclusions. Failure and action required signal work that may prevent a merge. Branch protection and repository rules determine whether a merge is actually blocked. The service cannot infer an absent conclusion from a review status, a finding or a policy setting.
+**Checks** counts recorded GitHub conclusions. **Neutral** means a partial or failed review did not block merging. It is counted separately from a passing review. Failure and action required signal work that may prevent a merge. Branch protection and repository rules determine whether a merge is actually blocked. The service cannot infer an absent conclusion from a review status, a finding or a policy setting.
 
 **Provider usage** follows the route selected for each attempt at dispatch. Astra includes independent panels. Heimdallm includes validated model rosters. A worker may stop before contacting a provider. The started count can therefore exceed the number of usage samples.
 
@@ -156,7 +156,7 @@ The response includes an `ETag` and `Cache-Control: no-store`. A signed-in clien
 | `attempts`, `completed`, `partial`, `failed`, `canceled`, `skipped`, `unavailable` | Finished attempts and their mutually exclusive outcomes |
 | `revisionSamples`, `repeatAttempts` | Attempts with a known revision and additional attempts within those groups |
 | `queue`, `execution`, `completion` | Each has `samples`, `medianMs` and `p95Ms` in milliseconds, including fractional values |
-| `checks` | `reported` is the sum of `success`, `failure`, `actionRequired` and `canceled` |
+| `checks` | `reported` is the sum of `success`, `neutral`, `failure`, `actionRequired` and `canceled` |
 | `providers.astra`, `providers.heimdallm` | Each has `started`, `usageSamples`, `inputTokens`, `outputTokens`, `costSamples` and `costUsd` |
 
 Counts are always integers. Duration and usage values are `null` when their own sample count is zero. A measured zero stays numeric. The service omits invalid and oversized usage observations to keep totals representable in the browser. Cards contain aggregate numbers only. They omit PR numbers, commit IDs, paths, messages and model names.

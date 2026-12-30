@@ -202,6 +202,7 @@ function interruptedReview(ctx,runs) {
   return h('section',{class:'latest-interruption'+(failed?' failed':''),'aria-label':'Latest PR review'},
     h('div','interruption-identity',
       h('div','inline',icon('warning',15),failed ? 'Latest review failed' : finishedWithGaps(latest) ? 'All passes finished · Partial coverage' : 'Latest review incomplete',
+        latest.gateConclusion==='neutral' && badge('Not blocking','neutral',false),
         relative(latest.finishedAt || latest.createdAt),
         ctx.system.pullStatus === true && latest.pullState!=='open' &&
           badge(latest.pullState==='checking'?'Checking GitHub…':'PR status unknown','neutral',false)),

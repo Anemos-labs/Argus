@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/codemap"
 )
 
 func changeHistory(t *testing.T, sources map[string]string) (changes.Diff, string, string, string) {
@@ -147,5 +148,75 @@ func TestSourceScreenKeepsAmbiguousChangesPrivate(t *testing.T) {
 	data, err := json.Marshal(c)
 	if err != nil || strings.Contains(string(data), key) || strings.Contains(string(data), "synthetic") {
 		t.Fatal("coverage should carry only a location")
+	}
+}
+
+func TestBearerReferencesUseTheSameScreenInPreviewAndReview(t *testing.T) {
+	property := func(name, expression string) string {
+		return fmt.Sprintf("  headers: { %s: %s },\n", name, expression)
+	}
+	read := property("Authorization", "'Bearer ' + accessToken")
+	inline := fmt.Sprintf("headers:{%s:\"Bearer \"+auth,}\n", "authorization")
+	d, dir, base, head := changeHistory(t, map[string]string{
+		"api.ts":        "const request = {\n" + read + "};\n",
+		"spec.test.mjs": inline,
+		"config.txt":    read,
+		"request.go":    inline,
+		"demo.ts":       property("Authorization", "'Bearer sample'"),
+		"extra.js":      read + property("Authorization", "'Bearer ' + 'synthetic'"),
+		"long.ts":       read + "// Bearer " + strings.Repeat("x", 20) + "\n",
+	})
+	if !sensitive.MatchString(read) || !sensitive.MatchString(inline) {
+		t.Fatal("the plain text filter must stay strict")
+	}
+	cfg := Config{Restricted: true, FileOnly: true}
+	for _, budget := range []int{0, batchPathBytes} {
+		passes, c := planPasses(d, budget)
+		if c.Excluded != 5 || c.Paths != 7 || len(c.Omissions) != 5 || c.ContextTrimmed != 0 || len(passes) == 0 {
+			t.Fatal("wrong admission", c)
+		}
+		var accepted string
+		for _, pass := range passes {
+			evidence, err := cfg.buildEvidence(t.Context(), dir, base, head, pass, &Outcome{Base: base, Head: head, Restricted: true})
+			if err != nil || !strings.Contains(evidence, pass.Context) || strings.Contains(evidence, "synthetic") {
+				t.Fatal("invalid evidence", err)
+			}
+			accepted += pass.Context
+		}
+		if strings.Count(accepted, read) != 1 || strings.Count(accepted, inline) != 1 {
+			t.Fatal("expected both Git-bound expressions exactly once")
+		}
+	}
+	preview := PreviewChange(t.Context(), dir, base, head, d, codemap.ScanReport{}, false)
+	if preview.Paths != 7 || preview.Excluded != 5 || len(preview.Omissions) != 5 {
+		t.Fatal("local preview disagrees with live admission")
+	}
+	for _, piece := range d.Pieces {
+		if piece.Files[0].Path != "api.ts" {
+			continue
+		}
+		for _, replace := range [][2]string{{"+2|", "-2|"}, {"+2|", " 2|"}, {"accessToken", "token"}, {"+++ b/api.ts", "+++ b/other.ts"}} {
+			bad := piece
+			bad.Context = strings.Replace(piece.Context, replace[0], replace[1], 1)
+			if blocked, _ := screenChange(bad); !blocked {
+				t.Fatal("an unbound or removed header must stay private", replace[0])
+			}
+		}
+	}
+}
+
+func TestBearerReferenceRequiresAClosedExpression(t *testing.T) {
+	for _, expression := range []string{
+		"'Bearer key'", "'Bearer ' + 'token'", "'Bearer ' + custom", "'Bearer ' + token123",
+		"'Bearer ' + session()", "'Bearer ' + (token)", "'Bearer ' + token + value",
+		"'Bearer ' + auth, Other: token", "'Bearer ' + key /* extra */", "'Bearer ' + jwt //",
+		"'Bearer ' + key }}, extra: {nested: {key", "'Bearer ' + token\n", "'Basic ' + token",
+		"'Bearer\\x20' + key", "'Bearer ' + token; more()", "'Bearer ' + session.id",
+		"`Bearer ${token}`", "'Bearer ' + token" + strings.Repeat(" ", 512),
+	} {
+		source := fmt.Sprintf("headers: { %s: %s },", "Authorization", expression)
+		if referenceStatement("module.test.ts", source) || !sensitive.MatchString(source) {
+			t.Errorf("unexpected header classification for %q", expression)
+		}
 	}
 }

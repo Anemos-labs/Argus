@@ -173,8 +173,8 @@ was fixed.
 
 Summary delivery and inline delivery can succeed separately. If either is
 unconfirmed, inspect the PR before retrying. Publishing and syncing cannot
-change a check conclusion. A partial
-review still produces `action_required` when the merge check is enabled.
+change a check conclusion. Read the [recorded result](#reading-the-result)
+for any separate blocker.
 
 ## Scope of model review
 
@@ -254,6 +254,11 @@ The final decision uses a separate request. Turning the check off disables both.
 
 ## Reading the result
 
+**Neutral** means Argus did not finish the review and this check does not
+block merging. [GitHub accepts neutral checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)
+even when required. This can happen with **zero files verified**. Check the
+coverage before relying on the result. You can keep working without a retry.
+
 **Completed** describes the run. Check the GitHub conclusion before merging.
 An unconfirmed concern is a location that lacked independent agreement.
 It stays in Argus for inspection. Resolving a GitHub thread has no effect
@@ -264,9 +269,15 @@ in the result when Argus has retained path labels. Check the full diff if
 the list is incomplete. A file can be binary, withheld from the model, missing
 part of the change evidence or awaiting a verified result. Repeating the same
 revision can leave the same gaps and use more quota. Inspect the changes
-privately before deciding whether to retry. A partial review cannot pass the merge check.
+privately before deciding whether to retry.
 
-The GitHub check gives general guidance for an incomplete review. Path labels
+Argus posts confirmed findings from finished passes after checking that the
+PR and project settings are still current. The usual sharing rules apply.
+For example, with 11 of 12 files verified, the summary says one file could
+not be verified. A confirmed finding in one of the 11 can still block the
+check. A restricted review with sharing off keeps findings and counts local.
+
+The GitHub check explains what the result means for merging. Omitted path labels
 and omission reasons stay in the console. If a review failed, check the run
 error in Argus before retrying.
 
@@ -286,7 +297,11 @@ error in Argus before retrying.
 For complete added lines tied to Git, Argus recognizes simple TypeScript
 declarations, selected null assignments and references to the same field
 on another object in JavaScript, TypeScript and Go. The statement must fit
-the supported syntax. Unrecognized expressions, arbitrary string arguments,
+the supported syntax. For a single JavaScript or TypeScript authorization
+header, Argus also recognizes the fixed [Bearer scheme](https://www.rfc-editor.org/rfc/rfc6750#section-2.1)
+joined to a common variable name in a `headers` property. Header values
+containing a literal credential still trigger screening.
+Unrecognized expressions, arbitrary string arguments,
 and credential-shaped values still receive the conservative check. Test
 files have the same protection as application code. The filter can miss
 sensitive text. Apply repository access policy independently.
@@ -325,12 +340,12 @@ For checks that started, Argus applies these outcomes in order.
 | Condition | Conclusion |
 | --- | --- |
 | Canceled or skipped review | `cancelled` |
-| Incomplete or failed review | `action_required` |
 | Unmet project rule | `failure` |
 | Confirmed finding at the selected threshold | `failure` |
 | Strict mode enabled and an unconfirmed concern at that threshold | `action_required` |
 | Open Argus thread, missing reason or unverifiable discussion state | `action_required` |
-| No condition above applies | `success` |
+| Partial or failed review with no separate blocker | `neutral` |
+| Completed review with no blocker | `success` |
 
 The check targets the PR head. If no review starts,
 [a required check can stay pending](#when-github-is-waiting). Argus does
@@ -339,13 +354,14 @@ not handle [merge queue](https://docs.github.com/en/repositories/configuring-bra
 
 ### Upgrading an existing project
 
-The saved `all` and `high` settings now treat unconfirmed concerns as
-advisory. The change applies to future runs. Earlier GitHub conclusions stay
-on their original checks. Run a fresh review of the current revision to
-apply the new behavior. Coverage, project rules and
-discussion requirements still apply in both modes.
+The new result applies to future runs in every project, including strict
+mode. An earlier check can still require action for missed files. Run a
+fresh review of the current PR to update it. Project rules, findings at the
+selected threshold and discussion requirements still apply.
 
-To retain the previous blocking behavior, enable the strict option before
+The saved `all` and `high` settings treat unconfirmed concerns as advisory.
+
+To block unconfirmed concerns too, enable the strict option before
 resuming reviews. It saves `all-strict` or `high-strict`. Older versions
 cannot read those values. Clear strict mode and save each affected project
 before rolling back to an older version.

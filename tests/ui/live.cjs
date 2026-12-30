@@ -618,6 +618,49 @@ function checkedRun(state,mode,reason,gateConclusion,extra={}) {
     discussionGate:{total:1,open:1,missingReasons:0},...extra});
 }
 
+test('a neutral check shows the gap without calling it a pass or asking for a rerun',async t=>{
+  const state=fixture();
+  const coverage={paths:11,verified:10,planned:2,started:2,completed:2,parallel:true,excluded:1,
+    omissions:[{path:'src/example.ts',reason:'withheld',line:15}]};
+  const partial={status:'partial',coverage,discussionGate:{total:0,open:0,missingReasons:0}};
+  state.runs=[
+    checkedRun(state,'all','incomplete','neutral',partial),
+    checkedRun(state,'high','interrupted','neutral',{id:'failed',number:14,status:'failed',
+      discussionGate:null,message:'A reviewer could not start.'}),
+    checkedRun(state,'all','finding','failure',{...partial,id:'issue',number:15,
+      findings:[{severity:'medium',path:'src/order.ts',line:9,title:'Update dropped',category:'correctness',confirms:3}]}),
+    checkedRun(state,'all','discussions','action_required',{...partial,id:'discussion',number:16,discussionGate:{total:1,open:1,missingReasons:1}})
+  ];
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/active');
+  const result=region(page,'Review outcome');
+  assert.match(await result.innerText(),/Partial review · Not blocking/);
+  await page.getByText('0 saved',{exact:true}).waitFor();
+  assert.equal(await role(page,'Run again').evaluate(b=>b.classList.contains('primary')),false);
+  assert.match(await result.innerText(),/verify 1 file.*neutral.*No rerun is required/);
+  assert.doesNotMatch(await result.innerText(),/passed|needs action|merge check failed/i);
+  await result.getByRole('button',{name:/10 of 11 paths verified.*View gaps/}).press('Enter');
+  await page.getByRole('list',{name:'Paths without verified coverage'}).getByText('src/example.ts:15').waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await navigate(page,'reviews/failed');
+  assert.match(await result.innerText(),/Review failed · Not blocking/);
+  await page.getByText('A reviewer could not start.').waitFor();
+  await navigate(page,'reviews/issue');
+  assert.match(await result.innerText(),/A confirmed finding blocked/);
+  assert.doesNotMatch(await result.innerText(),/Not blocking/);
+  assert.match(await result.getByRole('button').first().innerText(),/1 saved finding/);
+  await navigate(page,'reviews/discussion');
+  assert.match(await result.innerText(),/Merge check needs action/);
+  assert.match(await result.innerText(),/resolve open threads/);
+  await navigate(page,'reviews?focus=neutral');
+  assert.equal(await page.getByLabel('Outcome',{exact:true}).inputValue(),'neutral');
+  const rows=page.locator('tbody tr');
+  assert.equal(await rows.count(),2);
+  for (const text of await rows.allTextContents()) assert.match(text,/Not blocking/);
+  assert.deepEqual(calls,[]);
+});
+
 test('the saved finding rule opens just the blockers and their fix plan even with a pending thread',async t=>{
   const state=fixture();
   state.projects[0].gate='all-strict';
