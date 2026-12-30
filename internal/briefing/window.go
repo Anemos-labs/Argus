@@ -123,17 +123,22 @@ type selectionBuilder struct {
 	limited bool
 }
 
+func includes(set []Span, name, revision string, line int) bool {
+	for _, s := range set {
+		if s.Path == name && s.Revision == revision && line >= s.Start && line <= s.End {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *selectionBuilder) add(p location, allowance int) bool {
 	if p.f == nil || p.offset < 0 || p.offset >= len(p.f.data) {
 		return false
 	}
 	line := bytes.Count(p.f.data[:p.offset], []byte{'\n'}) + 1
-	for _, set := range [][]Span{b.prior, b.spans} {
-		for _, s := range set {
-			if s.Path == p.f.name && s.Revision == p.revision && line >= s.Start && line <= s.End {
-				return false
-			}
-		}
+	if includes(b.prior, p.f.name, p.revision, line) || includes(b.spans, p.f.name, p.revision, line) {
+		return false
 	}
 	span, encoded := p.window(min(b.limit-b.body.Len(), allowance))
 	if len(encoded) == 0 || len(b.spans) >= maxOutputFiles {

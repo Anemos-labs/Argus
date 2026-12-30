@@ -257,6 +257,10 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 		if search != nil && search.budget > 0 {
 			search.recurring = recurring
 			search.prior = selection.Spans
+			search.nearby = focus.Neighbors
+			for _, item := range d.Files {
+				search.nearby = append(search.nearby, item.Path)
+			}
 		}
 	} else if !d.OmitExcerpts && !borrowsExcerptSpace {
 		changed := make([]string, 0, len(d.Files))

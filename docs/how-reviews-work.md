@@ -13,9 +13,9 @@ Suppose a PR changes a rounding rule in `CalculatePrice`. The change may be one 
 | Do reviewers see related edits together? | Argus tries to put a changed function and its edited caller or test in the same pass. Large edits can still split. [Preview the groups](local-check.md#see-which-edits-reviewers-read-together) and follow links across passes. |
 | Can it find a test without an import? | [Files often edited together](repository-scan.md#find-files-that-change-together) can help Argus find a browser test or caller. It checks the current revision before including an excerpt. |
 | How does Argus know our conventions? | Looks for [project guidance](briefing.md#project-guidance) in the edited directory and its parents. Run [`argus check`](local-check.md#preview-review-context) to preview likely paths and line ranges locally. |
-| Can a model ask for more? | On eligible parallel Heimdallm passes, one model can ask for up to four additional identifiers or locations. Argus looks them up in the screened revision and shares the results with the reviewers. |
+| Can a model ask for more? | On eligible parallel Heimdallm passes, one model can request up to four names or locations. A [single lookup](briefing.md#additional-lookups) can bring the reviewers both a definition and a caller. |
 | What about older code? | Earlier versions are off by default. To include them on future reviews, enable [Include earlier versions of changed files](briefing.md#earlier-versions) once for the project. This can send deleted code to your provider. |
-| How do I check what happened? | In the report, **Supporting context** counts the excerpts Argus prepared. **Review coverage** shows what passed verification on parallel runs. A file on the dependency map may never have reached a reviewer. |
+| How do I check what happened? | In the report, **Supporting context** counts prepared excerpts and explains why some lookups added none. **Review coverage** shows what passed verification on parallel runs. A file on the dependency map may never have reached a reviewer. |
 
 [Public and private PR reviewers work in an empty workspace](#review-access-and-approval), without the checkout or Git credentials. The file-only worker also disables shell access. Approving a public revision starts a review with those limits in place.
 
