@@ -55,6 +55,7 @@ function checklist(data,rows,group,viewed) {
     for (const g of file.departed||[]) lines.push('    Left group · '+checkNames[g.kind]);
     for (const c of file.checks) lines.push('    '+(c.status?scanStatus[c.status]+' · ':'')+c.message);
     if (file.measurement) lines.push(...coverageChecklist(file.measurement));
+    for (const c of file.context) lines.push('    Preview · Pass '+c.pass+' · '+sampleKinds[c.kind]+' · '+sampleLines(c));
     for (const item of file.recordedTests||[]) lines.push('    Recorded test · '+item.path+' · '+hitSummary(item.hit));
     for (const item of file.reached||[]) lines.push('    Reached · '+item.path+' · '+hitSummary(item.hit));
     if (file.passes && (r.review.parallelPasses>1 || file.passes[0].reason)) {

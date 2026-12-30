@@ -304,7 +304,7 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 		return "", ErrEvidenceDiff
 	}
 	if cfg.live != nil {
-		cfg.live.record(selection, recurring)
+		cfg.live.record(selection, recurring, 0)
 		for _, id := range decisionIDs {
 			if cfg.live.included[id] {
 				continue

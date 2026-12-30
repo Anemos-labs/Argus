@@ -20,6 +20,13 @@ Choose **Inspect the failed check**. The review of checkout #830 completed, but 
 
 There is a second reason this PR cannot pass. **Require service tests** needs a test change in the same PR. A fix without a test would still fail this rule. [See what else can block a merge](how-reviews-work.md#decide-what-blocks-a-merge).
 
+### Did the reviewers get anything beyond the edits?
+
+On the same example, choose **Context from 3 other files**. The sample
+includes lines from two other code files and one test. Open **5 excerpts
+and search details** to see how a file can supply more than one excerpt.
+[See how the counts work](briefing.md#what-did-argus-include).
+
 ### What should I test?
 
 Choose **What should I test?** from the guide, or choose **Trace the test path** on Overview. In **Repository scan**, `pricing.go` is already selected. A test in `service_test.go` reaches the changed code through `service.go`.

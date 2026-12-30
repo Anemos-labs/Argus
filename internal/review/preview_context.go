@@ -12,6 +12,7 @@ import (
 // automatic selector found without saving the source, asking a model for
 // more context or claiming to know what a particular provider will receive.
 type ContextPreview struct {
+	Files         *ContextFiles `json:"files,omitempty"`
 	Searchable    int           `json:"searchable"`
 	SearchSkipped bool          `json:"searchSkipped,omitempty"`
 	Limited       bool          `json:"limited,omitempty"`
@@ -90,12 +91,16 @@ func previewContext(ctx context.Context, dir, head string, diff changes.Diff, pa
 			return unavailable()
 		}
 		pass.Excerpts = append(pass.Excerpts, selected.Spans...)
+		r.files.add(selected.Spans, 0)
 		pass.Limited = selected.Limited
 		out.Passes = append(out.Passes, pass)
 	}
 	out.Limited = limited || r.counts.Limited
 	out.Searchable = r.counts.Searchable
 	out.SearchSkipped = r.library == nil
+	if !out.SearchSkipped {
+		out.Files = r.files.snapshot()
+	}
 	return &out
 }
 

@@ -181,6 +181,10 @@ func TestPreviewChoosesScreenedReferencesFromSelectedRevision(t *testing.T) {
 	if !maps.Equal(paths, want) {
 		t.Fatal(paths)
 	}
+	if f := staged.Review.Context.Files; f == nil || f.Edited != 1 || f.Outside() != 5 ||
+		f.Source != 1 || f.Tests != 1 || f.Docs != 3 || f.LookupOnly != 0 {
+		t.Fatalf("unexpected preview file counts %+v", f)
+	}
 	body, err := json.Marshal(staged)
 	if err != nil {
 		t.Fatal(err)

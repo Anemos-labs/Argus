@@ -160,6 +160,14 @@ func contextPreview(b *strings.Builder, c *review.ChangePreview) {
 		search = "No excerpt search for these passes"
 	}
 	fmt.Fprintf(b, "\nContext preview  ·  Parallel passes %d/%d  ·  %s\n", len(p.Passes), c.ParallelPasses, search)
+	if f := p.Files; f != nil {
+		if f.Outside() > 0 {
+			fmt.Fprintf(b, "  %s outside your edits  ·  Code %d  ·  Tests %d  ·  Docs and guides %d\n",
+				count(f.Outside(), "file"), f.Source, f.Tests, f.Docs)
+		} else if f.Edited > 0 {
+			fmt.Fprintf(b, "  Extra lines only from %s in this sample.\n", count(f.Edited, "edited file"))
+		}
+	}
 	n := 0
 	limited := p.Limited
 	for _, pass := range p.Passes {

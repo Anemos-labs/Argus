@@ -81,6 +81,75 @@ test('merged discussion counts distinguish no match, a successful lookup and a f
   assert.equal(calls.length,0);
 });
 
+test('review outcome distinguishes files outside the PR, excerpts, and search requests',async t=>{
+  const state=fixture();
+  const coverage={paths:2,verified:2,parallel:true,started:2,planned:2,completed:2};
+  const sources={searchable:710,changed:3,source:8,tests:2,docs:1,guidance:1,clipped:true,
+    searchPlans:2,lookups:3,matched:2,includedLookups:1,earlierEnabled:true,earlier:4,
+    files:{edited:2,source:3,tests:1,docs:2,lookupOnly:2}};
+  const run=previousReview(state,{findings:[],coverage,sources});
+  state.runs=[run,
+    {...run,id:'single',sources:{searchable:2,tests:2,searchPlans:1,lookups:1,matched:1,
+      files:{edited:0,source:0,tests:1,docs:0,lookupOnly:1}}},
+    {...run,id:'edits',sources:{searchable:2100,changed:1,source:1,searchPlans:1,searchUnavailable:1,
+      files:{edited:1,source:0,tests:0,docs:0}}},
+    {...run,id:'empty',sources:{searchable:0,limited:true,files:{edited:0,source:0,tests:0,docs:0}}}];
+  const {page,calls}=await session(t,{state,width:320});
+  const context=page.getByRole('region',{name:'Supporting context'});
+  const counts=context.locator('dl[aria-label="Files outside this PR"]');
+  await navigate(page,'reviews/previous');
+  await role(page,'2 of 2 paths verified').waitFor();
+  await role(page,'Context from 6 other files').press('Enter');
+  assert.ok(await context.evaluate(el=>document.activeElement===el));
+  assert.match(await context.innerText(),/6 files outside this PR.*AI follow-up searches found 2/);
+  assert.match(await context.innerText(),/extra lines from 2 edited files/);
+  assert.match(await context.innerText(),/4 earlier excerpts/);
+  assert.deepEqual(await counts.locator('dd').allTextContents(),['3','1','2']);
+  assert.equal(await context.getByText(/15 excerpts prepared/).isVisible(),false);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await context.getByText('15 excerpts and search details').press('Enter');
+  await context.getByText(/15 excerpts prepared/).waitFor();
+  await context.getByText(/2 of 3 lookups/).click();
+  await context.getByText('Already included').waitFor();
+  assert.deepEqual(await auditLayout(page),[]);
+  state.runs[0].sources.searchable=711;
+  await role(page,'Refresh state').click();
+  await context.getByText('711 searchable files').waitFor();
+  await context.getByText('Already included').waitFor();
+  await navigate(page,'reviews/single');
+  await role(page,'Context from 1 other file').click();
+  assert.match(await context.innerText(),/1 file outside this PR.*An AI follow-up search found it/);
+  assert.equal(await context.getByText(/2 excerpts prepared/).isVisible(),false);
+  await navigate(page,'reviews/edits');
+  await role(page,'Context from edited files only').click();
+  assert.equal(await counts.count(),0);
+  await context.getByText(/All extra lines came from 1 edited file/).waitFor();
+  await context.getByText(/No usable search response/).waitFor();
+  await navigate(page,'reviews/empty');
+  await role(page,'No extra files').click();
+  assert.equal(await counts.count(),0);
+  await context.getByText(/no extra excerpts.*exceeded search limits/).waitFor();
+  assert.equal(calls.length,0);
+});
+
+test('an inconsistent file count falls back to the old excerpt summary',async t=>{
+  const state=fixture();
+  const files={edited:1,source:1,tests:0,docs:0};
+  state.runs=[{source:0,tests:1},{edited:-1},{source:9},{edited:0},{lookupOnly:1},{docs:'1'},
+    {source:3,lookupOnly:5}].map((values,index)=>previousReview(state,{
+    id:'bad'+index,findings:[],sources:{searchable:4,changed:2,source:3,files:{...files,...values}}
+  }));
+  const {page}=await session(t,{state});
+  const context=page.getByRole('region',{name:'Supporting context'});
+  for (const r of state.runs) {
+    await navigate(page,'reviews/'+r.id);
+    await role(page,'Supporting context').waitFor();
+    await context.getByText(/5 excerpts prepared/).waitFor();
+    assert.doesNotMatch(await context.innerText(),/outside this PR|follow-up searches/);
+  }
+});
+
 test('supporting context counts stay separate from path coverage and never infer use from a map',async t=>{
   const state=fixture();
   const coverage={paths:1,verified:1,parallel:true,started:1,planned:1,completed:1};

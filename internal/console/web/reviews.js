@@ -625,7 +625,8 @@ export function reviewDetail(ctx, id, query) {
           'An unfinished review cannot establish that a pull request is clear.'));
   const concerns=!active && run.number>0 && unconfirmedLocations(run,url);
   const coverage=reviewProgressSummary(run);
-  const sources=reviewSources(run);
+  const context=reviewSources(run,ctx.view);
+  const sources=context?.section;
   const omissions=!active && coverageOmissions(run);
   const gate=run.number>0 && discussionRequirements(ctx,project,run,url);
   const delivery=run.number>0 && reportDelivery(ctx,run,discussions,filter.jump);
@@ -636,7 +637,7 @@ export function reviewDetail(ctx, id, query) {
     h('summary','', 'Review details, code context and usage'),details,usage);
   const outcome = !active && run.number>0 && reviewOutcome(run,newer,{
     findings:findingList, concerns, rules, safety, gate, check, shortfall, canRerun, timing,
-    omissions,sources,coverage:run.coverage?.parallel && coverage, details:disclosure || details
+    omissions,sources,sourceLabel:context?.label,coverage:run.coverage?.parallel && coverage, details:disclosure || details
   },ctx.view);
   const stages=!active && stageBreakdown(ctx,run);
   const sections = !outcome ? [coverage,omissions,gate,delivery,message,stages,sources,details,check,safety,rules,usage,findingList] :

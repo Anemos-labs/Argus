@@ -62,13 +62,16 @@ func TestSupportingSourceRespectsReviewScope(t *testing.T) {
 			}
 		}
 		first := out.Sources
-		if first == nil || *first != (ReviewSources{Searchable: 4, Changed: 1, Source: 1, Tests: 1, Docs: 1}) {
+		want := ContextFiles{Edited: 1, Source: 1, Tests: 1, Docs: 1}
+		if first == nil || first.Files == nil || *first.Files != want ||
+			*first != (ReviewSources{Files: first.Files, Searchable: 4, Changed: 1, Source: 1, Tests: 1, Docs: 1}) {
 			t.Fatalf("unexpected counts %+v", first)
 		}
 		if data, err := json.Marshal(first); err != nil || strings.Contains(string(data), "caller") || strings.Contains(string(data), "CalculatePrice") {
 			t.Fatal("report retains source")
 		}
-		if _, err = cfg.buildEvidence(t.Context(), dir, base, head, d, &out); err != nil || first.Source != 1 || out.Sources.Source != 2 {
+		if _, err = cfg.buildEvidence(t.Context(), dir, base, head, d, &out); err != nil || first.Source != 1 || out.Sources.Source != 2 ||
+			first.Files == out.Sources.Files || *first.Files != want || *out.Sources.Files != want {
 			t.Fatal("mutable progress snapshot")
 		}
 		out.Map = nil
@@ -109,6 +112,9 @@ func TestEarlierCodeIsSeparateFromCurrentReview(t *testing.T) {
 			packet, err := cfg.buildEvidence(t.Context(), dir, base, head, passes[0], &out)
 			if err != nil || out.Sources == nil || !strings.Contains(packet, passes[0].Context) {
 				t.Fatal("current change unavailable", err)
+			}
+			if out.Sources.Files == nil || *out.Sources.Files != (ContextFiles{Edited: 1}) {
+				t.Fatalf("earlier code must not change current file counts: %+v", out.Sources.Files)
 			}
 			if (cfg.live.earlier != nil) != enabled || strings.Contains(packet, "OldOnly") != enabled || strings.Contains(packet, "before_merge_base") != enabled ||
 				out.Sources.EarlierEnabled != enabled || (out.Sources.Earlier == 1) != enabled || strings.Contains(packet, "example@example.invalid") {

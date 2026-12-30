@@ -313,6 +313,11 @@ test('argus demo opens a read-only workspace without any server API or repositor
   const has=name=>page.getByRole('button',{name,exact:true});
   await page.getByRole('link',{name:'Inspect the failed check'}).click();
   await page.getByLabel('Finding severity').waitFor();
+  await has('Context from 3 other files').click();
+  const context=page.getByRole('region',{name:'Supporting context'});
+  assert.deepEqual(await context.locator('.context-files dd').allTextContents(),['2','1','0']);
+  await context.getByText('5 excerpts and search details').click();
+  await context.getByText(/5 excerpts prepared/).waitFor();
   await page.reload();
   await page.getByLabel('Example guide').waitFor();
   await page.getByRole('link',{name:'What should I test?'}).click();
@@ -374,6 +379,36 @@ test('offline build changes give context without adding a manual task',async t=>
   assert.equal(await group.inputValue(),'edited');
   assert.doesNotMatch(await page.locator('#report').innerText(),/human verification|requires approval|requires manual/i);
   assert.equal(await group.locator('option[value="checks"]').count(),0);
+});
+
+test('context preview opens exact ranges from outside the change and keeps a filtered checklist',async t=>{
+  const {page,open,write,button,group,details}=await reportFixture(t);
+  write('price.ts','export const price = 8;\n');
+  await open('check');
+  const summary=page.locator('#passes summary');
+  assert.match(await summary.innerText(),/Context preview.*files outside your edits/s);
+  await summary.press('Enter');
+  const preview=details.locator('.context-paths');
+  await preview.locator('summary').press('Enter');
+  await preview.getByText(/Pass 1 · Guidance · Lines 1–2/).waitFor();
+  await button('Preview AGENTS.md in pass 1').click();
+  assert.equal(await group.inputValue(),'outside');
+  await details.getByRole('heading',{name:'AGENTS.md',exact:true}).waitFor();
+  await details.getByText('Lines 1–2').waitFor();
+  assert.equal(await page.locator('#list [title="price.ts"]').count(),0);
+  await button('Back to price.ts').click();
+  assert.equal(await group.inputValue(),'edited');
+  await button('Preview AGENTS.md in pass 1').waitFor();
+  await button('Show other files').click();
+  assert.equal(await group.inputValue(),'outside');
+  await page.setViewportSize({width:320,height:680});
+  await page.getByRole('searchbox').fill('AGENTS');
+  const download=page.waitForEvent('download');
+  await button('Save checklist').click();
+  const saved=readFileSync(await (await download).path(),'utf8');
+  assert.match(saved,/\[ \] AGENTS.md\s+Preview · Pass 1 · Guidance · Lines 1–2/);
+  assert.doesNotMatch(saved,/price\.ts|cart\.ts|keep this sample out/);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 });
 
 test('the offline HTML report links tests to edits, preserves navigation and downloads just the filtered checklist',async t=>{

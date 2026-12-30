@@ -78,6 +78,10 @@ func TestLookupNeverVotesOrPublishesModelText(t *testing.T) {
 			if s == nil || s.SearchPlans != 1 || s.Matched != tc.matched || s.SearchUnavailable != tc.unavailable {
 				t.Fatalf("lost search diagnostics %+v", s)
 			}
+			wantFiles := ContextFiles{Edited: 1, Source: tc.matched, LookupOnly: tc.matched}
+			if s.Files == nil || *s.Files != wantFiles {
+				t.Fatalf("two ranges in one file still count once: got %+v, want %+v", s.Files, wantFiles)
+			}
 			if s.Matched+s.IncludedLookups+s.RepeatedLookups+s.UnavailableLookups+s.LimitedLookups != s.Lookups ||
 				tc.name == "four requests" && (s.IncludedLookups != 1 || s.RepeatedLookups != 1 || s.UnavailableLookups != 1 || s.Source != 2) {
 				t.Fatalf("lookup counts did not match source records %+v", s)

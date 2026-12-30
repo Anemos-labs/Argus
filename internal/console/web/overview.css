@@ -257,6 +257,15 @@
 .live-map>summary span {font-weight:400;color:var(--muted);font-size:12px}
 .live-map[open]>summary {margin-bottom:10px}
 .review-context .result-heading {flex-wrap:wrap;row-gap:4px}
+.context-lead {line-height:1.55;color:var(--soft)}
+.context-lead strong {color:var(--text);font-weight:600}
+.context-files {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-radius:10px;background:var(--tint-blue);padding:14px 0}
+.context-files div {display:flex;flex-direction:column-reverse;justify-content:flex-end;align-items:center;gap:4px;padding:0 6px;text-align:center}
+.context-files div+div {border-left:1px solid var(--control)}
+.context-files dt {color:var(--soft);font-size:12px;line-height:1.45}
+.context-files dd {font-size:20px;letter-spacing:-.03em;font-weight:600;font-variant-numeric:tabular-nums}
+.context-selection {border-top:1px solid var(--border);padding-top:8px}
+.context-selection>.stack {gap:12px}
 .lookup-summary ul {list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:14px;margin:14px 0}
 .lookup-summary li {display:flex;gap:10px;align-items:baseline;line-height:1.55}
 .lookup-summary li strong {min-width:26px;text-align:center;padding:2px 6px;border-radius:6px;background:var(--hover);font-variant-numeric:tabular-nums}

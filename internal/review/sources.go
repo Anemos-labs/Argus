@@ -12,6 +12,8 @@ import (
 // ReviewSources measures what Argus assembled. Only aggregate counts are
 // retained. An excerpt is neither proof of model attention nor coverage.
 type ReviewSources struct {
+	Files *ContextFiles `json:"files,omitempty"`
+
 	DiscussionEnabled     bool   `json:"discussionEnabled,omitempty"`
 	Decisions             int    `json:"decisions,omitempty"`
 	DiscussionUnavailable bool   `json:"discussionUnavailable,omitempty"`
@@ -67,9 +69,11 @@ type reviewContext struct {
 	library   *briefing.Library
 	head      string
 	counts    ReviewSources
+	files     contextTally
 }
 
 func (r *reviewContext) scope(diff changes.Diff, passes []changes.Diff) {
+	r.files = newContextTally(diff)
 	// Start with every changed path excluded. Only fully admitted changes
 	// may supply optional source, even for an entirely different pass.
 	r.excluded = make(map[string]bool, len(diff.Files))
@@ -158,7 +162,8 @@ func (r *reviewContext) focus(d changes.Diff, m *codemap.Report, limit int) (bri
 	return q, assignmentMap(filtered, d, limit)
 }
 
-func (r *reviewContext) record(s briefing.Selection, recurring []string) {
+func (r *reviewContext) record(s briefing.Selection, recurring []string, requested int) {
+	r.files.add(s.Spans, requested)
 	r.counts.Clipped = r.counts.Clipped || s.Limited
 	for _, span := range s.Spans {
 		if (span.Kind == "source" || span.Kind == "test") && slices.Contains(recurring, span.Path) {
@@ -185,6 +190,9 @@ func (r *reviewContext) record(s briefing.Selection, recurring []string) {
 func (r *reviewContext) publish(out *Outcome) {
 	if (r.library != nil || r.counts.DiscussionEnabled) && out != nil {
 		counts := r.counts
+		if r.library != nil {
+			counts.Files = r.files.snapshot()
+		}
 		out.Sources = &counts
 	}
 }

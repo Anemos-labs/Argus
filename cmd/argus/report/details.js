@@ -73,6 +73,11 @@ function nearestTestPath(files,source) {
   return paths.reverse();
 }
 
+const sampleKinds={changed:'Edited code',source:'Related code',test:'Test',docs:'Documentation',guidance:'Guidance'};
+function sampleLines(c) {
+  return c.end>c.start?'Lines '+c.start+'–'+c.end:'Line '+c.start;
+}
+
 function details(parent,f,model,data,visit,selection) {
   const {report:r,reasons}=data;
   function path(p) {
@@ -219,11 +224,25 @@ function details(parent,f,model,data,visit,selection) {
         element('small','',amount(pair.shared,'shared change'))));
     }
   }
-  if (f.context.length) {
+  // Share a preview only with the edits actually assigned to its pass.
+  // An excerpt is a candidate for the group, not a dependency claim.
+  const others=f.passes?.flatMap(p=>p.outside.map(c=>({...c,pass:p.n}))) || [];
+  if (f.context.length || others.length) {
     const section=block('Review input preview',element('p','','Sampled locations only. The live review may select other context.'));
-    const names={changed:'Edited code',source:'Related code',test:'Test',docs:'Documentation',guidance:'Guidance'};
-    list(section,f.context,c=>element('div','line-item','Pass '+c.pass+' · '+(names[c.kind]||'Excerpt'),
-      element('small','',c.end>c.start?'Lines '+c.start+'–'+c.end:'Line '+c.start)));
+    if (f.context.length) list(section,f.context,c=>element('div','line-item','Pass '+c.pass+' · '+(sampleKinds[c.kind]||'Excerpt'),
+      element('small','',sampleLines(c))));
+    if (others.length) {
+      const sources=element('details','context-paths',
+        element('summary','',amount(others.length,'excerpt')+' from outside your edits'));
+      sources.open=!!f.showContext;
+      sources.addEventListener('toggle',()=>{ if (sources.isConnected) f.showContext=sources.open; });
+      section.append(sources);
+      list(sources,others,c=>{
+        const jump=button(c.path,()=>visit(model.files.get(c.path),'outside'),'text path-link');
+        jump.setAttribute('aria-label','Preview '+c.path+' in pass '+c.pass);
+        return element('div','line-item',jump,element('small','','Pass '+c.pass+' · '+sampleKinds[c.kind]+' · '+sampleLines(c)));
+      });
+    }
   }
   if (!parent.querySelector('.block')) {
     block('What to check',element('p','',model.scan?
