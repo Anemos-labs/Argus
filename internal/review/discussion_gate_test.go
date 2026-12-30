@@ -8,6 +8,26 @@ import (
 	"github.com/anemos-labs/argus/internal/github"
 )
 
+func TestIncompleteCheckGuidanceKeepsCoverageLocal(t *testing.T) {
+	const detail = "private-diagnostic"
+	partial := Outcome{Status: "partial", Restricted: true, Message: detail, Coverage: &ReviewCoverage{
+		Paths: 4, Verified: 3, Excluded: 1, Stop: detail,
+		Omissions: []ReviewOmission{{Path: detail, Reason: "withheld"}},
+	}}
+	for _, mode := range []string{"high", "all", "high-strict", "all-strict"} {
+		status, message := gateResult(mode, partial)
+		_, plain := gateResult(mode, Outcome{Status: "partial"})
+		if status != "action_required" || message != plain || !strings.Contains(message, "coverage in Argus") ||
+			strings.Contains(message, detail) || strings.Contains(message, "withheld") {
+			t.Fatal("incomplete review needs generic coverage guidance")
+		}
+		failed, explanation := gateResult(mode, Outcome{Status: "failed", Message: detail})
+		if failed != "action_required" || explanation == message || strings.Contains(explanation, detail) {
+			t.Fatal("a failed review needs separate guidance without its private error")
+		}
+	}
+}
+
 func TestCompareChecksPreservesTheOriginalVerdict(t *testing.T) {
 	out := Outcome{Status: "completed", GateConclusion: "action_required", DiscussionGate: &DiscussionGate{},
 		Unresolved: 10, UnresolvedHigh: 1}

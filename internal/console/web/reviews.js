@@ -835,7 +835,7 @@ export function reviewDetail(ctx, id) {
     h('summary','', 'Review details, code context and usage'),details,usage);
   const outcome = !active && run.number>0 && reviewOutcome(run,newer,{
     findings:findingList, concerns, rules, safety, gate,
-    coverage:omissions || (run.coverage?.parallel && coverage), details:disclosure || details
+    omissions,coverage:run.coverage?.parallel && coverage, details:disclosure || details
   },ctx.view);
   const sections = !outcome ? [coverage,omissions,gate,delivery,message,details,check,safety,rules,usage,findingList] :
     [outcome,message,delivery,concerns,findingList,rules,gate,safety,check,coverage,omissions,disclosure || [details,usage]];

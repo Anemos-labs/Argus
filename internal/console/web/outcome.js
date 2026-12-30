@@ -1,5 +1,5 @@
 import {h, icon, anchor, fmt} from './ui.js';
-import {pendingSupply} from './revision.js';
+import {pendingSupply,coverageCaution} from './revision.js';
 
 // These are the PR-wide counts captured by the merge check. The per-finding
 // discussion sync describes a different scope and can be more recent.
@@ -23,7 +23,10 @@ function verdict(run,newer,urgent) {
     'This pull request is '+run.pullState+'. The report describes the revision reviewed at the time.','neutral'];
   if (newer || run.pullState==='outdated') return ['Earlier review',
     'These findings belong to an earlier run. Check the latest revision before acting on them.','neutral'];
-  if (terminal.has(run.status)) return terminal.get(run.status);
+  if (terminal.has(run.status)) {
+    const [title,next,tone]=terminal.get(run.status);
+    return [title,coverageCaution(run) || next,tone];
+  }
   if (run.status!=='completed') return ['Review status unavailable','Check the run details for this revision.','neutral'];
 
   const gate = run.discussionGate && discussionStatus(run.discussionGate);
@@ -126,7 +129,8 @@ export function reviewOutcome(run,newer,sections,view) {
       rules>0 && jump(sections.rules,'shield',count(rules,'unmet rule')),
       !historical && pendingSupply(run) && jump(sections.safety,'shield','Verify changes'),
       run.discussionGate && discussionStatus(run.discussionGate).blocked && jump(sections.gate,'branch','Discussion requirements'),
-      measured && jump(sections.coverage || sections.details,'activity',fmt(c.verified)+' of '+fmt(c.paths)+' paths verified'),
+      measured && jump(sections.omissions || sections.coverage || sections.details,'activity',
+        fmt(c.verified)+' of '+fmt(c.paths)+' paths verified'+(sections.omissions?' · View gaps':'')),
       jump(sections.details,'clock','Run details and usage')),
     compareChecks(run,view));
 }

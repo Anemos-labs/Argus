@@ -90,8 +90,13 @@ func gateResult(mode string, out Outcome) (string, string) {
 	if out.Status == "canceled" || out.Status == "skipped" {
 		return "cancelled", "The pull request changed or the review was canceled."
 	}
+	// Public check text stays independent of the local errors, paths and
+	// omission reasons, including on restricted pull requests.
+	if out.Status == "partial" {
+		return "action_required", "Review incomplete. Check coverage in Argus before retrying. Another review of the same revision may leave the same gaps."
+	}
 	if out.Status != "completed" {
-		return "action_required", "Review incomplete. Retry the current revision before merging."
+		return "action_required", "Review incomplete. Check the run error in Argus before retrying the current revision."
 	}
 	if mode == "off" || !ValidGate(mode) {
 		return "action_required", "Check the required review policy."

@@ -212,6 +212,18 @@ An unconfirmed concern is a location that lacked independent agreement.
 It stays in Argus for inspection. Resolving a GitHub thread has no effect
 on that evidence.
 
+**Partial coverage** means some changes still need review. Use **View gaps**
+in the result when Argus has retained path labels. Check the full diff if
+the list is incomplete. A file can be binary, withheld from the model, missing
+part of the change evidence or awaiting a verified result. Repeating the same
+revision can leave the same gaps and use more quota. Inspect the changes
+privately before deciding whether to retry. A manual inspection or a completed
+supply checklist cannot turn a partial review into a passing check.
+
+The GitHub check gives general guidance for an incomplete review. Path labels
+and omission reasons stay in the console. If a review failed, check the run
+error in Argus before retrying.
+
 For example, a completed review with zero confirmed findings and ten
 unconfirmed concerns can pass **Any confirmed finding** if all other
 requirements pass. With strict mode selected, the same review needs action.
