@@ -89,7 +89,7 @@ function sameRevision(r,project,revision) {
     Boolean(r.restricted) === Boolean(revision.restricted);
 }
 
-const validRunId = id => typeof id === 'string' && id && id.trim() === id && new TextEncoder().encode(id).length <= 128;
+export const validRunId = id => typeof id === 'string' && id && id.trim() === id && new TextEncoder().encode(id).length <= 128;
 const emptyList = value => value == null || (Array.isArray(value) && value.length === 0);
 
 function priorResult(run) {
@@ -366,9 +366,9 @@ function fixtureNotice(paths) {
     h('span','','Confirm these directories contain only intentional examples. Argus still inventories every change and applies project rules and supply-chain checks. GitHub reports omit these patterns.')),'amber');
 }
 
-async function requestPreview(ctx,project,number,passes = 1) {
+async function requestPreview(ctx,project,number,passes = 1,cancel) {
   const expires = Date.now() + 5 * 60 * 1000;
-  const preview = await ctx.post(endpoint(project) + '/preview',passes === 1 ? {number} : {number,passes});
+  const preview = await ctx.post(endpoint(project) + '/preview',passes === 1 ? {number} : {number,passes},cancel);
   if (preview?.number !== number || (preview.passes === undefined ? 1 : preview.passes) !== passes ||
       !commit.test(preview.head) || !commit.test(preview.base) ||
       typeof preview.baseRef !== 'string' || !preview.baseRef || typeof preview.private !== 'boolean' || typeof preview.draft !== 'boolean' ||
@@ -398,8 +398,8 @@ async function requestPreview(ctx,project,number,passes = 1) {
 
 // The approval is confined to this dialog. A click consumes it before the
 // first asynchronous operation, including when the response is lost.
-export async function previewReview(ctx,project,number,sourceDialog,previous) {
-  const initial = await requestPreview(ctx,project,number);
+export async function previewReview(ctx,project,number,sourceDialog,previous,{signal,returnToQueue}={}) {
+  const initial = await requestPreview(ctx,project,number,1,signal);
   if (!sourceDialog.open) return;
   const content = h('div','');
   const dialog = modal('Confirm review',content,'revision-dialog');
@@ -415,6 +415,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
     retire?.();
     window.removeEventListener('hashchange',leave);
     window.removeEventListener('pagehide',leave);
+    returnToQueue?.();
   },{once:true});
   function render({preview,expires,passes}) {
     retire?.();
@@ -569,7 +570,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
       if (limit) limit.disabled = true;
       start.textContent = 'Queueing…';
       try {
-        await ctx.change(endpoint(project) + '/run',data,'Review queued','reviews');
+        await ctx.change(endpoint(project) + '/run',data,'Review queued',returnToQueue ? null : 'reviews');
         dialog.close();
       } catch (err) {
         if (dialog.open) invalidate(err.message);

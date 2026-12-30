@@ -56,7 +56,9 @@ Under **Edit context**, let reviewers [check maintainer replies](docs/briefing.m
 
 ## Follow a review
 
-Press Ctrl+K or ⌘ K to find a PR or a file and line. [Reviews → Findings](docs/finding-history.md#find-a-saved-finding) brings together confirmed findings, open discussions and private follow-ups. Open a report to [inspect the evidence](docs/review-workflow.md#reading-a-report) or [compare stage times](docs/operations.md#compare-review-stages).
+- [**Open PRs**](docs/github-inbox.md#find-prs-that-need-a-review) shows open work across projects, including PRs Argus has never seen. Check what changed and preview a review.
+- **Ctrl+K** or **⌘ K** finds a PR, file or line. Open a report to [inspect the evidence](docs/review-workflow.md#reading-a-report) or [compare stage times](docs/operations.md#compare-review-stages).
+- [**Reviews → Findings**](docs/finding-history.md#find-a-saved-finding) brings together confirmed findings, open discussions and private follow-ups.
 
 <a name="try-a-policy-before-saving"></a>
 

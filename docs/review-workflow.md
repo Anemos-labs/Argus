@@ -1,12 +1,13 @@
 # Follow a review
 
-1. **Find the PR.** Paste its GitHub link into **Search** (Ctrl+K or ⌘ K). **Run review** also accepts `42`, `#42` or `owner/repo#42`. [Preview the commits](review-workflow.md#finding-a-pull-request) before approving the review.
+1. **Find the PR.** Use [Open PRs](github-inbox.md#find-prs-that-need-a-review) to see what still needs a review across projects. If you know the PR, [find it by link or number](#finding-a-pull-request) and preview the commits before approving.
 2. **Check progress.** Open **Overview → Live activity** and select the run. Expand [Stage times](operations.md#why-is-my-review-taking-so-long) to see where the time went. You can close the dashboard and follow the [GitHub check](review-trust.md#when-github-is-waiting) if enabled.
 3. **Read the result.** The [report](review-workflow.md#reading-a-report) separates review completion from the GitHub check. A completed review can still block a merge. A failed review with zero findings can leave files unverified. Open the coverage count to inspect any recorded gaps.
 4. **Work through the queue.** Filter **Overview → Review queue** by project and category. **Previous PR** and **Next PR** keep those filters. Use **Reviews** for earlier attempts and [Performance](operations.md) for timing, outcomes and reported usage.
 
 ## Finding a pull request
 
+- **Looking for unreviewed work?** Choose **Reviews → Open PRs → Needs review**. Search the loaded GitHub titles and target branches. Choose **Preview review** to verify the revision. Opening a saved report and returning to **Open PRs** keeps your filters.
 - **Have a link?** Open **Search** with Ctrl+K or ⌘ K and paste a GitHub PR link. A matching saved report appears first, with the reviewed commit and result. **Open picker** lets you request another review. Search stays inside the selected organization.
 - **Know the number?** Choose **Run review** and enter `42`, `#42`, `owner/repo#42` or the GitHub link. If the link identifies another available project, choose the named project to switch. You can also find an open PR by title, branch or commit. Enter or the arrow keys move you to a result. A partial list still allows direct number entry.
 - **Need to change settings?** In Search choose **Actions** or type `>`. Add part of the repository name to narrow the list. Opening a project editor leaves saved settings unchanged.

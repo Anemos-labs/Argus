@@ -657,9 +657,23 @@ func (s *Service) getProject(w http.ResponseWriter, r *http.Request) (Project, b
 	return Project{}, false
 }
 
+// The GitHub client already enforces shared cooldowns. Pass only the delay
+// through to the console so it can stop a batch before requesting more grants.
+func inboxUnavailable(w http.ResponseWriter, err error, fallback string) {
+	var api *github.Error
+	if errors.As(err, &api) && api.RetryAfter > 0 {
+		seconds := 1 + (api.RetryAfter-1)/time.Second
+		w.Header().Set("Retry-After", fmt.Sprintf("%d", seconds))
+		reject(w, http.StatusTooManyRequests, "GitHub requested a pause. Try again later.")
+		return
+	}
+	reject(w, http.StatusBadGateway, fallback)
+}
+
 // pullRequests runs on explicit demand only. The response is a transient
 // picker. Never use an inbox row as evidence about the revision to review.
 func (s *Service) pullRequests(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	s.mu.Lock()
 	p := s.db.project(r.PathValue("id"))
 	if p == nil {
@@ -675,12 +689,12 @@ func (s *Service) pullRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	client, err := app.InboxClientFor(r.Context(), project.Installation, project.Repo)
 	if err != nil {
-		reject(w, 502, "Could not get read access to pull requests for this project.")
+		inboxUnavailable(w, err, "Could not get read access to pull requests for this project.")
 		return
 	}
 	list, err := client.OpenPullRequests(r.Context(), project.Repo, project.RepositoryID)
 	if err != nil {
-		reject(w, 502, "GitHub could not verify this pull request list. Refresh the project and retry.")
+		inboxUnavailable(w, err, "GitHub could not verify this pull request list. Refresh the project and retry.")
 		return
 	}
 	s.mu.Lock()
@@ -691,7 +705,6 @@ func (s *Service) pullRequests(w http.ResponseWriter, r *http.Request) {
 		reject(w, 409, "Project access changed. Refresh the project list.")
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	response(w, 200, list)
 }
 

@@ -81,6 +81,12 @@ export function sourceURL(repo,commit,path,line) {
       line!==undefined && (!Number.isSafeInteger(line) || line<1)) return null;
   return 'https://github.com/'+repo+'/blob/'+commit+'/'+path.split('/').map(encodeURIComponent).join('/')+(line?'#L'+line:'');
 }
+export function pullURL({repo,number}) {
+  if (typeof repo!=='string' || !/^[a-z0-9_-]+\/[a-z0-9_.-]+$/i.test(repo) ||
+      ['.','..'].includes(repo.split('/')[1]) || !validCount(number) || number===0) return null;
+  return 'https://github.com/'+repo+'/pull/'+number;
+}
+
 export function reportURL(run,url,discussion=false) {
   if (typeof url!=='string' || typeof run?.repo!=='string') return null;
   const match=/^https:\/\/github\.com\/([a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+)\/pull\/([1-9][0-9]*)#(issuecomment-|discussion_r)[1-9][0-9]*$/.exec(url);

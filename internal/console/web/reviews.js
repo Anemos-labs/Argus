@@ -1,12 +1,13 @@
 import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table, muted,
-  hash, capitalize, date, relative, fmt, validCount, duration, formDialog, modal, sourceURL, reportLink} from './ui.js';
+  hash, capitalize, date, relative, fmt, validCount, duration, formDialog, modal, sourceURL, reportLink, pullURL} from './ui.js';
 import {runControl, runDialog, reviewerAvailable, modelList, reviewNotice, teamSummary} from './projects.js';
 import {findingActions, followUpFindings} from './feedback.js';
 import {fileHistory, matchButton} from './filehistory.js';
 import {earlierMatches} from './matches.js';
 import {findingFilters, findingLevel, severity, savedThreads} from './findings.js';
 import {findingsInbox} from './findinginbox.js';
-import {reviewToolbar, filters, reviewFilters, reviewsPath, reviewPeriod, inboxPath} from './reviewfilters.js';
+import {reviewToolbar, filters, reviewFilters, reviewsPath, reviewPeriod, inboxPath, openPath, openLink} from './reviewfilters.js';
+import {pullQueue} from './pullqueue.js';
 import {discussionStatus, replyShortfall, reviewOutcome} from './outcome.js';
 import {checkThreads, replyHelp} from './threadcheck.js';
 import {reviewDelta} from './reviewdelta.js';
@@ -89,6 +90,7 @@ function searchText(run,marked) {
 export function reviews(ctx) {
   const view = ctx.view;
   if (view.inbox) return findingsInbox(ctx,runControl(ctx));
+  if (view.openPulls) return pullQueue(ctx,runControl(ctx));
   const historyEnabled = ctx.system.pullStatus === true;
   if (!historyEnabled && view.scope!=='followups') view.scope='';
   const followUps=new Map();
@@ -209,7 +211,7 @@ export function reviews(ctx) {
   search.addEventListener('input', () => filter());
   filter(view.index);
   return [
-    heading('Reviews',description,anchor(inboxPath,'Findings','button','scan'),runControl(ctx)),
+    heading('Reviews',description,openLink(ctx),anchor(inboxPath,'Findings','button','scan'),runControl(ctx)),
     reviewNotice(ctx),
     panel(null, null, scopes, toolbar, list)
   ];
@@ -262,12 +264,6 @@ function reviewProgressSummary(run) {
 
 const reportModes = [['findings','Findings and counts'],['summary','Counts only']];
 const validRevision = sha => typeof sha === 'string' && /^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(sha);
-
-function pullURL({repo,number}) {
-  if (typeof repo!=='string' || !/^[a-z0-9_-]+\/[a-z0-9_.-]+$/i.test(repo) ||
-      ['.','..'].includes(repo.split('/')[1]) || !validCount(number) || number===0) return null;
-  return 'https://github.com/'+repo+'/pull/'+number;
-}
 
 // This check covers the whole PR at review time. Syncing the individual
 // discussions linked to this run's findings cannot update its verdict.
@@ -502,11 +498,12 @@ export function reviewDetail(ctx, id, query) {
   const queue = queueNavigation(ctx,id,current);
   const listOrigin = ctx.navigationState?.list;
   const fromInbox=ctx.navigationState?.inbox?.to===location.hash.slice(2);
+  const fromOpen=ctx.navigationState?.openPulls?.to===location.hash.slice(2);
   const fromTiming=ctx.navigationState?.timing?.to===location.hash.slice(2);
-  const origin = fromTiming ? 'operations' : fromInbox ? inboxPath : queue ? ctx.navigationState.queue.origin : listOrigin?.id===id ? listOrigin.path :
+  const origin = fromTiming ? 'operations' : fromOpen ? openPath : fromInbox ? inboxPath : queue ? ctx.navigationState.queue.origin : listOrigin?.id===id ? listOrigin.path :
     latest && run?.number && !latest.has(run) && !running(run) ? 'reviews?scope=all' : 'reviews';
   const fromFollowUps=listOrigin?.id===id && reviewFilters(origin.split('?')[1]).scope==='followups';
-  const back = queue || anchor(origin,fromTiming?'Performance':fromInbox?'Findings':fromFollowUps?'Follow-ups':'All runs','back','left');
+  const back = queue || anchor(origin,fromTiming?'Performance':fromOpen?'Open PRs':fromInbox?'Findings':fromFollowUps?'Follow-ups':'All runs','back','left');
   if (!run) return [back, empty('search', 'Run unavailable', 'Check the selected organization and refresh the review list.')];
   const project = ctx.projects.find(p => p.id === run.projectId);
   const canRerun = !closedPR(run) && !ctx.demo && ctx.system.github && !ctx.system.offline && project?.enabled && (!run.number || reviewerAvailable(ctx.system,project));

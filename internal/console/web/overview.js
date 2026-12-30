@@ -4,7 +4,7 @@ import {automaticUsage, projectDelivery, providerChanging} from './automation.js
 import {registrationButton} from './registration.js';
 import {serviceStatus} from './readiness.js';
 import {reviewTable} from './reviewtable.js';
-import {reviewRanges, reviewPeriod, reviewsPath} from './reviewfilters.js';
+import {reviewRanges, reviewPeriod, reviewsPath, openLink} from './reviewfilters.js';
 import {measuredTokens, reportedCost, dollars} from './usage.js';
 import {latestReviews, safeguardsOverview} from './triage.js';
 import {finishedWithGaps} from './revision.js';
@@ -282,7 +282,7 @@ export function overview(ctx) {
   });
   return [
     heading('Review overview',(ctx.scope || 'All organizations')+' · '+plural(ctx.projects.length,'project'),
-      !first && start),
+      openLink(ctx),!first && start),
     ctx.demo && !ctx.scope && examples(ctx.data),
     reviewNotice(ctx),
     live || stopped,

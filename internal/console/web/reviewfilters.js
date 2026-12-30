@@ -1,4 +1,4 @@
-import {h,button,capitalize} from './ui.js';
+import {h,button,anchor,capitalize} from './ui.js';
 
 // Both review lists use the same filters on small screens. Keep every
 // non-default choice visible and removable when the controls collapse.
@@ -33,6 +33,9 @@ export function reviewToolbar(view,search,options,summary) {
 }
 
 export const inboxPath='reviews?view=findings';
+export const openPath='reviews?view=open';
+export const canListPulls=ctx=>ctx.system.github && !ctx.system.offline && ctx.projects.some(p=>p.enabled);
+export const openLink=ctx=>canListPulls(ctx) && anchor(openPath,'Open PRs','button','reviews');
 
 // The dashboard and its drill-downs use the same local calendar days, even
 // when a daylight saving change makes the interval longer or shorter.
@@ -74,6 +77,7 @@ export function reviewFilters(query) {
 
 export function reviewsPath(view) {
   if (view.inbox) return inboxPath;
+  if (view.openPulls) return openPath;
   const params = new URLSearchParams();
   for (const key of Object.keys(filters)) {
     const value = validFilter(key,view[key]);

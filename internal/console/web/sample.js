@@ -102,7 +102,7 @@ export function sample() {
     return {
       id:'run-' + i, projectId:p.id, repo:p.repo, number, reason:!number?'push':p.automatic?'synchronize':'manual', status,
       createdAt:since(minutes), startedAt:status === 'queued' ? null : since(minutes-1),
-      finishedAt:i < 2 ? null : since(minutes-8-i%12), head, base:map.base, feedback,
+      finishedAt:i < 2 ? null : since(minutes-8-i%12), head, base:map.base.padEnd(40,'0'),baseRef:'main',feedback,
       depth:p.depth, team:p.team, findings, posted:findings.length,
       map:number ? snapshot(head,changed) : map,
       sources:reviewed ? {searchable:8,changed:changed.length,source:3,tests:changed.length===1?1:0,together:changed.length===1?1:0} : undefined,
@@ -121,7 +121,7 @@ export function sample() {
       workers:used?p.team:0, inputTokens:used?23211:0, outputTokens:used?4238:0,
       message:({queued:'Waiting for an available worker.',partial:'Time limit reached.',failed:'Review unavailable.'})[status] || '',
       ...(i===0 && activeReview),
-      ...((i===8 || i===40) && {summaryComplete:true,baseRef:'main',base:map.base.padEnd(40,'0')}),
+      ...((i===8 || i===40) && {summaryComplete:true}),
       ...(i===8 && {earlierFindings:[{runId:'run-40',pairs:[[0,0]]}]})
     };
   }));
