@@ -19,40 +19,47 @@ const (
 	supplyKinds
 )
 
-var supplyRules = [supplyKinds]Failure{
+// InputChange summarizes a category of changes for a report. It cannot
+// act as a project rule failure. Path is one example in the category.
+type InputChange struct {
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+var supplyRules = [supplyKinds]InputChange{
 	supplyDependencies: {
 		Name:   "Dependency manifests and locks",
-		Reason: "Human review required. Verify each changed dependency, publisher and checksum against an independent upstream source.",
+		Reason: "A manifest or lockfile changed.",
 	},
 	supplyRegistry: {
 		Name:   "Package registry configuration",
-		Reason: "Human review required. Check registry addresses, mirrors and package scope routing against independently approved sources.",
+		Reason: "The project changed where packages can come from.",
 	},
 	supplyAutomation: {
 		Name:   "Build and release automation",
-		Reason: "Human review required. Verify action publishers, build tools, container image digests and release provenance independently.",
+		Reason: "A build, test or deployment file changed.",
 	},
 	supplyVendor: {
 		Name:   "Vendored code and submodules",
-		Reason: "Human review required. Compare imported files and submodule revisions with the intended upstream source and verify their provenance.",
+		Reason: "The change includes code imported from another project.",
 	},
 }
 
-// SupplyChain returns mandatory manual checks for changed supply-chain inputs.
-// Include removed paths and both names of a move. No authors, file contents or
-// companion changes can satisfy these checks. Results are plain text.
+// SupplyChain groups dependency and build inputs by category. Include
+// removed paths and both names of a move. Results are plain text.
 //
 // Work is linear in the path list and its bytes. State is bounded independently
 // of the number of paths. Do not sort or otherwise modify the caller's slice.
-func SupplyChain(paths []string) []Failure {
+func SupplyChain(paths []string) []InputChange {
 	return SupplyChainWithGitlinks(paths, nil)
 }
 
 // SupplyChainWithGitlinks adds verified Git mode information to the path
 // rules. gitlinks is the subset of paths with mode 160000 on either side.
 // An empty entry indicates an undisplayable pointer in a partial diff.
-// A custom location needs the same manual check as a conventional one.
-func SupplyChainWithGitlinks(paths, gitlinks []string) []Failure {
+// Custom locations get the same label as conventional ones.
+func SupplyChainWithGitlinks(paths, gitlinks []string) []InputChange {
 	return SupplyChainWithScripts(paths, gitlinks, nil)
 }
 
@@ -67,7 +74,7 @@ const (
 
 // SupplyChainWithScripts preserves directory and mode checks independently
 // of the classification of a package manifest itself.
-func SupplyChainWithScripts(paths, gitlinks []string, scriptOnly map[string]ScriptEdit) []Failure {
+func SupplyChainWithScripts(paths, gitlinks []string, scriptOnly map[string]ScriptEdit) []InputChange {
 	if len(scriptOnly) != 0 && len(gitlinks) != 0 {
 		// A submodule pointer cannot have two regular manifest blobs.
 		scriptOnly = maps.Clone(scriptOnly)
@@ -110,18 +117,18 @@ func SupplyChainWithScripts(paths, gitlinks []string, scriptOnly map[string]Scri
 			first[supplyVendor] = name
 		}
 	}
-	out := []Failure{}
+	out := []InputChange{}
 	if invalid {
-		out = append(out, Failure{
+		out = append(out, InputChange{
 			Name:   "Invalid changed path",
-			Reason: "Human review required. A changed path cannot be displayed safely. Verify the full change list, including removals and renames.",
+			Reason: "A changed path cannot be displayed safely.",
 		})
 	}
 	for i, name := range first {
 		check := supplyRules[i]
 		if i == supplyVendor && len(gitlinks) > 0 {
 			// Keep the warning even if every example path was unsafe.
-			check.Reason = "Human review required. Submodule contents are external and were not inspected. Verify each changed revision and imported file against the intended upstream source."
+			check.Reason = "Argus can see the submodule revision, but cannot read its external files."
 		} else if name == "" {
 			continue
 		}
@@ -131,7 +138,14 @@ func SupplyChainWithScripts(paths, gitlinks []string, scriptOnly map[string]Scri
 	return out
 }
 
-// Never clean or resolve a path. Malformed input requires a separate check
+// IsBuildInput selects dependency and build guidance for one assignment.
+// Inspect each path because reports retain only one example per category.
+func IsBuildInput(name string) bool {
+	hits, ok := supplyPath(name)
+	return ok && hits != [supplyKinds]bool{}
+}
+
+// Never clean or resolve a path. Report malformed input separately
 // without copying its bytes to the report.
 func supplyPath(name string) (hits [supplyKinds]bool, ok bool) {
 	if len(name) > 4096 || name == "." || !fs.ValidPath(name) ||

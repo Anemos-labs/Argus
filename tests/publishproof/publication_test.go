@@ -19,11 +19,11 @@ func TestPublicationAndCheckPrecedence(t *testing.T) {
 	// Each row specifies an observable result independently of gateResult.
 	// Mixed conditions make the order of the checks observable too.
 	for _, tc := range []struct {
-		name, gate             string
-		votes                  ballots
-		supply, verified, rule bool
-		status, check          string
-		posted                 int
+		name, gate           string
+		votes                ballots
+		supply, manual, rule bool
+		status, check        string
+		posted               int
 	}{
 		{"gate disabled", "off", high, false, false, false, "completed", "", 1},
 		{"no finding", "all", ballots{}, false, false, false, "completed", "success", 0},
@@ -37,15 +37,17 @@ func TestPublicationAndCheckPrecedence(t *testing.T) {
 		{"strict high", "high-strict", ballots{severity: "high", split: true}, false, false, false, "completed", "action_required", 0},
 		{"strict medium", "all-strict", ballots{severity: "medium", split: true}, false, false, false, "completed", "action_required", 0},
 		{"strict below threshold", "high-strict", ballots{severity: "medium", split: true}, false, false, false, "completed", "success", 0},
-		{"advisory with pending supply", "all", ballots{severity: "high", split: true}, true, false, false, "completed", "action_required", 0},
+		{"advisory with a dependency edit", "all", ballots{severity: "high", split: true}, true, false, false, "completed", "success", 0},
+		{"strict with a dependency edit", "all-strict", ballots{severity: "high", split: true}, true, false, false, "completed", "action_required", 0},
 		{"advisory with unmet rule", "high", ballots{severity: "high", split: true}, false, false, true, "completed", "failure", 0},
 		{"unresolved below threshold", "high", ballots{severity: "medium", split: true}, false, false, false, "completed", "success", 0},
 		{"incomplete before rule", "high", ballots{severity: "high", partial: true}, true, false, true, "partial", "action_required", 0},
-		{"rule before pending supply", "high", ballots{}, true, false, true, "completed", "failure", 0},
-		{"pending supply before finding", "high", high, true, false, false, "completed", "action_required", 1},
-		{"verified supply still checks finding", "high", high, true, true, false, "completed", "failure", 1},
-		{"verified supply still checks rule", "all", ballots{}, true, true, true, "completed", "failure", 0},
-		{"verified supply", "all", ballots{}, true, true, false, "completed", "success", 0},
+		{"rule with dependency edit", "high", ballots{}, true, false, true, "completed", "failure", 0},
+		{"automatic dependency finding", "high", high, true, false, false, "completed", "failure", 1},
+		{"automatic dependency edit", "high", ballots{}, true, false, false, "completed", "success", 0},
+		{"manual dependency review still checks finding", "high", high, true, true, false, "completed", "failure", 1},
+		{"manual dependency review still checks rule", "all", ballots{}, true, true, true, "completed", "failure", 0},
+		{"manual dependency review", "all", ballots{}, true, true, false, "completed", "success", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := h.trial(t, tc.supply, tc.votes)
@@ -53,9 +55,8 @@ func TestPublicationAndCheckPrecedence(t *testing.T) {
 			if tc.rule {
 				f.runner.Cfg.Rules = []policy.Rule{{Name: "paint-rule", When: path, Require: "tests/**"}}
 			}
-			if tc.verified {
-				// This simulates an already validated control-plane attestation.
-				f.approve(false, "verified-prior")
+			if tc.manual {
+				f.approve(false)
 			}
 			out := f.runner.Run(t.Context(), f.job)
 			f.api.verify(t, out, tc.status, tc.check, tc.posted)
@@ -69,9 +70,8 @@ func TestPublicationAndCheckPrecedence(t *testing.T) {
 				}
 			}
 			if out.Restricted || out.Workers != 8 || (out.Unresolved > 0) != tc.votes.split || len(out.Findings) != tc.posted ||
-				(len(out.PolicyFailures) > 0) != tc.rule || (len(out.SupplyChain) > 0) != tc.supply || (out.SupplyReviewed != "") != tc.verified ||
-				policy.VerifiedSupply(out.SupplyChain, out.SupplyChecks) != tc.verified {
-				t.Fatal("the expected evidence, policy or attestation did not reach the outcome")
+				(len(out.PolicyFailures) > 0) != tc.rule || (len(out.SupplyChain) > 0) != tc.supply {
+				t.Fatal("the expected evidence, categories or policy did not reach the outcome")
 			}
 			if len(f.api.walks) != 2 || !slices.Contains(f.api.grants, "pull_requests:write") || f.api.repoReads < 1 || f.api.prReads < 1 {
 				t.Fatal("ordinary review omitted the initial and final status or the repository checks")
@@ -144,14 +144,12 @@ func TestCheckCompletionFailureIsNotReportedAsSuccess(t *testing.T) {
 	for _, supply := range []bool{false, true} {
 		f := h.trial(t, supply, ballots{})
 		if supply {
-			f.approve(false, "verified-prior")
+			f.approve(false)
 		}
 		f.api.denyFinish = true
 		out := f.runner.Run(t.Context(), f.job)
 		f.api.verify(t, out, "failed", "", 0)
-		if out.SupplyReviewed != "" || len(out.SupplyChecks) != 0 {
-			t.Fatal("a failed check retained a verification")
-		}
+
 	}
 }
 
@@ -177,7 +175,7 @@ func TestRestrictedDisposition(t *testing.T) {
 					case "command":
 						f.job.Reason, f.job.CommentID, f.job.Head = "command", 55, ""
 					default:
-						f.approve(true, "")
+						f.approve(true)
 						if route == "wrong runtime" {
 							f.runner.Cfg.FileOnly = false
 						}

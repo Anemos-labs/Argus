@@ -66,14 +66,10 @@ and preview again. A used permit returns HTTP 409.
 
 ## Two bot PRs with the same commits
 
-Supply verification is optional when requesting a review. To record it,
-use each PR's own completed report and [operator checklist](verification-checklist.md).
-Even when both reports cite the same lockfile and registry configuration,
-the second PR cannot use the first PR's permit or evidence run ID. A new
-commit also requires a fresh review. Mismatched submissions return HTTP
-409 and create no run. Submit the checks only after independently verifying
-the exact revision. The follow-up run records the matching report ID and
-operator answers. These answers do not change the restricted classification.
+Each PR needs its own start approval, even if both bots propose the same
+lockfile and registry changes. Using the first PR’s permit on the second
+returns HTTP 409 and starts no review. A new commit needs a new preview.
+After approval, Argus reviews the changes using the project’s saved rules.
 
 ## Reproduce the contract checks
 
@@ -84,7 +80,7 @@ go test -buildvcs=false -race -count=1 -run '^TestTrustMatrix' ./internal/consol
 The [matrix tests](../internal/console/trust_matrix_test.go) use the existing
 [loopback GitHub fixture](../internal/console/github_integration_test.go).
 They exercise authenticated previews, signed deliveries, the queue and the
-operator's run history. Successful dispatch and checklist cases use the
+operator's run history. Successful dispatch and bot PR cases use the
 fixture worker. Refusal cases run the production metadata checks. The
 first-party draft command exception is defined in the runner's admission
 rules. These tests do not perform a checkout, start a model, verify an

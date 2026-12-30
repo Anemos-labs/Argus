@@ -140,13 +140,13 @@ test('Open PRs distinguishes exact revisions, new commits, target changes and ex
   const run=(number,fields={})=>({...statuses().runs[0],number,id:'review-'+number,status:'completed',gateConclusion:'success',...fields});
   state.runs=[run(1),run(2),run(3),run(4),run(5,{status:'running',head:'',base:'',gateConclusion:''}),
     run(6,{gateConclusion:'failure'}),run(7),run(8,{status:'partial',gateConclusion:'action_required'}),
-    run(9,{repo:'Lyra/retired'}),run(10,{supplyChain:[{name:'Build'}],gateConclusion:'action_required'})];
+    run(9,{repo:'Lyra/retired'}),run(10,{supplyChain:[{name:'Build'}],gateConclusion:'success'})];
   const {page,calls}=await session(t,{state,respond:({target})=>({json:{partial:false,pulls:target.includes('/p1/')?pulls:[openPull(1)]}})});
   await link(page,'Open PRs').click();
   const row=n=>page.locator('.pull-queue-row').filter({has:page.getByText('Lyra/merchant #'+n,{exact:true})});
   await openRow(page,'Atlas/client #1').getByText('No saved review').waitFor();
   for (const [i,label] of ['Check passed','Target branch changed','Head changed','Base changed','Running',
-    'Check failed','Draft','Partial coverage','No saved review','Supply verification'].entries()) {
+    'Check failed','Draft','Partial coverage','No saved review','Check passed'].entries()) {
     await row(i+1).getByText(label,{exact:true}).waitFor();
   }
   for (const n of [2,3,4,9]) assert.equal(await row(n).getByText('Check passed').count(),0);

@@ -79,7 +79,7 @@ func preview(b *strings.Builder, r localcheck.Report) {
 		more(b, len(c.Omissions))
 	}
 	if len(c.Requirements) > 0 {
-		b.WriteString("\nRequires human verification on GitHub\n")
+		b.WriteString("\nDependency and build changes  ·  One example per category\n")
 		for _, item := range c.Requirements {
 			fmt.Fprintf(b, "  %s  ·  %s\n", item.Path, item.Name)
 		}

@@ -55,7 +55,6 @@ func TestCompareChecksPreservesTheOriginalVerdict(t *testing.T) {
 		func(o *Outcome) { o.UnsavedFindings = 1 },
 		func(o *Outcome) { o.Findings = []Summary{{Severity: "unknown"}} },
 		func(o *Outcome) { o.Findings = make([]Summary, MaxFindingSummaries) },
-		func(o *Outcome) { o.SupplyReviewed = "legacy" },
 	} {
 		invalid := out
 		change(&invalid)

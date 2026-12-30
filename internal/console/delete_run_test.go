@@ -88,7 +88,7 @@ func TestDeleteRunPersistsOnlySelectedHistoryRemoval(t *testing.T) {
 	r.SupplyChain = policy.SupplyChain([]string{"go.mod"})
 	prior := next.run("older")
 	prior.Status, prior.SupplyReviewed = "completed", r.ID
-	prior.SupplyChain, prior.SupplyChecks = r.SupplyChain, policy.SupplyChecklist(r.SupplyChain)
+	prior.SupplyChain, prior.SupplyChecks = r.SupplyChain, []string{"full_diff", "versions_integrity"}
 	next.MapChecks = map[string]mapcheck.State{p.ID: (mapcheck.State{}).Complete(now, "refreshed")}
 	next.Watches = map[string]watchstate.State{p.ID: {Ready: true, Seen: []watchstate.Revision{{Number: r.Number, Head: r.Head}}}}
 	usage, err := (reviewlimit.Usage{}).Spend(now, p.limit(), reviewlimit.Key{Number: r.Number, Head: r.Head})
@@ -144,15 +144,14 @@ func TestDeleteRunRequiresTerminalIdleJob(t *testing.T) {
 	delete(s.activity, run.ID)
 	*run = original
 
-	// The active worker has consumed its permit. Its queue entry continues
-	// to bind the source evidence until the worker exits.
+	// A worker still owns its run even after cancellation sets FinishedAt.
 	s.q.Close()
 	active := make(chan struct{})
 	s.q = queue.New(1, func(ctx context.Context, _ webhook.Job) {
 		close(active)
 		<-ctx.Done()
 	})
-	job := webhook.Job{ID: "active", Installation: 8, RepositoryID: 81, Number: 17, Approval: &webhook.Approval{SupplyRun: "current"}}
+	job := webhook.Job{ID: "current", Installation: 8, RepositoryID: 81, Number: 17}
 	if !s.q.TryAdd(job) {
 		t.Fatal("active fixture refused")
 	}
@@ -161,7 +160,7 @@ func TestDeleteRunRequiresTerminalIdleJob(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("worker did not start")
 	}
-	job.ID, job.Approval = "queued", &webhook.Approval{SupplyRun: "older"}
+	job.ID = "older"
 	if !s.q.TryAdd(job) {
 		t.Fatal("queued fixture refused")
 	}
@@ -179,7 +178,7 @@ func TestDeleteRunRevokesOnlyDependentPermitsAfterCommit(t *testing.T) {
 	s.reportPermits = make(map[string]reportPermit)
 	for _, id := range []string{"current", "older"} {
 		a := permit{app: s.app, project: approvalProject(*s.db.project("8-81")), expires: time.Now().Add(time.Hour),
-			approval: webhook.Approval{SupplyRun: id}}
+			approval: webhook.Approval{Head: id}}
 		s.approvals[id] = a
 		s.reportPermits[id] = reportPermit{permit: a, runID: id}
 		s.approvedJobs[&a.approval] = a
@@ -192,13 +191,8 @@ func TestDeleteRunRevokesOnlyDependentPermitsAfterCommit(t *testing.T) {
 		t.Fatal("failed write modified history or authorization")
 	}
 	f.expect(t, deleteCurrentRun, confirmCurrentRun, 200)
-	if len(s.approvals) != 1 || s.approvals["older"].approval.SupplyRun != "older" ||
-		len(s.reportPermits) != 1 || s.reportPermits["older"].runID != "older" || len(s.approvedJobs) != 1 {
-		t.Fatal("dependent previews survived or unrelated previews were revoked")
-	}
-	for a := range s.approvedJobs {
-		if a.SupplyRun != "older" {
-			t.Fatal("stale supply evidence still authorized")
-		}
+	if len(s.approvals) != 2 || len(s.approvedJobs) != 2 ||
+		len(s.reportPermits) != 1 || s.reportPermits["older"].runID != "older" {
+		t.Fatal("deleting a report must revoke only its own publication preview")
 	}
 }

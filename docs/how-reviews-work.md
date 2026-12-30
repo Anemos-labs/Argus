@@ -39,13 +39,16 @@ To publish [a PR summary and inline discussions](review-trust.md#github-reports-
 
 Argus updates one summary in **Conversation** and groups new findings in one GitHub review. Open **Files changed** to reply to each screened finding or resolve its discussion. **Sync discussions** refreshes thread status in Argus. Closing a discussion cannot verify a fix or turn a partial review into a passing check.
 
-[Dependency, registry, build and workflow changes](supply-chain.md) require a separate human check, including updates proposed by Dependabot. Verify the source, publisher, release and lockfile before completing the [checklist for that revision](verification-checklist.md). Argus checks file names and Git submodule modes. A match cannot establish whether a package is trustworthy. Argus does not install changed dependencies. The [dependency comparison](dependency-delta.md) shows selected npm, Go and Python changes, [base image declarations](docker-declarations.md) and [literal action references](action-declarations.md). See [review approval and merge checks](review-trust.md) for GitHub permissions, operator steps and check conclusions.
+Argus reviews [dependencies, build files and workflows](supply-chain.md) automatically.
+Open **Dependencies and builds** for selected [version changes](dependency-delta.md),
+[base images](docker-declarations.md) and [GitHub Actions references](action-declarations.md).
+The AI checks how the change affects the project. It cannot verify an external publisher.
 
 ## Decide what blocks a merge
 
 **Off** sends no check. **Critical and high findings** fails the check on a confirmed critical or high finding. **Any confirmed finding** includes every severity. Unconfirmed concerns are advisory, including for [existing projects](review-trust.md#upgrading-an-existing-project). Select **Also block on unconfirmed concerns** to require action on them at the same severity.
 
-Both enabled thresholds require complete coverage, passing path rules, supply-chain verification when applicable and [a maintainer reply with a reason](review-trust.md#replying-to-a-finding) on each Argus thread, including outdated discussions. Resolve the threads and run a fresh review.
+Both enabled thresholds require complete coverage, passing path rules and [a maintainer reply with a reason](review-trust.md#replying-to-a-finding) on each Argus thread, including outdated discussions. Resolve the threads and run a fresh review.
 
 To enforce the result, configure [GitHub branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) to require resolved conversations and **Argus / review** from this App. Restricted revisions need an operator to start the review. Argus never approves, merges or rewrites a PR.
 

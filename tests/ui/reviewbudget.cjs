@@ -322,9 +322,9 @@ test('a refreshed preview must still match the displayed project settings', asyn
   assert.deepEqual(posts(calls),[[preview,{number:31}],[preview,{number:31,passes:3}]]);
 });
 
-test('editing Astra passes retires the approval and checklist until a matching preview', async t => {
+test('editing Astra passes retires the approval until a matching preview', async t => {
   const state = fixture();
-  const prior = revision(31,{supplyRun:'prior',supplyChecks:['full_diff','publishers','versions_integrity']});
+  const prior = revision(31);
   state.runs = [{id:'prior',number:31,projectId:'p1',repo:state.projects[0].repo,status:'completed',
     createdAt:new Date().toISOString(),finishedAt:new Date().toISOString(),depth:'standard',team:8,
     head:prior.head,base:prior.base,baseRef:prior.baseRef,
@@ -337,12 +337,11 @@ test('editing Astra passes retires the approval and checklist until a matching p
   const dialog = await confirmReview(page);
   const limit = dialog.getByRole('spinbutton',{name:'Maximum review passes'});
   const approval = dialog.getByLabel(/I approve reviewing PR/);
-  const checks = dialog.getByRole('group',{name:'Independent verification'}).getByRole('checkbox');
+  const checks = dialog.getByRole('checkbox');
   const start = role(dialog,'Start review');
   const refresh = role(dialog,'Refresh preview');
   assert.equal(await limit.inputValue(),'1');
-  assert.equal(await checks.count(),3);
-  for (const box of await checks.all()) await box.check();
+  assert.equal(await checks.count(),1);
   await approval.check();
   assert.equal(await start.isEnabled(),true);
   for (const invalid of ['','0','1.5','1001']) {
@@ -360,7 +359,7 @@ test('editing Astra passes retires the approval and checklist until a matching p
   assert.equal(await limit.inputValue(),'1000');
   assert.equal(await start.isDisabled(),true);
   assert.equal(await approval.isChecked(),false);
-  assert.deepEqual(await checks.evaluateAll(boxes => boxes.map(b => b.checked)),[false,false,false]);
+  assert.deepEqual(await checks.evaluateAll(boxes => boxes.map(b => b.checked)),[false]);
   await approval.check();
   await start.click();
   await dialog.waitFor({state:'hidden'});

@@ -18,7 +18,7 @@ func savedReportExample() Outcome {
 		Head: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), Status: "partial", Restricted: true,
 		Coverage: &ReviewCoverage{Paths: 16, Verified: 13, Binary: 1, Excluded: 2, Stop: "private status"},
 		Message:  "private details", BaseRef: "private ref", Unresolved: 2,
-		SupplyChain:    []policy.Failure{{Path: "private file"}},
+		SupplyChain:    []policy.InputChange{{Path: "private file"}},
 		PolicyFailures: []policy.Failure{{Name: "private rule"}, {Name: "private rule"}},
 		Findings: []Summary{
 			{Path: "src/b.go", Line: 12, Severity: "low", Title: "Missing input", Confirms: 2, SupportingModels: []string{"private model"}},
@@ -34,7 +34,7 @@ func TestGitHubReportBodySavedModes(t *testing.T) {
 		strings.Index(body, "Wrong result") > strings.Index(body, "Missing input") || out.Findings[0].Severity != "low" {
 		t.Fatal("incorrect disclosure or order", err)
 	}
-	for _, want := range []string{"Partial review", "13 of 16 changed paths verified", "Pending dependency or build checks · **1**", "Project rules requiring attention · **2**", "| 1 | 0 | 0 | 1 | 0 |",
+	for _, want := range []string{"Partial review", "13 of 16 changed paths verified", "Dependency and build changes · **1** category", "Project rules requiring attention · **2**", "| 1 | 0 | 0 | 1 | 0 |",
 		"/commit/" + out.Base, "/commit/" + out.Head, "[Wrong result](https://github.com/o/r/blob/" + out.Head + "/src/a%20file.go#L5)", "`src/a file.go:5` | 4 |", "0 withheld"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)

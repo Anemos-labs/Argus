@@ -1,6 +1,6 @@
 # Base image declaration changes
 
-Argus compares literal `FROM` declarations in complete Dockerfile and Containerfile snapshots. The inventory supports [human supply-chain review](supply-chain.md). A declaration gives no assurance about image contents, provenance or availability. Argus performs no build, image pull, registry lookup or argument expansion.
+Argus compares literal `FROM` declarations in complete Dockerfile and Containerfile snapshots. The report lists these images under [Dependencies and builds](supply-chain.md). A declaration gives no assurance about image contents, provenance or availability. Argus performs no build, image pull, registry lookup or argument expansion.
 
 ## Reading the inventory
 

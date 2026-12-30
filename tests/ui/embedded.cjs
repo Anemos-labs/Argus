@@ -364,6 +364,18 @@ async function reportFixture(t) {
     button:name=>page.getByRole('button',{name,exact:true})};
 }
 
+test('offline build changes give context without adding a manual task',async t=>{
+  const {page,git,open,write,group,details}=await reportFixture(t);
+  write('Makefile','test:\n\tnode --test\n');
+  git('add','Makefile');
+  await open('check','--staged','--fail-on-gaps');
+  await details.getByRole('heading',{name:'Makefile',exact:true}).waitFor();
+  await details.getByText('Build and release automation',{exact:true}).waitFor();
+  assert.equal(await group.inputValue(),'edited');
+  assert.doesNotMatch(await page.locator('#report').innerText(),/human verification|requires approval|requires manual/i);
+  assert.equal(await group.locator('option[value="checks"]').count(),0);
+});
+
 test('the offline HTML report links tests to edits, preserves navigation and downloads just the filtered checklist',async t=>{
   const {page,git,open,write,button,group,details}=await reportFixture(t);
   await open('check');

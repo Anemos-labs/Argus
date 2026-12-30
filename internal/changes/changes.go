@@ -29,7 +29,7 @@ type File struct {
 	// Lines, it is a prompt hint only. Quote remains authoritative.
 	DeletionAnchors []int `json:"-"`
 	// Gitlink identifies a submodule pointer on either side of the change.
-	// Only the pointer is present in this tree. Its contents need human review.
+	// Only the pointer is present in this tree. External files are out of scope.
 	Gitlink bool
 	// These facts come from the original tree modes, before gitlinks are
 	// separated from regular file content. They never authorize a review.
@@ -544,7 +544,7 @@ func (p *prompt) header(c change) {
 
 // Keep revision metadata separate from numbered source and trusted quotes.
 func (p *prompt) gitlink(c change) {
-	p.add("[Submodule pointer only. External contents were not inspected. Human verification required.]\n")
+	p.add("[Submodule pointer only. External contents were not inspected.]\n")
 	if c.oldMode == gitlinkMode {
 		p.add("base gitlink " + c.old + "\n")
 	}

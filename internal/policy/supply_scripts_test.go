@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestScriptOnlyClassificationRetainsOtherSupplyChecks(t *testing.T) {
+func TestScriptOnlyClassificationRetainsOtherCategories(t *testing.T) {
 	const script = "apps/web/package.json"
 	const vendored = "vendor/ui/package.json"
 	const lock = "apps/web/package-lock.json"
@@ -40,12 +40,12 @@ func TestScriptOnlyClassificationRequiresExactManifestProof(t *testing.T) {
 	proofs := map[string]ScriptEdit{manifest: ScriptAutomation, "ui/Package.json": ScriptAutomation, "ui/go.mod": ScriptAutomation}
 	original := SupplyChainWithGitlinks(names, nil)
 	rows := SupplyChainWithScripts(names, nil, proofs)
-	if !slices.Equal(SupplyChecklist(rows), []string{"full_diff", "build_sources"}) ||
-		VerifiedSupply(rows, SupplyChecklist(original)) || VerifiedSupply(original, SupplyChecklist(rows)) {
-		t.Fatal("script changes need an independent build review")
+	if len(rows) != 1 || rows[0].Name != "Build and release automation" || rows[0].Path != manifest ||
+		len(original) != 1 || original[0].Name != "Dependency manifests and locks" {
+		t.Fatal("script-only changes should be grouped with build changes")
 	}
 	if !slices.Equal(original, SupplyChainWithScripts(names, nil, map[string]ScriptEdit{manifest: 0})) {
-		t.Fatal("false proof changed the required checks")
+		t.Fatal("false proof changed the categories")
 	}
 	other := []string{"other/package.json", "ui/Package.json", "ui/go.mod", "../bad"}
 	if !slices.Equal(SupplyChain(other), SupplyChainWithScripts(other, nil, proofs)) {

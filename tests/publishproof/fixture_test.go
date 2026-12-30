@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/anemos-labs/argus/internal/github"
-	"github.com/anemos-labs/argus/internal/policy"
 	"github.com/anemos-labs/argus/internal/review"
 	"github.com/anemos-labs/argus/internal/webhook"
 )
@@ -203,18 +202,16 @@ func (h history) trial(t *testing.T, supply bool, answers ballots) trial {
 		}
 	})
 	runner := &review.Runner{App: app, Cfg: cfg, Progress: func(out review.Outcome) {
-		if len(out.Findings) != 0 || out.Memory.Context != "" || out.SupplyReviewed != "" || len(out.SupplyChecks) != 0 {
-			t.Error("findings, memory or verification reached progress before completion")
+		if len(out.Findings) != 0 || out.Memory.Context != "" {
+			t.Error("findings or memory reached progress before completion")
 		}
 	}}
 	job := webhook.Job{Installation: 9, RepositoryID: repo.ID, Repo: repository, Number: pr.Number, Head: pr.Head.SHA, Reason: "opened"}
 	return trial{api, runner, job}
 }
 
-func (f *trial) approve(restricted bool, prior string) {
+func (f *trial) approve(restricted bool) {
 	f.job.Reason = "manual"
-	f.job.Approval = &webhook.Approval{Base: f.api.base, BaseRef: "main", Head: f.api.head, Restricted: restricted, SupplyRun: prior}
-	if prior != "" {
-		f.job.Approval.SupplyChecks = policy.SupplyChecklist(policy.SupplyChain([]string{"package.json"}))
-	}
+	f.job.Approval = &webhook.Approval{Base: f.api.base, BaseRef: "main", Head: f.api.head, Restricted: restricted}
+
 }

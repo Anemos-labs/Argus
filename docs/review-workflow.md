@@ -20,7 +20,7 @@ Pasted links are parsed locally. Opening the picker requests the selected projec
 
 Queued and running jobs appear separately for the PR. They can still be checking the commits. Another manual request replaces a waiting review of this PR and waits for any running review to finish.
 
-Before starting, check the time limit, provider and GitHub audience. Heimdallm shares one budget across the passes in each review. Requests in flight can exceed it. Astra uses subscription quota for each pass. To run again, approve a new preview. The displayed expiry uses your local clock. Changing the pass limit requires a fresh preview. Closing the dialog or leaving the page clears the selection, including any optional verification.
+Before starting, check the time limit, provider and GitHub audience. Heimdallm shares one budget across the passes in each review. Requests in flight can exceed it. Astra uses subscription quota for each pass. To run again, approve a new preview. The displayed expiry uses your local clock. Changing the pass limit requires a fresh preview. Closing the dialog or leaving the page clears the selection.
 
 ## Reading a report
 
@@ -110,7 +110,7 @@ The dashboard should answer three questions in order.
 
 1. **What needs my attention?** Lead with the live run or latest outcome. Keep one queue entry per pull request. Link to the exact run. Separate an execution failure from a pending human decision.
 2. **Is work advancing?** Show active requests, waiting assignments and returned replies while the model runs. Verification starts after readers finish. Mark a path verified only once every piece qualifies. Keep the map optional, preserve the camera during updates and show the scope of the visible graph.
-3. **Can I rely on the result?** Show verified paths, rejected passes, independent votes and usage. Explain missing measurements on older jobs. Keep human checks for dependencies and build changes separate from the approval to run a review. Never infer an attestation from a rerun.
+3. **Can I rely on the result?** Show verified paths, rejected passes, independent votes and usage. Explain missing measurements on older jobs. Show dependency and build changes in the report. Their presence alone never creates a queue task.
 
 These references describe other products and individual experiences. They suggest tasks to test in Argus. They do not measure success for Argus users.
 

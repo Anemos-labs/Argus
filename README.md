@@ -64,7 +64,7 @@ Under **Edit context**, let reviewers [check maintainer replies](docs/briefing.m
 
 ## Decide what blocks a merge
 
-A completed review can still fail its GitHub check. Choose the severity of confirmed findings that should block. Unconfirmed concerns are advisory by default. Incomplete coverage, path rules, required verification and unresolved discussions can also block. [Try a policy](docs/review-workflow.md#trying-project-settings) before [requiring the check](docs/review-trust.md#enforcing-a-check-on-github).
+A completed review can still fail its GitHub check. Choose the severity of confirmed findings that should block. Unconfirmed concerns are advisory by default. Incomplete coverage, unmet path rules and unresolved discussions can also block. Argus automatically reviews [dependency and build changes](docs/supply-chain.md) under the same rules. [Try a policy](docs/review-workflow.md#trying-project-settings) before [requiring the check](docs/review-trust.md#enforcing-a-check-on-github).
 
 <a name="measure-the-tradeoffs"></a>
 <a name="upgrading-from-reviewer"></a>

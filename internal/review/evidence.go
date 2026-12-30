@@ -14,6 +14,7 @@ import (
 	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/harness"
 	"github.com/anemos-labs/argus/internal/memory"
+	"github.com/anemos-labs/argus/internal/policy"
 )
 
 const (
@@ -21,6 +22,8 @@ const (
 	maxEvidenceMap    = 12 << 10
 	maxEvidenceSource = 48 << 10
 	maxEvidencePrompt = 96 << 10
+
+	buildGuide = "For dependency or build changes, compare the old and new behavior. Trace changes to versions, build commands and test selection to the code that uses them. Report only concrete regressions supported by the supplied lines. A file name or version change alone is insufficient. Never assume external package contents or claim to have verified a publisher.\n"
 
 	evidenceRule = "Use only the supplied evidence. There are no repository files available. Do not open files, run commands or use tools. If the evidence is insufficient to assess a file, omit it from checked."
 )
@@ -182,6 +185,14 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 		guide = panelEvidenceGuide
 		if cfg.live != nil {
 			guide = strings.Replace(guide, "as prefixes", "as partial line ranges", 1)
+		}
+	}
+	if cfg.live != nil {
+		for _, f := range d.Files {
+			if f.Gitlink || policy.IsBuildInput(f.Path) {
+				guide += buildGuide
+				break
+			}
 		}
 	}
 	excerpts := "Optional surrounding lines and source excerpts omitted. Line numbers refer to the original revisions."

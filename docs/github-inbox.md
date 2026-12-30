@@ -20,7 +20,7 @@ an enabled project. To start a review, you also need an available reviewer.
    can move on to the next PR.
 
 **Needs attention** shows saved issues such as failed checks, incomplete
-coverage, missing verification or open discussions. **In progress** shows
+coverage, unmet rules or open discussions. **In progress** shows
 PR jobs, even while Argus is resolving their commits. **Reviewed** means
 the saved result has no outstanding queue items. Other GitHub checks and
 branch rules may still prevent merging. **Drafts** has its own group.
@@ -63,7 +63,7 @@ start a review or change a check.
 
 The queue drops merged and closed PRs and results for superseded commits. A current review without findings can still link to earlier open discussions. **All history** keeps the original run and its feedback. **Closed & merged** narrows the list to those PRs. Historical activity totals still include retained runs.
 
-To remove a finished run, use the trash button in its row or **Delete run** on its report. Check the project, commit and time in the confirmation. Deletion permanently removes the local record, findings and feedback. It preserves project memory, saved project maps, usage limits and GitHub checks, reviews and comments. Wait for any active review, publication or use of the record as checklist evidence to finish first. Deleting the latest run can make an earlier run for the same open revision current again.
+To remove a finished run, use the trash button in its row or **Delete run** on its report. Check the project, commit and time in the confirmation. Deletion permanently removes the local record, findings and feedback. It preserves project memory, saved project maps, usage limits and GitHub checks, reviews and comments. Wait for any active review or publication to finish first. Deleting the latest run can make an earlier run for the same open revision current again.
 
 ## Choose a pull request
 
@@ -78,10 +78,9 @@ if GitHub can [deliver events](webhooks.md) to your webhook endpoint.
 3. Choose **Preview revision**, then check the full head, base and target
    branch. For each manual review, confirm those exact commits and select
    **Start review**. A new revision requires fresh confirmation.
-4. If Argus shows [supply-chain checks](supply-chain.md) from a prior review of
-   the exact same commits, verify each item independently before completing
-   the [checklist](verification-checklist.md). Leave every item unchecked
-   to run another review with verification still pending.
+
+Argus reviews [dependency and build changes](supply-chain.md) automatically
+when a review starts. There is no second approval.
 
 A public repository, fork, bot or unverifiable contribution requires
 [restricted review](evidence.md). The console blocks these reviews on
@@ -209,10 +208,9 @@ the job.
 On restricted previews, `githubReports` indicates publication. When
 `githubThreads` is also true, the approval covers individual diff discussions.
 A settings change requires a fresh preview.
-`POST /api/projects/{id}/run` takes the number and `permit`. For explicit
-verification include both `supplyRun` and `supplyChecks`, the ordered list
-of confirmed check IDs from the preview. Omit both for a review without
-verification. Never log these requests.
+`POST /api/projects/{id}/run` takes only `number` and `permit` for a PR.
+The retired `supplyRun` and `supplyChecks` fields are rejected.
+Never log these requests.
 For Astra, the preview also accepts an optional integer `passes` from 1 to 1,000.
 Changing the limit requires a fresh preview. Only the server can attach the
 approved limit to the job. Never submit it to the run endpoint. Heimdallm

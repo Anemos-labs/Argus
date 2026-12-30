@@ -121,7 +121,7 @@ func TestTrustMatrixManualConsent(t *testing.T) {
 				a := work.job.Approval
 				if work.job.Reason != "manual" || work.job.Number != number || work.job.Head != v.Head ||
 					work.cfg.FileOnly != runtime.fileOnly || a == nil || a.Restricted != c.restricted ||
-					a.Head != v.Head || a.Base != v.Base || a.BaseRef != v.BaseRef || a.SupplyRun != "" || len(a.SupplyChecks) != 0 {
+					a.Head != v.Head || a.Base != v.Base || a.BaseRef != v.BaseRef {
 					t.Fatalf("%s: worker did not receive the operator's exact decision", c.name)
 				}
 				work.result <- review.Outcome{Status: "completed", Head: a.Head, Base: a.Base, BaseRef: a.BaseRef, Restricted: a.Restricted}
@@ -279,47 +279,34 @@ func TestTrustMatrixChangedAfterPreview(t *testing.T) {
 	}
 }
 
-func TestTrustMatrixBotChecklist(t *testing.T) {
+func TestTrustMatrixBotDependencyReviews(t *testing.T) {
 	f := trustConsole(t, true, false)
 	bot := trustCase{bot: true, restricted: true}
 	bot.live(f)
-	// Use two PRs with identical commits, target, restrictions and alerts.
-	// The operator's answers are independent of the checklist implementation.
-	answers := []string{"full_diff", "publishers", "versions_integrity", "registries"}
+	// Even two bot PRs with identical dependency changes require distinct
+	// permission to run the review. Neither needs a second approval.
 	alerts := policy.SupplyChain([]string{"package-lock.json", ".npmrc"})
-	record := func(number int) string {
-		t.Helper()
-		v := f.preview(atlasAPI, number)
-		if !v.Restricted || !v.Allowed || v.Permit == "" || v.SupplyRun != "" || len(v.SupplyChecks) != 0 {
-			t.Fatal("a new bot PR inherited previous verification")
-		}
-		f.call(atlasAPI+"run", approvedRun(v), 200)
-		work := f.next()
-		a := work.job.Approval
-		if a == nil || !a.Restricted || a.SupplyRun != "" || len(a.SupplyChecks) != 0 {
-			t.Fatal("unverified work inherited a checklist")
-		}
-		work.result <- review.Outcome{Status: "completed", Restricted: true, Head: v.Head, Base: v.Base, BaseRef: v.BaseRef, SupplyChain: alerts}
-		f.idle()
-		return work.job.ID
-	}
-	first, second := record(51), record(52)
 	a, b := f.preview(atlasAPI, 51), f.preview(atlasAPI, 52)
 	if a.Head != b.Head || a.Base != b.Base || a.BaseRef != b.BaseRef || !a.Restricted || !b.Restricted ||
-		first == second || a.SupplyRun != first || b.SupplyRun != second ||
-		!slices.Equal(a.SupplyChecks, answers) || !slices.Equal(b.SupplyChecks, answers) {
-		t.Fatal("each bot PR must offer its own report and complete checklist")
-	}
-	submit := func(v revisionPreview, prior string, want int) {
-		t.Helper()
-		req := approvedRun(v)
-		req["supplyRun"], req["supplyChecks"] = prior, answers
-		f.call(atlasAPI+"run", req, want)
+		!a.Allowed || !b.Allowed || a.Permit == b.Permit {
+		t.Fatal("bot PRs must each have their own revision permit")
 	}
 	wrongPR := a
 	wrongPR.Number = b.Number
-	submit(wrongPR, first, 409)
-	submit(b, first, 409)
+	f.call(atlasAPI+"run", approvedRun(wrongPR), 409)
+	f.call(atlasAPI+"run", approvedRun(a), 409)
+	if len(f.state().Runs) != 0 {
+		t.Fatal("permission for a different PR started a review")
+	}
+	f.call(atlasAPI+"run", approvedRun(b), 200)
+	work := f.next()
+	if grant := work.job.Approval; work.job.Number != 52 || grant == nil || !grant.Restricted || grant.Head != b.Head {
+		t.Fatal("missing restricted approval")
+	}
+	work.result <- review.Outcome{Status: "completed", Restricted: true, Head: b.Head, Base: b.Base, BaseRef: b.BaseRef, SupplyChain: alerts}
+	if runs := f.idle().Runs; len(runs) != 1 || !slices.Equal(runs[0].SupplyChain, alerts) || runs[0].SupplyReviewed != "" {
+		t.Fatal("expected only dependency categories")
+	}
 	f.remote.mu.Lock()
 	f.remote.editPR = func(pr *github.PullRequest) {
 		bot.edit(pr)
@@ -327,27 +314,15 @@ func TestTrustMatrixBotChecklist(t *testing.T) {
 	}
 	f.remote.mu.Unlock()
 	changed := f.preview(atlasAPI, 52)
-	if !changed.Allowed || !changed.Restricted || changed.Head == b.Head || changed.SupplyRun != "" || len(changed.SupplyChecks) != 0 {
-		t.Fatal("changed bot revision received a checklist from a different commit")
+	if !changed.Allowed || !changed.Restricted || changed.Head == b.Head || changed.Permit == b.Permit {
+		t.Fatal("changed bot revision must have its own permit")
 	}
-	submit(changed, second, 409)
-	bot.live(f)
-	if len(f.state().Runs) != 2 {
-		t.Fatal("consent or evidence from a different PR or commit started a review")
+	f.call(atlasAPI+"run", approvedRun(b), 409)
+	f.call(atlasAPI+"run", approvedRun(changed), 200)
+	work = f.next()
+	if grant := work.job.Approval; grant == nil || !grant.Restricted || grant.Head != changed.Head {
+		t.Fatal("wrong bot revision")
 	}
-	b = f.preview(atlasAPI, 52)
-	submit(b, second, 200)
-	work := f.next()
-	grant := work.job.Approval
-	if work.job.Number != 52 || grant == nil || !grant.Restricted || grant.SupplyRun != second ||
-		!slices.Equal(grant.SupplyChecks, answers) {
-		t.Fatal("the matching restricted review lost its operator's attestation")
-	}
-	work.result <- review.Outcome{Status: "completed", Restricted: true, Head: b.Head, Base: b.Base, BaseRef: b.BaseRef,
-		SupplyChain: alerts, SupplyReviewed: second, SupplyChecks: answers}
-	runs := f.idle().Runs
-	if len(runs) != 3 || runs[0].Number != 52 || runs[0].SupplyReviewed != second ||
-		!slices.Equal(runs[0].SupplyChecks, answers) || runs[1].SupplyReviewed != "" || runs[2].SupplyReviewed != "" {
-		t.Fatal("verification should be visible only on the matching follow-up run")
-	}
+	work.result <- review.Outcome{Status: "completed", Restricted: true, Head: changed.Head, SupplyChain: alerts}
+	f.idle()
 }

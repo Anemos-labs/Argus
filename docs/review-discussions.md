@@ -41,7 +41,7 @@ A single star matches one directory. The final double star matches its descendan
 
 Review the preview before starting a restricted review. For the example above the harness, case descriptions and expectations remain in scope. A file under a matched directory will receive no model task, even if somebody adds production code there. Keep these directories separate from application code. The repository cannot change the setting. A settings change invalidates an existing preview.
 
-Policy and dependency checks still see the complete inventory. The setting does not redact files from maps or related context. GitHub receives the number of fixture paths outside model scope. Binary and unverified paths remain visible separately. A review containing only fixtures cannot certify any files.
+Project rules and the dependency summary still use the complete inventory. The setting does not redact files from maps or related context. GitHub receives the number of fixture paths outside model scope. Binary and unverified paths remain visible separately. A review containing only fixtures cannot certify any files.
 
 ## State and ownership
 

@@ -8,7 +8,7 @@ reports with any finding, including lower severities. A report can have
 several findings. **Live jobs** includes running and waiting map updates
 across all dates. Use **Clear filters** to return to the full history.
 
-To act on an individual PR, open the **Review queue** on Overview. Within the selected organization it shows only the newest retained request per project and PR number. A new request supersedes the earlier one even while queued. A single PR can need both supply verification and a check review, so filter counts overlap. Select its report to inspect the exact revision. Confirm current branch rules and live status on GitHub. A missing queue entry does not establish that a PR has been reviewed.
+To act on an individual PR, open the **Review queue** on Overview. Within the selected organization it shows only the newest retained request per project and PR number. A new request supersedes the earlier one even while queued. A PR can have both an unmet rule and a failed check, so filter counts overlap. Select its report to inspect the exact revision. Confirm current branch rules and live status on GitHub. A missing queue entry does not establish that a PR has been reviewed.
 
 ## Why is my review taking so long?
 
