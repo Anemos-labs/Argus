@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/anemos-labs/argus/internal/review"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ const (
 	Staged   Scope = "staged"
 	Unstaged Scope = "unstaged"
 	Base     Scope = "base"
+	FollowUp Scope = "follow_up"
 	Scan     Scope = "scan"
 )
 
@@ -25,6 +27,7 @@ type Request struct {
 	Dir   string
 	Scope Scope
 	Ref   string
+	Plan  *review.FixPlan
 }
 
 type snapshot struct {
@@ -196,6 +199,17 @@ func capture(ctx context.Context, req Request, dir string) (snapshot, error) {
 		return snapshot{}, err
 	}
 	s := snapshot{private: dst, head: head, base: head, target: head}
+	if req.Scope == FollowUp {
+		// Work from the reviewed commit itself. A fork point after a
+		// rebase may contain different lines under the same path.
+		if head == "" || len(req.Plan.Head) != len(head) {
+			return snapshot{}, errPlanBase
+		}
+		if _, err := dst.run(ctx, nil, 128, "merge-base", "--is-ancestor", req.Plan.Head, head); err != nil {
+			return snapshot{}, errPlanBase
+		}
+		s.base = req.Plan.Head
+	}
 	if req.Scope == Scan || req.Scope == Base {
 		if head == "" {
 			return snapshot{}, errRef
@@ -259,7 +273,7 @@ func capture(ctx context.Context, req Request, dir string) (snapshot, error) {
 	if now, e := src.headCommit(ctx); e != nil || now != head {
 		return snapshot{}, errMoved
 	}
-	if req.Scope != Tracked {
+	if req.Scope == Staged || req.Scope == Unstaged {
 		if now, e := src.staged(ctx); e != nil || !bytes.Equal(now, staged) {
 			return snapshot{}, errMoved
 		}

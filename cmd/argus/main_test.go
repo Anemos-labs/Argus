@@ -45,15 +45,17 @@ func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 
 func TestCLITextJSONAndExitCodes(t *testing.T) {
 	dir := t.TempDir()
-	git := func(args ...string) {
+	git := func(args ...string) string {
 		t.Helper()
 		c := exec.CommandContext(t.Context(), "git", args...)
 		c.Dir = dir
 		c.Env = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_ATTR_NOSYSTEM=1", "LC_ALL=C",
 			"GIT_AUTHOR_NAME=Demo", "GIT_COMMITTER_NAME=Demo", "GIT_AUTHOR_EMAIL=demo@example.invalid", "GIT_COMMITTER_EMAIL=demo@example.invalid"}
-		if err := c.Run(); err != nil {
+		data, err := c.Output()
+		if err != nil {
 			t.Fatal("fixture", err)
 		}
+		return strings.TrimSpace(string(data))
 	}
 	write := func(name, body string) {
 		t.Helper()
@@ -74,7 +76,23 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	if out := invoke(t, dir, 0, "check"); !strings.Contains(out, "No changes") {
 		t.Fatal(out)
 	}
+	rawPlan := `{"format":"argus-plan-v1","repo":"shop/example","number":1,"head":"` + git("rev-parse", "HEAD") + `","findings":[{"severity":"high","path":"price.ts","line":1}]}`
+	write("fix.json", rawPlan)
+	if out := invoke(t, dir, 0, "check", "--plan", "fix.json", "--fail-on-gaps"); !strings.Contains(out, "Same line") ||
+		!strings.Contains(out, "cart.test.ts → cart.ts → price.ts") || strings.Contains(out, "No changes") || strings.Contains(out, "Review estimate") {
+		t.Fatal(out)
+	}
+	invoke(t, dir, 2, "check", "--plan", "fix.json", "--base", "main")
+	write("bad.json", strings.Replace(rawPlan, `"line":1`, `"line":55`, 1))
+	if out := invoke(t, dir, 1, "check", "--plan", "bad.json", "--fail-on-gaps"); !strings.Contains(out, "Could not verify") {
+		t.Fatal(out)
+	}
 	write("price.ts", "export const amount = 4;\n")
+	var checked localcheck.Report
+	raw := invoke(t, dir, 0, "check", "--plan", filepath.Join(dir, "fix.json"), "--json")
+	if json.Unmarshal([]byte(raw), &checked) != nil || checked.FollowUp == nil || checked.FollowUp.Findings[0].Status != "edited" || strings.Contains(raw, "export const") {
+		t.Fatal(raw)
+	}
 	if out := invoke(t, dir, 0, "check"); !strings.Contains(out, "Context preview  ·  Parallel passes 1/1") ||
 		!strings.Contains(out, "AGENTS.md:1-2") || !strings.Contains(out, "Guidance") || strings.Contains(out, "Keep amounts") {
 		t.Fatal("expected a source-free context preview", out)

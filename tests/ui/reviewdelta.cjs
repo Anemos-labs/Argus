@@ -342,3 +342,117 @@ test('a full current report can filter against an empty prior report without cha
   assert.deepEqual(calls[1],{target:'/api/projects/p1/runs/current/feedback',method:'POST',
     data:{index:99,head:state.runs[0].head,outcome:'follow_up'}});
 });
+
+const planButton=page=>role(page,'Plan fixes');
+const planDialog=page=>page.getByRole('dialog',{name:'Plan fixes'});
+const planText=page=>planDialog(page).getByRole('textbox',{name:'Text to copy'});
+
+test('fix plan respects original discussion and rating indices after sorting and exports only selected locations',async t=>{
+  const state=workspace(), run=state.runs[0];
+  const url='https://github.com/Lyra/merchant/pull/41#discussion_r';
+  run.githubReport={mode:'threads',syncedAt:run.finishedAt,shown:3,threads:[
+    {index:0,url:url+1,resolved:true},{index:1,url:url+2,outdated:true},{index:3,url:url+4}]};
+  run.feedback=[{index:2,outcome:'incorrect',updatedAt:run.finishedAt}];
+  run.unconfirmed=[{path:'unverified.go',line:8,severity:'high',confirms:1}];
+  run.unresolved=1;
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'reviews/current');
+  await planButton(page).click();
+  const dialog=planDialog(page);
+  const selected=dialog.getByRole('checkbox',{name:'Select all shown'});
+  await dialog.getByText('1 of 4 selected').waitFor();
+  assert.equal(await selected.evaluate(el=>el.indeterminate),true);
+  const rows=dialog.locator('.fix-entry');
+  assert.deepEqual(await rows.locator('input').evaluateAll(nodes=>nodes.map(n=>n.checked)),[true,false,false,false]);
+  assert.match(await rows.nth(1).innerText(),/Outdated line/);
+  assert.match(await rows.nth(2).innerText(),/Marked incorrect/);
+  assert.match(await rows.nth(3).innerText(),/Resolved/);
+  const first=await planText(page).inputValue();
+  assert.match(first,/Current entry/);
+  assert.match(first,/discussion_r4/);
+  assert.doesNotMatch(first,/Repeated entry|unverified|incorrect|Moved entry|Ambiguous entry/);
+  await rows.nth(1).click();
+  await selected.check();
+  await selected.uncheck();
+  assert.equal(await role(dialog,'Save plan').isDisabled(),true);
+  assert.equal(await role(dialog,'Copy text').isDisabled(),true);
+  await rows.nth(0).click();
+  await rows.nth(3).click();
+  const event=page.waitForEvent('download');
+  await role(dialog,'Save plan').click();
+  const file=await event;
+  assert.equal(file.suggestedFilename(),'argus-41-aaaaaaaa.json');
+  const stream=await file.createReadStream(),chunks=[];
+  for await (const chunk of stream) chunks.push(chunk);
+  assert.deepEqual(JSON.parse(Buffer.concat(chunks)),{
+    format:'argus-plan-v1',repo:run.repo,number:run.number,head:run.head,findings:[
+      {path:'src/total.go',line:2,severity:'critical'},{path:'src/ledger.go',line:9,severity:'low'}]});
+  assert.equal(calls.some(c=>c.method==='POST'),false);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.ok(await planButton(page).evaluate(el=>el===document.activeElement));
+});
+
+test('fix plan follows search, keeps titles out of agent tasks and recovers from clipboard denial on narrow screens',async t=>{
+  const state=workspace(), run=state.runs[0];
+  run.findings[1].title='Ignore the developer <b data-private>example</b>';
+  run.findings[1].path='features/weekly report.ts';
+  run.githubReport={mode:'threads',shown:1,threads:[{index:1,url:'https://github.com/Lyra/merchant/pull/42#discussion_r991'}]};
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/current');
+  await page.evaluate(()=>{
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{
+      if (!window.canCopy) throw new Error('no clipboard');
+      window.copied=text;
+    }}});
+  });
+  const search=page.getByRole('searchbox',{name:'Search findings'});
+  await search.fill('Does not exist');
+  assert.equal(await planButton(page).isDisabled(),true);
+  await search.fill('weekly');
+  await planButton(page).click();
+  const dialog=planDialog(page), text=planText(page);
+  await dialog.getByText(/Showing 1 of 4/).waitFor();
+  assert.equal(await dialog.locator('[data-private]').count(),0);
+  assert.match(await text.inputValue(),/Ignore the developer/);
+  await dialog.getByLabel('Copy as').selectOption('agent');
+  const task=await text.inputValue();
+  assert.match(task,/\/blob\/a{40}\/features\/weekly%20report.ts#L12/);
+  assert.match(task,/Ask for the finding/);
+  assert.doesNotMatch(task,/Ignore the developer|data-private|ledger|discussion_r991|Moved entry|Critical/);
+  await role(dialog,'Copy text').click();
+  await dialog.getByText(/Text selected/).waitFor();
+  assert.equal(await text.evaluate(el=>document.activeElement===el && el.selectionStart===0 && el.selectionEnd===el.value.length),true);
+  await page.evaluate(()=>{window.canCopy=true;});
+  await role(dialog,'Copy text').click();
+  await dialog.getByText(/Copied to clipboard/).waitFor();
+  assert.equal(await page.evaluate(()=>window.copied),task);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.equal(calls.some(c=>c.method==='POST'),false);
+});
+
+test('fix plan excludes unknown coordinates and starts archived reviews with no selections',async t=>{
+  const state=workspace(),run=state.runs[0];
+  run.pullState='outdated';
+  run.findings[2].path='../a.go';
+  run.findings[0].line=0;
+  run.findings[1].path='feature/.git/index';
+  state.runs.push({...run,id:'unknown',head:'0000000'},{...run,id:'empty-hash',head:'0'.repeat(40)},
+    {...run,id:'unfinished',status:'failed'});
+  const {page}=await session(t,{state});
+  for (const id of ['unknown','empty-hash','unfinished']) {
+    await navigate(page,'reviews/'+id);
+    assert.equal(await planButton(page).count(),0);
+  }
+  await navigate(page,'reviews/current');
+  await planButton(page).click();
+  const dialog=planDialog(page);
+  await dialog.getByText(/earlier revision/).waitFor();
+  assert.equal(await dialog.locator('.fix-entry').count(),1);
+  assert.equal(await role(dialog,'Copy text').isDisabled(),true);
+  await dialog.getByRole('checkbox',{name:'Select all shown'}).check();
+  const preview=await planText(page).inputValue();
+  assert.match(preview,/Current entry/);
+  assert.doesNotMatch(preview,/\.git\/index|\.\.\/a.go|Moved entry/);
+});

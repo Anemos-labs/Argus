@@ -177,6 +177,18 @@ function requestDismiss(dialog,dismiss) {
   else dialog.close();
 }
 
+export function saveJSON(data, name, parent=document.body) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)+'\n'],{type:'application/json'}));
+  const link = h('a',{href:url,download:name});
+  try {
+    parent.append(link);
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }
+}
+
 export function modal(title, content, cls = '', dismiss = null) {
   const close = () => requestDismiss(dialog,dismiss);
   const dialog = h('dialog', {class: cls, 'aria-label': title,

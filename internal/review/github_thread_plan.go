@@ -15,6 +15,7 @@ type ThreadPlan struct {
 	Threads    []ThreadDraft `json:"threads"`
 	Shown      int           `json:"shown"`
 	Withheld   int           `json:"withheld"`
+	localPlan  string
 }
 
 type ThreadDraft struct {
@@ -109,6 +110,14 @@ func GitHubThreadPlan(repo string, number int, out Outcome) (plan ThreadPlan, er
 		status := "Completed review"
 		if out.Status == "partial" {
 			status = "Partial review"
+		} else {
+			locations := make([]PlanItem, 0, len(plan.Threads))
+			for _, d := range plan.Threads {
+				locations = append(locations, locationItem(d.Path, d.Line, out.Findings[d.Index].Severity))
+			}
+			// Remaining already reserves every final URL and delivery warning.
+			plan.localPlan = planSection(repo, number, out.Head, locations, remaining)
+			b.WriteString(plan.localPlan)
 		}
 		plan.ReviewBody = fmt.Sprintf("**Argus · %s** at [`%s`](https://github.com/%s/commit/%s). Discuss each finding in its inline thread.", status, out.Head[:12], repo, out.Head)
 	}
@@ -136,6 +145,8 @@ func (plan ThreadPlan) linkedBody(confirmed map[int]string) string {
 	}
 	body := strings.NewReplacer(substitutions...).Replace(plan.Body)
 	if len(confirmed) < len(plan.Threads) {
+		// A missing discussion also removes its line number from the index.
+		body = strings.TrimSuffix(body, plan.localPlan)
 		body += fmt.Sprintf(threadIncomplete, len(confirmed), len(plan.Threads))
 	}
 	return body

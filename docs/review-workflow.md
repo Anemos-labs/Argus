@@ -36,6 +36,32 @@ Open **Dependency map** to follow callers and dependencies. Drag to orbit, scrol
 
 **Explore sample data** opens a read-only workspace. Choose Light, Dark or System from the theme menu, inside the navigation drawer on a phone. Only your theme and sidebar choices persist in browser storage.
 
+## Plan fixes
+
+In a completed review, open **Findings → Plan fixes**. Search or filter the
+list first to narrow it to one file, severity or set of discussions. The
+dialog includes only visible findings with usable locations. Unconfirmed
+concerns stay separate.
+
+Argus leaves resolved and outdated discussions unchecked, along with findings
+you marked incorrect or duplicate. When the report shows an earlier revision
+or a closed PR, choose the items you still want to check. Discussion status
+can lag behind GitHub. Refresh discussions before planning if replies have
+changed. A line can be outdated while the issue is still open.
+
+- **Developer checklist** includes finding titles, locations and links.
+- **Coding agent task** asks for independent verification and regression
+  tests. It uses source links and any available discussion links. Supply
+  the original claim yourself if a discussion is missing.
+- **Save plan** downloads a small JSON file for [`argus check --plan`](local-check.md#follow-up-on-review-findings).
+  The file contains the repository, PR number, reviewed commit and the
+  selected paths, lines and severities.
+
+Preview the text before copying it. Keep private project details with
+authorized readers and tools. Ratings and replies stay out of both formats
+and the download. None of these actions posts a comment, changes a rating,
+calls a model or resolves a discussion.
+
 ## Finding a previous review
 
 In **Reviews**, paste a GitHub PR link, enter `owner/repo#12` or search across projects with `#12`. Combine a repository name with a commit, finding or file. For example, `merchant #12` matches PR 12 in a project whose searchable text includes `merchant`. Search text stays in this view and clears on reload. If a match is on an older revision, choose **View all history**.

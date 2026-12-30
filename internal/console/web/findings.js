@@ -5,7 +5,7 @@ export const findingLevel = finding => severity.includes(finding.severity) ? fin
 
 // Rows are sorted by severity but the server, ratings, comparisons and GitHub
 // threads all use the original index. Filtering must never renumber a finding.
-export function findingFilters(ctx, run, findings, discussions, comparison) {
+export function findingFilters(ctx, run, findings, discussions, comparison, plan) {
   const {entries,synced,open,resolved,outdated} = discussions;
   if (!entries.size && findings.length < 2) return {};
   const saved = ctx.view.findingFilters ||= {};
@@ -59,6 +59,7 @@ export function findingFilters(ctx, run, findings, discussions, comparison) {
         (rating.value && (ratings.get(index)||'unrated')!==rating.value) || !terms.every(term => text.includes(term)));
       if (!row.hidden) visible++;
     }
+    plan?.refresh();
     const active = [comparing,terms.length,level.value,rating.value,discussion!=='all'].filter(Boolean).length;
     clear.hidden = !active;
     count.textContent = active ? fmt(visible)+' of '+fmt(findings.length)+' shown' : '';

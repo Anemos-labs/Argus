@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/anemos-labs/argus/internal/localcheck"
@@ -21,6 +22,7 @@ const help = `Argus  ·  Local review tools
   argus check --staged         Changes ready to commit
   argus check --unstaged       Edits since staging
   argus check --base main      Commits on this branch since it split from main
+  argus check --plan plan.json Follow selected findings from a saved fix plan
   argus scan                   Maintenance checks on the entire HEAD revision
   argus demo                   Explore a sample review in your browser
 
@@ -71,11 +73,12 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 	options.SetOutput(io.Discard)
 	asJSON := options.Bool("json", false, "")
 	var staged, unstaged, failGaps bool
-	var base string
+	var base, plan string
 	if args[0] == "check" {
 		options.BoolVar(&staged, "staged", false, "")
 		options.BoolVar(&unstaged, "unstaged", false, "")
 		options.StringVar(&base, "base", "", "")
+		options.StringVar(&plan, "plan", "", "")
 		options.BoolVar(&failGaps, "fail-on-gaps", false, "")
 	}
 	err := options.Parse(args[1:])
@@ -93,6 +96,9 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		case "base":
 			selected++
 			req.Scope, req.Ref = localcheck.Base, base
+		case "plan":
+			selected++
+			req.Scope = localcheck.FollowUp
 		case "staged":
 			if staged {
 				selected++
@@ -106,7 +112,16 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		}
 	})
 	if selected > 1 {
-		return fail("Choose one scope from --staged, --unstaged or --base.")
+		return fail("Choose one scope from --staged, --unstaged, --base or --plan.")
+	}
+	if req.Scope == localcheck.FollowUp {
+		if !filepath.IsAbs(plan) {
+			plan = filepath.Join(dir, plan)
+		}
+		req.Plan, err = localcheck.LoadPlan(plan)
+		if err != nil {
+			return fail(err.Error())
+		}
 	}
 	if args[0] == "scan" {
 		req.Scope = localcheck.Scan

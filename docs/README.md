@@ -12,6 +12,7 @@
 | Review an open PR | [First review](first-review.md#review-a-real-pr) and [PR picker](github-inbox.md) |
 | Check whether a run is stuck | [Live progress](operations.md#why-is-my-review-taking-so-long) and [review history](review-workflow.md#finding-a-previous-review) |
 | Understand a failed check | [Read the report](review-workflow.md#reading-a-report) and [interpret the result](review-trust.md#reading-the-result) |
+| Take findings into your editor | [Plan fixes](review-workflow.md#plan-fixes) and [locate reviewed lines](local-check.md#follow-up-on-review-findings) |
 | Respond to a comment | [GitHub discussions](review-discussions.md) and [maintainer replies](review-trust.md#replying-to-a-finding) |
 | Check whether a finding appeared before | [Revision comparison and file history](finding-history.md) |
 | Check the cost of a rerun | [Preview the work](github-inbox.md#check-the-work-before-approving) and [compare attempts](operations.md#compare-pr-usage) |

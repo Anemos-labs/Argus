@@ -1,0 +1,46 @@
+.fix-dialog {width:850px;overflow-wrap:anywhere}
+.fix-dialog .dialog-content {gap:14px}
+.fix-dialog .dialog-heading,.fix-dialog .dialog-actions {background:var(--panel);flex-wrap:wrap}
+.fix-intro,.fix-column,.fix-description,.fix-local {min-width:0;display:grid;gap:5px;align-content:start}
+.fix-dialog small {font-size:12px;color:var(--muted);line-height:1.55}
+.fix-body {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.fix-column {gap:10px}
+.fix-column .field {display:flex;align-items:center;justify-content:space-between;flex-flow:row wrap;gap:6px}
+.fix-column .field-name {font-size:13px}
+.fix-column select {min-height:36px;padding-block:7px;max-width:100%}
+.fix-column textarea {min-height:208px;font:12px/1.6 ui-monospace,monospace;overflow-wrap:anywhere}
+.fix-toggle,.fix-entry {display:flex;align-items:center;gap:10px}
+.fix-toggle {flex-wrap:wrap;justify-content:space-between;min-height:38px}
+.fix-toggle label,.fix-entry {cursor:pointer}
+.fix-toggle label {min-height:34px;font-weight:600}
+.fix-toggle input[type=checkbox] {margin-top:0}
+.fix-count {font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.fix-list {max-height:310px;overflow:auto;border:1px solid var(--border);border-radius:10px;scroll-padding:10px}
+.fix-entry {align-items:flex-start;line-height:1.45;padding:12px}
+.fix-entry+.fix-entry {border-top:1px solid var(--border)}
+.fix-entry:has(input:checked) {background:var(--tint-blue)}
+.fix-entry:hover {background:var(--raised)}
+.fix-entry:focus-within {box-shadow:inset 0 0 0 2px var(--gold)}
+.fix-description strong {font-weight:560;font-size:13px}
+.fix-description .fix-reason {color:var(--gold)}
+.fix-description code,.fix-local code {white-space:normal;overflow-wrap:anywhere}
+.fix-local {padding:13px 15px;background:var(--canvas);border:1px solid var(--rule);border-radius:10px}
+.fix-local code {color:var(--mint);font-size:13px;user-select:all}
+.fix-message {color:var(--soft)}
+.fix-message:empty {display:none}
+@media (min-height:540px) {
+  .fix-dialog .dialog-heading,.fix-dialog .dialog-actions {position:sticky;z-index:2}
+  .fix-dialog .dialog-heading {top:0}
+  .fix-dialog .dialog-actions {bottom:0}
+  .fix-dialog {scroll-padding-block:76px 88px}
+}
+@media (max-width:710px) {
+  .fix-body {grid-template-columns:minmax(0,1fr);gap:14px}
+  .fix-dialog .dialog-heading,.fix-dialog .dialog-content,.fix-dialog .dialog-actions {padding:12px 14px}
+  .fix-dialog .dialog-actions {gap:8px}
+  .fix-dialog .dialog-actions .button {flex:1 1 auto;font-size:12px;min-height:40px;padding:7px}
+  .fix-dialog .dialog-actions .quiet {display:none}
+  .fix-list {max-height:min(44dvh,290px)}
+  .fix-column textarea {min-height:138px}
+  .fix-dialog .dialog-actions:has(.button:only-child) {display:none}
+}
