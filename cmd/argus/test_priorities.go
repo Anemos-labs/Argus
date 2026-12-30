@@ -27,7 +27,7 @@ func testPriorities(b *strings.Builder, r localcheck.Report, focus bool) {
 			b.WriteString("No edit history available for ranking.\n")
 		}
 		if r.Coverage != nil {
-			b.WriteString("Use test results from HEAD. Argus cannot verify the revision or assertions.\n")
+			b.WriteString("Use test results from the selected commit. Argus cannot verify the revision or assertions.\n")
 		}
 	}
 	if total == 0 {

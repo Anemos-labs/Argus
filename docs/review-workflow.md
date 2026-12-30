@@ -16,6 +16,11 @@ Pasted links are parsed locally. Opening the picker requests the selected projec
 
 ## Deciding whether to run again
 
+On a partial or failed review, expand **Check these commits locally**.
+[Copy the command](local-check.md#check-the-commits-from-a-pr) to inspect
+the original changes and test links without paying for another review.
+The local check does not run a model or update GitHub.
+
 **Same commits** means the latest matching report in this dashboard snapshot has the same project, repository, PR, target branch, head and base commits. **Open report** or **View progress** leaves the preview without starting another review. The project settings may have changed. A missing label just means there is no match in the available history.
 
 Queued and running jobs appear separately for the PR. They can still be checking the commits. Another manual request replaces a waiting review of this PR and waits for any running review to finish.

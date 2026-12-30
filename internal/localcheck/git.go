@@ -22,7 +22,8 @@ var (
 	errWorkspace = errors.New("could not create the temporary review workspace")
 	errSnapshot  = errors.New("could not snapshot tracked edits. Check local file permissions and available disk space, or use --staged")
 	errMoved     = errors.New("the selected revision or index changed during capture. Run the check again")
-	errRef       = errors.New("choose a local branch or commit with one common ancestor with HEAD")
+	errRef       = errors.New("could not find a single best common ancestor. Check that both revisions are available locally")
+	errHead      = errors.New("--head needs a full commit ID available in this checkout")
 )
 
 const metaLimit = 32 << 20

@@ -3,6 +3,7 @@ import {blocked,reviewNotice} from './projects.js';
 import {providerChanging,reviewStartHint} from './automation.js';
 import {reviewToolbar,openPath} from './reviewfilters.js';
 import {resultSearch} from './pullpicker.js';
+import {localAction} from './localreport.js';
 import {reviewHistoryFor,validRunId,previewReview} from './revision.js';
 import {latestReviews,reviewTasks} from './triage.js';
 import {batchSize,eligibleProjects,prepareLists,loadLists} from './openlists.js';
@@ -110,6 +111,7 @@ function openRow(ctx,item) {
   const hint=item.preview && reviewStartHint(ctx,project,item,ctx.view.openPulls.lists.get(project.id)?.partial);
   const state=hint && !run ? hint : {label,tone};
   const detail=item.detail || hint?.detail;
+  const local=item.preview && !ctx.demo && localAction(item);
   const start=item.preview && !ctx.demo && (disabled ?
     h('span',{title:disabled},anchor('settings',setup,'text-link')) :
     button('Preview review',()=>preview(ctx,item),'eye','small'));
@@ -120,10 +122,10 @@ function openRow(ctx,item) {
       h('div','inline',icon('commit',14),hash(head),icon('arrow',13),h('bdi','',baseRef))),
     h('div','pull-queue-state',draft && state.label!=='Draft' && badge('Draft','neutral',false),badge(state.label,state.tone,false),
       detail && h('small','',detail)),
-    h('div','pull-queue-actions',start,action && report(run,action),previous && report(previous,'Earlier discussions')));
+    h('div','pull-queue-actions',start,local,action && report(run,action),previous && report(previous,'Earlier discussions')));
   source.id=row.id+'-ref';
   for (const el of row.querySelectorAll('.pull-queue-actions :is(button,a)')) {
-    el.id=row.id+'-'+(el.hash || el.localName);
+    el.id=row.id+'-'+(el===local?'local':el.hash || el.localName);
     el.setAttribute('aria-describedby',source.id);
   }
   return row;

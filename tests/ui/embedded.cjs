@@ -371,6 +371,34 @@ async function reportFixture(t) {
     button:name=>page.getByRole('button',{name,exact:true})};
 }
 
+test('offline checks, scans and checklists identify the selected commits after a branch switch',async t=>{
+  const {page,open,git,write,button}=await reportFixture(t);
+  const fork=git('rev-parse','HEAD');
+  git('switch','-q','-c','topic');
+  write('price.ts','export const price = 42;\n');
+  git('commit','-qam','Update price');
+  const tip=git('rev-parse','HEAD');
+  git('switch','-q','main');
+  write('unrelated.ts','export const other = true;\n');
+  git('add','unrelated.ts');
+  git('commit','-qm','Unrelated work');
+  const base=git('rev-parse','HEAD');
+  for (const cmd of ['check','scan']) {
+    await open(cmd,'--head',tip,'--base',base);
+    const info=await page.locator('#coverage').textContent();
+    for (const label of ['Selected commit · '+tip,'Base commit · '+base,'Merge base · '+fork]) {
+      assert.ok(info.includes(label),label);
+    }
+    assert.doesNotMatch(await page.locator('#subtitle').textContent(),/HEAD/);
+    const downloaded=page.waitForEvent('download');
+    await button('Save checklist').click();
+    const text=readFileSync(await (await downloaded).path(),'utf8');
+    for (const name of [base,tip,fork]) assert.ok(text.includes(name));
+    assert.doesNotMatch(text,/HEAD ·|unrelated\.ts/);
+    assert.equal(git('rev-parse','HEAD'),base);
+  }
+});
+
 test('offline build changes give context without adding a manual task',async t=>{
   const {page,git,open,write,group,details}=await reportFixture(t);
   write('Makefile','test:\n\tnode --test\n');

@@ -135,6 +135,39 @@ test('Open PRs explains the next check, draft and seen heads without starting a 
   assert.deepEqual(calls.slice(2),[{method:'POST',target:'/api/projects/p1/preview',data:{number:33}}]);
 });
 
+test('Check locally works without a provider and follows the visible list until refresh',async t=>{
+  const state=fixture();
+  state.projects=state.projects.slice(0,1);
+  state.system.engine=false;
+  let head='c'.repeat(40);
+  const {page,calls}=await session(t,{state,width:320,respond:()=>({json:{partial:false,pulls:[
+    openPull(42,{head,draft:true,title:'Choice of currency',baseRef:'release.example'}),
+    openPull(7,{head:'0'.repeat(40)})]}})});
+  await link(page,'Open PRs').click();
+  const row=openRow(page,'Lyra/merchant #42');
+  const local=role(row,'Check locally');
+  const dialog=page.getByRole('dialog',{name:'Check locally'});
+  await local.waitFor();
+  assert.equal(await role(row,'Preview review').count(),0);
+  assert.equal(await role(openRow(page,'Lyra/merchant #7'),'Check locally').count(),0);
+  head='d'.repeat(40);
+  await local.press('Enter');
+  const command='argus check --base '+'b'.repeat(40)+' --head ';
+  await dialog.getByText('Lyra/merchant #42').waitFor();
+  assert.equal(await dialog.locator('.local-command code').textContent(),command+'c'.repeat(40));
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.ok(await local.evaluate(el=>el===document.activeElement));
+  assert.equal(calls.length,1);
+  await role(page,'Refresh list').click();
+  await row.getByText('dddddddd').waitFor();
+  await local.click();
+  assert.equal(await dialog.locator('.local-command code').textContent(),command+head);
+  assert.deepEqual(calls.map(c=>[c.method,c.target]),Array(2).fill(['GET','/api/projects/p1/pulls']));
+});
+
 test('Open PRs distinguishes the first check, daily allowance, incomplete checks and GitHub events',async t=>{
   const state=fixture();
   state.system.runtime='file-only';

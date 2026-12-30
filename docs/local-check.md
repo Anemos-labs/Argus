@@ -20,6 +20,7 @@ Run one command from anywhere in the project worktree.
 | What I'm about to commit | `argus check --staged` | HEAD to the Git index |
 | Only edits since staging | `argus check --unstaged` | Index to the tracked working files |
 | What I would open a PR for | `argus check --base origin/main` | Local merge base to HEAD, excluding uncommitted edits |
+| A PR I have open in Argus | **Check locally** → **Copy local check** | The listed commits, even if I’m on another branch |
 | What changed since a finding | `argus check --plan plan.json` | Reviewed commit to tracked working files, including later commits |
 | Existing maintenance work | `argus scan` | The whole committed HEAD tree |
 | Where to extend tests | `argus scan --tests` | Test priorities for committed HEAD, including available edit history |
@@ -35,6 +36,36 @@ If you have test results for the selected snapshot, add
 explains how to combine LCOV, Cobertura, coverage.py JSON and Go reports.
 To find [tests that reached an edit](test-coverage.md#which-tests-reached-my-edits),
 use a report with pytest-cov contexts or a separate report per test file.
+
+## Check the commits from a PR
+
+1. In **Open PRs**, find an unreviewed PR and choose **Check locally**.
+   In a review preview or saved report, expand **Check these commits
+   locally**. Completed reports put this under **Revision and map**.
+2. Choose **Copy local check** and run the command in that repository.
+   An agent can use the same command. It reads the commits without
+   switching branches, changing staged files or uploading code.
+3. Check the file list, callers and suggested tests. Add `--tests` for
+   just the test plan, `--json` for scripts or `--html review.html` for
+   an offline report.
+
+The command is `argus check --base B --head H`. The console fills in
+the two full commit IDs. **B** is the target branch commit. **H** is the
+PR commit. The comparison starts at their common ancestor, following
+[GitHub’s three-dot comparison](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/about-comparing-branches-in-pull-requests).
+Later edits on the target branch stay out of the result.
+
+A saved report uses its original commits. The open PR list uses its last
+refresh. The review preview checks GitHub again. To inspect the whole
+repository at that PR commit, use `argus scan --head H`. Add `--base B`
+to compare scans. Replace the letters with the actual IDs.
+
+`--head` requires a full 40- or 64-character commit ID. Branch names,
+short IDs and tag objects don’t qualify. Git must have the commits and
+enough history to find one merge base. If your checkout is missing them,
+update it through your normal trusted workflow. Argus never fetches them
+or substitutes your current branch. Reinstall the CLI if it predates
+`--head`.
 
 ## Choose tests to run first
 
@@ -189,7 +220,7 @@ argus scan --base main --html branch.html
 ```
 
 Argus scans every eligible file twice, once at the branch point (the Git
-merge base) and once at HEAD. Later changes on main stay out of the
+merge base) and once at the selected commit (HEAD by default). Later changes on main stay out of the
 comparison. Staged and unstaged edits also stay out.
 
 1. Open **Lost test links**. Follow the earlier route from the test to
@@ -204,13 +235,13 @@ comparison. Staged and unstaged edits also stay out.
    A different example loop through the same files leaves membership unchanged.
 3. Use **Affected files** for files with these differences, or **Indexed
    files** for the full current scan. **Earlier only** lists groups with
-   no matching members at HEAD, even when every file disappeared.
+   no matching members at the selected commit, even when every file disappeared.
 
 Paths match exactly. Argus also pairs one removed file with one added
 file when their contents, parser and test role match uniquely among
 unpaired indexed files. Edits during a move, ambiguous copies and incomplete
 maps can look like new or missing groups. Verify any apparent fix.
-Test links are static. Imported coverage applies only to HEAD.
+Test links are static. Imported coverage applies only to the selected commit.
 
 For a short terminal summary, omit `--html branch.html`. Use
 `argus check --base main` for a preview focused on the PR diff.
@@ -364,7 +395,7 @@ project settings, a different target branch or retries. See
   even if neither imports the other. Local edits use history up to HEAD.
   `check --base` stops at the merge base. A fix plan uses the reviewed
   commit. Change checks suggest paths present in both snapshots. Both
-  scan modes show recent history for the files at HEAD.
+  scan modes show recent history for the files at the selected commit.
 - **Repository scan** reports existing loops, copies and shared files with
   at least three direct callers outside tests and no test within three
   links. See [map coverage](codemap.md#coverage-and-limits). Use
@@ -391,7 +422,7 @@ Treat reports as project data. They include paths and Git IDs.
 | --- | --- |
 | `version`, `scope` | Contract version 1 and the selected comparison |
 | `coverage` | Optional [imported measurements](test-coverage.md#data-and-limits), with separate counts for recorded lines and Go blocks. |
-| `head`, `mergeBase` | Real commit IDs when available |
+| `head`, `baseCommit`, `mergeBase` | The selected commit, resolved target commit and common ancestor. The last two appear with `--base`. |
 | `beforeTree`, `afterTree` | Compared tree IDs. Temporary trees can disappear when the command exits. |
 | `review` | Inventory, pass estimates, up to 100 named omissions and examples of dependency or build changes. The `requirements` key keeps its existing name for compatibility. Absent for a scan or empty comparison. |
 | `review.groups` | Optional parallel plan. Each `passes[].changes` list contains zero-based indices into `changes`. The optional `noExcerpts` reason is `screened` or `size`. Each `links` pair gives caller and dependency indices. `across` counts links crossing passes. `limited` flags an incomplete map or link sample. |

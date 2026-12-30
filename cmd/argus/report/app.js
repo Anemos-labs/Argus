@@ -4,9 +4,9 @@ function overview(r,scan) {
   const info=text=>document.getElementById('coverage').append(element('p','',text));
   const {review:v,map:m,patterns:p}=r;
   const subtitle=document.getElementById('subtitle');
-  subtitle.textContent=(r.comparison?'Comparing the whole repository at the branch point and HEAD. ':scan?'Committed files at HEAD. ':r.followUp?'Tracked changes since the reviewed commit. ':
+  subtitle.textContent=(r.comparison?'Comparing the whole repository at the branch point and the selected commit. ':scan?'Files at the selected commit. ':r.followUp?'Tracked changes since the reviewed commit. ':
     r.scope==='base'?'Committed changes since the merge base. ':'Untracked files stay outside this comparison. ')+
-    (r.comparison && r.coverage?'Imported results apply only to HEAD. No tests or models ran.':
+    (r.comparison && r.coverage?'Imported results apply only to the selected commit. No tests or models ran.':
       r.coverage?'Results imported from your test runs. Argus ran no tests or models.':'Static analysis only. No tests or models ran.');
   if (r.filtered) notice('Git filters affect '+amount(r.filtered,'path')+'. Argus kept the staged versions. Stage the intended edits and check again.');
   if (v && !v.inventoryComplete) notice('The change list is incomplete. A live review would stop before the first pass.');
@@ -29,7 +29,8 @@ function overview(r,scan) {
   if (p) info('Recent edits · '+amount(p.compared,'commit comparison')+' · '+p.broad+' broad changes skipped.'+
     (p.limited?' The history sample reached a limit.':'')+' Files can change together without sharing an import.');
   if (r.followUp) info('Plan based on '+r.followUp.head+'. Test routes focus on the selected findings.');
-  if (r.head) info('HEAD · '+r.head);
+  if (r.head) info((scan || r.scope==='base'?'Selected commit · ':'HEAD · ')+r.head);
+  if (r.baseCommit) info('Base commit · '+r.baseCommit);
   if (r.mergeBase) info('Merge base · '+r.mergeBase);
   if (!scan) info('Compared Git trees · '+r.beforeTree+' → '+r.afterTree);
 }
@@ -37,7 +38,9 @@ function overview(r,scan) {
 function checklist(data,rows,group,viewed) {
   const lines=['Argus · '+data.label,group+' · '+amount(rows.length,'path')];
   const r=data.report;
-  if (r.head) lines.push('HEAD · '+r.head);
+  if (r.head) lines.push((r.scope==='scan'||r.scope==='base'?'Selected commit · ':'HEAD · ')+r.head);
+  if (r.baseCommit) lines.push('Base commit · '+r.baseCommit);
+  if (r.mergeBase && !r.comparison) lines.push('Merge base · '+r.mergeBase);
   if (r.comparison) {
     lines.push('Branch point · '+r.mergeBase);
     if (r.map.partial || r.map.previousPartial) lines.push('One or both maps are incomplete. Verify differences manually.');
@@ -94,7 +97,7 @@ function openReport(data) {
   passOptions.label='Estimated parallel passes';
   const comparisons=element('optgroup'), inventory=element('optgroup');
   comparisons.label='Since the branch point';
-  inventory.label='Repository at HEAD';
+  inventory.label='Repository at the selected commit';
   for (const g of groups.values()) {
     if (!g.rows.length && ![firstGroup,'all'].includes(g.id)) continue;
     const option=element('option','',g.n?g.label+' · '+amount(g.rows.length,'file'):g.label);

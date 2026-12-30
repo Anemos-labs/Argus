@@ -183,6 +183,86 @@ func TestTrackedFiltersAndSparseEntriesKeepStagedObjects(t *testing.T) {
 	}
 }
 
+func TestSelectedCommitsIgnoreCheckout(t *testing.T) {
+	for _, format := range []string{"sha1", "sha256"} {
+		t.Run(format, func(t *testing.T) {
+			r := repo{git{dir: t.TempDir()}, t}
+			r.cmd("init", "-q", "--template=", "--object-format="+format, "-b", "main")
+			r.write("amount.ts", "export const amount = 1\n")
+			r.write("cart.ts", "import {amount} from './amount'\nexport const total = amount\n")
+			r.write("cart.test.ts", "import './cart'\n")
+			r.save()
+			common := r.cmd("rev-parse", "HEAD")
+			r.cmd("switch", "-c", "topic")
+			r.write("amount.ts", "export const amount = 2\n")
+			r.save()
+			tip := r.cmd("rev-parse", "HEAD")
+			r.cmd("switch", "main")
+			r.cmd("rm", "cart.test.ts")
+			r.write("base-only.ts", "export const n = 0\n")
+			r.save()
+			base := r.cmd("rev-parse", "HEAD")
+			r.write("staged.ts", "export const n = 3\n")
+			r.cmd("add", "staged.ts")
+			r.write("amount.ts", "export const amount = 9\n")
+			r.write("local.ts", "export const local = true\n")
+			read := func() string {
+				return r.cmd("symbolic-ref", "HEAD") + r.cmd("rev-parse", "HEAD") +
+					r.cmd("ls-files", "--stage") + r.cmd("diff", "--binary") + r.cmd("status", "--porcelain")
+			}
+			before := read()
+			for _, scope := range []Scope{Base, Scan} {
+				for _, only := range []bool{false, true} {
+					v, err := Run(t.Context(), Request{Dir: r.dir, Scope: scope, Ref: base, Head: strings.ToUpper(tip), TestsOnly: only})
+					if err != nil || v.Head != tip || v.BaseCommit != base || v.MergeBase != common || v.Gaps ||
+						v.BeforeTree != r.cmd("rev-parse", common+"^{tree}") || v.AfterTree != r.cmd("rev-parse", tip+"^{tree}") {
+						t.Fatalf("wrong comparison in %s: %v", scope, err)
+					}
+					if scope == Base && (len(v.Changes) != 1 || v.Changes[0].Path != "amount.ts" || v.Changes[0].TestDistance != 2) {
+						t.Fatal("missed the selected test chain or included unrelated edits")
+					}
+					if scope == Scan && (v.Comparison == nil || v.Map == nil || v.Map.Tests != 1) {
+						t.Fatal("branch scan used files from the checkout")
+					}
+				}
+			}
+			if v, err := Run(t.Context(), Request{Dir: r.dir, Scope: Scan, Head: tip}); err != nil || v.Head != tip ||
+				v.BaseCommit != "" || v.MergeBase != "" || v.Comparison != nil || v.Map.Tests != 1 {
+				t.Fatal("standalone scan did not use the selected commit", err)
+			}
+			if read() != before {
+				t.Fatal("a read-only check changed the branch, index or working files")
+			}
+		})
+	}
+}
+
+func TestSelectedHeadRequiresExactCommit(t *testing.T) {
+	r := newRepo(t)
+	r.write("app.py", "price = 4\n")
+	r.save()
+	sha := r.cmd("rev-parse", "HEAD")
+	r.cmd("tag", "-a", "alias", "-m", "sample")
+	tag := r.cmd("rev-parse", "alias")
+	for _, s := range []string{"HEAD", "main", sha[:8], sha + "^", sha + "\n", "--help", strings.Repeat("0", 40),
+		strings.Repeat("a", 40), strings.Repeat("g", 40), r.cmd("rev-parse", "HEAD^{tree}"), tag} {
+		for _, scope := range []Scope{Base, Scan} {
+			_, err := Run(t.Context(), Request{Dir: r.dir, Scope: scope, Ref: "main", Head: s})
+			if !errors.Is(err, errHead) {
+				t.Fatalf("invalid head selected a revision in %s: %v", scope, err)
+			}
+		}
+	}
+	for _, scope := range []Scope{Tracked, Staged, Unstaged, FollowUp} {
+		if _, err := Run(t.Context(), Request{Dir: r.dir, Scope: scope, Head: sha}); !errors.Is(err, errHead) {
+			t.Fatal("overrode another change scope", err)
+		}
+	}
+	if _, err := Run(t.Context(), Request{Dir: r.dir, Scope: Base, Head: sha, Ref: tag}); !errors.Is(err, errRef) {
+		t.Fatal("silently peeled a tag supplied as a base commit")
+	}
+}
+
 func TestLinkedWorktreeAndNonDefaultObjectFormat(t *testing.T) {
 	for _, format := range []string{"sha1", "sha256"} {
 		t.Run(format, func(t *testing.T) {

@@ -1,6 +1,7 @@
 import {h, icon, anchor, sourceURL, button, badge, modal, note, panel, fmt, table, field, relative} from './ui.js';
 import {changeSize, pastUsage, priorWorkload, reviewerPlan} from './workload.js';
 import {reviewStartHint} from './automation.js';
+import {localComparison} from './localreport.js';
 
 const commit = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
 const endpoint = project => 'projects/' + encodeURIComponent(project.id);
@@ -433,6 +434,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous,{si
     const actions = h('div','dialog-actions',cancel,allowed && start);
     const body = h('div','dialog-content',revision,
       changed && note('The target branch or commits changed since your last view. Check the new head and base before approving.','amber'),
+      !ctx.demo && localComparison(preview),
       history.length>0 && reviewHistory(history,paid,dialog,leave),
       hint && note(hint.label+' · '+hint.detail,hint.tone==='amber'?'amber':'blue'),
       !allowed && note(needsIsolation ? 'Review blocked. This project needs an available file-only worker.' :

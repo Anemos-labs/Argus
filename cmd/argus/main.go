@@ -25,10 +25,13 @@ const help = `Argus  ·  Local review tools
   argus check --staged         Changes ready to commit
   argus check --unstaged       Edits since staging
   argus check --base main      Commits on this branch since it split from main
+  argus check --base B --head H
+                               PR changes at commit H since it split from B
   argus check --plan plan.json Follow selected findings from a saved fix plan
   argus scan                   Maintenance checks on the entire HEAD revision
   argus scan --tests           Where to check or extend tests first
   argus scan --base main       Compare the full scan with the branch point
+  argus scan --head H          Scan commit H without checking it out
   argus demo                   Explore a sample review in your browser
 
 Run check and scan in a Git worktree. New files enter scope after git add.
@@ -37,6 +40,7 @@ read static links and optional test reports without running tests or editing the
 Demo opens a loopback server and needs no repository.
 None of these commands requires a provider.
 
+  --head COMMIT                Full local commit ID (check --base or scan)
   --json                       Print the complete report as JSON (check, scan)
   --html review.html           Save an offline report to a new file (check, scan)
   --coverage FILE              Read LCOV, Cobertura, coverage.py JSON or Go results
@@ -120,7 +124,15 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		return nil
 	})
 	var staged, unstaged, failGaps, testsOnly bool
-	var base, plan string
+	var base, head, plan string
+	options.Func("head", "", func(s string) error {
+		if head != "" || s == "" || strings.HasPrefix(s, "-") {
+			invalidOption = "head"
+			return fmt.Errorf("expected one full commit ID")
+		}
+		head = s
+		return nil
+	})
 	options.Func("base", "", func(s string) error {
 		if base != "" || s == "" || strings.HasPrefix(s, "-") {
 			invalidOption = "base"
@@ -148,6 +160,8 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 			invalidOption = strings.TrimLeft(args[len(args)-1], "-")
 		}
 		switch invalidOption {
+		case "head":
+			return fail("Use --head once with a full local commit ID.")
 		case "base":
 			return fail("Choose one local branch or commit, such as --base main.")
 		case "test-coverage":
@@ -190,6 +204,10 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 	if selected > 1 {
 		return fail("Choose one scope from --staged, --unstaged, --base or --plan.")
 	}
+	if head != "" && args[0] == "check" && req.Scope != localcheck.Base {
+		return fail("Use --head with check --base or scan to inspect a committed revision.")
+	}
+	req.Head = head
 	if req.Scope == localcheck.FollowUp {
 		if !filepath.IsAbs(plan) {
 			plan = filepath.Join(dir, plan)

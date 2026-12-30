@@ -23,6 +23,58 @@ function previousReview(state,changes={}) {
     team:8,gateConclusion:'success',...changes};
 }
 
+test('a local check copies the displayed pair without approval, paths, extra requests or model calls',async t=>{
+  const state=fixture();
+  const base='b'.repeat(40),head='a'.repeat(40);
+  const run=previousReview(state,{base,head,status:'partial',gateConclusion:'neutral',baseRef:'topic.$example',
+    findings:[],coverage:{paths:2,verified:1,started:1,planned:1}});
+  state.runs=[run];
+  const {page,calls}=await session(t,{state,width:320,respond:call=>{
+    if (call.target===preview) return {json:revision(31,{head:'C'.repeat(40),baseRef:'feature.example'})};
+  }});
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+    writeText:async text=>{window.copied=text;}
+  }}));
+  await navigate(page,'reviews/previous');
+  const local=page.locator('.commit-report');
+  await local.getByText('Check these commits locally').press('Enter');
+  await role(local,'Copy local check').click();
+  await local.getByText('Command copied.').waitFor();
+  assert.equal(await page.evaluate(()=>window.copied),'argus check --base '+base+' --head '+head);
+  assert.deepEqual(calls,[]);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await role(page,'Run again').click();
+  await role(page,'Preview revision').click();
+  const dialog=page.getByRole('dialog',{name:'Confirm review'});
+  await dialog.getByText('Check these commits locally').click();
+  await role(dialog,'Copy local check').click();
+  await dialog.getByText('Command copied.').waitFor();
+  assert.equal(await page.evaluate(()=>window.copied),'argus check --base '+base+' --head '+'c'.repeat(40));
+  assert.equal(await role(dialog,'Start review').isDisabled(),true);
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}));
+  await role(dialog,'Copy local check').click();
+  await dialog.getByText(/Command selected/).waitFor();
+  assert.equal(await page.evaluate(()=>window.getSelection().toString()),'argus check --base '+base+' --head '+'c'.repeat(40));
+  assert.deepEqual(posts(calls),[[preview,{number:31}]]);
+});
+
+test('local commands require two complete commit IDs of the same format',async t=>{
+  const state=fixture(), base='a'.repeat(40);
+  state.runs=['',base.slice(0,8),base.slice(0,39)+'\n',base+' extra','0'.repeat(40),'d'.repeat(64)]
+    .map((head,i)=>previousReview(state,{id:'invalid-'+i,number:i+1,status:'failed',findings:[],base,head}));
+  state.runs.push(previousReview(state,{id:'valid',number:42,findings:[],base:'b'.repeat(64),head:'c'.repeat(64)}));
+  const {page,calls}=await session(t,{state});
+  for (let i=0;i<6;i++) {
+    await navigate(page,'reviews/invalid-'+i);
+    assert.equal(await page.locator('.commit-report').count(),0);
+  }
+  await navigate(page,'reviews/valid');
+  assert.equal(await page.locator('.commit-report .local-command code').textContent(),
+    'argus check --base '+'b'.repeat(64)+' --head '+'c'.repeat(64));
+  assert.deepEqual(calls,[]);
+});
+
 test('approval explains the saved history policy without adding a per-review choice',async t=>{
   const state=fixture();
   state.projects[0].earlierCode=true;

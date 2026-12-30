@@ -29,6 +29,7 @@ type Request struct {
 	Dir      string
 	Scope    Scope
 	Ref      string
+	Head     string // Optional full commit ID for Base or Scan. Empty selects HEAD.
 	Plan     *review.FixPlan
 	Coverage []testcoverage.Input
 	// TestsOnly skips optional history and review context for checks.
@@ -41,6 +42,7 @@ type snapshot struct {
 	private            git
 	filtered           int
 	head, base, target string
+	baseCommit         string
 	before, after      string
 }
 
@@ -201,9 +203,19 @@ func capture(ctx context.Context, req Request, dir string) (snapshot, error) {
 	if err != nil {
 		return snapshot{}, err
 	}
-	head, err := src.headCommit(ctx)
-	if err != nil {
-		return snapshot{}, err
+	var head string
+	if req.Head != "" {
+		// A full ID must name the commit itself. Peeling a tag or resolving
+		// a similarly named ref must never silently select another object.
+		head, err = src.ref(ctx, req.Head)
+		if err != nil || !strings.EqualFold(head, req.Head) {
+			return snapshot{}, errHead
+		}
+	} else {
+		head, err = src.headCommit(ctx)
+		if err != nil {
+			return snapshot{}, err
+		}
 	}
 	s := snapshot{source: src, private: dst, head: head, base: head, target: head}
 	if req.Scope == FollowUp {
@@ -223,9 +235,10 @@ func capture(ctx context.Context, req Request, dir string) (snapshot, error) {
 		}
 		if req.Ref != "" {
 			ref, e := src.ref(ctx, req.Ref)
-			if e != nil {
+			if e != nil || req.Head != "" && objectID(req.Ref) && !strings.EqualFold(ref, req.Ref) {
 				return snapshot{}, errRef
 			}
+			s.baseCommit = ref
 			s.base, err = src.oid(ctx, "merge-base", "--all", ref, head)
 			if err != nil {
 				return snapshot{}, errRef
