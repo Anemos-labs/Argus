@@ -156,6 +156,7 @@ export function reviews(ctx) {
     switch (view.focus) {
       case 'attention': return failed.has(run);
       case 'passed': return run.gateConclusion==='success';
+      case 'neutral': return run.gateConclusion==='neutral';
       case 'failed': return run.gateConclusion==='failure';
       case 'action': return run.gateConclusion==='action_required';
       case 'rules': return run.policyFailures?.length > 0;
@@ -575,7 +576,8 @@ export function reviewDetail(ctx, id, query) {
   const shortfall=run.number>0 && replyShortfall(run);
   const queuedHint=run.status==='queued' && run.message==='Waiting for an available worker.';
   const decision=recordedCheck(run);
-  const message=!decision && run.message && !oldBuildCheck(run) && !shortfall && !queuedHint && !(active && run.coverage?.parallel) &&
+  const collapseMessage=decision && run.status!=='failed';
+  const message=!collapseMessage && run.message && !oldBuildCheck(run) && !shortfall && !queuedHint && !(active && run.coverage?.parallel) &&
     note(run.message, run.status === 'failed' ? 'red' : run.status === 'partial' ? 'amber' : 'blue');
   const waited=queueTime(run);
   const seconds=elapsed(run,ctx);
@@ -605,8 +607,10 @@ export function reviewDetail(ctx, id, query) {
           run.number > 0 && item('Changed files', fmt(run.map?.changed)), run.number > 0 && item('Impacted files', fmt(run.map?.impacted)))));
   const check=run.gateConclusion && panel('Merge check', badge(capitalize(run.gateConclusion.replaceAll('_', ' ')),
       run.gateConclusion === 'success' ? 'green' : run.gateConclusion === 'failure' ? 'red' : 'amber'),
-      h('p', 'panel-copy', 'GitHub enforces this result only when Argus / review is required by branch rules.'),
-      decision && run.message && h('details','original-message',h('summary','','Review message'),h('p','',run.message)));
+      h('p', 'panel-copy', run.gateConclusion==='neutral' ?
+        'This check does not block merging. Argus could not complete the review. Other GitHub checks still apply.' :
+        'GitHub enforces this result only when Argus / review is required by branch rules.'),
+      collapseMessage && run.message && h('details','original-message',h('summary','','Review message'),h('p','',run.message)));
   const safety=run.number > 0 && reviewSafety(ctx,run);
   const rules=run.policyFailures?.length > 0 && panel('Safeguard failures', badge(fmt(run.policyFailures.length),'red'),
       h('ul', 'findings', run.policyFailures.map(rule => h('li','', icon('warning'),
@@ -634,7 +638,8 @@ export function reviewDetail(ctx, id, query) {
     run.number > 0 && teams(run),
   ];
   const unknownCount=!findings.length && (run.status!=='completed' || !Array.isArray(run.findings));
-  const findingCount=muted(waiting?'Pending':unknownCount?'Unknown':fmt(findings.length));
+  const partial=run.status==='partial' && Array.isArray(run.findings) && run.coverage?.verified>0;
+  const findingCount=muted(waiting?'Pending':partial?fmt(findings.length)+' saved':unknownCount?'Unknown':fmt(findings.length));
   const findingList=run.number > 0 && panel('Findings', plan || comparison && !waiting ?
       h('div','delta-toolbar',findingCount,plan?.button,comparison && !waiting && comparison.toggle) : findingCount,
       selected>=findings.length && note('This finding is unavailable in the saved review.','amber'),
@@ -648,6 +653,7 @@ export function reviewDetail(ctx, id, query) {
         empty('shield', 'No findings recorded', unknownCount && run.status==='completed' ?
           'The finding count is unavailable for this run.' : run.unresolved>0 ? 'Check the unconfirmed concerns separately.' :
           run.status === 'completed' ? 'This run returned no findings.' :
+          partial ? 'Some changes still need review. Check coverage to see what Argus verified.' :
           'An unfinished review cannot establish that a pull request is clear.'));
   const coverage=reviewProgressSummary(run);
   const context=reviewSources(run,ctx.view);
@@ -676,7 +682,7 @@ export function reviewDetail(ctx, id, query) {
       canReport && button('Preview GitHub report',()=>previewReport(ctx,project,run),'eye'),
       !ctx.demo && running(run) && button('Cancel run', () => cancel(ctx, run), 'stop', 'danger'),
       !running(run) && canRerun && button(run.number ? 'Run again' : 'Rebuild map',
-        () => runDialog(ctx, project, !run.number, run.number, {head:run.head,base:run.base,baseRef:run.baseRef}), 'refresh', 'primary')),
+        () => runDialog(ctx, project, !run.number, run.number, {head:run.head,base:run.base,baseRef:run.baseRef}), 'refresh', run.gateConclusion==='neutral'?'':'primary')),
     runProgress(ctx,run),
     sections
   ];

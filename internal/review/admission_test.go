@@ -193,7 +193,7 @@ func TestDependencyChangesFollowProjectThresholds(t *testing.T) {
 		out.Findings = []Summary{{Severity: "high", Title: "Private"}}
 		check("failure")
 		out.Status = "partial"
-		check("action_required")
+		check("failure")
 	}
 }
 
@@ -250,7 +250,7 @@ func TestGitlinkReviewOnlyCoversThePointer(t *testing.T) {
 			}
 		}
 	}
-	// An unsupported type still blocks incomplete reviews.
+	// An unsupported type leaves a visible gap without blocking the check.
 	blob := run("hash-object", "-w", "--stdin")
 	run("update-index", "--add", "--cacheinfo", "120000,"+blob+","+name)
 	head := tree()
@@ -258,8 +258,8 @@ func TestGitlinkReviewOnlyCoversThePointer(t *testing.T) {
 	if r.requirements(t.Context(), dir, current, &out) || len(out.SupplyChain) == 0 {
 		t.Fatal("missing incomplete source coverage or pointer classification")
 	}
-	if got, _ := gateResult("high", out); got != "action_required" {
-		t.Fatal("partial gitlink transition passed the gate")
+	if got, _ := gateResult("high", out); got != "neutral" {
+		t.Fatal("partial gitlink transition did not report a gap")
 	}
 	run("update-index", "--force-remove", "--", name)
 	run("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("c", 40)+",hidden\nname")

@@ -13,7 +13,7 @@ export const explanations={
   synthesis:'Argus checks the evidence in the reviewers’ replies.',
   verify:'Argus checks that the pull request, project and review context still match.',
   publish:'Argus sends the approved results to GitHub.',
-  finalize:'Argus finishes the GitHub check, including checking discussions on completed reviews.'
+  finalize:'Argus checks discussions and sends the result to GitHub.'
 };
 
 export function elapsed(ms) {

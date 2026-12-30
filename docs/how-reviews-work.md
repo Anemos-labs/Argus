@@ -38,7 +38,7 @@ Under **Edit context → [Resolved discussions](briefing.md#resolved-discussions
 
 To publish [a PR summary and inline discussions](review-trust.md#github-reports-for-restricted-reviews), open the project, select **Edit GitHub settings** and turn on **Post a summary and inline comments on GitHub**. Deployments without inline discussions offer **Post a summary on GitHub**. Each restricted revision still requires manual approval. For a saved run, choose **Reviews → Preview GitHub report** to approve a single publication without enabling future posts.
 
-Argus updates one summary in **Conversation** and groups new findings in one GitHub review. Open **Files changed** to reply to each screened finding or resolve its discussion. **Sync discussions** refreshes thread status in Argus. Closing a discussion cannot verify a fix or turn a partial review into a passing check.
+Argus updates one summary in **Conversation** and groups new findings in one GitHub review. Open **Files changed** to reply to each screened finding or resolve its discussion. **Sync discussions** refreshes thread status in Argus. Closing a discussion does not verify a fix or change an earlier result.
 
 Argus reviews [dependencies, build files and workflows](supply-chain.md) automatically.
 Open **Dependencies and builds** for selected [version changes](dependency-delta.md),
@@ -49,7 +49,9 @@ The AI checks how the change affects the project. It cannot verify an external p
 
 **Off** sends no check. **Critical and high findings** fails the check on a confirmed critical or high finding. **Any confirmed finding** includes every severity. Unconfirmed concerns are advisory, including for [existing projects](review-trust.md#upgrading-an-existing-project). Select **Also block on unconfirmed concerns** to require action on them at the same severity.
 
-Both enabled thresholds require complete coverage, passing path rules and [a maintainer reply with a reason](review-trust.md#replying-to-a-finding) on each Argus thread, including outdated discussions. Resolve the threads and run a fresh review.
+**Missed files and reviewer errors alone do not block merges.** If Argus can verify 11 of 12 files, it posts the results it can confirm and tells you it missed one. Open **View gaps** in Argus for the details. A [neutral check](review-trust.md#reading-the-result) leaves you free to continue even when the review could not start work on any file.
+
+Both enabled thresholds still require passing path rules and [a maintainer reply with a reason](review-trust.md#replying-to-a-finding) on each Argus thread, including outdated discussions. Resolve the threads and run a fresh review.
 
 To enforce the result, configure [GitHub branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-status-checks-before-merging) to require resolved conversations and **Argus / review** from this App. Restricted revisions need an operator to start the review. Argus never approves, merges or rewrites a PR.
 

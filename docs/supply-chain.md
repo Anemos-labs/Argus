@@ -44,10 +44,10 @@ verify external publishers or inspect the contents of a submodule.
   `scripts.test` only drops references to JavaScript test files deleted in
   the same PR, Argus shows the number of tests removed. It checks both
   versions of the manifest and the files in the diff.
-- **Project rules** still apply to the full path list. Incomplete reviews,
-  confirmed findings at the selected threshold and unresolved discussions
-  still block a required check. Strict mode adds unconfirmed concerns at
-  that threshold.
+- **Project rules** still apply to the full path list. A review gap on
+  its own leaves a neutral check. Confirmed findings at the selected
+  threshold and unresolved discussions still block. Strict mode adds
+  unconfirmed concerns at that threshold.
 
 ## An older check still asks for verification
 

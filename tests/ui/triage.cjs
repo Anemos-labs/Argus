@@ -482,3 +482,22 @@ test('the queue names the recorded blocker before secondary discussions and keep
   assert.deepEqual(await auditLayout(page),[]);
   assert.deepEqual(calls,[]);
 });
+
+test('neutral reviews stay visible as incomplete and leave the merge check count alone',async t=>{
+  const state=fixture();
+  state.runs=[
+    run('gap',21,1,{status:'partial',gateConclusion:'neutral',checkDecision:{mode:'all',reason:'incomplete'},
+      coverage:{paths:5,verified:4,planned:1,started:1,completed:1}}),
+    run('issue',22,2,{status:'partial',gateConclusion:'failure',checkDecision:{mode:'all',reason:'finding'},
+      findings:[{...high,severity:'medium'}]}),
+    run('worker',23,3,{status:'failed',gateConclusion:'neutral',checkDecision:{mode:'all',reason:'interrupted'}})
+  ];
+  const {page,calls}=await session(t,{state,width:375});
+  assert.deepEqual(await ids(page),['issue','gap','worker']);
+  assert.equal(await queue(page).getByText(/Not blocking/).count(),2);
+  await filter(page,'checks').click();
+  assert.deepEqual(await ids(page),['issue']);
+  await filter(page,'incomplete').click();
+  assert.deepEqual(await ids(page),['issue','gap','worker']);
+  assert.deepEqual(calls,[]);
+});

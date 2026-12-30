@@ -18,7 +18,7 @@ function card(attempts) {
     attempts,completed:attempts,partial:0,failed:0,canceled:0,skipped:0,unavailable:0,
     repeatAttempts:0,revisionSamples:attempts,completion:times,execution:times,
     queue:attempts ? timing(attempts,0,0) : timing(0),
-    checks:{reported:0,success:0,failure:0,actionRequired:0,canceled:0},
+    checks:{reported:0,success:0,failure:0,actionRequired:0,neutral:0,canceled:0},
     providers:{astra:{...noUsage,started:attempts},heimdallm:noUsage}
   };
 }
@@ -27,7 +27,7 @@ function report() {
     ...card(20),completed:12,partial:3,failed:1,canceled:1,skipped:2,unavailable:1,
     repeatAttempts:3,revisionSamples:17,queue:timing(18,350,1400),
     execution:timing(11,60250,180000),completion:timing(12,61250,182000),
-    checks:{reported:9,success:4,failure:2,actionRequired:2,canceled:1},
+    checks:{reported:9,success:3,failure:2,actionRequired:2,neutral:1,canceled:1},
     providers:{
       astra:{started:10,usageSamples:8,inputTokens:12934,outputTokens:5200,costSamples:7,costUsd:0},
       heimdallm:{started:8,usageSamples:6,inputTokens:8292,outputTokens:2384,costSamples:5,costUsd:0.078352}
@@ -60,7 +60,7 @@ test('performance separates attempt outcomes, reported checks and partial provid
   assert.deepEqual(await page.locator('.ops-interval strong').allTextContents(),
     ['350 ms','1.4 s','1m 0s','3m 0s','1m 1s','3m 2s']);
   assert.deepEqual(await page.locator('.ops-interval small').allTextContents(),['18 samples','11 samples','12 samples']);
-  assert.deepEqual(await page.locator('.ops-checks dd').allTextContents(),['4','2','2','1']);
+  assert.deepEqual(await page.locator('.ops-checks dd').allTextContents(),['3','2','2','1','1']);
   assert.match(await page.locator('.ops-breakdown').innerText(),/9 of 20 attempts/);
   assert.deepEqual(await region(page,'Astra').locator('dd').allTextContents(),['12,934','5,200','$0.00']);
   assert.match(await region(page,'Astra').innerText(),/Token samples 8 of 10 · Cost samples 7 of 10/);

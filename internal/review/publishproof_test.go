@@ -84,8 +84,10 @@ func TestPublicationProofRestrictedConclusions(t *testing.T) {
 	}{
 		{"cancel takes precedence", "high", "canceled", "critical", true, true, true, true, "cancelled"},
 		{"revision superseded", "all", "skipped", "critical", true, true, true, true, "cancelled"},
-		{"partial before rule", "all", "partial", "high", true, true, true, true, "action_required"},
-		{"worker failed", "high", "failed", "high", true, true, true, true, "action_required"},
+		{"rule before partial", "all", "partial", "high", true, true, true, true, "failure"},
+		{"incomplete", "all", "partial", "", false, true, true, true, "neutral"},
+		{"rule before error", "high", "failed", "high", true, true, true, true, "failure"},
+		{"worker failed", "high", "failed", "", false, false, false, false, "neutral"},
 		{"rule for build change", "all", "completed", "high", true, true, true, true, "failure"},
 		{"build finding", "high", "completed", "critical", false, true, true, true, "failure"},
 		{"confirmed before unresolved", "high", "completed", "high", false, false, true, true, "failure"},

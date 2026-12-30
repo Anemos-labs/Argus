@@ -17,12 +17,12 @@ func TestIncompleteCheckGuidanceKeepsCoverageLocal(t *testing.T) {
 	for _, mode := range []string{"high", "all", "high-strict", "all-strict"} {
 		status, message := gateResult(mode, partial)
 		_, plain := gateResult(mode, Outcome{Status: "partial"})
-		if status != "action_required" || message != plain || !strings.Contains(message, "coverage in Argus") ||
+		if status != "neutral" || message != plain || !strings.Contains(message, "coverage in Argus") ||
 			strings.Contains(message, detail) || strings.Contains(message, "withheld") {
 			t.Fatal("incomplete review needs generic coverage guidance")
 		}
 		failed, explanation := gateResult(mode, Outcome{Status: "failed", Message: detail})
-		if failed != "action_required" || explanation == message || strings.Contains(explanation, detail) {
+		if failed != "neutral" || explanation == message || strings.Contains(explanation, detail) {
 			t.Fatal("a failed review needs separate guidance without its private error")
 		}
 	}
@@ -140,9 +140,12 @@ func TestPublicCheckReasonTracksTheFirstUnmetRequirement(t *testing.T) {
 	expect("high", github.CheckDiscussionAccess, "action_required")
 	expect("off", github.CheckPolicy, "action_required")
 	out.Status = "partial"
-	expect("all", github.CheckIncomplete, "action_required")
+	expect("all", github.CheckFinding, "failure")
+	out.Findings, out.DiscussionGate = nil, &DiscussionGate{}
+	expect("all-strict", github.CheckStrict, "action_required")
+	expect("all", github.CheckIncomplete, "neutral")
 	out.Status = "failed"
-	expect("all", github.CheckInterrupted, "action_required")
+	expect("all", github.CheckInterrupted, "neutral")
 	out.Status = "canceled"
 	expect("all", github.CheckCanceled, "cancelled")
 }

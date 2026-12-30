@@ -8,7 +8,7 @@ import (
 
 // A reason selects both the GitHub conclusion and a fixed, public title.
 // Keep this set independent of local review text, paths and model output.
-// These codes are stored in completed reviews. Keep them stable even if
+// These codes are stored with delivered checks. Keep them stable even if
 // the wording of a GitHub title changes.
 type CheckReason string
 
@@ -28,8 +28,8 @@ const (
 var checkResult = map[CheckReason]struct{ conclusion, title string }{
 	CheckPassed:           {"success", "Argus review passed"},
 	CheckCanceled:         {"cancelled", "Argus review canceled"},
-	CheckIncomplete:       {"action_required", "Review incomplete · Inspect the run in Argus"},
-	CheckInterrupted:      {"action_required", "Review stopped · Check the run in Argus"},
+	CheckIncomplete:       {"neutral", "Partial review · Not blocking"},
+	CheckInterrupted:      {"neutral", "Review failed · Not blocking"},
 	CheckPolicy:           {"action_required", "Check the review policy in Argus"},
 	CheckRules:            {"failure", "Required project rules unmet"},
 	CheckFinding:          {"failure", "Confirmed finding meets the blocking threshold"},

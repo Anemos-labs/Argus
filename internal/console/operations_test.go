@@ -94,6 +94,7 @@ func TestOperationsStatusesAndRevisionScopes(t *testing.T) {
 		case 3:
 			r.StartedAt, r.GateConclusion, r.Base = nil, "cancelled", ""
 		case 4:
+			r.GateConclusion = "neutral"
 			r.Head = strings.Repeat("d", 40)
 		case 5:
 			r.Number++
@@ -109,7 +110,7 @@ func TestOperationsStatusesAndRevisionScopes(t *testing.T) {
 	x := got.Projects[a.ID]
 	if x.Attempts != 8 || x.Completed != 2 || x.Partial != 2 || x.Failed != 1 || x.Canceled != 1 ||
 		x.Skipped != 1 || x.Unavailable != 1 || x.RepeatAttempts != 2 || x.RevisionSamples != 7 ||
-		x.Checks != (OperationChecks{Reported: 4, Success: 1, Failure: 1, ActionRequired: 1, Canceled: 1}) ||
+		x.Checks != (OperationChecks{Reported: 5, Success: 1, Neutral: 1, Failure: 1, ActionRequired: 1, Canceled: 1}) ||
 		x.Queue.Samples != 7 || x.Completion.Samples != 2 || x.Execution.Samples != 2 || x.Providers.Astra.Started != 7 {
 		t.Fatalf("wrong project summary %+v", x)
 	}

@@ -207,8 +207,13 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 			return
 		}
 		rn.stage("finalize")
-		if out.Status == "completed" {
-			out.DiscussionGate = verifyDiscussions(ctx, metadata, j.Repo, j.Number, out, rn.Cfg.GitHubReports)
+		deliver := out.Status == "completed" || out.Status == "partial" || out.Status == "failed"
+		if deliver {
+			// The model deadline can already have elapsed. Check existing
+			// threads independently, with time left to deliver the check.
+			verify, cancel := context.WithTimeout(parent, 15*time.Second)
+			out.DiscussionGate = verifyDiscussions(verify, metadata, j.Repo, j.Number, out, rn.Cfg.GitHubReports)
+			cancel()
 		}
 		finishCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer stop()
@@ -219,9 +224,11 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 			return
 		}
 		out.GateConclusion = reason.Conclusion()
-		if notice := policyNotice(rn.Cfg.Gate); out.Status == "completed" && notice != "" {
+		if notice := policyNotice(rn.Cfg.Gate); deliver && notice != "" {
 			out.CheckDecision = &CheckDecision{Mode: rn.Cfg.Gate, Reason: reason}
-			out.Message = strings.TrimSpace(notice + " " + out.Message)
+			if out.Status == "completed" {
+				out.Message = strings.TrimSpace(notice + " " + out.Message)
+			}
 		}
 	}()
 	defer func() {
@@ -243,7 +250,13 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		if walk != 0 && out.Status != "completed" {
 			notify, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer stop()
-			rn.update(notify, gh, j, walk, nil, fmt.Sprintf("Review of %s stopped. %s", short(out.Head), out.Message))
+			state := "The review stopped. Open Argus for details."
+			if out.Status == "partial" {
+				state = out.coverageNotice() + " See coverage in Argus."
+			} else if out.Status == "canceled" || out.Status == "skipped" {
+				state = "The review was canceled or superseded."
+			}
+			rn.update(notify, gh, j, walk, nil, fmt.Sprintf("Review of %s. %s", short(out.Head), state))
 		}
 	}()
 	if j.Installation < 1 || j.RepositoryID < 1 || !github.ValidRepo(j.Repo) || j.Number < 0 || rn.App == nil {
@@ -532,13 +545,14 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	out.Teams = append([]TeamEvidence(nil), out.Teams...)
 	out.recordConcerns(diff, report)
 	out.recordSummaries(j, items, withheld)
-	if !complete(report) {
+	partial := !complete(report)
+	if partial {
 		out.SummaryComplete = false
 		for i := range out.Findings {
 			out.Findings[i].AnchorKey = ""
 		}
 		finish("partial", out.Coverage.description())
-		if !out.Restricted {
+		if out.Coverage.Verified == 0 && len(items) == 0 {
 			return out
 		}
 	} else if out.Restricted {
@@ -564,14 +578,22 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if len(out.PolicyFailures) > 0 {
 		state = fmt.Sprintf("%d required project rules need attention. See Argus for details.", len(out.PolicyFailures))
 	}
+	if partial {
+		state = strings.TrimSpace(out.coverageNotice() + " " + state)
+	}
 	if !rn.update(ctx, gh, j, walk, report, state) {
 		return fail("Could not publish the final walkthrough.")
 	}
+	// The deferred stop notice must never overwrite a delivered report.
+	walk = 0
 	if j.CommentID != 0 {
 		_ = gh.React(ctx, j.Repo, j.CommentID, "rocket")
 	}
+	if partial {
+		msg := strings.TrimSuffix(out.Message, " Findings stay local.")
+		return finish("partial", fmt.Sprintf("%s %d new findings posted.", msg, out.Posted))
+	}
 	if withheld > 0 {
-		walk = 0
 		return finish("partial", fmt.Sprintf("%d findings posted. %d lacked sufficient publication evidence.", out.Posted, withheld))
 	}
 	if len(out.PolicyFailures) > 0 {

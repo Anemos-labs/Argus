@@ -43,6 +43,7 @@ type OperationTiming struct {
 type OperationChecks struct {
 	Reported       int `json:"reported"`
 	Success        int `json:"success"`
+	Neutral        int `json:"neutral"`
 	Failure        int `json:"failure"`
 	ActionRequired int `json:"actionRequired"`
 	Canceled       int `json:"canceled"`
@@ -183,6 +184,8 @@ func (s *operationSeries) observe(r *Run, known, repeat bool) {
 	switch r.GateConclusion {
 	case "success":
 		c.Checks.Success++
+	case "neutral":
+		c.Checks.Neutral++
 	case "failure":
 		c.Checks.Failure++
 	case "action_required":
@@ -268,7 +271,7 @@ func (s *operationSeries) summary() OperationScorecard {
 	c.Completion = operationTiming(s.completion)
 	c.Execution = operationTiming(s.execution)
 	checks := &c.Checks
-	checks.Reported = checks.Success + checks.Failure + checks.ActionRequired + checks.Canceled
+	checks.Reported = checks.Success + checks.Neutral + checks.Failure + checks.ActionRequired + checks.Canceled
 	return c
 }
 

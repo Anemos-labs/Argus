@@ -105,8 +105,8 @@ export function reviewTasks({run,requested,previous,unknown}) {
   if (run.gateConclusion === 'action_required') {
     let label='Action required';
     let action=safeguard || requirement?.action;
-    if (run.status==='partial') action='Check coverage before retrying this revision.';
-    else if (run.status==='failed') action='Check the run error before retrying.';
+    if (!check && run.status==='partial') action='Check coverage before retrying this revision.';
+    else if (!check && run.status==='failed') action='Check the run error before retrying.';
     else if (check?.reason==='strict') {
       label=check.label;
       action='Inspect the unconfirmed concerns and rerun the review.';
@@ -129,7 +129,10 @@ export function reviewTasks({run,requested,previous,unknown}) {
   const high = run.findings?.filter(f => f.severity === 'high').length || 0;
   if (critical || high) add('high',[critical && fmt(critical) + ' critical',high && fmt(high) + ' high'].filter(Boolean).join(' · '),
     critical ? 'red' : 'orange','Inspect the findings against the reviewed revision.');
-  if (finishedWithGaps(run)) {
+  if (run.gateConclusion==='neutral') {
+    add('incomplete',run.status==='partial'?'Partial · Not blocking':'Failed · Not blocking','amber',
+      run.status==='partial'?'Inspect the unverified changes. No rerun is required.':'See why this review stopped. No rerun is required.');
+  } else if (finishedWithGaps(run)) {
     const missing=run.coverage.paths-run.coverage.verified;
     add('incomplete',fmt(missing)+(missing===1?' path unverified':' paths unverified'),'amber',
       'All passes finished. Inspect the omitted files in the coverage report.');

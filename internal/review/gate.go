@@ -98,16 +98,45 @@ func gateResult(mode string, out Outcome) (string, string) {
 }
 
 func gateDecision(mode string, out Outcome) (github.CheckReason, string) {
+	reason, summary := checkRequirements(mode, out)
+	// A finding or rule can still block a partial review. Show the gap in
+	// that case too. Keep the public text within the Checks client limit.
+	if out.Status == "partial" {
+		notice := out.coverageNotice()
+		if len(notice)+1+len(summary) > 320 {
+			notice = "Partial review."
+		}
+		summary = notice + " " + summary
+	}
+	return reason, summary
+}
+
+// A generic check is the only publication permitted for some restricted
+// PRs. Keep private diagnostics, paths and unmatched source out of every
+// check. Restricted PRs can share counts in a separate authorized report.
+func (o Outcome) coverageNotice() string {
+	c := o.Coverage
+	if o.Restricted ||
+		c == nil || c.Paths <= 0 || c.Verified < 0 || c.Verified >= c.Paths {
+		return "Partial review."
+	}
+	scope := "changed"
+	if c.Fixtures > 0 {
+		scope = "in-scope"
+	}
+	missed := c.Paths - c.Verified
+	return fmt.Sprintf("Argus verified %d of %d %s %s. It could not verify %d %s.",
+		c.Verified, c.Paths, scope, plural(c.Paths, "file", "files"), missed, plural(missed, "file", "files"))
+}
+
+// Missing coverage is advisory. Never let a worker error or a withheld
+// file hide a blocker that the finished work has already established.
+func checkRequirements(mode string, out Outcome) (github.CheckReason, string) {
 	if out.Status == "canceled" || out.Status == "skipped" {
 		return github.CheckCanceled, "The pull request changed or the review was canceled."
 	}
-	// Public check text stays independent of the local errors, paths and
-	// omission reasons, including on restricted pull requests.
-	if out.Status == "partial" {
-		return github.CheckIncomplete, "Review incomplete. Check coverage in Argus before retrying. Another review of the same revision may leave the same gaps."
-	}
-	if out.Status != "completed" {
-		return github.CheckInterrupted, "Review incomplete. Check the run error in Argus before retrying the current revision."
+	if out.Status != "completed" && out.Status != "partial" && out.Status != "failed" {
+		return github.CheckPolicy, "Check the required review state in Argus."
 	}
 	if mode == "off" || !ValidGate(mode) {
 		return github.CheckPolicy, "Check the required review policy."
@@ -118,7 +147,7 @@ func gateDecision(mode string, out Outcome) (github.CheckReason, string) {
 	anySeverity := mode == "all" || mode == "all-strict"
 	for _, f := range out.Findings {
 		if anySeverity || f.Severity == "critical" || f.Severity == "high" {
-			if out.Restricted {
+			if out.Restricted || out.Status == "failed" {
 				return github.CheckFinding, "The review threshold was reached. Check the private results in Argus."
 			}
 			return github.CheckFinding, "A corroborated finding met the selected threshold. See the pull request review."
@@ -135,6 +164,12 @@ func gateDecision(mode string, out Outcome) (github.CheckReason, string) {
 		if g.Open > 0 || g.MissingReasons > 0 {
 			return github.CheckDiscussions, fmt.Sprintf("Argus threads across all revisions. %d open, %d missing a reason. A maintainer must reply with Fixed, Intentional, False positive or Not applicable followed by a colon and an explanation. Resolve each thread and rerun the review.", g.Open, g.MissingReasons)
 		}
+	}
+	switch out.Status {
+	case "partial":
+		return github.CheckIncomplete, "This check does not block merging. Open coverage in Argus to see what was missed."
+	case "failed":
+		return github.CheckInterrupted, "Argus could not finish the review. This check does not block merging. See the run in Argus for details."
 	}
 	if !strict {
 		return github.CheckPassed, "Required checks passed. No confirmed finding met the threshold. Unconfirmed concerns are advisory."

@@ -17,8 +17,8 @@ import (
 func TestOptionalChecksAndReactionsUseSeparateTokens(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	var tokens, starts, finishes, reactions atomic.Int32
-	conclusions := []string{"success", "failure", "cancelled", "action_required"}
-	reasons := []CheckReason{CheckPassed, CheckFinding, CheckCanceled, CheckIncomplete}
+	conclusions := []string{"success", "failure", "cancelled", "neutral", "action_required"}
+	reasons := []CheckReason{CheckPassed, CheckFinding, CheckCanceled, CheckIncomplete, CheckDiscussions}
 	a := apiFixture(t, func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
 		switch r.URL.Path {
@@ -117,7 +117,7 @@ func TestOptionalChecksAndReactionsUseSeparateTokens(t *testing.T) {
 	if err := check.FinishCheck(ctx, repo, 0, CheckPassed, "ok"); !errors.Is(err, errInput) {
 		t.Error("zero ID accepted")
 	}
-	for i, summary := range []string{"0 blocking findings.", "![image](https://example.invalid/)", strings.Repeat("a ", 200), "@team\nsecond line"} {
+	for i, summary := range []string{"0 blocking findings.", "![image](https://example.invalid/)", strings.Repeat("a ", 200), "@team\nsecond line", "bad#value"} {
 		id, err := check.StartCheck(ctx, repo, sha)
 		if err != nil || id != 314 {
 			t.Fatalf("start check: %v", err)
@@ -132,7 +132,7 @@ func TestOptionalChecksAndReactionsUseSeparateTokens(t *testing.T) {
 	if err := c.React(ctx, repo, 7, "rocket"); err != nil {
 		t.Fatal(err)
 	}
-	if starts.Load() != 4 || finishes.Load() != 4 || reactions.Load() != 2 || tokens.Load() != 3 {
+	if starts.Load() != 5 || finishes.Load() != 5 || reactions.Load() != 2 || tokens.Load() != 3 {
 		t.Error("unexpected write or token request count")
 	}
 }

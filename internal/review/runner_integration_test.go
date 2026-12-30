@@ -44,8 +44,8 @@ const (
 )
 
 type pipelineHistory struct {
-	git, origin                    string
-	fork, main, head, moved, clean string
+	git, origin                         string
+	fork, main, head, moved, clean, gap string
 }
 
 func pipelineWrite(t *testing.T, path, text string, mode os.FileMode) {
@@ -100,6 +100,10 @@ func newPipelineHistory(t *testing.T) pipelineHistory {
 	write("test_quota.py", "from quota import available\nassert not available(1)")
 	h.clean = commit("Preserve the boundary and add a negative control")
 	run("update-ref", "refs/pull/9/head", h.clean)
+	run("checkout", "-q", "--detach", h.head)
+	write("omitted.ts", fmt.Sprintf("const %s = 'synthetic-value';", "cookie"))
+	h.gap = commit("Include a withheld file")
+	run("update-ref", "refs/pull/10/head", h.gap)
 	run("checkout", "-q", "main")
 	write("label.py", "LABEL = 'current'")
 	write("ui.py", "from quota import available\nSTATUS = available(2)")
@@ -182,7 +186,7 @@ func (tc pipelineCase) cli(t *testing.T, dir string) string {
 			"title": pipelineTitle, "claim": "Exactly two items should meet the minimum quantity but now the comparison excludes them.",
 			"fix": "Include equality at the minimum."}},
 	}
-	if tc.number == 9 {
+	if tc.number == 9 || tc.change == "no-findings" {
 		vote["findings"] = []any{}
 	}
 	answer, err := json.Marshal(vote)
@@ -259,6 +263,9 @@ func (a *pipelineAPI) head() string {
 	}
 	if a.tc.number == 9 {
 		return a.h.clean
+	}
+	if a.tc.number == 10 {
+		return a.h.gap
 	}
 	return a.h.head
 }
@@ -462,13 +469,24 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.checkHead = start.Head
 		respond(map[string]any{"id": 79, "name": github.CheckName, "head_sha": a.checkHead, "app": map[string]int{"id": 3}})
 	case "PATCH /check-runs/79":
-		var finish struct{ Status, Conclusion string }
+		var finish struct {
+			Status, Conclusion string
+			Output             struct{ Title, Summary string }
+		}
 		if json.Unmarshal(b, &finish) != nil || finish.Status != "completed" || a.finished != "" || a.checkHead == "" {
 			a.t.Error("invalid check completion")
 		}
 		if a.tc.change == "finish-denied" {
 			w.WriteHeader(http.StatusForbidden)
 			return
+		}
+		if a.tc.number == 10 && a.tc.status == "partial" {
+			if !strings.Contains(finish.Output.Summary, "could not verify 1 file.") || strings.Contains(finish.Output.Summary, "omitted.ts") {
+				a.t.Error("expected public gap counts without a path")
+			}
+		}
+		if finish.Conclusion == "neutral" && (!strings.Contains(finish.Output.Summary, "does not block merging") || strings.Contains(finish.Output.Title, "passed")) {
+			a.t.Error("neutral check did not explain the merge effect")
 		}
 		a.finished = finish.Conclusion
 		respond(map[string]int{"id": 79})
@@ -677,14 +695,32 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 			}
 		}
 	}
+	if tc.number == 10 && tc.status == "partial" {
+		if out.SummaryComplete || out.Coverage == nil || out.Coverage.Verified != 1 || out.Coverage.Excluded != 1 ||
+			!strings.Contains(a.walks[1], "could not verify 1 file.") || !strings.Contains(a.walks[1], "**Partial review**") ||
+			strings.Contains(out.Message, "stay local") || strings.Contains(a.walks[1], "omitted.ts") || strings.Contains(a.walks[1], "synthetic-value") ||
+			strings.Contains(string(body), "synthetic-value") {
+			t.Error("partial walkthrough lost coverage, overstated the result or included private evidence")
+		}
+		if tc.publish && (!strings.Contains(a.walks[1], pipelineTitle) || len(a.reviews) != 1 || !strings.Contains(a.reviews[0].Body, "Partial review")) {
+			t.Error("missing partial results or inline disclosure")
+		}
+		if !tc.publish && !strings.Contains(a.walks[1], "No confirmed findings in the verified changes") {
+			t.Error("did not distinguish no findings from full verification")
+		}
+	}
 	if tc.number == 0 || usedCLI {
 		if out.Memory.Stale != 1 || out.Memory.Active != 1 || (out.Memory.Included == 1) != (tc.change != "release") {
 			t.Fatal("the review did not revalidate notes against the current default branch")
 		}
 	}
-	if tc.gate != "off" && tc.number != 0 && out.Status == "completed" {
+	if tc.conclusion != "" && tc.conclusion != "cancelled" {
 		want := github.CheckDiscussions
 		switch {
+		case out.Status == "failed":
+			want = github.CheckInterrupted
+		case tc.conclusion == "neutral":
+			want = github.CheckIncomplete
 		case tc.number == 8:
 			want = github.CheckRules
 		case tc.conclusion == "failure":
@@ -710,7 +746,7 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 			t.Fatal("did not check the reason for an outdated thread")
 		}
 	} else if out.CheckDecision != nil {
-		t.Fatal("saved a decision without a completed review and delivered check")
+		t.Fatal("saved a decision without a delivered check")
 	}
 	if strings.HasSuffix(tc.change, "minority") {
 		if out.Unresolved != 1 || len(out.Unconfirmed) != 1 || out.Unconfirmed[0].Confirms != 1 ||
@@ -776,6 +812,10 @@ func TestRunnerLocalPipeline(t *testing.T) {
 		{"stricter-project", "all", 7, "", "completed", "failure", true},
 		{"policy-needs-new-tests", "high", 8, "", "completed", "failure", true},
 		{"actual-test-change", "all", 9, "", "completed", "success", false},
+		{"one-file-withheld", "all", 10, "no-findings", "partial", "neutral", false},
+		{"partial-with-blocking-finding", "all", 10, "", "partial", "failure", true},
+		{"partial-with-open-thread", "high", 10, "", "partial", "action_required", true},
+		{"partial-superseded", "all", 10, "head-moved", "skipped", "cancelled", false},
 		{"non-default-target", "off", 7, "release", "completed", "", true},
 		{"visibility-changed", "high", 7, "late-public", "skipped", "cancelled", false},
 		{"provenance-changed", "high", 7, "late-fork", "skipped", "cancelled", false},
@@ -786,9 +826,9 @@ func TestRunnerLocalPipeline(t *testing.T) {
 		{"note-revoked-during-assessment", "all", 7, "revoke-note", "skipped", "cancelled", false},
 		{"default-changed-after-assessment", "all", 7, "late-default", "skipped", "cancelled", false},
 		{"default-renamed-after-assessment", "all", 7, "late-rename", "skipped", "cancelled", false},
-		{"unexpected-fetched-head", "all", 7, "wrong-ref", "failed", "action_required", false},
-		{"unchanged-line", "high", 7, "invalid-anchor", "partial", "action_required", false},
-		{"malformed-worker", "high", 7, "malformed", "failed", "action_required", false},
+		{"unexpected-fetched-head", "all", 7, "wrong-ref", "failed", "neutral", false},
+		{"unchanged-line", "high", 7, "invalid-anchor", "partial", "neutral", false},
+		{"malformed-worker", "high", 7, "malformed", "failed", "neutral", false},
 		{"completion-denied", "high", 7, "finish-denied", "failed", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

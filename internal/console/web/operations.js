@@ -9,7 +9,7 @@ const outcomes = [
 ];
 const conclusions = [
   ['success','Passed','green'], ['failure','Failed','red'],
-  ['actionRequired','Action required','amber'], ['canceled','Canceled','neutral']
+  ['actionRequired','Action required','amber'], ['neutral','Neutral','blue'], ['canceled','Canceled','neutral']
 ];
 const intervals = [['queue','Queue wait'],['execution','Active time'],['completion','End to end']];
 const providers = [['astra','Astra'],['heimdallm','Heimdallm']];

@@ -80,6 +80,14 @@ var (
 	projectedField   = regexp.MustCompile(`^` + sourceIdentifier + `(?:\.` + sourceIdentifier + `)+$`)
 )
 
+// The fixed HTTP scheme is public. Only recognize a whole JS/TS headers
+// property that appends one conventional variable. No arbitrary identifier,
+// credential literal, second header, template, call or comment can match.
+var bearerReference = regexp.MustCompile(`^headers[ \t]*:[ \t]*\{[ \t]*(?:Authorization|authorization)[ \t]*:[ \t]*` +
+	`(?:"Bearer "|'Bearer ')[ \t]*\+[ \t]*` +
+	`(?:token|auth|bearer|session|key|password|jwt|credential|secret|accessToken|apiKey|authToken|accessKey|sessionToken|idToken|bearerToken)` +
+	`[ \t]*,?[ \t]*\}[ \t]*,?$`)
+
 // Accept whole statements in a deliberately small language. Assignment
 // targets must read the same named field, or clear it with a null value.
 // In particular a bare word on the right is ambiguous and stays private.
@@ -98,6 +106,9 @@ func referenceStatement(file, source string) bool {
 		goSource = true
 	default:
 		return false
+	}
+	if !goSource && bearerReference.MatchString(source) {
+		return true
 	}
 	match := assignmentTarget.FindStringSubmatch(source)
 	if match == nil || goSource && match[1] != "" || match[1] != "" && strings.Contains(match[2], ".") {

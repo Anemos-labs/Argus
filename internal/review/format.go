@@ -524,7 +524,9 @@ func Walkthrough(repo string, number int, r *Report, state string) string {
 	shown := items[:min(maxWalkthroughFindings, len(items))]
 	var locations []PlanItem
 	un := r.Unproven()
-	if r.Phase != "done" {
+	if r.Phase == "partial" {
+		w("**Partial review** · Findings cover only the work Argus could verify.\n\n")
+	} else if r.Phase != "done" {
 		w("**Incomplete review** · stopped during %s with %d open %s.\n\n", markdown(r.Phase, 64), c.Open, plural(c.Open, "lead", "leads"))
 	}
 	if len(items) > 0 {
@@ -545,6 +547,8 @@ func Walkthrough(repo string, number int, r *Report, state string) string {
 		}
 		w("\n")
 		omitted(&b, len(items)-maxWalkthroughFindings)
+	} else if r.Phase == "partial" && withheld == 0 {
+		w("No confirmed findings in the verified changes.\n\n")
 	} else if r.Phase == "done" && state == "" && withheld == 0 && len(un)+c.Unproven+c.Open+c.Deferred+c.Disputed == 0 {
 		w("No confirmed findings in the reviewed change.\n\n")
 	}
@@ -624,6 +628,9 @@ func omitted(b *strings.Builder, n int) {
 }
 
 func ReviewBody(repo string, r *Report, posted int) string {
+	if r.Phase == "partial" {
+		return fmt.Sprintf("**Partial review** of `%s`. These findings cover only verified changes. See the walkthrough for coverage.\n", short(r.Commit))
+	}
 	if posted == 0 {
 		return fmt.Sprintf("Review of `%s`. See the walkthrough for coverage and verification details.\n", short(r.Commit))
 	}
