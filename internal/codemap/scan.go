@@ -13,6 +13,9 @@ import (
 // This keeps a large fan-in cheap to transmit. Never expose Git blob IDs,
 // symbols, source text or excluded paths to the caller.
 type ScanReport struct {
+	// Populated only by ScanRevisions for the local context preview.
+	ReviewLinks ReviewLinks `json:"-"`
+
 	Base           string          `json:"base"`
 	Indexed        int             `json:"indexed"`
 	Excluded       int             `json:"excluded"`

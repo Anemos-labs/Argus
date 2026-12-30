@@ -13,6 +13,13 @@ import (
 
 const rows = 8
 
+var previewReasons = map[string]string{
+	"linked":   "Linked to an edit",
+	"between":  "Between a test and an edit",
+	"together": "Often edited together",
+	"text":     "Matching names or words",
+}
+
 func count(n int, singular string) string {
 	if n == 1 {
 		return "1 " + singular
@@ -184,6 +191,11 @@ func contextPreview(b *strings.Builder, c *review.ChangePreview) {
 			prefix := ""
 			if len(p.Passes) > 1 {
 				prefix = fmt.Sprintf("Pass %d  ·  ", pass.Number)
+			}
+			if len(excerpt.TestRoute) > 1 {
+				where += " → " + strings.Join(excerpt.TestRoute[1:], " → ")
+			} else if hint := previewReasons[excerpt.Reason]; hint != "" {
+				where += "  ·  " + hint
 			}
 			fmt.Fprintf(b, "  %s%-13s  %s\n", prefix, labels[excerpt.Kind], where)
 		}

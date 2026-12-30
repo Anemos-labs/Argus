@@ -3,6 +3,7 @@ package briefing
 import (
 	"cmp"
 	"context"
+	"math/bits"
 	"path"
 	"slices"
 	"strings"
@@ -13,11 +14,13 @@ import (
 // Focus contains only this assignment's edits and map hints. A hint can
 // improve ranking but cannot add a file to the screened revision.
 type Focus struct {
-	Patch     changes.Diff
-	Changed   []string // admitted edits across all passes, including this assignment
-	Neighbors []string
-	Tests     []string
-	Together  []string // current paths often edited with an assigned file
+	Patch      changes.Diff
+	Changed    []string // admitted edits across all passes, including this assignment
+	Neighbors  []string
+	Tests      []string
+	Links      func(string, string) bool // use or import in the proposed revision
+	TestRoutes [][]string                // from a test through screened callers to an edit
+	Together   []string                  // current paths often edited with an assigned file
 }
 
 func category(name string, test bool) string {
@@ -43,10 +46,41 @@ func category(name string, test bool) string {
 type candidate struct {
 	location
 	score int
+	calls uint32 // one bit per matched name, up to maxSymbols
+}
+
+func (focus Focus) linkedCall(path string, term symbol) bool {
+	return focus.Links != nil && slices.ContainsFunc(term.declarations, func(p string) bool { return focus.Links(path, p) })
 }
 
 func compareCandidates(a, b candidate) int {
 	return cmp.Or(cmp.Compare(b.score, a.score), strings.Compare(a.f.name, b.f.name))
+}
+
+func promote(list []candidate, i int) {
+	pick := list[i]
+	copy(list[1:i+1], list[:i])
+	list[0] = pick
+}
+
+// Avoid filling the excerpt budget with uses of the same function.
+// Each move accounts for at least one more of maxSymbols names. Keep
+// the original text ranking for ties and all remaining candidates.
+func distinctCalls(list []candidate) {
+	var covered uint32
+	for i := range list {
+		best, count := i, 0
+		for j := i; j < len(list); j++ {
+			if n := bits.OnesCount32(list[j].calls &^ covered); n > count {
+				best, count = j, n
+			}
+		}
+		if count == 0 {
+			return
+		}
+		covered |= list[best].calls
+		promote(list[i:], best-i)
+	}
 }
 
 // Collect one match per symbol per file. Rank uncommon names above generic
@@ -65,12 +99,16 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 		offset := lineOffset(f.data, target.Lines[0][0])
 		group["changed"] = append(group["changed"], candidate{location: location{f: f, offset: offset, kind: "changed"}})
 	}
+	links := l.testLinks(focus, assigned)
 	guidance, err := l.guidance(ctx, focus, terms, assigned)
 	if err != nil {
 		return nil, err
 	}
 	group["guidance"] = guidance
-	type hit struct{ index, offset, quality, strength int }
+	type hit struct {
+		index, offset, quality, strength int
+		call                             bool
+	}
 	hits := make([][]hit, len(l.files))
 	frequency := make([]int, len(terms))
 	for i, f := range l.files {
@@ -81,10 +119,25 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 			continue
 		}
 		for j, term := range terms {
-			if offset, quality := term.find(f.data); offset >= 0 {
-				hits[i] = append(hits[i], hit{index: j, offset: offset, quality: quality})
-				frequency[j]++
+			// Short names such as Run need a direct file link before
+			// they can compete with more distinctive names.
+			if len(term.name) < 4 && !focus.linkedCall(f.name, term) {
+				continue
 			}
+			offset, quality := term.find(f.data)
+			if offset < 0 {
+				continue
+			}
+			h := hit{index: j, offset: offset, quality: quality}
+			if quality == 3 && focus.linkedCall(f.name, term) {
+				// Skip declarations and leading comments, including a
+				// commented-out call above the real one.
+				if pos, rank := useOffset(f.data, term.name); rank == 3 {
+					h.offset, h.call = pos, true
+				}
+			}
+			hits[i] = append(hits[i], h)
+			frequency[j]++
 		}
 	}
 	for i, f := range l.files {
@@ -92,6 +145,8 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 			continue
 		}
 		best, score, offset := 0, 0, 0
+		var calls uint32
+		center, direct := 0, 0
 		for j, h := range hits[i] {
 			weight := terms[h.index].weight
 			// Discount ubiquitous names. Multiple distinct matches still
@@ -115,29 +170,48 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 					strength += other.strength / 2
 				}
 			}
+			if h.call {
+				if calls == 0 || strength > direct {
+					direct, center = strength, h.offset
+				}
+				calls |= 1 << h.index
+			}
 			if strength > best {
 				best, offset = strength, h.offset
 			}
 		}
 		neighbor := slices.Contains(focus.Neighbors, f.name)
 		recurring := slices.Contains(focus.Together, f.name)
-		if !neighbor && !recurring && best < 180 {
+		match := links.tests[f.name]
+		if calls == 0 && !neighbor && !recurring && match == nil && !links.via[f.name] && best < 180 {
 			continue
 		}
 		score += best
-		if neighbor {
+		if neighbor || match != nil && len(match.route) == 2 {
 			score += 160
+		} else if match != nil || links.via[f.name] {
+			score += 120
 		} else if recurring {
 			// Give a current test or caller with no matching symbols a
 			// chance after stronger matches and direct dependencies.
 			score += 80
 		}
-		k := category(f.name, slices.Contains(focus.Tests, f.name))
-		group[k] = append(group[k], candidate{location{f: f, offset: offset, kind: k}, score})
+		k := category(f.name, match != nil || slices.Contains(focus.Tests, f.name))
+		if calls > 0 {
+			// Use the call as the anchor even for another pass's edit.
+			// Reserve the extra priority for files outside the PR.
+			offset = center
+			if slices.Contains(focus.Changed, f.name) {
+				calls = 0
+			}
+		}
+		group[k] = append(group[k], candidate{location: location{f: f, offset: offset, kind: k}, score: score, calls: calls})
 	}
 	for _, k := range []string{"source", "test", "docs"} {
 		slices.SortFunc(group[k], compareCandidates)
+		distinctCalls(group[k])
 	}
+	links.prioritize(group)
 	return group, ctx.Err()
 }
 
@@ -167,7 +241,23 @@ func (l *Library) Related(ctx context.Context, focus Focus, budget int) (Selecti
 				b.limited = true
 				return b.selection(), nil
 			}
-			b.add(list[0].location, share)
+			// Leave space for another caller or test when a chain is
+			// competing with other files. Keep more lines around multiple
+			// calls and let a single long line use its original allowance.
+			room := share
+			if len(focus.TestRoutes) > 0 && len(list) > 1 {
+				switch {
+				case k == "changed":
+					room = min(room, 1280)
+				case (k == "test" || k == "source") && bits.OnesCount32(list[0].calls) < 2:
+					room = min(room, 1664)
+				}
+			}
+			limited := b.limited
+			if !b.add(list[0].location, room) && room < share {
+				b.limited = limited
+				b.add(list[0].location, share)
+			}
 			groups[k] = list[1:]
 			more = more || len(list) > 1
 		}

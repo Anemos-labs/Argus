@@ -26,6 +26,7 @@ type Config struct {
 	// Built once for a live PR. Standalone evaluations keep their own
 	// versioned input protocol and never inherit project notes.
 	live          *reviewContext
+	reviewLinks   codemap.ReviewLinks
 	readDecisions func(context.Context, string, int) ([]github.ReviewDecision, error)
 	readMerged    func(context.Context, map[string]bool) (mergedResult, error)
 	// Experimental evaluation profiles. Only the trusted benchmark planner
@@ -362,10 +363,12 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	scope := memory.Scope{Installation: j.Installation, RepositoryID: j.RepositoryID, Repo: j.Repo}
 	req := codemap.Request{Dir: src, CacheDir: rn.Cfg.CacheDir, RepositoryID: j.RepositoryID,
 		Repo: j.Repo, Installation: j.Installation, Base: trusted, Progress: rn.MapProgress}
+	var reviewGraph codemap.ReviewLinks
 	if pr != nil {
 		// Keep the default branch's reusable index separate from other targets.
 		req.Base, req.Head, req.MergeBase = pr.Base.SHA, pr.Head.SHA, mergeBase
 		req.RecentChanges = true
+		req.CaptureReviewLinks = func(g codemap.ReviewLinks) { reviewGraph = g }
 		req.ExcludePattern = func(p string) bool { return IsFixturePath(rn.Cfg.FixturePaths, p) }
 		if pr.Base.Ref != repo.DefaultBranch {
 			req.CacheDir = filepath.Join(dir, "target-cache")
@@ -427,6 +430,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		return finish("partial", "Git returned incomplete change evidence. Check for unsupported paths, symlinks or oversized source. No model work started.")
 	}
 	run := *rn
+	run.Cfg.reviewLinks = reviewGraph
 	// Observe only preparation and pass activity. Publication always
 	// rechecks the original runner's current policy.
 	run.Stage = stage

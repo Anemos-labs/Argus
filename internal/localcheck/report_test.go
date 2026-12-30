@@ -173,6 +173,13 @@ func TestPreviewChoosesScreenedReferencesFromSelectedRevision(t *testing.T) {
 	paths := map[string]string{}
 	for _, s := range staged.Review.Context.Passes[0].Excerpts {
 		paths[s.Path] = s.Kind
+		if s.Path == "shop/price.test.ts" {
+			if s.Reason != "test_link" || !slices.Equal(s.TestRoute, []string{s.Path, "shop/price.ts"}) {
+				t.Fatal("missing test link", s)
+			}
+		} else if len(s.TestRoute) > 0 || s.Kind == "source" && s.Reason != "linked" || s.Kind == "docs" && s.Reason != "text" {
+			t.Fatal("incorrect preview reason", s)
+		}
 		if s.Start < 1 || s.End < s.Start || s.Revision != "" {
 			t.Fatal("invalid line range", s)
 		}

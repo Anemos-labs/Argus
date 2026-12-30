@@ -57,7 +57,7 @@ type workerInput struct {
 // notes may be used. It never grants the model access to the checkout.
 func (cfg Config) forReview(out *Outcome) Config {
 	cfg.Team = cfg.PRWorkerLimit()
-	cfg.live = &reviewContext{}
+	cfg.live = &reviewContext{links: cfg.reviewLinks}
 	if !out.Restricted && !cfg.Restricted {
 		cfg.live.notes = out.Memory.Context
 	}

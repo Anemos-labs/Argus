@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"slices"
 
 	"github.com/anemos-labs/argus/internal/briefing"
 	"github.com/anemos-labs/argus/internal/changes"
@@ -21,15 +22,70 @@ type ContextPreview struct {
 }
 
 type ContextPass struct {
-	Number   int             `json:"number"`
-	Files    int             `json:"files"`
-	Excerpts []briefing.Span `json:"excerpts"`
-	Limited  bool            `json:"limited,omitempty"`
+	Number   int              `json:"number"`
+	Files    int              `json:"files"`
+	Excerpts []ContextExcerpt `json:"excerpts"`
+	Limited  bool             `json:"limited,omitempty"`
 }
 
-// Reuse the local scan instead of building another map. Only direct edges
-// touching this sample can affect focus. The local map may be more complete
-// than the live PR map, which can use a newer base and a smaller sample.
+// ContextExcerpt gives one reason this file qualified for the local
+// preview. Keep this annotation out of provider inputs and live reports.
+type ContextExcerpt struct {
+	briefing.Span
+	Reason    string   `json:"reason,omitempty"`
+	TestRoute []string `json:"testRoute,omitempty"`
+}
+
+func previewExcerpt(span briefing.Span, focus briefing.Focus) ContextExcerpt {
+	excerpt := ContextExcerpt{Span: span}
+	if span.Kind == "changed" || span.Kind == "guidance" {
+		return excerpt
+	}
+	// A direct match can be selected for its call site even when a
+	// popular file has more tests than the path sample can hold.
+	if focus.Links != nil {
+		for _, edit := range focus.Patch.Files {
+			if focus.Links(span.Path, edit.Path) {
+				if span.Kind == "test" {
+					excerpt.Reason = "test_link"
+					excerpt.TestRoute = []string{span.Path, edit.Path}
+				} else {
+					excerpt.Reason = "linked"
+				}
+				return excerpt
+			}
+		}
+	}
+	between := false
+	for _, route := range focus.TestRoutes {
+		if len(route) < 2 {
+			continue
+		}
+		if span.Kind == "test" && route[0] == span.Path &&
+			(len(excerpt.TestRoute) == 0 || len(route) < len(excerpt.TestRoute)) {
+			excerpt.TestRoute = route
+		} else if slices.Contains(route[1:len(route)-1], span.Path) {
+			between = true
+		}
+	}
+	switch {
+	case len(excerpt.TestRoute) > 0:
+		excerpt.Reason = "test_link"
+	case slices.Contains(focus.Neighbors, span.Path):
+		excerpt.Reason = "linked"
+	case between:
+		excerpt.Reason = "between"
+	case slices.Contains(focus.Together, span.Path):
+		excerpt.Reason = "together"
+	default:
+		excerpt.Reason = "text"
+	}
+	return excerpt
+}
+
+// Reuse the local scan for the direct neighbor sample. Calls and test
+// paths use the separate index of the selected revision. The live PR
+// impact report can include a newer base and use a smaller sample.
 func previewLinks(after codemap.ScanReport, sample []changes.Diff) (codemap.Report, bool) {
 	const maxLinks = 512
 	m := codemap.Report{Head: after.Base, Patterns: after.Patterns}
@@ -72,12 +128,12 @@ func previewContext(ctx context.Context, dir, head string, diff changes.Diff, pa
 		return unavailable()
 	}
 	sample := passes[:min(maxPasses, len(passes))]
-	r := reviewContext{}
+	r := reviewContext{links: after.ReviewLinks}
 	r.scope(diff, passes)
 	out := ContextPreview{Passes: []ContextPass{}}
 	m, limited := previewLinks(after, sample)
 	for i, d := range sample {
-		pass := ContextPass{Number: i + 1, Files: len(d.Files), Excerpts: []briefing.Span{}}
+		pass := ContextPass{Number: i + 1, Files: len(d.Files), Excerpts: []ContextExcerpt{}}
 		if d.OmitExcerpts || len(d.Context) > maxEvidenceDiff {
 			out.Passes = append(out.Passes, pass)
 			continue
@@ -90,7 +146,9 @@ func previewContext(ctx context.Context, dir, head string, diff changes.Diff, pa
 		if err != nil {
 			return unavailable()
 		}
-		pass.Excerpts = append(pass.Excerpts, selected.Spans...)
+		for _, span := range selected.Spans {
+			pass.Excerpts = append(pass.Excerpts, previewExcerpt(span, focus))
+		}
 		r.files.add(selected.Spans, 0)
 		pass.Limited = selected.Limited
 		out.Passes = append(out.Passes, pass)

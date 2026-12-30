@@ -32,6 +32,9 @@ type Request struct {
 	SupportingInputs bool              `json:"-"` // opt-in, in-memory offline replay hints
 	RecentChanges    bool              `json:"-"` // count file changes using the verified PR base
 	ExcludePattern   func(string) bool `json:"-"`
+	// Live review only. The callback receives an ephemeral index of the
+	// requested head. Never use the PR overlay when the target has advanced.
+	CaptureReviewLinks func(ReviewLinks) `json:"-"`
 	// Progress is called synchronously during Analyze. Return promptly and
 	// avoid re-entering cache operations from the callback.
 	Progress func(Activity) `json:"-"`
@@ -252,6 +255,20 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		report.Partial = report.Partial || after.partial || report.ParseGaps != 0 || report.Skipped != 0
 		callers := report.impact(delta, before, after)
 		report.selectTests(delta, callers, base.Files, newFiles.files)
+		if req.CaptureReviewLinks != nil && delta.skipped == 0 {
+			if fork == req.Base {
+				req.CaptureReviewLinks(reviewLinks(req.Head, current, base.Files, newFiles.files))
+			} else {
+				// The impact report includes newer target-branch edits. Reuse
+				// identical parsed blobs, but resolve calls on the PR alone.
+				// If unavailable, fall back to ordinary excerpt selection.
+				known := maps.Clone(base.Files)
+				maps.Copy(known, newFiles.files)
+				if head, err := g.revisionSnapshot(ctx, req.Head, &snapshot{Files: known}); err == nil {
+					req.CaptureReviewLinks(reviewLinks(req.Head, head.resolved, head.Files, nil))
+				}
+			}
+		}
 		if req.RecentChanges && fork == req.Base && delta.skipped == 0 && base.Recent != nil {
 			focus, edited := map[string]bool{}, map[string]bool{}
 			for _, d := range delta.files {

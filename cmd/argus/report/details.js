@@ -78,6 +78,15 @@ function sampleLines(c) {
   return c.end>c.start?'Lines '+c.start+'–'+c.end:'Line '+c.start;
 }
 
+// Test suggestions already show their current paths. Keep the pass and
+// line range in the preview without adding another set of identical links.
+function previewRoute(f,c) {
+  if (!c.testRoute) return;
+  const same=paths=>paths.length===c.testRoute.length && paths.every((p,i)=>p===c.testRoute[i]);
+  if (f.pick?.routes.some(same) || !f.pick && f.impact && !f.impact.previous && same(f.impact.route)) return;
+  return c.testRoute;
+}
+
 function details(parent,f,model,data,visit,selection) {
   const {report:r,reasons}=data;
   function path(p) {
@@ -228,19 +237,27 @@ function details(parent,f,model,data,visit,selection) {
   // An excerpt is a candidate for the group, not a dependency claim.
   const others=f.passes?.flatMap(p=>p.outside.map(c=>({...c,pass:p.n}))) || [];
   if (f.context.length || others.length) {
-    const section=block('Review input preview',element('p','','Sampled locations only. The live review may select other context.'));
-    if (f.context.length) list(section,f.context,c=>element('div','line-item','Pass '+c.pass+' · '+(sampleKinds[c.kind]||'Excerpt'),
-      element('small','',sampleLines(c))));
+    const section=block('Review input preview',element('p','','The live review may use different lines.'));
+    function preview(c,jump) {
+      const label='Pass '+c.pass+' · '+(sampleKinds[c.kind]||'Excerpt');
+      const reason=data.previewReasons[c.reason];
+      const detail=sampleLines(c)+(reason?' · '+reason:'');
+      const paths=jump?c.testRoute:previewRoute(f,c);
+      const link=paths && route(paths,'→',p=>p===c.path && jump?jump:path(p));
+      return element('div','line-item',link || jump || label,element('small','',(link || jump?label+' · ':'')+detail));
+    }
+    if (f.context.length) list(section,f.context,c=>preview(c));
     if (others.length) {
       const sources=element('details','context-paths',
         element('summary','',amount(others.length,'excerpt')+' from outside your edits'));
       sources.open=!!f.showContext;
       sources.addEventListener('toggle',()=>{ if (sources.isConnected) f.showContext=sources.open; });
       section.append(sources);
+      if (others.some(c=>c.testRoute)) sources.append(element('p','','Arrows follow file links from a test to an edit. Run the test to check coverage.'));
       list(sources,others,c=>{
         const jump=button(c.path,()=>visit(model.files.get(c.path),'outside'),'text path-link');
         jump.setAttribute('aria-label','Preview '+c.path+' in pass '+c.pass);
-        return element('div','line-item',jump,element('small','','Pass '+c.pass+' · '+sampleKinds[c.kind]+' · '+sampleLines(c)));
+        return preview(c,jump);
       });
     }
   }

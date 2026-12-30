@@ -285,11 +285,16 @@ in the selected revision.
 Context preview  ·  Parallel passes 1/1  ·  6 searchable files
   4 files outside your edits  ·  Code 1  ·  Tests 1  ·  Docs and guides 2
   Edited code    shop/price.ts:1
-  Related code   shop/checkout.ts:1-2
-  Test           tests/price.test.ts:1-2
+  Related code   shop/checkout.ts:1-2  ·  Linked to an edit
+  Test           tests/cart.test.ts:1-2 → shop/checkout.ts → shop/price.ts
   Guidance       shop/AGENTS.md:1-2
-  Documentation  docs/pricing.md:1-2
+  Documentation  docs/pricing.md:1-2  ·  Matching names or words
 ```
+
+The arrows show [how the test connects to the edit](briefing.md#how-argus-finds-tests).
+Here, the test uses the checkout code, which uses the price. The preview
+can also include files that share names or words with the change, or that
+people often edit together. A file link alone can't confirm test coverage.
 
 To see the full sample, run `argus check --staged --html review.html`.
 Open **Context preview** or **Review groups** and choose **Show other
@@ -297,9 +302,10 @@ files**. The list excludes every edited path, even one assigned to a
 different group. Each file appears once.
 
 Open an edited file and expand the excerpts under **Review input preview**
-to see the other files that could accompany it. Select a path to inspect
-the line ranges. **Back** restores your filters. **Save checklist** includes
-the preview ranges for visible files. The report contains no source text.
+to see the other files that could accompany it. Select a file to see its
+line ranges, or follow a test link. **Back** restores your filters.
+**Save checklist** includes the ranges and links for visible files.
+The report contains no source text.
 
 Check the listed ranges if a requirement seems easy to miss. Keep
 [project guidance](briefing.md#project-guidance) near the code it describes
@@ -389,7 +395,7 @@ Treat reports as project data. They include paths and Git IDs.
 | `beforeTree`, `afterTree` | Compared tree IDs. Temporary trees can disappear when the command exits. |
 | `review` | Inventory, pass estimates, up to 100 named omissions and examples of dependency or build changes. The `requirements` key keeps its existing name for compatibility. Absent for a scan or empty comparison. |
 | `review.groups` | Optional parallel plan. Each `passes[].changes` list contains zero-based indices into `changes`. The optional `noExcerpts` reason is `screened` or `size`. Each `links` pair gives caller and dependency indices. `across` counts links crossing passes. `limited` flags an incomplete map or link sample. |
-| `review.context` | Optional search count, limits and sampled passes. Each `excerpts` entry contains a kind, path and line range. Source text stays out of the report. |
+| `review.context` | Optional search count, limits and sampled passes. Each `excerpts` entry contains a kind, path and line range. An optional `reason` gives one match (`linked`, `between`, `test_link`, `together` or `text`). A `testRoute` lists the files from a selected test to one edit. Source text stays out of the report. |
 | `review.context.files` | Distinct paths in the sample. `edited` counts changed paths with extra lines. `source`, `tests` and `docs` count other files. Absent if there was no search. |
 | `followUp` | For `--plan`, the reviewed commit and findings in plan order. The `current` line appears only for `unchanged` and `shifted`. Other states are `edited`, `line_removed`, `path_removed` and `unknown`. |
 | `changes` | Edited paths. For mapped files, `consumers` counts direct callers outside tests. `testDistance` counts links to the nearest test. Absent values mean zero or no known link. Deleted paths use the earlier map. |

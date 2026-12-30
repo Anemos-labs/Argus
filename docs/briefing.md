@@ -26,6 +26,29 @@ which lines a model paid attention to, or whether a test ran. Check
 **Review coverage** to see which changes passed verification. For file
 names and line numbers, [preview the selection locally](local-check.md#preview-review-context).
 
+### How Argus finds tests
+
+Suppose you edit `price.ts`. The cart uses it, and a test checks the cart.
+The test never mentions the price function.
+
+```text
+cart.test.ts → cart.ts → price.ts
+```
+
+Argus can follow those links back to the test. It uses the files in your
+PR, even if the target branch has moved on. It looks for the lines that
+use the changed function and tries to include those lines in the review.
+It also looks for tests that connect several edits. The same limits on
+file access, review size and model requests still apply.
+
+The search follows up to three imports or uses. It skips uncertain links,
+files included only as packaged resources and any path that crosses an
+excluded file. A large graph can reach the search limit. Argus still looks
+for matching names and words when it can't follow a link.
+
+Run `argus check --staged` to [see an example](local-check.md#preview-review-context).
+To see which lines your tests actually ran, [import coverage](test-coverage.md).
+
 ### Search limits
 
 - The searchable set belongs to one review. Argus checks regular, tracked source and document files at the selected commit. It skips symlinks, hidden files, generated paths, configured fixtures, withheld changes, unsupported formats and files rejected by [screening](../internal/briefing/filter.go). No additional checkout or model permission is needed.
