@@ -17,27 +17,28 @@ import (
 // Report is a stable, source-free local result. Head and MergeBase identify
 // real commits. BeforeTree and AfterTree can be ephemeral Git tree IDs.
 type Report struct {
-	Version    int                     `json:"version"`
-	Scope      Scope                   `json:"scope"`
-	Head       string                  `json:"head,omitempty"`
-	MergeBase  string                  `json:"mergeBase,omitempty"`
-	BeforeTree string                  `json:"beforeTree"`
-	AfterTree  string                  `json:"afterTree"`
-	Review     *review.ChangePreview   `json:"review,omitempty"`
-	FollowUp   *FollowUpReport         `json:"followUp,omitempty"`
-	Coverage   *testcoverage.Report    `json:"coverage,omitempty"`
-	Gaps       bool                    `json:"gaps"`
-	Filtered   int                     `json:"filtered,omitempty"`
-	Changes    []Change                `json:"changes"`
-	Map        *MapStats               `json:"map,omitempty"`
-	Files      []codemap.ScanFile      `json:"files,omitempty"`
-	Patterns   *codemap.ChangePatterns `json:"patterns,omitempty"`
-	Depth      int                     `json:"depth,omitempty"`
-	Tests      []Impact                `json:"tests"`
-	TestPlan   *TestPlan               `json:"testPlan,omitempty"`
-	Callers    []Impact                `json:"callers"`
-	Checks     []Check                 `json:"checks"`
-	Comparison *Comparison             `json:"comparison,omitempty"`
+	Version        int                     `json:"version"`
+	Scope          Scope                   `json:"scope"`
+	Head           string                  `json:"head,omitempty"`
+	MergeBase      string                  `json:"mergeBase,omitempty"`
+	BeforeTree     string                  `json:"beforeTree"`
+	AfterTree      string                  `json:"afterTree"`
+	Review         *review.ChangePreview   `json:"review,omitempty"`
+	FollowUp       *FollowUpReport         `json:"followUp,omitempty"`
+	Coverage       *testcoverage.Report    `json:"coverage,omitempty"`
+	Gaps           bool                    `json:"gaps"`
+	Filtered       int                     `json:"filtered,omitempty"`
+	Changes        []Change                `json:"changes"`
+	Map            *MapStats               `json:"map,omitempty"`
+	Files          []codemap.ScanFile      `json:"files,omitempty"`
+	TestPriorities []int                   `json:"testPriorities,omitempty"`
+	Patterns       *codemap.ChangePatterns `json:"patterns,omitempty"`
+	Depth          int                     `json:"depth,omitempty"`
+	Tests          []Impact                `json:"tests"`
+	TestPlan       *TestPlan               `json:"testPlan,omitempty"`
+	Callers        []Impact                `json:"callers"`
+	Checks         []Check                 `json:"checks"`
+	Comparison     *Comparison             `json:"comparison,omitempty"`
 }
 
 type MapStats struct {
@@ -88,9 +89,6 @@ type Check struct {
 var safeRef = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_./~^-]{0,254}$`)
 
 func (req Request) validate() error {
-	if req.TestsOnly && req.Scope == Scan {
-		return errRef
-	}
 	if req.Scope == FollowUp || req.Plan != nil {
 		if req.Scope != FollowUp || req.Ref != "" || !req.Plan.Valid() {
 			return errPlan
@@ -188,7 +186,7 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 			return r, nil
 		}
 	}
-	if !req.TestsOnly && anchor != "" && (targets == nil || len(targets) > 0 && diff.InventoryComplete) {
+	if (!req.TestsOnly || req.Scope == Scan) && anchor != "" && (targets == nil || len(targets) > 0 && diff.InventoryComplete) {
 		// Only the original checkout knows the shallow boundary. Even
 		// shared object stores can hold commits hidden from this branch.
 		history, cancel := context.WithTimeout(ctx, 3*time.Second)

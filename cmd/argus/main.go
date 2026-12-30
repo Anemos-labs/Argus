@@ -27,6 +27,7 @@ const help = `Argus  ·  Local review tools
   argus check --base main      Commits on this branch since it split from main
   argus check --plan plan.json Follow selected findings from a saved fix plan
   argus scan                   Maintenance checks on the entire HEAD revision
+  argus scan --tests           Where to check or extend tests first
   argus scan --base main       Compare the full scan with the branch point
   argus demo                   Explore a sample review in your browser
 
@@ -111,12 +112,12 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		base = s
 		return nil
 	})
+	options.BoolVar(&testsOnly, "tests", false, "")
 	if args[0] == "check" {
 		options.BoolVar(&staged, "staged", false, "")
 		options.BoolVar(&unstaged, "unstaged", false, "")
 		options.StringVar(&plan, "plan", "", "")
 		options.BoolVar(&failGaps, "fail-on-gaps", false, "")
-		options.BoolVar(&testsOnly, "tests", false, "")
 	}
 	err := options.Parse(args[1:])
 	if err == flag.ErrHelp {
@@ -136,7 +137,7 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		return fail("Invalid options. Run argus --help for examples.")
 	}
 	if testsOnly && (*asJSON || htmlFile != "") {
-		return fail("Use --tests for terminal output. HTML and JSON already include the test order.")
+		return fail("Use --tests for terminal output. HTML and JSON already include test suggestions.")
 	}
 	if *asJSON && htmlFile != "" {
 		return fail("Choose one output format, --html or --json.")

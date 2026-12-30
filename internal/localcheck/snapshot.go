@@ -30,8 +30,8 @@ type Request struct {
 	Ref      string
 	Plan     *review.FixPlan
 	Coverage []string
-	// TestsOnly skips optional history and review context for the
-	// focused terminal view. Inventory and coverage checks still run.
+	// TestsOnly skips optional history and review context for checks.
+	// Whole scans need the history to order test priorities.
 	TestsOnly bool
 }
 

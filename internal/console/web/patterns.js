@@ -52,6 +52,16 @@ export function scanHistory(report) {
     edits.set(id,f.edits);
     together.set(id,[]);
   }
+  // A whole scan includes eligible edit counts beyond the smaller list
+  // of co-change suggestions. Keep older snapshots usable too.
+  for (const [id,file] of report.files.entries()) {
+    const n=file.recentEdits;
+    if (n===undefined) continue;
+    if (!Number.isInteger(n) || n<3 || n>p.compared-p.broad ||
+        edits.has(id) && n!==edits.get(id)) return null;
+    edits.set(id,n);
+    together.set(id,[]);
+  }
   const order=[...edits.keys()].sort((a,b)=>edits.get(b)-edits.get(a) || a-b);
   for (const {file,other,shared} of p.together) {
     const a=ids.get(file.path), b=ids.get(other.path);

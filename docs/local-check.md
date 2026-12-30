@@ -22,6 +22,7 @@ Run one command from anywhere in the project worktree.
 | What I would open a PR for | `argus check --base origin/main` | Local merge base to HEAD, excluding uncommitted edits |
 | What changed since a finding | `argus check --plan plan.json` | Reviewed commit to tracked working files, including later commits |
 | Existing maintenance work | `argus scan` | The whole committed HEAD tree |
+| Where to extend tests | `argus scan --tests` | Test priorities for committed HEAD, including available edit history |
 | Test links and maintenance groups that changed on my branch | `argus scan --base main` | Full scans of the common ancestor and HEAD |
 
 New files appear after `git add`. A file marked with `git add -N` appears
@@ -87,6 +88,40 @@ its links, then **Save checklist** for a copy in that order. **Tests to try**
 keeps the other candidates. **No nearby test** shows unmatched paths.
 The summary stays hidden for a single match with no alternatives or a
 change entirely outside the map.
+
+## Find where to add tests
+
+Use `argus scan --tests` to find files that deserve a closer look across
+the repository. Add a [coverage report](test-coverage.md) from the same
+commit to see where the suite missed code. Add `--base main` to include
+files that lost a test link since your branch split from main.
+
+```sh
+argus scan --tests
+argus scan --tests --base main --coverage coverage.xml
+argus scan --base main --coverage coverage.xml --html testing.html
+```
+
+For example, suppose an order test imports the tax calculation, but
+never reaches its rounding branch. A second file lost a test when the PR
+deleted a checkout test. The scan can show both.
+
+```text
+Where to check tests first (2)
+  1. tax.ts  ·  Missed line 17  ·  3 recent edits
+     Check assertions  ·  order.test.ts → tax.ts
+  2. price.ts  ·  Lost test link  ·  No matching measurement
+     Earlier test path  ·  checkout.test.ts → price.ts
+```
+
+Try the rounding case first. Then check whether a replacement test still
+exercises the price calculation. A lost link alone cannot answer that.
+
+A regular scan previews three priorities. `--tests` shows the first eight
+with suggested next steps. Open **Test priorities** in the HTML report
+to inspect the [full order](repository-scan.md#where-to-add-tests-first)
+and **Save checklist** to keep the filtered list in that order. The scan
+uses edit history when available. Neither command runs tests.
 
 ## Open an offline report
 
@@ -316,8 +351,9 @@ argus scan --json
 
 `--json` writes one versioned object to standard output. Errors go to
 standard error. The default text view limits long sections to eight entries.
-The focused `--tests` view shows the complete test list. Use it separately
-from `--html` or `--json`, which already include the suggested order.
+`check --tests` shows the complete candidate test list. `scan --tests`
+focuses on the first eight files to check. Use these options separately
+from `--html` or `--json`, which include the full suggested order.
 JSON includes all results within the [analysis limits](briefing.md).
 Treat reports as project data. They include paths and Git IDs.
 
@@ -337,6 +373,7 @@ Treat reports as project data. They include paths and Git IDs.
 | `testPlan.first` | Ordered subset of current tests. Each entry has a `path` and one of the shortest `routes` to each assigned file. A one-element route marks a targeted test itself. |
 | `testPlan.unlinked`, `testPlan.limited` | Unmatched paths with a reason of `removed`, `outside_map`, `no_link` or `too_far` (with `distance`). The optional limit flag indicates reduced choice between nearest tests. |
 | `map`, `files` | Map coverage and limits. A full scan includes eligible files. Each `callers` index in a file points to a zero-based position in that list. |
+| `testPriorities`, `files[].recentEdits` | A scan's ranked list of zero-based `files` indices, omitted when empty. An edit count is present for files with at least three edits in the sample. |
 | `checks[].members` | For scan loops, every member as a zero-based `files` index. The example route uses `path` and `related`. |
 | `checks[].status` | In `scan --base`, `new`, `changed` or `same` for each current group. |
 | `comparison.before`, `comparison.earlier` | Branch point map counts and any changed or missing groups. Each group's `current` indices point into `checks`, starting at zero. An absent list means earlier only. |

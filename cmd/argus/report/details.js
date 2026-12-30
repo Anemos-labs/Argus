@@ -140,6 +140,7 @@ function details(parent,f,model,data,visit,selection) {
   if (f.source?.test || f.role==='tests') roles.push('Test');
   if (f.role==='callers') roles.push('Caller');
   if (f.findings.length) roles.push('Fix plan');
+  if (f.testRank) roles.push('Test priority '+f.testRank+' of '+r.testPriorities.length);
   if (model.scan && !roles.length) roles.push('Indexed file');
   if (!roles.length) roles.push('Related path');
   parent.append(element('p','kicker',roles.join('  ·  ')),element('h2','',f.path));
@@ -147,6 +148,7 @@ function details(parent,f,model,data,visit,selection) {
   if (src && (model.scan || src.mapped)) {
     const facts=[amount(src.consumers||0,'non-test caller')];
     if (model.scan) facts.push(amount(src.dependencies,'dependency','dependencies'));
+    if (f.testRank && f.edits) facts.push(amount(f.edits,'recent edit'));
     if (!src.test) facts.push(src.testDistance===1?'Direct test link':src.testDistance?
       'Nearest test is '+amount(src.testDistance,'link')+' away':'No static test link');
     parent.append(element('p','',(src.deleted?'Before removal · ':'')+facts.join('  ·  ')));
@@ -164,6 +166,12 @@ function details(parent,f,model,data,visit,selection) {
   if (f.findings.length) {
     const section=block('Findings to recheck',element('p','','Verify the behavior. A line edit alone cannot confirm a fix.'));
     list(section,f.findings,findingState);
+  }
+  if (f.testRank) {
+    const next=testAction(f);
+    const prompt=element('div','test-advice',element('strong','',testSignal(f)),element('p','',next.text));
+    if (next.path) prompt.append(path(next.path));
+    parent.append(prompt);
   }
   comparisonDetails(f,model,block,route);
   if (f.measurement) coverageDetail(f.measurement,block);

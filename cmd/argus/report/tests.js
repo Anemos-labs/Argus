@@ -28,7 +28,45 @@ function testGapReason(gap) {
   }
 }
 
+function testSignal(f) {
+  if (f.missed) return 'Missed';
+  if (f.lost) return 'Lost test link';
+  return f.source.testDistance?'Distant test':'No test link';
+}
+
+function testAction(f) {
+  if (f.lost) return {text:'Check the earlier test path. Verify the same behavior still runs at HEAD.'};
+  if (f.source.testDistance) return {text:f.missed?
+    'Check the missed locations. Extend a linked test to exercise the behavior.':
+    'Follow the nearest test path and check what its assertions exercise.'};
+  const pair=f.pairs.find(p=>p.file.path===f.path && p.other.test);
+  if (pair) return {text:'Inspect this test. It changed alongside this file '+amount(pair.shared,'time')+'.',path:pair.other.path};
+  if (f.callers.length) return {text:'Check the behavior through this caller.',path:f.callers[0].path};
+  return {text:'Look for tests outside the map before adding a case.'};
+}
+
+function viewTests(id,label,choose) {
+  const item=button(label,()=>{
+    choose(id);
+    const selected=document.querySelector('#list [aria-current]');
+    selected?.focus({preventScroll:true});
+    selected?.scrollIntoView({block:'nearest'});
+  });
+  item.dataset.group=id;
+  return item;
+}
+
 function testOverview(parent,r,choose) {
+  if (r.testPriorities?.length) {
+    const order=[r.coverage && 'measured misses',r.comparison && 'lost test links',
+      'shared or often edited files with no test within three links'].filter(Boolean);
+    const note='Check '+order.join(', then ')+'. Ties use recent edits, callers and path.';
+    parent.setAttribute('aria-label','Test priorities');
+    parent.append(element('div','plan-copy',element('h2','','Where to check tests first'),element('p','',note)),
+      element('div','plan-actions',viewTests('priorities','Test priorities · '+r.testPriorities.length,choose)));
+    parent.hidden=false;
+    return;
+  }
   const plan=r.testPlan;
   if (!plan) return;
   const first=plan.first.length, other=plan.unlinked.length;
@@ -45,18 +83,8 @@ function testOverview(parent,r,choose) {
   const copy=element('div','plan-copy',element('h2','',title),element('p','',note));
   if (plan.limited) copy.append(element('small','warning','The search reached its limit. Some equally near tests were left out of the ranking.'));
   const actions=element('div','plan-actions');
-  function filter(id,label) {
-    const item=button(label,()=>{
-      choose(id);
-      const selected=document.querySelector('#list [aria-current]');
-      selected?.focus({preventScroll:true});
-      selected?.scrollIntoView({block:'nearest'});
-    });
-    item.dataset.group=id;
-    actions.append(item);
-  }
-  if (first) filter('first','View test order');
-  if (other) filter('unlinked',amount(other,'unmatched path'));
+  if (first) actions.append(viewTests('first','View test order',choose));
+  if (other) actions.append(viewTests('unlinked',amount(other,'unmatched path'),choose));
   parent.append(copy,actions);
   parent.hidden=false;
 }
@@ -77,6 +105,15 @@ function testDetails(f,r,block,pathList,route) {
 
 function testChecklist(f,r) {
   const lines=[];
+  if (f.testRank) {
+    const next=testAction(f);
+    lines.push('    Test priority '+f.testRank+' of '+r.testPriorities.length+' · '+testSignal(f)+
+      (f.edits?' · '+amount(f.edits,'recent edit'):'')+' · '+amount(f.source.consumers,'direct caller'));
+    lines.push('    '+next.text+(next.path?' '+next.path:''));
+    // Keep the full checklist linear, even for a long chain of imports.
+    if (f.source.testDistance>6) lines.push('    Nearest test in '+amount(f.source.testDistance,'link'));
+    else if (f.source.testDistance) lines.push('    Nearest test · '+nearestTestPath(r.files,f.source).join(' → '));
+  }
   if (f.pick) {
     const {rank,self,routes}=f.pick;
     lines.push('    Suggested order · '+rank+' of '+r.testPlan.first.length+(self?(r.followUp?' · Test in plan':' · Changed test'):''));

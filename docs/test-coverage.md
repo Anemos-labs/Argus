@@ -25,6 +25,11 @@ committed files. Argus cannot verify which revision produced a report.
 
 ## Read the results
 
+Looking for a starting point across the repository? Run
+`argus scan --tests --coverage coverage.xml` to prioritize recorded misses.
+You can also [open a local scan in the console](repository-scan.md#use-local-test-results).
+The console checks the commit and reads the file in your browser.
+
 Open the [offline report](local-check.md#open-an-offline-report) and choose
 **Files with misses**. Follow **Tests to try** to inspect a test, change it
 and rerun your suite. The checklist includes the missed locations for the

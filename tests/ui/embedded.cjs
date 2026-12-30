@@ -712,3 +712,48 @@ test('test order distinguishes edits outside the map from old routes and support
   await group.selectOption('tests');
   await details.getByRole('heading',{name:'Route in the previous revision'}).waitFor();
 });
+
+test('repository test priorities put execution before history and carry focused next steps into the offline checklist',async t=>{
+  const {page,git,open,write,group,button,details}=await reportFixture(t);
+  write('order.ts','export const order=0\n');
+  write('order.test.ts',"import './order'\n");
+  git('add','.');git('commit','-qm','Test order');
+  for(const value of [1,2,3]) {
+    write('badge.ts','export const number='+value+'\n');
+    write('theme.test.ts','export const current='+value+'\n');
+    write('status.ts','export const code='+value+'\n');
+    git('add','.');git('commit','-qm','Change display');
+  }
+  git('rm','order.test.ts');git('commit','-qm','Drop a test link');
+  write('coverage.info','SF:price.ts\nDA:1,0\nend_of_record\nSF:status.ts\nDA:1,2\nend_of_record\n');
+  await open('scan','--base','HEAD~1','--coverage','coverage.info');
+  await button('Test priorities · 3').press('Enter');
+  assert.equal(await group.inputValue(),'priorities');
+  assert.deepEqual(await page.locator('#list .filename').allTextContents(),['price.ts','order.ts','badge.ts']);
+  assert.match(await details.innerText(),/Test priority 1 of 3/i);
+  await details.getByText(/Extend a linked test/).waitFor();
+  await details.getByRole('button',{name:'cart.test.ts'}).click();
+  await button('Back to price.ts').click();
+  assert.equal(await group.inputValue(),'priorities');
+  await button('order.ts, Lost test link').click();
+  await details.getByText(/Check the earlier test path/).waitFor();
+  await button('badge.ts, No test link').click();
+  await details.getByText(/It changed alongside this file 3 times/).waitFor();
+  await details.locator('.test-advice').getByRole('button',{name:'theme.test.ts'}).click();
+  await button('Back to badge.ts').click();
+  const download=page.waitForEvent('download');
+  await button('Save checklist').click();
+  const text=readFileSync(await (await download).path(),'utf8');
+  for (const phrase of ['Test priority 1 of 3 · Missed','Nearest test · cart.test.ts → cart.ts → price.ts',
+    'Test priority 2 of 3 · Lost test link','Test priority 3 of 3 · No test link · 3 recent edits','theme.test.ts']) {
+    assert.ok(text.includes(phrase),phrase+' missing from '+text);
+  }
+  assert.doesNotMatch(text,/status\.ts/);
+  for (const width of [1150,830,450,320]) {
+    await page.setViewportSize({width,height:740});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  }
+  await page.getByLabel('Filter paths').fill('order');
+  assert.equal(await page.locator('#list .file').count(),1);
+  await details.getByText(/Test priority 2 of 3/).waitFor();
+});

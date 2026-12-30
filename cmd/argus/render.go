@@ -276,6 +276,12 @@ func renderText(r localcheck.Report, testsOnly bool) string {
 		preview(&b, r)
 	} else {
 		fmt.Fprintf(&b, "  ·  %s  ·  %s\n", count(r.Map.Files, "file"), count(r.Map.Tests, "test file"))
+		if testsOnly {
+			measurementTotals(&b, r.Coverage, true)
+			testPriorities(&b, r, true)
+			return b.String()
+		}
+		testPriorities(&b, r, false)
 	}
 	checks := r.Checks
 	if r.Comparison != nil {

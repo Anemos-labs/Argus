@@ -13,7 +13,11 @@ function indexReport(report) {
   }
   const scan=report.scope==='scan';
   const inventory=report.files || [];
-  for (const f of inventory) file(f.path).source=f;
+  for (const f of inventory) {
+    const row=file(f.path);
+    row.source=f;
+    row.edits=f.recentEdits;
+  }
   for (const f of inventory) {
     const target=file(f.path);
     for (const i of f.callers || []) {
@@ -83,6 +87,12 @@ function indexReport(report) {
     group('unmeasured','Without data',all.filter(f=>f.measurement && f.measurement.state!=='measured'));
   }
   if (scan) {
+    const priorities=(report.testPriorities || []).map((i,rank)=>{
+      const row=file(inventory[i].path);
+      row.testRank=rank+1;
+      return row;
+    });
+    group('priorities','Test priorities',priorities);
     group('shared','Shared files',all.filter(f=>f.source?.consumers).sort(shared));
     group('tests','Test files',all.filter(f=>f.source?.test));
     group('loops','Import loops',all.filter(f=>f.checks.some(c=>c.kind==='import_cycle')));

@@ -1,6 +1,6 @@
 import {h,button} from './ui.js';
 
-function commandLine(command,label,status) {
+export function commandLine(command,label,status) {
   const code=h('code','',command);
   const copy=button(label,async()=>{
     status.textContent='';
@@ -35,7 +35,9 @@ export function localReport(kind='check',filename='') {
       commandLine(command+' --html '+output,'Copy command',status),
       scan ? [
         h('p','','Compare checks and test links since the branch split from ',h('code','','main'),'. Replace main with your local base branch.'),
-        commandLine('argus scan --base main --html branch.html','Copy comparison',status)
+        commandLine('argus scan --base main --html branch.html','Copy comparison',status),
+        h('p','','To decide where to add or extend tests, start with test priorities.'),
+        commandLine('argus scan --tests','Copy test command',status)
       ] : [
         h('p','','To see which tests to run first in the terminal, use this command. It runs no tests.'),
         commandLine(command+' --tests','Copy test command',status)

@@ -24,6 +24,19 @@ export function changePlan(files, selected, depth) {
 export const sharedWithoutTest = (file, depth, minimum) =>
   !file.test && file.consumers>=minimum && (!file.testDistance || file.testDistance>depth);
 
+// The saved scan owns the graph and static order. A local report can
+// only put measured misses first and remove rows with recorded hits.
+export function testPriorities(report,history,measurements) {
+  const {files}=report;
+  // Earlier service versions only returned caller counts.
+  const rows=report.testPriorities || fileOrder(files).filter(i=>sharedWithoutTest(files[i],3,3));
+  if (!measurements) return rows;
+  const edits=i=>history?.edits.get(i) || 0;
+  const first=measurements.misses.slice().sort((a,b)=>edits(b)-edits(a) ||
+    files[b].consumers-files[a].consumers || a-b);
+  return [...first,...rows.filter(i=>!measurements.data.has(i))];
+}
+
 // A test distance is measured on this exact filtered graph. Walk strictly
 // downhill, including across cycles. Never use an unlinked file as a test.
 export function nearestTest(files,id) {

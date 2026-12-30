@@ -28,6 +28,7 @@ Run `go install ./cmd/argus` from this checkout. Then run any of these commands 
 | Review committed changes since branching from main | `argus check --base main` |
 | [Recheck findings](docs/local-check.md#follow-up-on-review-findings) after a fix | `argus check --plan plan.json` |
 | Explore import loops, copies, test paths and [files often edited together](docs/repository-scan.md#find-files-that-change-together) | `argus scan --html scan.html` |
+| Decide [where to add tests first](docs/local-check.md#find-where-to-add-tests) across the repository | `argus scan --tests` |
 | [Compare scans](docs/local-check.md#compare-scans-across-a-branch) to see which groups changed and which files lost a test link | `argus scan --base main --html branch.html` |
 
 Open the HTML report in a browser. Choose a new filename for each snapshot. Keep it private because it includes paths and Git IDs.
