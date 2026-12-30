@@ -439,3 +439,23 @@ test('the sample queue has distinct commits and a report to try the filters with
   assert.equal(await page.locator('#saved-findings li:visible').count(),3);
   assert.deepEqual(calls,[]);
 });
+
+test('a paused project with a missing provider shows both blockers while maps need no provider',async t=>{
+  const state=fixture();
+  state.projects=[state.projects[0]];
+  state.projects[0].enabled=false;
+  state.system.engine=false;
+  const {page,calls}=await session(t,{state});
+  await page.getByText(/All projects are paused/).waitFor();
+  await page.locator('main .note').getByText(/Astra is unavailable/).waitFor();
+  const hint=async()=>page.locator('.disabled-control').filter({has:role(page,'Run review')}).getAttribute('title');
+  assert.match(await hint(),/Enable a project.*provider is unavailable/);
+  await navigate(page,'projects/p1');
+  assert.match(await hint(),/Enable this project.*provider is unavailable/);
+  await navigate(page,'map/p1');
+  assert.match(await page.locator('.disabled-control').filter({has:role(page,'Build code map')}).getAttribute('title'),/^Enable this project in its review settings first\.$/);
+  state.projects[0].enabled=true;
+  await refresh(page);
+  assert.ok(await role(page,'Build code map').isEnabled());
+  assert.deepEqual(calls,[]);
+});

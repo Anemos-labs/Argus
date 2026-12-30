@@ -241,7 +241,7 @@ function interruptedReview(ctx,runs) {
     anchor('reviews/'+encodeURIComponent(latest.id), [failed ? 'Inspect failure' : 'Inspect coverage',icon('arrow',15)],'button primary'));
 }
 
-function firstReview(ctx) {
+function firstReview(ctx,control) {
   const {offline, github, modelPause} = ctx.system;
   const enabled = ctx.projects.some(p=>p.enabled);
   const help = offline || !github ? 'Check the GitHub connection in Settings to load open pull requests.' :
@@ -252,7 +252,7 @@ function firstReview(ctx) {
       'Pick an open PR and check the commits before you start. Eligible private reviews can post comments on GitHub.';
   return h('section',{class:'panel first-review','aria-labelledby':'first-title'},
     h('div','first-copy',h('h2',{id:'first-title'},'Review a pull request'),h('p','',help),
-      actions(runControl(ctx))),
+      actions(control)),
     svg('svg',{viewBox:'0 0 190 150','aria-hidden':true,fill:'none',stroke:'currentColor','stroke-width':2},
       svg('path',{d:'M0 106h190M35 106C70 106 58 44 94 44h96',stroke:'var(--control)'}),
       svg('path',{d:'M117 44c35 0 21 62 58 62',stroke:'var(--mint)','stroke-dasharray':'5 5'}),
@@ -262,8 +262,8 @@ function firstReview(ctx) {
       svg('circle',{cx:110,cy:44,r:7})));
 }
 
-function workQueue(ctx,latest,first) {
-  const queue = first ? firstReview(ctx) : safeguardsOverview(ctx,latest);
+function workQueue(ctx,latest,initialControl) {
+  const queue = initialControl ? firstReview(ctx,initialControl) : safeguardsOverview(ctx,latest);
   const projects = h('div','overview-projects',delivery(ctx),memoryAttention(ctx));
   if (queue) return h('div','work-queue',queue,projects);
   return projects;
@@ -276,7 +276,7 @@ export function overview(ctx) {
   ctx.view.revalidateAt = period.until;
   const latest = latestReviews(ctx);
   const current = ctx.system.pullStatus === true && new Set(latest.map(item=>item.run));
-  const first = !ctx.demo && ctx.projects.length>0 && !ctx.runs.some(run=>run.number);
+  const first = !ctx.demo && ctx.projects.length>0 && !ctx.runs.length;
   // The snapshot is newest first. Keep maps and a single review per current
   // PR here, but count every review in the selected activity period.
   const recent = current ? ctx.runs.filter(run=>!run.number || current.has(run)) : ctx.runs;
@@ -302,6 +302,7 @@ export function overview(ctx) {
   ],'pipeline-stat');
   const live = liveActivity(ctx);
   const stopped = !live && interruptedReview(ctx,recent);
+  const start = runControl(ctx,undefined,false,stopped || live ? 'outline' : 'primary');
   const range = select('Date range',reviewRanges,days,event=>{
     const days = event.target.value;
     history.replaceState(null,'','#/overview?days='+days);
@@ -309,10 +310,10 @@ export function overview(ctx) {
   });
   return [
     heading('Review overview',(ctx.scope || 'All organizations')+' · '+plural(ctx.projects.length,'project'),
-      !first && runControl(ctx,undefined,false,stopped || live ? 'outline' : 'primary')),
+      !first && start),
     reviewNotice(ctx),
     live || stopped,
-    workQueue(ctx,latest,first),
+    workQueue(ctx,latest,first && start),
     !first && h('section',{class:'panel review-activity','aria-label':'Review activity'},
       h('div','panel-top',h('div','stack',h('h2','','Review activity'),
         current && h('small','','Includes closed PRs and earlier revisions.')),h('div','actions',

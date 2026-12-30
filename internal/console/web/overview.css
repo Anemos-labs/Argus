@@ -249,3 +249,4 @@
   .pool-status {gap:6px;flex-wrap:wrap}
   .pool-status progress {flex:1 0 100%;order:3}
 }
+.first-copy .disabled-control .explanation {top:auto;bottom:calc(100% + 6px);left:0;right:auto}
