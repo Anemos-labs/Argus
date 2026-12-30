@@ -1,6 +1,6 @@
 import {h, svg, icon, anchor, button, actions, panel, heading, note, badge, select, muted, fmt, duration, relative} from './ui.js';
 import {connectButton, runControl, reviewNotice, reviewerAvailable} from './projects.js';
-import {automaticUsage, projectDelivery} from './automation.js';
+import {automaticUsage, projectDelivery, providerChanging} from './automation.js';
 import {registrationButton} from './registration.js';
 import {serviceStatus} from './readiness.js';
 import {reviewTable, reviewRanges, reviewPeriod, reviewsPath, measuredTokens, reportedCost} from './reviews.js';
@@ -213,6 +213,7 @@ function firstReview(ctx,control) {
   const help = offline || !github ? 'Check the GitHub connection in Settings to load open pull requests.' :
     !enabled ? ['All projects are paused. Enable a project in ',anchor('projects','Projects','text-link'),' to review a pull request.'] :
     modelPause?.paused ? 'Review requests are on hold while model work is paused.' :
+    providerChanging(ctx.system) ? 'You can start your first review once provider setup finishes.' :
     !ctx.projects.some(p=>p.enabled && reviewerAvailable(ctx.system,p)) ?
       'Connect the provider selected in your project settings to start a review.' :
       'Choose an open PR to check the commits and publication settings. Reviews use your provider plan or credits and can post comments on GitHub.';

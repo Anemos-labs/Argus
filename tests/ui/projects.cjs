@@ -120,12 +120,39 @@ test('project directory filters stay inside the chosen organization and reset wh
   await page.goBack();
   await search.waitFor();
   assert.equal(await search.inputValue(),'lyra');
+  await page.goForward();
+  await page.getByRole('heading',{name:'Lyra/merchant'}).waitFor();
+  await page.goBack();
+  await search.waitFor();
+  assert.equal(await search.inputValue(),'lyra');
   await page.getByLabel('Organization').selectOption('Atlas');
   assert.equal(await search.inputValue(),'');
   await search.fill('lyra');
   await page.getByText('No matching projects').waitFor();
   await role(page,'Clear filters').click();
   assert.deepEqual(await page.locator('.projects-table .row-link').allTextContents(),['Atlas/client']);
+  assert.deepEqual(calls,[]);
+});
+
+test('project directory distinguishes a provider change from ongoing reviews',async t=>{
+  const state=fixture();
+  state.system.providerSetup={managed:true,revision:'test',busy:true,phase:'busy',chatgpt:true,heimdallm:false};
+  state.system.runtime='file-only';
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'projects');
+  assert.equal(await role(page,'Review').count(),0);
+  await link(page,'Check progress').waitFor();
+  await link(page,'Lyra/merchant').click();
+  assert.equal(await role(page,'Run review').isDisabled(),true);
+  await navigate(page,'projects');
+  state.system.providerSetup.phase='idle';
+  await poll(page);
+  await role(page,'Review').first().waitFor();
+  assert.equal(await role(page,'Review').count(),2);
+  state.system.github=false;
+  await poll(page);
+  await page.getByText('GitHub unavailable',{exact:true}).first().waitFor();
+  assert.equal(await role(page,'Review').count(),0);
   assert.deepEqual(calls,[]);
 });
 

@@ -514,7 +514,10 @@ function render(navigated = false) {
   }
 }
 
-window.addEventListener('hashchange', () => {
+window.addEventListener('hashchange', event => {
+  // History traversal has no link click. Keep the directory for a direct
+  // trip into a project, including Forward after returning with Back.
+  const priorDirectory = event.oldURL?.endsWith('#/projects') && view.directory;
   view = {};
   const {queue,list,directory} = navigationState;
   const path = location.hash.slice(2) || 'overview';
@@ -524,7 +527,7 @@ window.addEventListener('hashchange', () => {
   if (fromDirectory) view.directory = directory.options;
   if (fromQueue) view.triage = {...queue.options,restore:queue.id};
   if (fromList) view = {query:list.query,index:list.index,restore:list.id};
-  if (directory && path===directory.path) navigationState = {directory};
+  if (priorDirectory && /^projects\/[^/?]+$/.test(path)) navigationState = {directory:{path,options:priorDirectory}};
   else if (directory || !path.startsWith('reviews/') || (list && path!=='reviews/'+encodeURIComponent(list.id))) navigationState = {};
   render(true);
   if (fromDirectory) {

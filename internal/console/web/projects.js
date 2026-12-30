@@ -6,7 +6,7 @@ import {pullPicker} from './pullpicker.js';
 import {previewReview, validFixturePaths} from './revision.js';
 import {setup, registrationButton} from './registration.js';
 import {managedProviders, providerAction} from './providers.js';
-import {reviewerAvailable, automationFields, readAutomation, automaticUsage, automaticQuotaLabel, commandStatus, startUsage, mapStatus} from './automation.js';
+import {providerChanging, reviewerAvailable, automationFields, readAutomation, automaticUsage, automaticQuotaLabel, commandStatus, startUsage, mapStatus} from './automation.js';
 import {ruleEditor, readRules} from './rules.js';
 import {depthGuide, dismissPolicy, policyPreview, reviewModes, savedMode, sectionNavigation, validModelID, validRoster,
   thresholdOf, strictGate} from './policy.js';
@@ -61,6 +61,8 @@ export function reviewNotice(ctx, project) {
     anchor('settings','View GitHub settings','text-link')],'amber');
   const {choices,available} = reviewTargets(ctx,project);
   if (s.modelPause?.paused || available) return null;
+  if (providerChanging(s)) return note(['Wait for provider setup to finish before starting another review. ',
+    anchor('settings/providers','Check progress','text-link')],'amber');
   const providers = new Set(choices.map(p => p.models?.length ? 'heimdallm' : 'astra'));
   return note(providerHelp(ctx,providers.size === 1 ? [...providers][0] : ''),'amber');
 }
@@ -280,6 +282,7 @@ export function blocked(ctx, action, project) {
   if (ctx.system.offline) return 'This deployment is offline. GitHub actions are unavailable.';
   if (!ctx.system.github) return ctx.system.setupLocked ? 'GitHub access is managed externally. See Settings.' :
     'Connect a GitHub App in Settings first.';
+  if (action==='review' && providerChanging(ctx.system)) return 'Provider setup in progress. Check Settings.';
   const {paused,available} = reviewTargets(ctx,project);
   const reasons = [];
   if (paused) reasons.push(project ? 'Enable this project in its review settings first.' : 'Enable a project in Projects first.');

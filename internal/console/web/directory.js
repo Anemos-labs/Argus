@@ -70,11 +70,6 @@ export function projectDirectory(ctx,row) {
       table(['Repository','Reviews','Policy','Context','Actions'],rows.map(row),'projects-table') :
       empty('search','No matching projects','Try another repository name or clear the filters.'));
   }
-  list.addEventListener('click',event=>{
-    const link=event.target.closest('a[href^="#/projects/"]');
-    if (!link || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-    ctx.navigationState.directory={path:link.hash.slice(2),options:{...ctx.view.directory}};
-  });
   render();
   const directory=panel(count,clear,controls,list);
   directory.classList.add('project-directory');

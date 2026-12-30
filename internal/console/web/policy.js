@@ -1,5 +1,5 @@
 import {h, icon, button, badge, select, fmt, capitalize, modal} from './ui.js';
-import {automaticUsage, savedLimit} from './automation.js';
+import {automaticUsage, savedLimit, providerChanging} from './automation.js';
 
 export const reviewModes = {manual:'Manual', polling:'Check GitHub automatically', signed:'Signed webhooks'};
 export const savedMode = project => project.automatic ? (project.polling ? 'polling' : 'signed') : 'manual';
@@ -42,6 +42,7 @@ function trigger(system, p, example) {
   if (!p.enabled) return held('Project paused','Enable the project to accept review requests.');
   if (system.offline || !system.github) return held('GitHub unavailable','A live GitHub connection is required.');
   if (system.modelPause?.paused) return held('Model work paused','An administrator must resume model work in Settings.');
+  if (providerChanging(system)) return held('Provider setup in progress','Wait for setup to finish in Settings.');
   if (p.external ? !system.heimdallm : !system.engine) return held('Provider unavailable','Connect the selected provider in Settings.');
   if (!p.valid) return held('Check the settings','Complete the required fields and check the selected limits before saving.');
   if (p.invalidRoster) return held('Check the models','Add 1–8 distinct model IDs in the form heimdallm/author/model.');

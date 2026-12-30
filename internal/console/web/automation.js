@@ -99,8 +99,16 @@ export function automaticQuotaLabel({used,pending,limit,blocked}) {
   return used >= limit ? 'Limit reached' : pending >= limit - used ? 'Fully reserved' : 'Starts blocked';
 }
 
+// A review in progress also makes provider settings busy. Only a pending
+// change prevents the service from accepting new review requests.
+export function providerChanging(system) {
+  const setup=system.providerSetup;
+  return setup?.busy && !['idle','complete','failed'].includes(setup.phase);
+}
+
 export function reviewerAvailable(system, p) {
-  return !system.modelPause?.paused && (p.models?.length ? Boolean(system.heimdallm) : Boolean(system.engine));
+  return !system.modelPause?.paused && !providerChanging(system) &&
+    (p.models?.length ? Boolean(system.heimdallm) : Boolean(system.engine));
 }
 
 // Project configuration and verified delivery are separate signals. A handler
@@ -114,8 +122,7 @@ export function projectDelivery(ctx, p) {
   if (!p.enabled) return ['Paused','neutral'];
   if (s.offline || !s.github) return ['GitHub unavailable','amber'];
   if (s.modelPause?.paused) return ['Model work paused','amber'];
-  if (s.providerSetup?.busy && s.providerSetup.phase !== 'idle' &&
-      !['complete','failed'].includes(s.providerSetup.phase)) return ['Provider setup','amber'];
+  if (providerChanging(s)) return ['Provider setup','amber'];
   if (!reviewerAvailable(s,p)) return ['Provider needed','amber'];
   if (!p.private) return s.runtime==='file-only' ? ['Approval required','neutral'] : ['File-only needed','amber'];
   if (!p.automatic && !p.allowCommands) return ['Manual','neutral'];
