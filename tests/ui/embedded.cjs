@@ -334,7 +334,9 @@ test('argus demo opens a read-only workspace without any server API or repositor
 
 async function reportFixture(t) {
   const dir=mkdtempSync(join(tmpdir(),'argus-report-'));
-  const page=await browser.newPage({offline:true,serviceWorkers:'block',acceptDownloads:true,viewport:{width:1180,height:780}});
+  // WebKit's offline emulation rejects even a file:// navigation. Block
+  // network requests directly there and still fail on any attempted use.
+  const page=await browser.newPage({offline:engine!==webkit,serviceWorkers:'block',acceptDownloads:true,viewport:{width:1180,height:780}});
   page.setDefaultTimeout(6000);
   const errors=[];
   t.after(async()=>{
@@ -351,6 +353,10 @@ async function reportFixture(t) {
   git('init','-q','--template=','-b','main');
   const write=(name,text)=>writeFileSync(join(dir,name),text);
   const url=pathToFileURL(join(dir,'report.html')).href;
+  if (engine===webkit) {
+    await page.context().route(/^(?!file:|blob:)/,route=>route.abort());
+    await page.context().routeWebSocket('**/*',ws=>{errors.push('Unexpected socket');return ws.close();});
+  }
   page.on('request',req=>{ if (req.url()!==url && !req.url().startsWith('blob:')) errors.push('Unexpected request'); });
   page.on('pageerror',err=>errors.push(err.message));
   const open=async(...args)=>{
@@ -397,6 +403,93 @@ test('offline checks, scans and checklists identify the selected commits after a
     assert.doesNotMatch(text,/HEAD ·|unrelated\.ts/);
     assert.equal(git('rev-parse','HEAD'),base);
   }
+});
+
+test('staging details explain an empty review without adding undone edits to the checklist',async t=>{
+  const {page,open,git,write,button,details}=await reportFixture(t);
+  const panel=page.locator('#workspace');
+  const toggle=panel.locator('summary');
+  const rows=panel.locator('.stage-file');
+  const filter=panel.getByLabel('Show edits');
+  write('price.ts','export const price = 5;\n');
+  git('add','price.ts');
+  write('price.ts','export const price = 4;\n');
+  await open('check');
+  await page.getByText('No changes in this comparison.',{exact:true}).waitFor();
+  assert.equal(await button('Save checklist').isVisible(),false);
+  assert.match(await toggle.innerText(),/1 file edited after staging/);
+  await toggle.press('Enter');
+  assert.match(await rows.innerText(),/price\.ts[\s\S]*Staged → Unstaged → No net change/);
+  assert.equal(await panel.getByRole('button').count(),0);
+  await panel.getByText('argus check --staged').waitFor();
+
+  git('switch','-qc','topic');
+  write('extra.ts','export const extra = 2;\n');
+  git('add','extra.ts');
+  git('commit','-qm','Extra','--','extra.ts');
+  write('cart.ts',"import {price} from './price';\nexport const line = price+1;\n");
+  const tip=git('rev-parse','HEAD');
+  await open('check','--base','main','--worktree');
+  await toggle.click();
+  assert.match(await toggle.innerText(),/1 committed · 1 staged · 2 unstaged/);
+  assert.equal(await rows.count(),3);
+  await filter.selectOption({label:'Staged'});
+  assert.equal(await rows.count(),1);
+  assert.match(await rows.innerText(),/price\.ts/);
+  await filter.selectOption({label:'Unstaged'});
+  assert.equal(await rows.count(),2);
+  await page.getByLabel('Filter paths',{exact:true}).fill('missing');
+  await panel.getByRole('button',{name:'cart.ts'}).click();
+  await details.getByRole('heading',{name:'cart.ts',exact:true}).waitFor();
+  await details.getByText('Unstaged',{exact:true}).waitFor();
+  await page.locator('button[data-group=edited]').click();
+  const download=page.waitForEvent('download');
+  await button('Save checklist').click();
+  const saved=readFileSync(await (await download).path(),'utf8');
+  assert.match(saved,/cart\.ts\n +Unstaged/);
+  assert.match(saved,/extra\.ts\n +Committed/);
+  assert.ok(saved.includes('HEAD · '+tip));
+  assert.doesNotMatch(saved,/price\.ts|Selected commit/);
+
+  await open('check','--base','main','--staged');
+  await toggle.click();
+  assert.doesNotMatch(await panel.innerText(),/unstaged|edited after staging|cart\.ts/i);
+  assert.match(await panel.innerText(),/price\.ts/);
+  for (const target of ['--worktree','--staged']) {
+    await open('scan','--base','main',target);
+    const scope=await page.locator('#coverage').textContent();
+    assert.ok(scope.includes('HEAD · '+tip) && scope.includes('Git trees · '));
+    assert.doesNotMatch(await page.locator('#report').innerText(),/selected commit/i);
+  }
+  await open('check','--base','main');
+  assert.equal(await panel.isVisible(),false);
+});
+
+test('staging details filter long literal paths at 320px',async t=>{
+  const {page,open,git,write}=await reportFixture(t);
+  const long='edit-'+ 'x'.repeat(110)+'<b>17.ts';
+  for (let i=0;i<13;i++) write('edit-'+i+'.ts','export const file = '+i+';\n');
+  write(long,'export const extra = 2;\n');
+  git('add','--all');
+  write(long,'export const extra = 3;\n');
+  await page.setViewportSize({width:320,height:740});
+  await page.emulateMedia({colorScheme:'dark'});
+  await open('scan','--worktree');
+  const panel=page.locator('#workspace');
+  await panel.locator('summary').click();
+  const rows=panel.locator('.stage-file');
+  assert.equal(await rows.count(),10);
+  await panel.getByRole('button',{name:'Show 4 more'}).click();
+  assert.equal(await rows.count(),14);
+  const input=panel.getByLabel('Filter edits by path');
+  await input.fill('not present');
+  await panel.getByText(/No matching edits/).waitFor();
+  await input.fill('<B>');
+  assert.equal(await rows.count(),1);
+  assert.ok((await rows.innerText()).includes(long));
+  assert.equal(await rows.locator('b').count(),0);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  assert.match(await page.locator('#coverage').textContent(),/Scanned Git tree/);
 });
 
 test('offline build changes give context without adding a manual task',async t=>{

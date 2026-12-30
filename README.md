@@ -16,25 +16,18 @@ Open the local URL in the terminal. Choose **Try an example** to inspect a faile
 
 ## Before opening a PR
 
-Run `go install ./cmd/argus` from this checkout. Then run any of these commands in the project you're editing.
+Install the CLI with `go install ./cmd/argus` from this checkout. Run it in the project you're editing.
 
-| Goal | Command |
+| I want to… | Run |
 | --- | --- |
-| See affected tests, callers and [nearby guidance](docs/local-check.md#preview-review-context) for tracked edits | `argus check` |
-| Check exactly what you staged | `argus check --staged` |
-| Choose [which tests to run first](docs/local-check.md#choose-tests-to-run-first) and spot [lost test links](docs/local-check.md#lost-test-links) outside your edits | `argus check --tests` |
-| See [which tests reached edited code](docs/test-coverage.md#which-tests-reached-my-edits) and which lines the suite missed | `argus check --coverage coverage.json` |
-| Explore tests, callers and [edits reviewers may see together](docs/local-check.md#see-which-edits-reviewers-read-together) offline | `argus check --html review.html` |
-| Review committed changes since branching from main | `argus check --base main` |
-| [Check a specific PR](docs/local-check.md#check-the-commits-from-a-pr) without changing branches | In **Open PRs**, choose **Check locally** and copy the command |
-| [Recheck findings](docs/local-check.md#follow-up-on-review-findings) after a fix | `argus check --plan plan.json` |
-| Explore import loops, copies, test paths and [files often edited together](docs/repository-scan.md#find-files-that-change-together) | `argus scan --html scan.html` |
-| Decide [where to add tests first](docs/local-check.md#find-where-to-add-tests) across the repository | `argus scan --tests` |
-| [Compare scans](docs/local-check.md#compare-scans-across-a-branch) to see which groups changed and which files lost a test link | `argus scan --base main --html branch.html` |
+| Find tests for my edits | `argus check --tests` |
+| Check the next commit | `argus check --staged` |
+| Preview my branch, including work in progress | `argus check --base main --worktree --html review.html` |
+| Find missing test links, copies and import loops across the project | `argus scan --worktree --html scan.html` |
 
-Open the HTML report in a browser. Choose a new filename for each snapshot. Keep it private because it includes paths and Git IDs.
+Open the HTML file in a browser. **Staging details** flags files edited again after staging. [Compare the versions](docs/local-check.md#preview-a-branch-before-committing) before you commit. Use a new filename each time and keep reports private.
 
-[Local checks](docs/local-check.md) skip untracked files, run no tests and send nothing to a model. A test link tells you where to look. Keep running your test suite.
+Local checks skip untracked files and run without a model. They suggest tests to run. You can also [import coverage](docs/test-coverage.md), [check an existing PR](docs/local-check.md#check-the-commits-from-a-pr) or [follow up on findings](docs/local-check.md#follow-up-on-review-findings).
 
 ## Connect GitHub
 

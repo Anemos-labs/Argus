@@ -14,14 +14,16 @@ argus scan --coverage cover.out --json
 Use `check` for added and modified lines. It skips pure deletions, unchanged
 moves and mode changes. With a [fix plan](local-check.md#follow-up-on-review-findings),
 it checks edits in the selected finding files. Use `scan` for all recorded
-locations in committed HEAD. Both commands limit measurements to eligible
+locations across the selected project. Both commands limit measurements to eligible
 [code map](codemap.md#coverage-and-limits) source files and exclude recognized
 test files.
 
 **Match the snapshot.** A test run usually exercises the working files.
-If you choose `--staged` while you have later unstaged edits, your report
-may describe different lines. Likewise, `--base main` and `scan` use
-committed files. Argus cannot verify which revision produced a report.
+Use `argus check --base main --worktree --coverage coverage.xml` to include
+your edits with the branch or `argus scan --worktree --coverage cover.out`
+for the whole project. Without `--worktree`, `--base main` and `scan` use
+committed files by default. Use `--staged` only when the test run matches
+what you staged. Argus cannot verify which revision produced a report.
 
 ## Which tests reached my edits?
 
