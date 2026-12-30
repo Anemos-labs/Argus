@@ -431,6 +431,28 @@ function cancel(ctx, run) {
     () => ctx.change('runs/' + encodeURIComponent(run.id) + '/cancel', {}, 'Cancellation requested'), {danger:true});
 }
 
+// Use fixed explanations for known categories. The raw response and the
+// names requested by the model are never part of this report.
+const searchIssues=new Map([
+  ['format','The reply did not fit the required format or size.'],
+  ['shape','The reply used unsupported fields.'],
+  ['review','Argus ignored review votes submitted during search.'],
+  ['missing','The reply had no lookup list.'],
+  ['limit','The model requested more than four lookups in a pass.'],
+  ['provider','The provider did not complete the search.']
+]);
+
+function searchSummary({searchPlans:plans,searchUnavailable:failed=0,searchIssue:issue,lookups=0,matched=0,skippedLookups:skipped=0}) {
+  if (![plans,failed,lookups,matched,skipped].every(validCount) || !plans || failed>plans ||
+      matched>lookups || lookups+skipped>4*plans) return null;
+  const result=lookups ? 'Model requests returned new excerpts for '+fmt(matched)+' of '+fmt(lookups)+(lookups===1?' lookup.':' lookups.') :
+    failed===plans || skipped ? 'Argus used the automatic selection alone.' : 'The model requested no additional excerpts.';
+  return h('p','result-reasons',result,
+    failed>0 && ' No usable search response for '+fmt(failed)+(failed===1?' pass.':' passes.'),
+    failed>0 && searchIssues.has(issue) && ' '+searchIssues.get(issue),
+    skipped>0 && ' Argus skipped '+fmt(skipped)+(skipped===1?' unsupported request.':' unsupported requests.'));
+}
+
 // Only saved counts can describe the context prepared for this revision.
 // The map can include many more files and says nothing about provider input.
 function reviewSources({sources:s,number}) {
@@ -452,10 +474,7 @@ function reviewSources({sources:s,number}) {
       s.earlier>0 ? 'Source history added '+fmt(s.earlier)+(s.earlier===1?' earlier excerpt.':' earlier excerpts.') :
         'Source history was on. No earlier excerpts were included.',
       s.earlierLimited===true && ' The history search reached its limit.'),
-    validCount(s.searchPlans) && s.searchPlans>0 && h('p','result-reasons',
-      s.lookups>0 ? 'Model requests returned new excerpts for '+fmt(s.matched||0)+' of '+fmt(s.lookups)+' lookups.' :
-        s.searchUnavailable===s.searchPlans ? 'Argus used the automatic selection alone.' : 'The model requested no additional excerpts.',
-      s.searchUnavailable>0 && ' No usable search response for '+fmt(s.searchUnavailable)+(s.searchUnavailable===1?' pass.':' passes.')));
+    searchSummary(s));
 }
 
 function reviewProgressSummary(run) {

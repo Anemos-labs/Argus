@@ -216,9 +216,17 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 			budget -= len(older.Context)
 		}
 		var err error
-		selection, err = r.library.Related(ctx, focus, budget)
+		automatic := budget
+		if search != nil && search.budget > 0 {
+			automatic += search.budget
+		}
+		selection, err = r.library.Related(ctx, focus, automatic)
 		if err != nil {
 			return "", err
+		}
+		if search != nil && search.budget > 0 {
+			selection, search.spare = splitSelection(selection, budget, maxPanelRecords)
+			search.budget = automatic - len(selection.Context)
 		}
 		excerpts = "Optional HEAD excerpts. Start and end are inclusive line numbers. Check actual usage, tests and requirements. Only assigned changes count toward coverage.\n" + selection.Context
 		if older.Context != "" && len(older.Spans)+len(selection.Spans) <= maxPanelRecords {
