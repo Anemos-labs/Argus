@@ -26,7 +26,7 @@ func invoke(t *testing.T, dir string, want int, args ...string) string {
 }
 
 func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
-	for _, args := range [][]string{nil, {"--help"}, {"check", "-h"}, {"scan", "--help"}} {
+	for _, args := range [][]string{nil, {"--help"}, {"check", "-h"}, {"scan", "--help"}, {"demo", "--help"}} {
 		if out := invoke(t, t.TempDir(), 0, args...); !strings.Contains(out, "argus check --staged") {
 			t.Fatal("missing help")
 		}
@@ -34,6 +34,7 @@ func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 	for _, args := range [][]string{
 		{"typo"}, {"scan", "--staged"}, {"check", "--staged", "--unstaged"}, {"check", "--base", "main", "--staged"},
 		{"check", "--base", ""}, {"scan", "--fail-on-gaps"}, {"check", "unexpected-path"}, {"check", "--unknown"}, {"check", "--json"},
+		{"demo", "--json"}, {"demo", "--port", "9999"}, {"demo", "anything"},
 	} {
 		dir := t.TempDir()
 		if out := invoke(t, dir, 2, args...); strings.Contains(out, dir) {

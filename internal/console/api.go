@@ -4,12 +4,10 @@ import (
 	"compress/gzip"
 	"crypto/rand"
 	"crypto/sha256"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"mime"
 	"net/http"
 	"os"
@@ -26,9 +24,6 @@ import (
 	"github.com/anemos-labs/argus/internal/memory"
 	"github.com/anemos-labs/argus/internal/review"
 )
-
-//go:embed web
-var assets embed.FS
 
 // Admin is never served on the webhook listener.
 func (s *Service) Admin(token string) (http.Handler, error) {
@@ -76,26 +71,12 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	api.HandleFunc("GET /api/evaluations/history", s.evaluationHistory)
 	api.HandleFunc("GET /api/evaluations/history/{id}", s.evaluationReport)
 	api.HandleFunc("POST /api/evaluations/history", s.importEvaluation)
-	root, _ := fs.Sub(assets, "web")
 	static := http.NewServeMux()
 	static.HandleFunc("GET /healthz", s.health)
 	static.HandleFunc("GET /auth/callback", s.loginCallback)
 	static.HandleFunc("GET /auth/received", s.loginReceipt)
 	static.HandleFunc("GET /auth/chatgpt", loginHandoff)
-	files := http.FileServerFS(root)
-	static.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		// A stale JS module must revalidate on deployment. All UI routes use a
-		// hash fragment, so the server only has to expose explicit static files.
-		if r.URL.Path != "/" && strings.Contains(strings.TrimPrefix(r.URL.Path, "/"), "/") {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-cache")
-		if strings.HasSuffix(r.URL.Path, ".js") {
-			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		}
-		files.ServeHTTP(w, r)
-	})
+	static.Handle("GET /", consoleFiles())
 	return adminauth.New(token, api, static)
 }
 

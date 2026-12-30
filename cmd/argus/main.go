@@ -1,5 +1,5 @@
-// Command argus previews Git changes and scans a local repository without
-// starting a service or contacting a model.
+// Command argus previews Git changes, scans a local repository and offers
+// a standalone sample console. These commands do not contact a model.
 package main
 
 import (
@@ -22,12 +22,14 @@ const help = `Argus  ·  Local review tools
   argus check --unstaged       Edits since staging
   argus check --base main      Commits on this branch since it split from main
   argus scan                   Maintenance checks on the entire HEAD revision
+  argus demo                   Explore a sample review in your browser
 
-Run from any directory in a Git worktree. New files enter scope after git add.
-Checks use static links and the Argus review planner. No provider or server
-is required. Argus does not execute tests or change the repository.
+Run check and scan in a Git worktree. New files enter scope after git add.
+They use static links and the Argus planner, without running tests or editing
+the repository. Demo opens a loopback server and needs no repository.
+None of these commands requires a provider.
 
-  --json                       Print the complete report as JSON
+  --json                       Print the complete report as JSON (check, scan)
   --fail-on-gaps               Exit 1 for incomplete review evidence (check only)
   --help                       Show this help
 `
@@ -48,8 +50,21 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		fmt.Fprintln(errOut, "Argus · "+s)
 		return 2
 	}
+	if args[0] == "demo" {
+		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
+			fmt.Fprint(out, help)
+			return 0
+		}
+		if len(args) != 1 {
+			return fail("Run argus demo without options.")
+		}
+		if err := serveDemo(ctx, out); err != nil {
+			return fail(err.Error())
+		}
+		return 0
+	}
 	if args[0] != "check" && args[0] != "scan" {
-		return fail("Choose check or scan. Run argus --help for examples.")
+		return fail("Choose check, scan or demo. Run argus --help for examples.")
 	}
 	options := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	options.SetOutput(io.Discard)

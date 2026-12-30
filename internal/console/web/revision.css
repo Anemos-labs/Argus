@@ -19,8 +19,6 @@
 .revision-mode {color:var(--muted);justify-content:flex-start;font-size:12.5px}
 .revision-mode strong {color:var(--soft)}
 .revision-mode .icon {color:var(--blue)}
-.revision-record summary {cursor:pointer;color:var(--soft);margin-top:10px}
-.revision-record .findings {padding:0;margin-top:8px}
 .revision-changes {margin:0;display:grid;grid-template-columns:minmax(0,1fr);gap:7px;font-size:13px}
 .revision-changes [hidden] {display:none}
 .revision-flags,.revision-partial {font-size:12.5px;color:var(--gold)}

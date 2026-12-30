@@ -124,15 +124,9 @@ func (o *Outcome) retainCompletedSupply() {
 	}
 }
 
-// This is an aid for the operator. Even a fully parsed change is never
-// evidence of origin, a reason to skip a check or permission to install.
-func dependencyChanges(ctx context.Context, src, base, head string) *supply.Summary {
-	summary, _, _ := dependencyEvidence(ctx, src, base, head, changes.Diff{})
-	return summary
-}
-
 // Derive both results from the same immutable blob pairs. A zero-row version
-// summary alone cannot establish that only scripts changed.
+// summary alone cannot establish that only scripts changed. Parsed versions
+// are an operator aid, never proof of origin or authorization to install.
 func dependencyEvidence(ctx context.Context, src, base, head string, diff changes.Diff) (*supply.Summary, map[string]policy.ScriptEdit, int) {
 	inputs, partial, err := changes.Snapshots(ctx, src, base, head, supply.Supported)
 	result := &supply.Summary{Changes: []supply.Delta{}, Partial: partial || err != nil || len(inputs) == 0}

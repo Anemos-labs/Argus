@@ -54,9 +54,14 @@ source evidence to the provider and can publish comments on GitHub.
 For unattended private reviews, select **Check GitHub automatically**
 in the project's review mode. You can close the dashboard afterward.
 
-If you already operate a [separate webhook endpoint](isolation.md), you
-can instead choose **Signed webhooks**. Replace the App credentials with
-a fresh random 32–512 byte secret matching GitHub. Route only HTTPS
+## Optional signed webhooks
+
+If you operate a [separate webhook endpoint](isolation.md), you can choose
+**Signed webhooks**. Subscribe to **Pull request** for PR updates. Add
+**Issue comment** for review commands and **Push** for default-branch map
+refreshes. Argus requests **Issues write** for optional command reactions.
+Save the App credentials with a fresh random 32–512 byte webhook secret
+matching GitHub. Route only HTTPS
 `POST /webhook` to the webhook socket. Review [delivery controls](webhooks.md)
 and [optional merge checks](review-trust.md). Change repository access or
 suspend the installation [on GitHub](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps).

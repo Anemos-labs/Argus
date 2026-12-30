@@ -10,6 +10,7 @@ import {memory, codeMap} from './knowledge.js';
 import {repositoryScan} from './scan.js';
 import {operations} from './operations.js';
 import {sample} from './sample.js';
+import {exampleFor, exampleGuide} from './examples.js';
 import {themeControl, sidebarControl} from './appearance.js';
 
 const root = document.querySelector('#app');
@@ -29,7 +30,8 @@ let initialVersion;
 let stateTag = '';
 let activityTag = '';
 let sampling = false;
-let demo;
+const standalone = document.documentElement.hasAttribute('data-argus-sample');
+let demo = standalone ? sample() : undefined;
 let scope = '';
 let view = {};
 let navigationState = {};
@@ -153,7 +155,11 @@ function signIn(message = '') {
   const fileState = h('small', {role:'status',hidden:true});
   const file = h('input', {type:'file',accept:'.token',hidden:true,'aria-label':'Admin token file'});
   const selectFile = h('button',{type:'button',class:'button token-file',onclick:() => file.click()},icon('file',16),'Choose token file');
-  const controls = [input, submit, selectFile, file];
+  const preview = button('Explore sample data', () => {
+    clear();
+    toggleDemo();
+  }, 'eye', 'outline');
+  const controls = [input, submit, selectFile, file, preview];
   const busy = loading => controls.forEach(el => el.disabled = loading);
   const clear = () => {
     input.value = '';
@@ -226,7 +232,8 @@ function signIn(message = '') {
       h('img',{src:'./illustration.svg',width:500,height:340,alt:''}),
       h('div','signin-story',h('strong','','Pull request reviews'),
         h('p','','Follow independent reviewers, check their evidence and decide what needs a closer look.'))),
-    h('div', 'credentials', h('div','signin-tools',logo(),themeControl()),form))));
+    h('div', 'credentials', h('div','signin-tools',logo(),themeControl()),form,
+      h('div','guest-preview',preview,h('small','','Read-only · No account needed'))))));
   input.focus({preventScroll:true});
 }
 
@@ -371,9 +378,10 @@ function toggleDemo() {
   navigationState = {};
   sequence++;
   updating = false;
-  demo = demo ? undefined : sample();
+  demo = !demo || standalone ? sample() : undefined;
   scope = '';
   view = {};
+  if (!demo && !snapshot) return signIn();
   history.replaceState(null, '', '#/overview');
   render(true);
   if (!demo) refresh(true);
@@ -393,7 +401,7 @@ function context() {
   const projects = data.projects.filter(inScope);
   const runs = data.runs.filter(inScope).map(run=>data.system.pullStatus && !demo ? pullState(run) : run).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   return {scope, orgs, projects, runs, data, system: data.system, demo: Boolean(demo), view, navigationState, go, get: path => access(path), post: access, change,
-    chooseScope, toggleDemo, runtimeCheck, recheckRuntime, failure, sessionEpoch,
+    chooseScope, toggleDemo, standalone, runtimeCheck, recheckRuntime, failure, sessionEpoch,
     refreshState: () => epoch === sessionEpoch && refresh(true),
     currentSystem: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.system : null,
     currentProjects: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.projects : null,
@@ -430,19 +438,20 @@ function header(ctx, current) {
   const refreshButton = iconButton('refresh', 'Refresh state', () => refresh(true));
   refreshButton.id = 'refresh';
   const utility = (label,action,glyph) => h('button',{type:'button',class:'button quiet',onclick:action,title:label},icon(glyph),label);
-  const preview = () => ctx.demo ? utility('Exit sample data', toggleDemo, 'close') :
+  const preview = () => standalone ? utility('Restart demo',toggleDemo,'refresh') :
+    ctx.demo ? utility('Exit sample data', toggleDemo, 'close') :
     utility('Explore sample data', toggleDemo, 'eye');
   const firstRun = current === 'overview' && !ctx.projects.length && !ctx.runs.length && !ctx.demo;
   const mobile = () => {
     drawer = modal('Navigation', h('div','rail-content',
       organizationMenu(ctx), navigation(ctx,current),
-      h('div','rail-bottom',themeControl(),preview(),button('Sign out',logout,'logout','quiet'))), 'drawer');
+      h('div','rail-bottom',themeControl(),preview(),snapshot && button('Sign out',logout,'logout','quiet'))), 'drawer');
   };
   return h('header', 'site-header',
     h('div',{id:'sidebar',class:'sidebar'},
       h('div','sidebar-brand',h('a',{href:'#/overview','aria-label':'Argus home'},logo())),
       navigation(ctx,current),
-      h('div','rail-bottom',!firstRun && preview(),utility('Sign out',logout,'logout'))),
+      h('div','rail-bottom',!firstRun && preview(),snapshot && utility('Sign out',logout,'logout'))),
     h('div','topbar', iconButton('menu','Open navigation',mobile,'mobile-menu'),
       h('a',{class:'mobile-brand',href:'#/overview','aria-label':'Argus home'},logo()),
       h('div','desktop-scope',sidebarControl(),organizationMenu(ctx)),
@@ -476,15 +485,20 @@ function render(navigated = false) {
   let detail = '';
   try { detail = decodeURIComponent(id || ''); } catch { /* Invalid fragment opens the list. */ }
   const [title, page] = pages[current];
+  if (ctx.demo && !ctx.scope) ctx.example = exampleFor(current,detail,query);
+  if (ctx.example) demo.exampleID=ctx.example.id;
   document.title = (demo ? 'Sample · ' : '') + title + ' · Argus';
   const focused = document.activeElement;
   const focusKey = focused?.getAttribute('aria-label') || focused?.id;
   const orbit = root.querySelector('.orbit');
   const content = reserveScene(()=>current === 'reviews' && detail ? reviewDetail(ctx, detail) : page(ctx, detail));
-  const main = h('main', {id:'main', 'data-page':current, tabindex: -1}, content);
+  const main = h('main', {id:'main', 'data-page':current, tabindex: -1},
+    ctx.example && exampleGuide(ctx.example),content);
   const skip = button('Skip to content', () => main.focus(), null, 'skip');
   const workspace = h('div', 'workspace', header(ctx, current),
-      demo && h('div', 'banner sample', icon('eye'), 'Sample data · Read-only', button('Exit preview', toggleDemo, 'close', 'quiet')),
+      demo && h('div', 'banner sample', icon('eye'), 'Sample data · Read-only',
+        (current!=='overview' || scope) && button('Examples',()=>chooseScope('','overview'),'overview','quiet'),
+        !standalone && button('Exit preview', toggleDemo, 'close', 'quiet')),
       !demo && initialVersion && ctx.system.version && initialVersion !== ctx.system.version &&
         h('div',{class:'banner',role:'status'},icon('refresh'),
           'Argus has been updated. Reload to use the latest dashboard. Reviews will continue.',
@@ -554,7 +568,7 @@ window.addEventListener('hashchange', event => {
   }
 });
 document.addEventListener('keydown', event => {
-  if (!snapshot || event.isComposing || event.defaultPrevented) return;
+  if ((!snapshot && !demo) || event.isComposing || event.defaultPrevented) return;
   if (((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') ||
       (event.key === '/' && !event.target.matches('input, select, textarea'))) {
     event.preventDefault();
@@ -625,4 +639,5 @@ setInterval(sampleActivity, 1000);
 setInterval(() => {
   if (['starting','authorize','exchanging','confirm','saving','busy'].includes(snapshot?.system.providerSetup?.phase)) poll();
 }, 1800);
-refresh();
+if (standalone) render(true);
+else refresh();

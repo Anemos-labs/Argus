@@ -465,7 +465,7 @@ test('provider controls, active sign-in and masked approval dialogs fit narrow a
   async function audit(width,height) {
     await page.setViewportSize({width,height});
     assert.deepEqual(await auditLayout(page),[],width+' × '+height);
-    const overflow=await page.evaluate(()=>[...document.querySelectorAll('#providers *,dialog *, .console-stats *')]
+    const overflow=await page.evaluate(()=>[...document.querySelectorAll('#providers *,dialog *,#runtime *')]
       .filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+1 && el.tagName!=='INPUT').map(el=>el.className));
     assert.deepEqual(overflow,[],'provider overflow at '+width);
   }

@@ -1,0 +1,71 @@
+.guest-preview {display:grid;text-align:center;gap:6px;margin-top:20px}
+.guest-preview .button {min-height:40px}
+.guest-preview small {color:var(--muted);font-size:12px}
+.examples {
+  display:grid;grid-template-columns:minmax(265px,31%) minmax(0,1fr);align-items:center;min-width:0;
+  background:var(--panel);border:1px solid var(--border);border-radius:15px;overflow:hidden;
+}
+.example-questions {min-width:0;padding:0 var(--pad);margin:20px 0;border:0}
+.example-questions legend {padding:0;margin:0 0 10px 12px;font:730 18px/1.4 var(--title);letter-spacing:-.03em}
+.example-questions label {display:block;position:relative;cursor:pointer}
+.example-questions label+label {margin-top:4px}
+.example-questions input {position:absolute;opacity:0;width:1px;height:1px}
+.example-questions span {
+  display:flex;align-items:center;gap:10px;min-height:44px;padding:9px 12px;border:1px solid transparent;
+  color:var(--soft);font-size:14px;font-weight:550;border-radius:9px
+}
+.example-questions .icon:last-child {margin-left:auto}
+.example-questions label:hover span {background:var(--raised)}
+.example-questions input:checked+span {color:var(--gold);background:var(--gold-bg);border-color:color-mix(in srgb,var(--gold) 30%,transparent)}
+.example-questions input:focus-visible+span {outline:2px solid var(--gold);outline-offset:2px}
+.example-display {
+  position:relative;align-self:stretch;display:grid;align-content:center;justify-items:start;gap:6px;
+  padding:22px clamp(20px,3.2vw,42px);border-left:1px solid var(--border);
+  background:linear-gradient(108deg,var(--panel),transparent 105%),radial-gradient(color-mix(in srgb,var(--blue) 22%,transparent) .8px,transparent 1px) 0 0/14px 14px,var(--tint-blue);
+}
+.example-context {font:550 12px/1.6 var(--mono);color:var(--blue)}
+.example-display h3 {font:740 clamp(19px,2vw,24px)/1.3 var(--title);letter-spacing:-.03em}
+.example-display p,.example-guide p {color:var(--soft);max-width:62ch;font-size:14px;line-height:1.55}
+.example-display .button {white-space:normal;text-align:center}
+.example-illustration>div {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:9px 0 12px}
+.example-check span,.example-check strong,.example-route code,.example-workers span {
+  border:1px solid var(--control);background:var(--panel);border-radius:7px;padding:6px 9px;
+  display:inline-flex;align-items:center;gap:6px;font:560 12px/1.3 Inter,system-ui,sans-serif;color:var(--orange)
+}
+.example-check strong {color:var(--red);background:var(--tint-red);border-color:color-mix(in srgb,var(--red) 30%,transparent)}
+.example-route code {font:500 12px/1.4 var(--mono);color:var(--soft)}
+.example-route code:first-child {color:var(--mint)}
+.example-route code:last-child {color:var(--gold)}
+.example-workers span {color:var(--blue);padding:6px;border-radius:50%}
+.example-workers span.done {color:var(--mint);background:var(--tint-mint);border-color:color-mix(in srgb,var(--mint) 30%,transparent)}
+.example-guide {display:flex;align-items:center;gap:16px;padding:16px var(--pad);border:1px solid var(--border);border-radius:12px;background:var(--panel)}
+.example-guide>.icon {color:var(--gold)}
+.example-guide strong {font-weight:650}
+.example-guide p {max-width:75ch;font-size:13px;margin-top:3px}
+.example-guide a {margin-left:auto}
+@media(max-width:980px) {
+  .example-guide {display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+  .example-guide>.icon {display:none}
+  .example-guide a {margin:0 auto 0 0;min-height:32px;white-space:normal}
+}
+@media(max-width:760px) {
+  .examples {grid-template-columns:minmax(0,1fr)}
+  .example-questions {margin:15px 0 12px;padding:0 12px}
+  .example-questions legend {margin-bottom:7px}
+  .example-questions span {min-height:39px;padding:7px 10px}
+  .example-display {border:0;border-top:1px solid var(--border);padding:16px 18px}
+  .example-display .button {width:100%;min-height:42px}
+  .example-workers span {padding:4px}
+  .example-illustration>div {gap:5px}
+  .example-display p {font-size:13px}
+}
+@media(max-width:445px) {
+  .example-illustration .example-route {align-items:start;flex-direction:column;gap:2px}
+  .example-route .icon {transform:rotate(90deg);margin-inline-start:10px}
+  .example-route code {padding:4px 8px}
+  .example-workers span {padding:3px}
+  .banner.sample {flex-wrap:wrap}
+}
+@media(forced-colors:active) {
+  .example-questions input:checked+span {border-color:Highlight;border-width:2px}
+}

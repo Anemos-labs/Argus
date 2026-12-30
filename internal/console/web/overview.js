@@ -7,6 +7,7 @@ import {reviewTable, reviewRanges, reviewPeriod, reviewsPath, measuredTokens, re
 import {latestReviews, safeguardsOverview} from './triage.js';
 import {finishedWithGaps} from './revision.js';
 import {liveActivity} from './live.js';
+import {examples} from './examples.js';
 
 const localDay = ms => new Date(ms).toLocaleDateString(undefined,{month:'short',day:'numeric'});
 const compact = new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1});
@@ -34,14 +35,16 @@ function onboarding(ctx) {
           'Use your GitHub App ID and private key. Choose which repositories the App can access on GitHub.') :
     available ? s.appName || 'App credentials saved.' : 'Repository discovery is unavailable offline.';
   return [
-    heading('Set up Argus','Connect your accounts and add a project. Choose automatic reviews separately for each repository.',
-      button('Explore sample data',ctx.toggleDemo,'eye','outline')),
+    heading('Set up Argus',s.offline ?
+      'You’re offline. Try a sample review now. To review real pull requests, start Argus with the live profile.' :
+      'Connect your accounts and add a project. Choose automatic reviews separately for each repository.',
+      button('Explore sample data',ctx.toggleDemo,'eye',s.offline ? 'primary' : 'outline')),
     h('div','onboarding',
       h('section',{class:'intro','aria-label':'Set up reviews'},
         h('div','setup-progress', h('strong','', 'Getting started'), h('span','inline',muted(count + ' of 3 complete'),
           h('progress',{max:3,value:count,'aria-label':'Setup progress'}))),
         h('ol','steps',
-          step(1,github,app,appInfo,!github && connectButton(ctx),register),
+          step(1,github,app,appInfo,!github && connectButton(ctx,s.offline ? 'outline' : 'primary'),register),
           step(2,provider,signingIn ? 'Finish connecting ChatGPT' : provider ? 'Review provider configured' : 'Choose a review provider',
             s.offline ? 'Live reviews are unavailable offline.' :
             signingIn ? 'Return to Settings to finish or cancel this sign-in.' :
@@ -278,6 +281,7 @@ export function overview(ctx) {
   return [
     heading('Review overview',(ctx.scope || 'All organizations')+' · '+plural(ctx.projects.length,'project'),
       !first && start),
+    ctx.demo && !ctx.scope && examples(ctx.data),
     reviewNotice(ctx),
     live || stopped,
     workQueue(ctx,latest,first && start),

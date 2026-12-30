@@ -64,7 +64,7 @@ export function repositoryScan(ctx,id) {
           {base:map.base,policyRevision:project.policyRevision},state.cancel.signal);
         if (!host.isConnected || ctx.view.scan!==state) return;
         if (report?.base!==map.base) throw new Error('This report belongs to a different revision. Refresh the page.');
-        host.replaceChildren(scanReport(project,report,ctx.demo));
+        host.replaceChildren(scanReport(project,report,ctx.demo,ctx.example?.selection));
       } catch (err) {
         if (!host.isConnected || ctx.view.scan!==state) return;
         host.replaceChildren(h('div',{role:'alert'},note(err.message,'amber')),
@@ -76,7 +76,7 @@ export function repositoryScan(ctx,id) {
   return [title,revision,ctx.view.scan.host];
 }
 
-function scanReport(project,report,demo) {
+function scanReport(project,report,demo,selection) {
   const {files,cycles,copies}=report;
   const order=fileOrder(files);
   const link=id=>fileLink(project,report.base,files[id].path);
@@ -104,6 +104,10 @@ function scanReport(project,report,demo) {
   const selected=new Set();
   const windows=new Map();
   let depth=3, minimum=3, section='files', page=0, kind='all', query='', results, plan;
+  if (demo && selection) {
+    const index=files.findIndex(file=>file.path===selection);
+    if (index>=0) { selected.add(index); section='plan'; }
+  }
   const cards=h('div',{class:'scan-cards',role:'group','aria-label':'Explore scan results'});
   const search=h('input',{type:'search',placeholder:'Filter by path','aria-label':'Filter by path',autocomplete:'off',oninput:()=>{
     query=search.value.trim().toLowerCase();page=0;windows.clear();renderList();
