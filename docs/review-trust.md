@@ -74,6 +74,10 @@ without repository files, project memory or organization memory.
 If the project enables [earlier versions](briefing.md#earlier-versions), the provider can also receive code removed before the PR. The preview shows this saved setting. Incomplete or oversized evidence can stop the review. Restricted findings
 stay in Argus by default. An enabled GitHub check can report a generic result.
 
+The preview also shows whether the provider can see [short explanations
+from resolved Argus discussions on this PR](briefing.md#resolved-discussions).
+This setting is independent of source history and permission to post results.
+
 ## GitHub reports for restricted reviews
 
 The summary in **Conversation** shows the reviewed commits, coverage, severity
@@ -155,7 +159,7 @@ Project rules, findings and supply verification still apply.
 
 The console's `POST /api/runs/{id}/discussions/check` uses the saved project's
 read-only installation access. It returns counts and the original comment IDs
-and status flags for outstanding Argus threads. Argus discards reply text and
+and status flags for outstanding Argus threads. This check discards reply text and
 author details during reconciliation. The console drops the list on close.
 
 Use **Sync discussions** to refresh reply counts, resolution and outdated

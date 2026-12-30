@@ -20,6 +20,10 @@ Suppose a PR changes a rounding rule in `CalculatePrice`. The change may be one 
 
 [Public and private PR reviewers work in an empty workspace](#review-access-and-approval), without the checkout or Git credentials. The file-only worker also disables shell access. Approving a public revision starts a review with those limits in place.
 
+### Will Argus remember a developer's explanation?
+
+On a finding, **[File history](docs/finding-history.md#see-earlier-findings-on-a-file)** shows earlier findings and ratings on that file across retained PRs. It stays local. To let reviewers check short maintainer explanations against the next push, enable **[Use resolved discussions on the same PR](docs/briefing.md#resolved-discussions)** once in project settings. For a convention that should last across private PRs, [write a project note](docs/memory.md).
+
 ## Follow a review
 
 1. **Find the PR.** Paste its GitHub link into **Search** (Ctrl+K or ⌘ K). **Run review** also accepts `42`, `#42` or `owner/repo#42`. [Preview the commits](docs/review-workflow.md#finding-a-pull-request) before approving the review.

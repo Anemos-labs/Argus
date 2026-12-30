@@ -9,7 +9,7 @@ const choices = [
 
 // Eligibility follows the retained review and its own depth. A subsequent
 // change in the project's settings or PR head must not move a rating.
-function canRate(run, index) {
+export function canRate(run, index) {
   const finding = run.findings?.[index];
   return finding && Number.isInteger(index) && index>=0 && index < 100 && run.id && run.projectId && run.number > 0 && Date.parse(run.finishedAt) > 0 &&
     ['completed','partial'].includes(run.status) &&
@@ -52,16 +52,18 @@ function editFeedback(ctx, project, run, index, current) {
   });
 }
 
-export function findingActions(ctx, project, run, index, memoryButton) {
+export const ratingChoice = outcome => choices.find(([key]) => key === outcome);
+
+export function findingActions(ctx, project, run, index, memoryButton, historyButton) {
   if (!project || !canRate(run,index)) return null;
   const current = run.feedback?.find(entry => entry.index === index);
-  const choice = choices.find(([key]) => key === current?.outcome);
-  if (ctx.demo && !choice) return null;
+  const choice = ratingChoice(current?.outcome);
+  if (ctx.demo && !choice && !historyButton) return null;
   return h('div','feedback-actions',
     choice && h('span','inline',badge(choice[1],choice[2],false),h('small','',relative(current.updatedAt))),
     !ctx.demo && button(current ? 'Edit feedback' : 'Rate finding',
       () => editFeedback(ctx,project,run,index,current),'lock','small'),
-    !ctx.demo && memoryButton);
+    historyButton, !ctx.demo && memoryButton);
 }
 
 export function feedbackSummary(project,runs) {

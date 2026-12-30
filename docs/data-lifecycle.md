@@ -41,6 +41,7 @@ erasure of previously allocated disk blocks.
 | Data | Lifetime |
 | --- | --- |
 | Project registration and settings | Until removed, including while disabled. |
+| [Resolved discussion context](briefing.md#resolved-discussions) | Selected explanations are transient inputs to the configured provider when enabled. The run keeps counts and availability flags. Provider retention is separate. [File history](finding-history.md#see-earlier-findings-on-a-file) uses existing reviews and disappears with them. |
 | Review and map history | Up to 200 finished runs across all projects, newest admissions first. Unfinished jobs stay until completion or cancellation. Removing a project deletes all its runs. |
 | [Daily review starts](review-trust.md#daily-review-starts) | One UTC date per project and up to 100 PR numbers paired with head commits or comment IDs. The allowance resets at 00:00 UTC. The first start on a later day replaces the saved record. |
 | [Outbound polling](outbound-reviews.md) | Up to 1,024 PR number and head pairs per project, including baseline entries. A pause clears baseline readiness and preserves these receipts. Check timing and retry counters live in process memory. |

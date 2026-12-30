@@ -48,6 +48,10 @@ type DiscussionTask struct {
 // ReviewChecklist uses the same reconciliation for the saved check and the
 // operator's read-only preview. No partial list escapes on error.
 func (c *Client) ReviewChecklist(ctx context.Context, repo string, number int) (DiscussionChecklist, error) {
+	return c.reviewChecklist(ctx, repo, number, nil)
+}
+
+func (c *Client) reviewChecklist(ctx context.Context, repo string, number int, decisions *[]ReviewDecision) (DiscussionChecklist, error) {
 	if !c.allows(inbox) || !ValidRepo(repo) || !strings.EqualFold(c.scope.repo, repo) {
 		return DiscussionChecklist{}, errScope
 	}
@@ -60,7 +64,7 @@ func (c *Client) ReviewChecklist(ctx context.Context, repo string, number int) (
 	suffix := fmt.Sprintf("/pulls/%d/comments", number)
 	remaining, more := 16<<20, false
 	comments, err := pages(ctx, func(ctx context.Context, page int) ([]resolutionComment, error) {
-		p := resolutionPage{remaining: remaining}
+		p := resolutionPage{remaining: remaining, collect: decisions != nil}
 		if err := c.request(ctx, repo, inbox, http.MethodGet, suffix+query(page), nil, &p); err != nil {
 			return nil, err
 		}
@@ -92,6 +96,16 @@ func (c *Client) ReviewChecklist(ctx context.Context, repo string, number int) (
 			return DiscussionChecklist{}, errResponse
 		}
 		comments[i].replies++
+		if decisions != nil && row.decision {
+			// Competing decisions can disagree or amend each other. Never
+			// choose a winner based on REST response order.
+			if comments[i].decision {
+				comments[i].explanation = ""
+			} else {
+				comments[i].explanation = row.explanation
+			}
+			comments[i].decision = true
+		}
 		comments[i].reason = comments[i].reason || row.reason
 	}
 
@@ -117,6 +131,14 @@ func (c *Client) ReviewChecklist(ctx context.Context, repo string, number int) (
 			continue
 		}
 		status.Total++
+		if decisions != nil && state.Resolved && root.explanation != "" && root.path != "" {
+			line := root.line
+			if state.Outdated || root.side != "RIGHT" || line < 1 {
+				line = 0
+			}
+			*decisions = append(*decisions, ReviewDecision{Root: root.id, Path: root.path, Line: line,
+				Outdated: state.Outdated, Title: root.title, Reply: root.explanation})
+		}
 		if !state.Resolved {
 			status.Open++
 		}
@@ -138,17 +160,21 @@ func (c *Client) ReviewChecklist(ctx context.Context, repo string, number int) (
 	return status, nil
 }
 
-// No body or reply author survives decoding. Root attribution is needed
-// only until OwnsComment verifies it against the authenticated App.
+// No reply author survives decoding. Only the opt-in context read collects
+// short candidate explanations. Ordinary gate checks retain booleans.
 type resolutionComment struct {
-	id, parent int64
-	user       User
-	via        *AppInfo
-	replies    int
-	reason     bool
+	decision                       bool
+	id, parent                     int64
+	user                           User
+	via                            *AppInfo
+	replies                        int
+	reason                         bool
+	path, side, title, explanation string
+	line                           int
 }
 
 type resolutionPage struct {
+	collect   bool
 	rows      []resolutionComment
 	remaining int
 	more      bool
@@ -175,6 +201,9 @@ func (p *resolutionPage) decodePage(data []byte, status int, links []string) err
 			"user":               &watchFields{"type": &row.user.Type, "login": &row.user.Login, "id": &row.user.ID},
 			"author_association": &association, "performed_via_github_app": &via,
 		}
+		if p.collect {
+			fields["path"], fields["line"], fields["side"] = &row.path, &row.line, &row.side
+		}
 		if fields.read(d) != nil || row.id < 1 || parent != nil && *parent < 1 {
 			return errResponse
 		}
@@ -191,9 +220,20 @@ func (p *resolutionPage) decodePage(data []byte, status int, links []string) err
 		}
 		if parent != nil {
 			row.parent = *parent
-			row.reason = row.via == nil && resolutionAuthor(row.user, association) && resolutionReason(body)
+			if row.via == nil && resolutionAuthor(row.user, association) {
+				row.reason = resolutionReason(body)
+				if p.collect {
+					_, row.decision = resolutionText(body)
+					if row.reason {
+						row.explanation = decisionReply(body)
+					}
+				}
+			}
 			row.user, row.via = User{}, nil
 		} else {
+			if p.collect {
+				row.title = decisionTitle(body)
+			}
 			switch row.user.Type {
 			case "Bot", "User", "Organization", "Mannequin":
 			default:
@@ -233,19 +273,27 @@ func resolutionAuthor(user User, association string) bool {
 // evidence of a human explanation. Leave unmatched delimiters for rejection.
 var resolutionInlineCode = regexp.MustCompile("``[^`\\r\\n]+``|`[^`\\r\\n]+`")
 
-// This checks the format of a reason, not the correctness of the explanation.
-func resolutionReason(body string) bool {
+func resolutionText(body string) (string, bool) {
 	body = strings.TrimLeft(body, "\r\n")
 	if strings.HasPrefix(body, "    ") || strings.HasPrefix(body, "\t") {
-		return false
+		return "", false
 	}
 	prefix, text, ok := strings.Cut(strings.TrimSpace(body), ":")
 	if !ok || len(prefix) > len("false positive") {
-		return false
+		return "", false
 	}
 	switch strings.ToLower(prefix) {
 	case "fixed", "intentional", "false positive", "not applicable":
+		return text, true
 	default:
+		return "", false
+	}
+}
+
+// This checks the format of a reason, not the correctness of the explanation.
+func resolutionReason(body string) bool {
+	text, ok := resolutionText(body)
+	if !ok {
 		return false
 	}
 	words := make(map[string]bool, 3)

@@ -11,6 +11,21 @@ For example, changing a discount inside `CalculatePrice` can bring in a checkout
 - Names near edits and removed lines guide the search. Related files, tests and documentation share the remaining space with surrounding code. Matches are ordered by local evidence, frequency and dependency hints. Source is untrusted. Excerpts cannot authorize findings outside the assigned changes.
 - **Supporting context** shows counts for the prepared input. Older runs without this measurement have no breakdown. The search data and excerpts stay out of the catalog, GitHub report and project memory.
 
+## Resolved discussions
+
+When a reviewer raises the same question again, a maintainer's explanation can help. For example, a developer might reply `Intentional: Equal scores use the newest entry first.` A later reviewer can check whether the tie breaker still works when two timestamps match.
+
+To share this context, open **Review settings → Paths and context → Use resolved discussions on the same PR**. Save once for the project. The setting starts off. It applies to future reviews, including automatic runs and approved public PRs. Refreshing a project after its visibility changes resets it. Confirm that the configured provider may receive the replies before enabling it.
+
+1. Argus checks the installed App's own resolved inline threads on this PR. A thread needs a single [qualifying decision](review-trust.md#replying-to-a-finding) from an owner, member or collaborator. An open thread or conflicting decisions cannot supply context.
+2. A reply has to fit on one line in 420 bytes. Argus skips mentions, code fences, web links with a scheme, nonprinting characters and text flagged by source or credential filters. A reply can still satisfy the merge check when it cannot serve as context.
+3. Argus prefers discussions anchored to changed lines, then current references on the same path. It can use up to two replies per file and 24 per review. For outdated threads it drops the line number and marks the reference as outdated. Each pass gets only replies for its assigned, screened files. The limit is one fifth of the optional excerpt allowance or 2 KiB, whichever is smaller.
+4. The provider can receive the path, line when available, previous Argus title when recognized, and maintainer reply. Argus asks reviewers to check the explanation against the code. A past dismissal cannot waive a check or suppress a finding by rule.
+
+**Supporting context** reports how many distinct replies Argus included. An incomplete GitHub read or an eight-second timeout leaves the review without those hints. A detected revision or authorization change stops the review. The final discussion check reads GitHub separately.
+
+Argus keeps counts for the report. It does not build a database of replies or send the author identity, full thread, [local ratings](feedback.md) or another PR's discussions through this feature. Filters can miss personal information and models can repeat supplied text. Keep details that cannot go to a provider out of eligible replies. For a lasting convention, write a [project note](memory.md) with evidence.
+
 ## Earlier versions
 
 By default, the provider sees the PR comparison and selected supporting context from the proposed revision. For a project where earlier code can help explain a change, open **Review settings → Paths and context** and enable **Include earlier versions of changed files**. This is a saved project setting. It applies to manual and automatic PR reviews. Changing repository visibility resets it.

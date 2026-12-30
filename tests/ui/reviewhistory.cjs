@@ -746,3 +746,81 @@ test('a failed review without findings is not counted as a clean result and loca
   assert.equal(await page.evaluate(()=>document.activeElement.hash),'#/reviews/review');
   assert.equal(page.url().includes('merchant'),false);
 });
+
+test('file history separates path and line matches, ties feedback to original indices and stays local',async t=>{
+  const location={path:'src/price bands.ts',line:12,category:'Behavior',severity:'medium',title:'Incorrect total',confirms:3};
+  const earlier=(id,patch={})=>run(id,18,10,{head:'c'.repeat(40),findings:[location],...patch});
+  const current=run('current',32,2,{findings:[location]});
+  const discussion='https://github.com/Lyra/merchant/pull/18#discussion_r44';
+  const state=history(
+    run('after',45,1,{findings:[location]}),current,
+    earlier('older',{findings:[{...location,path:'other.ts'},{...location,title:'Round at checkout',line:9}],
+      feedback:[{index:0,outcome:'helpful'},{index:1,outcome:'incorrect'}],
+      githubReport:{syncedAt:current.createdAt,threads:[{index:1,url:discussion,resolved:true}]}}),
+    earlier('recheck',{number:32,status:'partial',findings:[{...location,title:'Unit totals'}],
+      githubReport:{syncedAt:current.createdAt,threads:[{index:0,url:discussion}]}}),
+    earlier('wrong-project',{projectId:'p2'}),earlier('wrong-repo',{repo:'Lyra/new'}),
+    earlier('other-visibility',{restricted:true}),
+    earlier('concurrent',{finishedAt:new Date().toISOString()}),
+    earlier('failed',{status:'failed'}),
+    earlier('weak',{depth:'deep',findings:[{...location,confirms:2}]}),
+    earlier('case-sensitive',{findings:[{...location,path:'src/Price bands.ts'}]}));
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/current');
+  const button=role(page,'File history · 2');
+  await button.click();
+  const dialog=page.getByRole('dialog',{name:'File history'});
+  const list=dialog.getByRole('listitem');
+  const filter=dialog.getByRole('combobox',{name:'Filter earlier findings'});
+  assert.equal(await list.count(),2);
+  assert.match(await list.first().innerText(),/Round at checkout/);
+  assert.match(await list.first().innerText(),/Incorrect/);
+  assert.match(await list.first().innerText(),/Resolved as of/);
+  assert.doesNotMatch(await dialog.innerText(),/Helpful/);
+  assert.equal(await link(dialog,'Line 9').getAttribute('href'),'https://github.com/Lyra/merchant/blob/'+'c'.repeat(40)+'/src/price%20bands.ts#L9');
+  assert.equal(await link(dialog,'Open discussion').getAttribute('href'),discussion);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  for (const key of ['pr','line']) {
+    await filter.selectOption(key);
+    assert.equal(await list.count(),1);
+    assert.match(await list.innerText(),/Unit totals/);
+    assert.match(await list.innerText(),/Same line number/);
+    assert.equal(await link(dialog,'Open discussion').count(),0);
+  }
+  await filter.selectOption('feedback');
+  assert.equal(await list.count(),1);
+  assert.match(await list.innerText(),/Round at checkout/);
+  await link(dialog,'PR #18').click();
+  await dialog.waitFor({state:'detached'});
+  assert.equal(new URL(page.url()).hash,'#/reviews/older');
+  assert.deepEqual(calls,[]);
+});
+
+test('file history pages long lists, supports an empty filter and returns focus on Escape',async t=>{
+  const item={path:'lib/'+('longpath'.repeat(22))+'.ts',line:36,category:'Behavior',title:'Update rounding rules',severity:'low',confirms:2};
+  const state=history(run('current',30,1,{findings:[item]}),
+    ...Array.from({length:17},(_,i)=>run('old'+i,28-i,5+i,{findings:[{...item,line:37+i}]})));
+  const {page}=await session(t,{state,width:360});
+  await navigate(page,'reviews/current');
+  const trigger=role(page,'File history · 17');
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  const dialog=page.getByRole('dialog',{name:'File history'});
+  const rows=dialog.getByRole('listitem');
+  assert.equal(await rows.count(),6);
+  await role(dialog,'Next').click();
+  await dialog.getByText('7–12 of 17').waitFor();
+  await role(dialog,'Next').click();
+  assert.equal(await rows.count(),5);
+  assert.equal(await role(dialog,'Next').isDisabled(),true);
+  await role(dialog,'Previous').click();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await dialog.getByRole('combobox').selectOption('line');
+  await dialog.getByText('No earlier findings match').waitFor();
+  assert.equal(await rows.count(),0);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'detached'});
+  assert.ok(await trigger.evaluate(button=>document.activeElement===button));
+});

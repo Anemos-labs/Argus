@@ -931,6 +931,8 @@ export function editProject(ctx, project, startAt) {
     ruleEditor(ctx,project),canSetFixtures(ctx.system) && fixtureEditor(project),
     h('h4','','Repository context'),
     h('small','','Every review searches the PR revision for related code, tests and documentation. Argus shares selected excerpts with the provider.'),
+    ctx.system.discussionContext && checkbox('discussionContext','Use resolved discussions on the same PR',
+      'On future reviews, the provider can see earlier Argus titles and short maintainer replies about the files it reviews. An earlier dismissal never clears a finding automatically.',Boolean(project.discussionContext)),
     checkbox('earlierCode','Include earlier versions of changed files',
       'For every review of this project, the provider may receive excerpts from before the PR’s starting point. This can include code you deleted.',Boolean(project.earlierCode)),
     automation.map,
@@ -945,6 +947,8 @@ export function editProject(ctx, project, startAt) {
     timeoutMinutes: Number(data.get('timeoutMinutes')), memoryDays: Number(data.get('memoryDays')),
     gate: readGate(data), rules: readRules(data), models:readModels(ctx,project,data),
     ...readFixturePaths(ctx,project,data),
+    ...(ctx.system.discussionContext && (data.has('discussionContext') || project.discussionContext)
+      ? {discussionContext:data.has('discussionContext')} : {}),
     ...(data.has('earlierCode') || project.earlierCode ? {earlierCode:data.has('earlierCode')} : {}),
     ...(data.has('panel') || project.panel ? {panel:data.has('panel')} : {}),
     ...(ctx.system.githubReports && (data.has('githubReports') || project.githubReports)
@@ -1045,6 +1049,7 @@ function projectDetail(ctx, p) {
           canSetFixtures(ctx.system) && p.fixturePaths?.length > 0 &&
             setting('Fixture exclusions',fmt(p.fixturePaths.length)+(p.fixturePaths.length===1?' pattern':' patterns')),
           setting('Source history',p.earlierCode?'Earlier versions included when available':'Current PR only'),
+          ctx.system.discussionContext && setting('Resolved discussions',p.discussionContext?'Same PR and file':'Off'),
           setting('Daily map checks',p.mapRefresh?'On':'Off'),
           setting('Memory lifetime',p.memoryDays+' days'))),
       h('div','project-insight',preview,context)),

@@ -98,6 +98,7 @@ function describe(system,project,p,example) {
     !result.held && h('ol','preview-steps',
       step('engine',capitalize(p.depth)+' · '+readers+' · '+fmt(Number(p.timeoutMinutes))+' min',spending),
       p.earlierCode && step('file','Source history on','The provider may receive older code, including deleted lines.'),
+      p.discussionContext && step('reviews','Discussion context on','The provider may receive short explanations from resolved Argus threads on this PR.'),
       step(restricted && !p.githubReports ? 'lock':'reviews',restricted && !p.githubReports ? 'No automatic PR comments':'GitHub comments',share),
       step('shield',p.gate==='off'?'Merge check off':p.strict?'Strict merge check':'Merge check on',check+
         (p.gate==='off'?'':concerns+' Coverage, rules and discussion requirements still apply.'))),
@@ -116,7 +117,7 @@ function values(form) {
     dailyLimit:data.get('dailyLimit'),external,valid,depth:data.get('depth'),team:data.get('team'),
     invalidRoster:external && !validRoster(data.getAll('model').map(value=>value.trim())),
     timeoutMinutes:data.get('timeoutMinutes'),budget:data.get('budget'),gate:data.get('gate'),strict:data.has('strictGate'),
-    githubReports:data.has('githubReports'),earlierCode:data.has('earlierCode')
+    githubReports:data.has('githubReports'),earlierCode:data.has('earlierCode'),discussionContext:data.has('discussionContext')
   };
 }
 

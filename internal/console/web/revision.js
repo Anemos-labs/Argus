@@ -372,6 +372,7 @@ async function requestPreview(ctx,project,number,passes = 1) {
       typeof preview.baseRef !== 'string' || !preview.baseRef || typeof preview.private !== 'boolean' || typeof preview.draft !== 'boolean' ||
       typeof preview.restricted !== 'boolean' || typeof preview.allowed !== 'boolean' ||
       (preview.earlierCode !== undefined && typeof preview.earlierCode !== 'boolean') ||
+      (preview.discussionContext !== undefined && typeof preview.discussionContext !== 'boolean') ||
       (preview.githubReports !== undefined && typeof preview.githubReports !== 'boolean') ||
       (preview.githubThreads !== undefined && typeof preview.githubThreads !== 'boolean') ||
       (preview.fixturePaths != null && !validFixturePaths(preview.fixturePaths)) ||
@@ -381,6 +382,7 @@ async function requestPreview(ctx,project,number,passes = 1) {
   // A settings edit in another tab can change the provider, budget or scope
   // while this dialog holds the original project snapshot.
   if (Boolean(project.earlierCode)!==Boolean(preview.earlierCode) ||
+      Boolean(project.discussionContext)!==Boolean(preview.discussionContext) ||
       (project.policyRevision !== undefined || preview.policyRevision !== undefined) &&
       (typeof preview.policyRevision !== 'string' || !preview.policyRevision.trim() ||
        preview.policyRevision !== project.policyRevision)) {
@@ -456,6 +458,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
           h('strong','inline',icon('engine',16),provider+' · '+fmt(project.timeoutMinutes)+' min limit'),
           h('p','','Argus sends the changes and selected code, tests and documentation from this revision to the provider.'),
           preview.earlierCode && h('p','','Source history is on. The provider may also receive earlier versions of changed files, including deleted code.'),
+          preview.discussionContext && h('p','','Discussion context is on. The provider may receive earlier Argus titles and short maintainer replies from resolved threads on this PR.'),
           paid && ctx.system.runtime === 'file-only' && h('p','',
             'A one-pass PR gets 8 reviewers and '+fmt(project.models.length)+(project.models.length===1?' final check.':' final checks.')+
             ' Larger changes share up to '+fmt(project.team)+' concurrent reviewers, at most 8 per file. Each pass may use one extra model request to select context.'),

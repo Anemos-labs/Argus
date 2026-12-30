@@ -338,8 +338,9 @@ func (s *Service) enqueueDetail(p Project, j webhook.Job) enqueueResult {
 	run := Run{
 		ID: j.ID, ProjectID: p.ID, Repo: p.Repo, Number: j.Number, Reason: j.Reason, CreatedAt: time.Now().UTC(),
 		Models: p.Models, Panel: j.Number > 0 && p.Panel, Team: p.Team, Depth: p.Depth,
-		EarlierCode: j.Number > 0 && p.EarlierCode,
-		Outcome:     review.Outcome{Status: "queued", Head: j.Head, Message: "Waiting for an available worker.", Findings: []review.Summary{}},
+		EarlierCode:       j.Number > 0 && p.EarlierCode,
+		DiscussionContext: j.Number > 0 && p.DiscussionContext,
+		Outcome:           review.Outcome{Status: "queued", Head: j.Head, Message: "Waiting for an available worker.", Findings: []review.Summary{}},
 	}
 	if j.Number == 0 {
 		run.Team = 0
@@ -449,10 +450,12 @@ func (s *Service) currentPolicy(p Project, job string) bool {
 	if remotePR(run.Number, run.Reason) && !live.allowsRemote(run.Reason) {
 		return false
 	}
-	if !slices.Equal(live.FixturePaths, p.FixturePaths) || live.GitHubReports != p.GitHubReports || p.GitHubReports && live.PolicyRevision != p.PolicyRevision {
+	if !slices.Equal(live.FixturePaths, p.FixturePaths) || live.GitHubReports != p.GitHubReports ||
+		(p.GitHubReports || p.DiscussionContext) && live.PolicyRevision != p.PolicyRevision {
 		return false
 	}
-	return live.EarlierCode == p.EarlierCode && live.Gate == p.Gate && live.Depth == p.Depth && live.Team == p.Team && live.Panel == p.Panel &&
+	return live.DiscussionContext == p.DiscussionContext && live.EarlierCode == p.EarlierCode &&
+		live.Gate == p.Gate && live.Depth == p.Depth && live.Team == p.Team && live.Panel == p.Panel &&
 		live.Budget == p.Budget && live.TimeoutMinutes == p.TimeoutMinutes &&
 		slices.Equal(live.Models, p.Models) && slices.Equal(live.Rules, p.Rules)
 }
@@ -492,6 +495,8 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 	cfg.Gate, cfg.Models, cfg.Rules = p.Gate, p.Models, p.Rules
 	cfg.Panel = j.Number > 0 && p.Panel
 	cfg.EarlierCode = j.Number > 0 && p.EarlierCode
+	cfg.DiscussionContext = j.Number > 0 && p.DiscussionContext
+	run.DiscussionContext = cfg.DiscussionContext
 	run.Models, run.Panel, run.EarlierCode = p.Models, cfg.Panel, cfg.EarlierCode
 	cfg.Depth, cfg.Team, cfg.Budget, cfg.Timeout = p.Depth, p.Team, p.Budget, time.Duration(p.TimeoutMinutes)*time.Minute
 	now := time.Now().UTC()
