@@ -2,6 +2,7 @@ package review
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -44,8 +45,8 @@ const (
 )
 
 type pipelineHistory struct {
-	git, origin                         string
-	fork, main, head, moved, clean, gap string
+	git, origin                                string
+	fork, main, head, moved, clean, gap, large string
 }
 
 func pipelineWrite(t *testing.T, path, text string, mode os.FileMode) {
@@ -104,6 +105,13 @@ func newPipelineHistory(t *testing.T) pipelineHistory {
 	write("omitted.ts", fmt.Sprintf("const %s = 'synthetic-value';", "cookie"))
 	h.gap = commit("Include a withheld file")
 	run("update-ref", "refs/pull/10/head", h.gap)
+	run("checkout", "-q", "--detach", h.head)
+	// Enough text for two passes. The first has quota.py and one guide.
+	for _, name := range []string{"first.md", "last.md"} {
+		write(name, strings.Repeat(strings.Repeat("An example sentence. ", 5)+"\n", 130))
+	}
+	h.large = commit("Add two guides")
+	run("update-ref", "refs/pull/11/head", h.large)
 	run("checkout", "-q", "main")
 	write("label.py", "LABEL = 'current'")
 	write("ui.py", "from quota import available\nSTATUS = available(2)")
@@ -179,6 +187,8 @@ func (tc pipelineCase) cli(t *testing.T, dir string) string {
 		checked = append(checked, "test_old.py", "test_quota.py")
 	} else if tc.number == 9 {
 		checked = append(checked, "test_quota.py")
+	} else if tc.number == 11 {
+		checked = append(checked, "first.md")
 	}
 	vote := map[string]any{
 		"checked": checked,
@@ -266,6 +276,9 @@ func (a *pipelineAPI) head() string {
 	}
 	if a.tc.number == 10 {
 		return a.h.gap
+	}
+	if a.tc.number == 11 {
+		return a.h.large
 	}
 	return a.h.head
 }
@@ -485,6 +498,12 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				a.t.Error("expected public gap counts without a path")
 			}
 		}
+		if a.tc.number == 11 && a.tc.status == "partial" &&
+			(!strings.Contains(finish.Output.Summary, "Time limit reached.") ||
+				!strings.Contains(finish.Output.Summary, "verified 2 of 3 changed files.") ||
+				strings.Contains(finish.Output.Summary, "last.md")) {
+			a.t.Error("missing time limit and coverage or exposed skipped path")
+		}
 		if finish.Conclusion == "neutral" && (!strings.Contains(finish.Output.Summary, "does not block merging") || strings.Contains(finish.Output.Title, "passed")) {
 			a.t.Error("neutral check did not explain the merge effect")
 		}
@@ -595,7 +614,33 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 		}
 		job.Approval = &webhook.Approval{Base: base, BaseRef: ref, Head: job.Head}
 	}
-	out := runner.Run(t.Context(), job)
+	var out Outcome
+	if tc.number == 11 {
+		job.Approval.Passes = 2
+		policyCurrent := true
+		runner.PolicyCurrent = func() bool { return policyCurrent }
+		parent, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		work, stop := context.WithTimeout(parent, time.Minute)
+		defer stop()
+		work, end := context.WithCancelCause(work)
+		defer end(nil)
+		progress := runner.Progress
+		runner.Progress = func(o Outcome) {
+			progress(o)
+			if strings.HasPrefix(o.Message, "Reviewing pass 2") {
+				if tc.change == "cancel" {
+					cancel()
+				} else {
+					end(context.DeadlineExceeded)
+					policyCurrent = tc.change != "late-policy"
+				}
+			}
+		}
+		out = runner.run(parent, work, job)
+	} else {
+		out = runner.Run(t.Context(), job)
+	}
 	if len(stages) < 2 || stages[0] != "github" || stages[1] != "checkout" || slices.Contains(stages, "fetch") {
 		t.Fatalf("expected separate GitHub setup and Git checkout stages, got %v", stages)
 	}
@@ -693,6 +738,16 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 				slices.Contains(out.Map.ChangedPaths, "label.py") || slices.Contains(out.Map.ChangedPaths, "ui.py") {
 				t.Error("PR context included target-only edits or missed relevant callers")
 			}
+		}
+	}
+	if tc.number == 11 && tc.status == "partial" {
+		c := out.Coverage
+		if c == nil || c.Verified != 2 || c.Completed != 1 || c.Started != 2 || c.Stop != reviewTimeLimit ||
+			len(c.Omissions) != 1 || c.Omissions[0].Path != "last.md" ||
+			out.SummaryComplete || !strings.Contains(a.walks[1], "Time limit reached.") ||
+			!strings.Contains(a.walks[1], "could not verify 1 file.") || strings.Contains(a.walks[1], "last.md") ||
+			strings.Contains(out.Message, "stay local") || !strings.Contains(out.Message, "time limit") {
+			t.Fatalf("incorrect publication after the second pass timed out: %+v", c)
 		}
 	}
 	if tc.number == 10 && tc.status == "partial" {
@@ -814,6 +869,11 @@ func TestRunnerLocalPipeline(t *testing.T) {
 		{"actual-test-change", "all", 9, "", "completed", "success", false},
 		{"one-file-withheld", "all", 10, "no-findings", "partial", "neutral", false},
 		{"partial-with-blocking-finding", "all", 10, "", "partial", "failure", true},
+		{"deadline-after-finding", "all", 11, "", "partial", "failure", true},
+		{"deadline-without-finding", "all", 11, "no-findings", "partial", "neutral", false},
+		{"deadline-new-commit", "all", 11, "head-moved", "skipped", "cancelled", false},
+		{"deadline-new-policy", "all", 11, "late-policy", "skipped", "cancelled", false},
+		{"cancel-during-second-pass", "all", 11, "cancel", "canceled", "cancelled", false},
 		{"partial-with-open-thread", "high", 10, "", "partial", "action_required", true},
 		{"partial-superseded", "all", 10, "head-moved", "skipped", "cancelled", false},
 		{"non-default-target", "off", 7, "release", "completed", "", true},

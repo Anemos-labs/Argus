@@ -119,6 +119,7 @@ func (c *ReviewCoverage) excludePass(remaining map[string]int, files []changes.F
 }
 
 func (c *ReviewCoverage) verifyPass(remaining map[string]int, files []changes.File) {
+	c.Completed++
 	for _, f := range files {
 		if n := remaining[f.Path]; n > 0 {
 			remaining[f.Path] = n - 1
@@ -129,9 +130,31 @@ func (c *ReviewCoverage) verifyPass(remaining map[string]int, files []changes.Fi
 	}
 }
 
+const reviewTimeLimit = "Argus reached the review time limit."
+
+// A deadline ends model work. Keep only passes that already cleared all
+// checks. Queue cancellation and a superseding push still discard results.
+func (c *ReviewCoverage) timedOut(ctx context.Context) bool {
+	if context.Cause(ctx) != context.DeadlineExceeded {
+		return false
+	}
+	c.Stop = reviewTimeLimit
+	return true
+}
+
+func (c ReviewCoverage) result(r *Report, partial bool) *Report {
+	// A large path may occupy multiple passes. The per-path ledger, not
+	// the number of sections in the combined report, counts whole files.
+	r.Counts.Files = c.Verified
+	if c.Verified != c.Paths || c.Stop != "" || partial {
+		r.Phase = "partial"
+	}
+	return r
+}
+
 func (c ReviewCoverage) description() string {
 	msg := fmt.Sprintf("Verified %d of %d changed paths in %d of %d passes.", c.Verified, c.Paths, c.Started, c.Planned)
-	if c.Parallel && c.Ballots != nil {
+	if c.Completed > 0 || c.Parallel && c.Ballots != nil {
 		msg = fmt.Sprintf("Verified %d of %d changed paths. %d of %d passes verified.", c.Verified, c.Paths, c.Completed, c.Planned-c.Repacked)
 		if c.Rejected > 0 {
 			msg += fmt.Sprintf(" %d below the verification threshold.", c.Rejected)
@@ -334,6 +357,9 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 			c.Stop = "Astra pass budget reached."
 			break
 		}
+		if c.timedOut(ctx) {
+			break
+		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -364,6 +390,9 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 		out.CostUSD += stats.CostUSD
 		out.Teams = mergePassTeams(out.Teams, part.Teams)
 		if err != nil {
+			if c.timedOut(ctx) {
+				break
+			}
 			if errors.Is(err, ErrEvidenceDiff) || errors.Is(err, ErrEvidenceData) {
 				c.excludePass(remaining, passes[i].Files)
 				combined.Phase = "partial"
@@ -390,10 +419,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 			combined.Phase = "partial"
 		}
 	}
-	if c.Verified != c.Paths || c.Stop != "" || diff.Partial {
-		combined.Phase = "partial"
-	}
-	return combined, nil
+	return c.result(combined, diff.Partial), nil
 }
 
 func mergePassTeams(prior, part []TeamEvidence) []TeamEvidence {

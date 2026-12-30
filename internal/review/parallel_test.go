@@ -228,6 +228,49 @@ func TestBatchImmutableCheckout(t *testing.T) {
 	}
 }
 
+func TestBatchDeadlineBetweenSections(t *testing.T) {
+	h, d, initial := evidenceHistory(t)
+	for _, expire := range []bool{false, true} {
+		cfg := evidenceConfig(t.TempDir())
+		cfg.Models = []string{"heimdallm/example/a"}
+		rn := Runner{Cfg: cfg}
+		out := initial
+		out.Restricted, out.Head = true, h.head
+		ctx, stop := context.WithTimeout(t.Context(), cfg.Timeout)
+		ctx, end := context.WithCancelCause(ctx)
+		// Two passes for the same path must occupy separate waves.
+		launch := func(_ context.Context, _ harness.Config, _, _, _, _, _ string, tasks []string) ([]string, harness.Stats, error) {
+			answers := make([]string, len(tasks))
+			for i := range answers {
+				answers[i] = `{"checked":["quota.py"],"findings":[]}`
+			}
+			return answers, harness.Stats{Workers: len(tasks)}, nil
+		}
+		progress := func(msg string) {
+			if expire && strings.HasPrefix(msg, "Verified ") {
+				end(context.DeadlineExceeded)
+			}
+		}
+		rep, err := rn.parallelPasses(ctx, h.origin, h.fork, &out, []changes.Diff{d, d},
+			ReviewCoverage{Paths: 1, Planned: 2}, &Report{Base: h.fork, Commit: h.head, Phase: "done"},
+			map[string]int{"quota.py": 2}, false, progress, launch)
+		end(nil)
+		stop()
+		if err != nil || rep == nil || complete(rep) == expire || out.Coverage == nil {
+			t.Fatalf("batch result: %v %+v", err, out.Coverage)
+		}
+		c := out.Coverage
+		if expire {
+			if c.Completed != 1 || c.Started != 1 || len(c.Omissions) != 1 || c.Stop != reviewTimeLimit ||
+				rep.Counts.Files != 0 || rep.Counts.Shards != 1 || c.Verified != 0 {
+				t.Fatal("unfinished file counted as verified or completed section lost")
+			}
+		} else if c.Verified != 1 || rep.Counts.Files != 1 || rep.Counts.Shards != 2 || c.Completed != 2 {
+			t.Fatal("the same file was counted twice")
+		}
+	}
+}
+
 func TestBatchRejectsOnlyMalformedPass(t *testing.T) {
 	cfg := evidenceConfig(t.TempDir())
 	cfg.Models = []string{"heimdallm/example/a"}

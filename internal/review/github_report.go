@@ -112,12 +112,15 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 			scope = "in-scope"
 		}
 		write("**%d of %d %s paths verified** · %d unverified %s\n\n", c.Verified, c.Paths, scope, c.Paths-c.Verified, plural(c.Paths-c.Verified, "path", "paths"))
+		if out.Status == "partial" && c.Stop == reviewTimeLimit {
+			write("- Time limit reached. Only finished passes contributed results.\n")
+		}
 		if c.Fixtures > 0 {
 			write("- %d total changed paths · **%d** fixture paths outside model scope\n", c.Paths+c.Fixtures, c.Fixtures)
 		}
-		// Older parallel runs only recorded dispatches. Never present a
+		// Older runs only recorded dispatches. Never present a
 		// started pass as verified or include superseded passes in the total.
-		if c.Parallel && (c.Ballots != nil || c.Completed != 0 || c.Rejected != 0 || c.Repacked != 0) {
+		if c.Completed != 0 || c.Parallel && (c.Ballots != nil || c.Rejected != 0 || c.Repacked != 0) {
 			if c.DeletionRetries < 0 || c.DeletionRetries > c.Repacked || c.Planned < c.Repacked || c.Completed < 0 || c.Rejected < 0 ||
 				c.Completed > c.Planned-c.Repacked || c.Rejected > c.Planned-c.Repacked-c.Completed {
 				return errGitHubReport

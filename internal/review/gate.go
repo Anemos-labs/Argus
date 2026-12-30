@@ -125,8 +125,12 @@ func (o Outcome) coverageNotice() string {
 		scope = "in-scope"
 	}
 	missed := c.Paths - c.Verified
-	return fmt.Sprintf("Argus verified %d of %d %s %s. It could not verify %d %s.",
+	notice := fmt.Sprintf("Argus verified %d of %d %s %s. It could not verify %d %s.",
 		c.Verified, c.Paths, scope, plural(c.Paths, "file", "files"), missed, plural(missed, "file", "files"))
+	if c.Stop == reviewTimeLimit {
+		return "Time limit reached. " + notice
+	}
+	return notice
 }
 
 // Missing coverage is advisory. Never let a worker error or a withheld
