@@ -76,7 +76,7 @@ func OpenLibrary(ctx context.Context, dir, head string, priority []string, ignor
 			continue
 		}
 		name := string(raw)
-		if !sourcePath(name, true) || ignore != nil && ignore(name) {
+		if !SourceCandidate(name) || ignore != nil && ignore(name) {
 			continue
 		}
 		size, err := strconv.ParseInt(fields[3], 10, 64)

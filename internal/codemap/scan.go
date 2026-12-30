@@ -1,0 +1,166 @@
+package codemap
+
+import (
+	"cmp"
+	"context"
+	"slices"
+
+	"github.com/anemos-labs/argus/internal/briefing"
+)
+
+// ScanReport describes a single saved baseline. All integers in Callers,
+// Members, Route and Copies refer to positions in Files, sorted by path.
+// This keeps a large fan-in cheap to transmit. Never expose Git blob IDs,
+// symbols, source text or excluded paths to the caller.
+type ScanReport struct {
+	Base       string      `json:"base"`
+	Indexed    int         `json:"indexed"`
+	Excluded   int         `json:"excluded"`
+	Skipped    int         `json:"skipped"`
+	Partial    bool        `json:"partial"`
+	Unresolved int         `json:"unresolved"`
+	Tentative  int         `json:"tentative"`
+	ParseGaps  int         `json:"parseGaps"`
+	Links      int         `json:"links"`
+	Tests      int         `json:"tests"`
+	Files      []ScanFile  `json:"files"`
+	Cycles     []ScanCycle `json:"cycles"`
+	Copies     [][]int     `json:"copies"`
+}
+
+// Consumers counts direct dependents other than tests. TestDistance is the
+// shortest number of static links from any test. Zero means a test itself or
+// no known link. Neither reachability nor its absence establishes coverage.
+type ScanFile struct {
+	Path         string `json:"path"`
+	Bytes        int    `json:"bytes"`
+	Test         bool   `json:"test,omitempty"`
+	Callers      []int  `json:"callers,omitempty"`
+	Consumers    int    `json:"consumers"`
+	Dependencies int    `json:"dependencies"`
+	TestDistance int    `json:"testDistance,omitempty"`
+}
+
+// Each cycle group is a maximal strongly connected component of non-test
+// imports. Route shows one concrete loop through its first member.
+type ScanCycle struct {
+	Members []int `json:"members"`
+	Route   []int `json:"route"`
+}
+
+// Exclude small, often intentional, copies such as package markers.
+const minCopySize = 256
+
+// Scan reads one intact, repository-scoped baseline without opening the
+// checkout or contacting a provider. Omit excluded paths before following
+// any links, including links through an excluded intermediary.
+func Scan(ctx context.Context, req Request, exclude func(string) bool) (ScanReport, error) {
+	if err := ctx.Err(); err != nil {
+		return ScanReport{}, err
+	}
+	if req.RepositoryID <= 0 || req.Head != "" || req.MergeBase != "" || req.Rebuild || req.SupportingInputs {
+		return ScanReport{}, ErrNoMap
+	}
+	base, err := readBaseline(ctx, req, loadSnapshot)
+	if err != nil {
+		return ScanReport{}, err
+	}
+	return scanSnapshot(ctx, base, exclude)
+}
+
+func scanSnapshot(ctx context.Context, base *snapshot, exclude func(string) bool) (ScanReport, error) {
+	g := base.resolved
+	out := ScanReport{
+		Base: base.Base, Indexed: len(g.paths), Skipped: base.Skipped,
+		Partial: g.partial || base.Skipped > 0, Unresolved: g.unresolved,
+		Files: make([]ScanFile, 0, len(g.paths)), Cycles: []ScanCycle{}, Copies: [][]int{},
+	}
+	index := make(map[string]int, len(g.paths))
+	copies := map[string][]int{}
+	var tests []int
+	for _, p := range g.paths {
+		if err := ctx.Err(); err != nil {
+			return ScanReport{}, err
+		}
+		f := base.Files[p]
+		if language(p) == "" || parserKind(p) != language(p) || !briefing.SourceCandidate(p) || exclude != nil && exclude(p) {
+			out.Excluded++
+			continue
+		}
+		i := len(out.Files)
+		index[p] = i
+		if f.Partial {
+			out.ParseGaps++
+			out.Partial = true
+		}
+		test := candidateTest(p, f)
+		out.Files = append(out.Files, ScanFile{Path: p, Bytes: f.Size, Test: test})
+		if test {
+			tests = append(tests, i)
+		} else if f.Size >= minCopySize {
+			copies[f.OID] = append(copies[f.OID], i)
+		}
+	}
+	out.Tests = len(tests)
+	for _, group := range copies {
+		if len(group) > 1 {
+			out.Copies = append(out.Copies, group)
+		}
+	}
+	slices.SortFunc(out.Copies, func(a, b []int) int {
+		// Largest repeated byte totals first. Index ties follow path order.
+		size := func(group []int) int64 { return int64(len(group)-1) * int64(out.Files[group[0]].Bytes) }
+		return cmp.Or(cmp.Compare(size(b), size(a)), cmp.Compare(a[0], b[0]))
+	})
+
+	deps := make([][]int, len(out.Files))
+	imports := make([][]int, len(out.Files))
+	for _, l := range g.links {
+		if err := ctx.Err(); err != nil {
+			return ScanReport{}, err
+		}
+		from, ok := index[l.From]
+		to, found := index[l.To]
+		if !ok || !found {
+			continue
+		}
+		if l.Kind == "candidate" {
+			out.Tentative++
+		}
+		if l.Kind != "imports" && l.Kind != "uses" {
+			continue
+		}
+		deps[from] = append(deps[from], to)
+		out.Links++
+		out.Files[from].Dependencies++
+		target := &out.Files[to]
+		target.Callers = append(target.Callers, from)
+		if !out.Files[from].Test {
+			target.Consumers++
+			if l.Kind == "imports" && !target.Test {
+				imports[from] = append(imports[from], to)
+			}
+		}
+	}
+
+	// One multi-source breadth-first walk gives every file's nearest
+	// potential test, even beyond the console's default planning depth.
+	for i := 0; i < len(tests); i++ {
+		if err := ctx.Err(); err != nil {
+			return ScanReport{}, err
+		}
+		from := tests[i]
+		for _, to := range deps[from] {
+			f := &out.Files[to]
+			if !f.Test && f.TestDistance == 0 {
+				f.TestDistance = out.Files[from].TestDistance + 1
+				tests = append(tests, to)
+			}
+		}
+	}
+	out.Cycles = scanCycles(ctx, imports)
+	if err := ctx.Err(); err != nil {
+		return ScanReport{}, err
+	}
+	return out, nil
+}

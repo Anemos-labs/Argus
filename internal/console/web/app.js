@@ -7,6 +7,7 @@ import {searchConsole} from './search.js';
 import {projects} from './projects.js';
 import {settings} from './readiness.js';
 import {memory, codeMap} from './knowledge.js';
+import {repositoryScan} from './scan.js';
 import {operations} from './operations.js';
 import {sample} from './sample.js';
 import {themeControl, sidebarControl} from './appearance.js';
@@ -18,6 +19,7 @@ const pages = {
   operations: ['Performance', operations],
   projects: ['Projects', projects],
   map: ['Code map', codeMap],
+  scan: ['Repository scan', repositoryScan],
   memory: ['Memory', memory],
   settings: ['Settings', settings]
 };
@@ -417,7 +419,7 @@ function navigation(ctx, current) {
     id === 'memory' && attention && h('span', {class:'attention-dot', title:'Memory needs attention','aria-label':'Needs attention'}));
   return h('nav', {'aria-label':'Main',class:'main-nav'},
     h('span','nav-group','Workspace'),['overview','reviews','projects','operations'].map(link),
-    h('span','nav-group','Repository context'),['map','memory'].map(link),
+    h('span','nav-group','Repository context'),['scan','map','memory'].map(link),
     h('span','nav-group','Administration'),link('settings'));
 }
 

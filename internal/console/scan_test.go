@@ -1,0 +1,78 @@
+package console
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/anemos-labs/argus/internal/codemap"
+)
+
+func TestScanProjectEndpoint(t *testing.T) {
+	f := newGitHubConsole(t)
+	f.register(71, "Atlas/Beacon", 200)
+	f.register(71, "Atlas/Library", 200)
+	const endpoint = atlasAPI + "map/scan"
+	p := f.state().project(t, "71-701").Project
+	in := map[string]string{"base": strings.Repeat("f", 40), "policyRevision": p.PolicyRevision}
+	f.call(endpoint, in, 409)
+	req := archivedMapWith(t, f, p, map[string]string{
+		"app.js":      "import {Value} from './value'; export function App(){return Value()}",
+		"value.js":    "export function Value() { return 4 }",
+		"demo/ref.js": "import {Value} from '../value'; Value()",
+	})
+	in["base"] = req.Base
+	f.call("/api/projects/71-702/map/scan", in, 409)
+	f.call("/api/projects/71-799/map/scan", in, 404)
+	saved := f.cookie
+	f.cookie = nil
+	f.call(endpoint, in, 401)
+	f.cookie = saved
+	f.call(endpoint, nil, 405)
+	for _, field := range []string{"repo", "dir", "paths", "cacheDir", "head", "installation", "fixturePaths"} {
+		in[field] = "other"
+		f.call(endpoint, in, 400)
+		delete(in, field)
+	}
+	for _, k := range []string{"base", "policyRevision"} {
+		old := in[k]
+		in[k] = ""
+		f.call(endpoint, in, 400)
+		in[k] = "changed"
+		f.call(endpoint, in, 409)
+		in[k] = old
+	}
+	f.s.scanMu.Lock()
+	f.call(endpoint, in, 429)
+	f.s.scanMu.Unlock()
+	scan := func(files, links int) {
+		t.Helper()
+		data := f.call(endpoint, in, 200)
+		var report codemap.ScanReport
+		if err := json.Unmarshal(data, &report); err != nil || report.Base != req.Base || report.Indexed != 4 || len(report.Files) != files || report.Links != links {
+			t.Fatal(report, err)
+		}
+		for _, v := range []string{"fixture.go", "Value", "export function", req.CacheDir, req.Dir} {
+			if bytes.Contains(data, []byte(v)) {
+				t.Fatal("unexpected response field", v)
+			}
+		}
+		if files == 2 && bytes.Contains(data, []byte("demo/ref.js")) {
+			t.Fatal("included configured fixture")
+		}
+	}
+	scan(3, 2)
+	f.s.mu.Lock()
+	live := f.s.db.project(p.ID)
+	live.FixturePaths = []string{"demo/**"}
+	live.PolicyRevision = "updated"
+	f.s.mu.Unlock()
+	f.call(endpoint, in, 409)
+	in["policyRevision"] = "updated"
+	scan(2, 1)
+	if err := codemap.Remove(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	f.call(endpoint, in, 409)
+}

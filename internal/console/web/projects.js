@@ -1014,7 +1014,9 @@ function projectDetail(ctx, p) {
     p.mapAt && setting('Indexed commit', hash(p.map?.base)),
     p.mapAt && setting('Files indexed', fmt(p.map?.files)),
     setting('Memories', fmt(p.memories?.length || 0))),
-    h('div', 'panel-actions', button('Code map', () => goTo('map'), 'map'), button('Memory', () => goTo('memory'), 'memory')));
+    h('div', 'panel-actions',
+      (ctx.system.repositoryScan || ctx.demo) && button('Repository scan', () => goTo('scan'), 'scan'),
+      button('Code map', () => goTo('map'), 'map'), button('Memory', () => goTo('memory'), 'memory')));
   return [
     anchor('projects', 'Projects', 'back', 'left'),
     heading(p.repo, h('span', 'inline', icon('branch', 14), h('bdi','',p.branch || 'Default branch'),

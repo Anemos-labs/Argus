@@ -62,6 +62,7 @@ type Service struct {
 	closing        bool
 	pauseUnsaved   bool
 	mu             sync.Mutex
+	scanMu         sync.Mutex // bound peak memory while decoding a full map
 	db             catalog
 	app            *github.App
 	hook           *webhook.Handler

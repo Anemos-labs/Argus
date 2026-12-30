@@ -1,0 +1,44 @@
+# Plan a change with Repository scan
+
+Use **Repository scan** before opening a PR. It looks across the saved default branch for files that depend on your change, potential tests, import loops and repeated code. It uses the full eligible [code map](codemap.md), including entries outside the interactive map sample. It runs locally on the Argus service and uses no model credits.
+
+## Find tests for a change
+
+1. Open **Repository scan** and choose your project. If there is no baseline, choose **Build code map**, wait for the update to finish and return to the scan.
+2. Check the branch, commit and age above the report. Rebuild the map if you need a newer revision. The scan describes that commit. It cannot see local edits or files introduced only on a PR.
+3. Filter **All files** by part of a path. Select up to 32 files. Selections survive filtering and pagination.
+4. Choose **View plan**. Start with the test files, then check callers for changes in behavior. Adjust **Search depth** from one to six links. The default is three. **Download plan** saves the selected paths, potential tests and caller routes as JSON.
+
+For example, a change to `lib/price.ts` might give this route.
+
+```text
+tests/cart.test.ts → lib/cart.ts → lib/price.ts
+```
+
+The cart test depends on a file that uses the price calculation. Open the links to check the exact revision on GitHub. Check the assertions and run the test in your environment. If the test only checks an empty cart, add a case that actually exercises the new price.
+
+Argus follows static imports and symbol uses. It chooses one shortest route per dependent across your selection, even if several selected files share a test. A selected test also appears in the plan. A **caller** here means a file that depends on another file. The scan cannot establish that a particular function runs.
+
+## Find maintenance work
+
+| View | What makes an entry appear | Next step |
+| --- | --- | --- |
+| **All files** | All eligible source and test files, ordered by direct callers outside tests | Check shared files before changing a contract. |
+| **Check tests** | At least three direct callers outside tests and no visible test within three links by default | Adjust both limits. Look for external or indirect tests before deciding to write one. |
+| **Import loops** | Two or more non-test files can all reach one another through imports | Follow the example loop. Review the full group before moving a shared dependency. |
+| **Identical files** | Two or more non-test files of at least 256 bytes have identical Git contents | Check whether they should change together. Independent copies can be intentional. |
+
+Each loop group shows a single route, which can be shorter than the group. Searching a group filters its member list and preserves the route for context. **Download JSON** includes the full example route and membership even when the page shows a shortened preview.
+
+## Understand the limits
+
+- Expand the file count to see indexed entries, exclusions, skipped entries and unresolved imports. Check warnings for partial parsing and tentative links. The scan leaves tentative links out of routes.
+- [Supported languages and limits](codemap.md#coverage-and-limits) apply. The scan leaves out manifests, paths excluded by the [review evidence filter](../internal/briefing/filter.go) and project fixture patterns. It discards links through excluded files. A map can include files that the scan omits.
+- Test detection uses the map's [language and filename conventions](../internal/codemap/test_paths.go). Dynamic dispatch, unsupported file types, generated code and tests in another repository can escape the map. No test runs during the scan. Missing test links cannot establish missing coverage.
+- A missing or stale index requires a matching map rebuild. A refresh after a change to the branch, map revision or project settings starts a new scan and clears the plan.
+
+## What leaves the service
+
+Opening the page reads the saved map through an authenticated request. The scan creates no review run, comments, check or memory. Filters, file selection and change planning work in the page. Opening a source link takes you to GitHub. Downloads include repository paths and relationships. Keep these files with the project.
+
+The scan export identifies files by their zero-based position in the alphabetical `files` array. The `callers`, `cycles[].members`, `cycles[].route` and `copies` arrays use those positions. The plan export expands paths so another tool can read it independently. Both exports are versioned. Neither contains source code, symbols or Git blob IDs.

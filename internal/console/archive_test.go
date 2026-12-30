@@ -83,6 +83,11 @@ func TestConsoleRemoveRequiresAuthenticationAndExactConfirmation(t *testing.T) {
 // the fixture worker return its report to the normal catalog path.
 func archivedMap(t *testing.T, f *githubConsole, p Project) codemap.Request {
 	t.Helper()
+	return archivedMapWith(t, f, p, nil)
+}
+
+func archivedMapWith(t *testing.T, f *githubConsole, p Project, sources map[string]string) codemap.Request {
+	t.Helper()
 	dir := t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()
@@ -104,6 +109,16 @@ func archivedMap(t *testing.T, f *githubConsole, p Project) codemap.Request {
 		t.Fatal(err)
 	}
 	git("add", "fixture.go")
+	for name, body := range sources {
+		target := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "--", name)
+	}
 	git("commit", "-qm", "synthetic fixture")
 	req := codemap.Request{
 		Dir: dir, CacheDir: f.s.cfg.Review.CacheDir, Installation: p.Installation,
