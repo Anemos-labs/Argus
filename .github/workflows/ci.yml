@@ -89,12 +89,10 @@ jobs:
           if ! node -e "require('playwright').chromium.launch().then(browser => browser.close())"; then
             npx --no-install playwright install-deps chromium
           fi
-      - run: npm test
-        if: matrix.suite != 'embedded'
+      - name: Run browser group
         env:
-          NODE_OPTIONS: --test-shard=${{ matrix.suite }}
-      - run: npm run test:embedded
-        if: matrix.suite == 'embedded'
+          SUITE: ${{ matrix.suite }}
+        run: node suites.mjs "$SUITE"
   browser:
     # Keep one stable check name. A failed dependency must never skip it.
     if: always()
@@ -114,3 +112,5 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build -t reviewer .
+      - name: Check live file permissions on synthetic inputs
+        run: python3 -I -S -B deploy/isolated/releasecheck/test_assets.py

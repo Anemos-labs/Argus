@@ -6,7 +6,7 @@ Schedule a maintenance window. Drain reviews, pause incoming deliveries and keep
 
 ## Build on the trusted workstation
 
-Use a reviewed checkout, Linux/amd64 Docker Engine with BuildKit, Bash, GNU coreutils and Go. Set `VERSION` to a unique lowercase release identifier such as the source revision. The builder rejects existing release tags. Record the exact source revision and resulting image IDs. An independent rebuild can differ if upstream package repositories have changed.
+Use a reviewed checkout, Linux/amd64 Docker Engine with BuildKit, Bash, GNU coreutils and Go. The builder needs Dockerfile 1.4 or newer for [linked copies](https://docs.docker.com/reference/dockerfile/#copy---link). Set `VERSION` to a unique lowercase release identifier such as the source revision. The builder rejects existing release tags. Record the exact source revision and resulting image IDs. An independent rebuild can differ if upstream package repositories have changed.
 
 ```bash
 set -euo pipefail
@@ -14,6 +14,11 @@ work=$(mktemp -d)
 bundle="$work/release"
 deploy/isolated/release-build.sh "$VERSION" "$bundle"
 ```
+
+Repeat builds can reuse compiled Go packages and the read-only files
+bundled with the service. Keep the [build cache](https://docs.docker.com/build/cache/optimize/)
+on a trusted builder. An empty cache works too. Only the gateway profile
+builds the sandbox client. Every release still embeds its own version.
 
 The [builder](../deploy/isolated/release-build.sh) creates the egress broker, one-shot policy helper and file-only reviewer. It saves only their release tags to `images.tar`. The manifest covers that archive, `images.txt`, the installer, the runtime scripts and the five Compose files. Record the printed SHA-256 digest of `SHA256SUMS` in an authenticated release record. The host needs that independently trusted value before it executes any transferred code.
 
@@ -81,9 +86,19 @@ A retained `.guarded-upgrade` marker blocks subsequent upgrades. It records the 
 - If recovery is necessary, use the trusted launcher from a compatible release. Run `bash kernel.sh down` for the confirmed project. Restore each verified previous image by ID to `argus-egress:local`, `argus-kernel:local` and `argus-fileonly:local` using `docker image tag`. Run `bash kernel.sh check`, then `bash kernel.sh up-fileonly "$PINS"` with a newly reviewed absolute pin path. Use the original profile option for both commands. For a failed `--enable-managed` transition this means four destinations and no provider option.
 - Run `bash verify-fileonly.sh` with the same provider option. Confirm all three running image IDs match the selected release. Archive the marker privately outside the service directory only after successful verification.
 
+## Check the build and installer
+
 From the source tree, run the offline checks for the builder, installer, profile parser and verifier. They use synthetic artifacts and a fake Docker engine. These tests do not contact Docker, SSH, any provider or a live service.
 
 ```sh
 python3 -I -S -B deploy/isolated/releasecheck/test_release.py
 python3 -I -S -B deploy/isolated/releasecheck/test_profiles.py
+```
+
+To check file permissions, run this separate test with BuildKit. It uses
+temporary sample files and may pull the pinned base image. It does not
+start Argus or connect to a live installation.
+
+```sh
+python3 -I -S -B deploy/isolated/releasecheck/test_assets.py
 ```
