@@ -538,3 +538,45 @@ test('change history shows prior edit counts apart from current excerpts on the 
   }
   assert.doesNotMatch(await section.innerText(),/12 excerpts from files often edited/);
 });
+
+test('lookup reasons explain new excerpts without guessing about older or inconsistent runs',async t=>{
+  const state=fixture();
+  const data={searchable:521,source:11,tests:7,docs:3,changed:4,earlierEnabled:true,earlier:4,
+    searchPlans:4,lookups:12,matched:6,includedLookups:3,repeatedLookups:1,unavailableLookups:1,limitedLookups:1,
+    searchUnavailable:1,searchIssue:'format'};
+  const legacy={searchable:18,source:1,searchPlans:2,lookups:4,matched:1};
+  state.runs=[
+    ['measured',data],['legacy',legacy],['bad',{...legacy,includedLookups:-1,unavailableLookups:4}],
+    ['total',{...legacy,limitedLookups:4}],['text',{...legacy,includedLookups:'model-text'}],
+    ['one',{searchable:1,searchPlans:1,lookups:1,includedLookups:1}],
+    ['complete',{...legacy,matched:4}]
+  ].map(([id,sources])=>previousReview(state,{id,findings:[],sources}));
+  const {page,calls}=await session(t,{state,width:320});
+  const context=page.getByRole('region',{name:'Supporting context'});
+  const list=context.getByRole('list',{name:'Lookups without new excerpts'});
+  await navigate(page,'reviews/measured');
+  const summary=context.getByText('6 of 12 lookups added new excerpts');
+  await summary.waitFor();
+  await context.getByText(/No usable search response for 1 pass/).waitFor();
+  assert.equal(await list.isVisible(),false);
+  await summary.press('Enter');
+  await list.waitFor();
+  assert.deepEqual(await list.locator('li strong').allTextContents(),['3','1','1','1']);
+  assert.deepEqual(await list.locator('li b').allTextContents(),
+    ['Already included','Repeated request','No eligible match','No room']);
+  await context.getByText(/without the requested names/).waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await summary.press('Space');
+  assert.equal(await list.isVisible(),false);
+  for (const id of ['legacy','bad','total','text','complete']){
+    await navigate(page,'reviews/'+id);
+    await context.getByText(/of 4 lookups added new excerpts/).waitFor();
+    assert.equal(await context.locator('details.lookup-summary').count(),0);
+    assert.doesNotMatch(await context.textContent(),/Already included|model-text|No room/);
+  }
+  await navigate(page,'reviews/one');
+  await context.getByText('One lookup added no new context').click();
+  assert.equal(await list.getByRole('listitem').count(),1);
+  assert.equal(calls.length,0);
+});

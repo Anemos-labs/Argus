@@ -48,8 +48,8 @@ func TestGuidanceUsesEnclosingDirectoriesAndScreenedHead(t *testing.T) {
 			t.Error("out-of-scope guidance", phrase)
 		}
 	}
-	extra, n, err := l.Resolve(t.Context(), []Lookup{{Symbol: "SiblingGuidance"}, {Path: "shop/cart/GEMINI.md", Line: 1}}, nil, 8192)
-	if err != nil || n != 0 || extra.Context != "" {
+	extra, n, err := l.Resolve(t.Context(), []Lookup{{Symbol: "SiblingGuidance"}, {Path: "shop/cart/GEMINI.md", Line: 1}}, LookupScope{Bytes: 8192})
+	if err != nil || n != (LookupCounts{Unavailable: 2}) || extra.Context != "" {
 		t.Fatal("requested lookup bypassed scope", n, err)
 	}
 	for _, name := range []string{"../price.go", "shop/.build/price.go", "private/tests.go"} {

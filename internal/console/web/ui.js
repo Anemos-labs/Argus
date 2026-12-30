@@ -125,6 +125,7 @@ export function table(headers, rows, cls = '') {
     h('tbody', '', rows.map(row => h('tr', '', row.map((cell, i) => h('td', {'data-label':headers[i]}, cell)))))));
 }
 
+export const validCount = value => Number.isSafeInteger(value) && value >= 0;
 export const fmt = num => Number.isFinite(num) ? num.toLocaleString('en-US', {maximumFractionDigits: 2}) : '—';
 export const pct = value => Number.isFinite(value) ? fmt(Math.round(value * 1000) / 10) + '%' : '—';
 export const hash = sha => sha ? h('code', {title: sha}, sha.slice(0, 8)) : '—';

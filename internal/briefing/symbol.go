@@ -3,6 +3,7 @@ package briefing
 import (
 	"bytes"
 	"cmp"
+	"iter"
 	"path"
 	"regexp"
 	"slices"
@@ -17,7 +18,13 @@ import (
 // Names at the edit get priority over names merely present in the patch.
 const maxSymbols = 24
 
-var declaration = regexp.MustCompile(`(?m)^[ \t]*(?:(?:export|default|async|pub|public|private|protected|static|abstract|final|const|let|var)[ \t]+)*(?:func(?:[ \t]+\([^)\n]*\))?|function|fn|def|class|type|struct|interface|enum|trait|module)[ \t]+([[:alpha:]_$][[:alnum:]_$]*)|^[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+([[:alpha:]_$][[:alnum:]_$]*)[ \t]*=`)
+const declarationPattern = `^[ \t]*(?:(?:(?:export|default|async|pub|public|private|protected|static|abstract|final|const|let|var)[ \t]+)*(?:func(?:[ \t]+\([^)\n]*\))?|function|fn|def|class|type|struct|interface|enum|trait|module)[ \t]+([[:alpha:]_$][[:alnum:]_$]*)|(?:export[ \t]+)?(?:const|let|var)[ \t]+([[:alpha:]_$][[:alnum:]_$]*)[ \t]*=)`
+
+var (
+	declaration      = regexp.MustCompile("(?m)" + declarationPattern)
+	lineDeclaration  = regexp.MustCompile(declarationPattern)
+	assignedFunction = regexp.MustCompile(`^[ \t]*(?:async[ \t]+)?(?:(?:function|func)\b|(?:\([^\n)]*\)|[[:alpha:]_$][[:alnum:]_$]*)[ \t]*=>)`)
+)
 
 func identifier(r rune) bool {
 	return r == '_' || r == '$' || unicode.IsLetter(r) || unicode.IsDigit(r)
@@ -192,31 +199,44 @@ func (s symbol) find(data []byte) (int, int) {
 	return -1, 0
 }
 
-// Find a whole identifier. Prefer a declaration or call over an import,
-// comment or incidental mention. The result is always a byte offset.
+// Both automatic selection and explicit lookups use whole, case-sensitive
+// identifiers. Yield byte offsets and a cheap hint about the surrounding syntax.
+func identifiers(data []byte, name string) iter.Seq2[int, int] {
+	return func(yield func(int, int) bool) {
+		for pos := 0; name != "" && pos < len(data); {
+			i := bytes.Index(data[pos:], []byte(name))
+			if i < 0 {
+				return
+			}
+			i += pos
+			pos = i + len(name)
+			before, _ := utf8.DecodeLastRune(data[:i])
+			after, _ := utf8.DecodeRune(data[pos:])
+			if identifier(before) || identifier(after) {
+				continue
+			}
+			quality := 1
+			if after == '(' {
+				quality = 3
+			} else if before == '.' || after == '.' || after == '[' {
+				quality = 2
+			}
+			if !yield(i, quality) {
+				return
+			}
+		}
+	}
+}
+
 func occurrence(data []byte, name string) (int, int) {
-	offset, quality := -1, 0
-	for pos, seen := 0, 0; pos < len(data) && seen < 32; {
-		i := bytes.Index(data[pos:], []byte(name))
-		if i < 0 {
-			break
-		}
-		i += pos
-		pos = i + len(name)
-		before, _ := utf8.DecodeLastRune(data[:i])
-		after, _ := utf8.DecodeRune(data[pos:])
-		if identifier(before) || identifier(after) {
-			continue
-		}
+	offset, quality, seen := -1, 0, 0
+	for i, rank := range identifiers(data, name) {
 		seen++
-		if offset < 0 {
-			offset, quality = i, 1
+		if rank > quality {
+			offset, quality = i, rank
 		}
-		if after == '(' {
-			return i, 3
-		}
-		if quality < 2 && (before == '.' || after == '.' || after == '[') {
-			offset, quality = i, 2
+		if quality == 3 || seen == 32 {
+			break
 		}
 	}
 	return offset, quality

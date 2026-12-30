@@ -3,6 +3,7 @@ package briefing
 import (
 	"bytes"
 	"context"
+	"path"
 	"slices"
 	"strings"
 )
@@ -41,99 +42,289 @@ func (q Lookup) Valid() bool {
 	return q.Line >= 1 && q.Line <= maxLibraryBlob && sourcePath(q.Path, true)
 }
 
-func lookupMatch(f *file, name string, prior []Span) (int, int) {
-	// Continue beyond an existing excerpt when the same symbol occurs
-	// again later in the file. Restart only at whole line boundaries.
-	for start := 0; start < len(f.data); {
-		pos, quality := occurrence(f.data[start:], name)
-		if pos < 0 {
-			break
-		}
-		pos += start
-		covered := false
-		for _, s := range prior {
-			if s.Path != f.name || s.Revision != "" {
-				continue
-			}
-			line := bytes.Count(f.data[:pos], []byte{'\n'}) + 1
-			if line < s.Start || line > s.End {
-				continue
-			}
-			start = lineOffset(f.data, s.End+1)
-			if start <= pos {
-				return -1, 0
-			}
-			covered = true
-			break
-		}
-		if covered {
-			continue
-		}
-		// Prefer definitions, then calls, before incidental mentions.
-		begin := bytes.LastIndexByte(f.data[:pos], '\n') + 1
-		end := min(lineEnd(f.data, begin), begin+1024)
-		if m := declaration.FindSubmatch(f.data[begin:end]); m != nil && (string(m[1]) == name || string(m[2]) == name) {
-			quality += 5
-		}
-		return pos, quality
-	}
-	return -1, 0
+// LookupScope limits selection to this assignment. Nearby can break ties
+// between candidates in the screened library. It cannot add a file.
+type LookupScope struct {
+	Prior  []Span
+	Nearby []string
+	Bytes  int
 }
 
-// Resolve serves at most two excerpts per distinct request. Keep room
-// for each request's first match. Results contain only source records.
-func (l *Library) Resolve(ctx context.Context, queries []Lookup, prior []Span, budget int) (Selection, int, error) {
+// LookupCounts partitions requests without saving names or line numbers.
+type LookupCounts struct {
+	Matched     int // added an excerpt
+	Included    int // supplied by an existing excerpt or another request
+	Repeated    int // identical request in the same pass
+	Unavailable int // no eligible match
+	Limited     int // match could not fit
+}
+
+type lookupResult struct {
+	definitions, references   []candidate
+	included, added, tooLarge bool
+}
+
+// Each signal outweighs all weaker tie breakers combined. Keep syntax
+// first so a use in another language can still beat a passing mention.
+const (
+	callSyntax = 1 << iota
+	withDefinition
+	production
+	sameLanguage
+	directLink
+	linkedCaller
+	syntaxWeight
+)
+
+type lookupHints struct {
+	nearby, languages map[string]bool
+}
+
+func languageGroup(name string) string {
+	switch ext := strings.ToLower(path.Ext(name)); ext {
+	case ".js", ".jsx", ".cjs", ".mjs", ".ts", ".tsx", ".cts", ".mts", ".vue", ".svelte":
+		return ".js"
+	case ".c", ".cc", ".cpp", ".h", ".hpp":
+		return ".c"
+	case ".pyi":
+		return ".py"
+	default:
+		return ext
+	}
+}
+
+func (h lookupHints) boost(name, kind string) int {
+	score := 0
+	if h.nearby[name] {
+		score += directLink
+	}
+	if h.languages[languageGroup(name)] {
+		score += sameLanguage
+	}
+	if kind == "source" {
+		score += production
+	}
+	return score
+}
+
+// A lexical match can suggest a definition or call, never prove binding.
+func lookupScore(data []byte, pos, rank int) (int, bool) {
+	score := syntaxWeight * rank
+	// A receiver helps distinguish a call from an interface signature.
+	if rank == 3 && pos > 0 && data[pos-1] == '.' {
+		score += callSyntax
+	}
+	// Inspect a bounded line prefix even for a long generated line.
+	left := max(0, pos-1024)
+	begin := left + bytes.LastIndexByte(data[left:pos], '\n') + 1
+	if begin == left && left != 0 {
+		return score, false
+	}
+	prefix := bytes.TrimSpace(data[begin:pos])
+	if bytes.HasPrefix(prefix, []byte("//")) || bytes.HasPrefix(prefix, []byte("#")) ||
+		bytes.HasPrefix(prefix, []byte("/*")) || bytes.HasPrefix(prefix, []byte("* ")) {
+		return 0, false
+	}
+	// Only a name preceded by horizontal space can match the declaration
+	// grammar. Anchor at this line to avoid scanning the rest of the window.
+	if pos == begin || data[pos-1] != ' ' && data[pos-1] != '\t' {
+		return score, false
+	}
+	line, _, _ := bytes.Cut(data[begin:min(len(data), begin+1024)], []byte{'\n'})
+	if m := lineDeclaration.FindSubmatchIndex(line); m != nil && (m[2] == pos-begin || m[4] == pos-begin) {
+		const definition = syntaxWeight * 4
+		if rank == 3 || m[4] >= 0 && assignedFunction.Match(line[m[1]:]) {
+			return definition + callSyntax, true
+		}
+		return definition, true
+	}
+	return score, false
+}
+
+// Keep a definition and a separate use even when both live in one file.
+// An earlier call or doc comment must not hide a later declaration.
+func (r *lookupResult) search(f *file, name string, prior []Span, hints lookupHints) {
+	var def, ref candidate
+	kind := ""
+	boost := 0
+	line, start, seen := 1, 0, 0
+	for pos, rank := range identifiers(f.data, name) {
+		line += bytes.Count(f.data[start:pos], []byte{'\n'})
+		start = pos
+		if includes(prior, f.name, "", line) {
+			r.included = true
+			continue
+		}
+		if kind == "" {
+			kind = category(f.name, false)
+			boost = hints.boost(f.name, kind)
+		}
+		score, declared := lookupScore(f.data, pos, rank)
+		if kind == "docs" {
+			score, declared = 0, false
+		}
+		score += boost
+		best := &ref
+		if declared {
+			best = &def
+		}
+		if best.f == nil || score > best.score {
+			*best = candidate{location{f: f, offset: pos, kind: kind}, score}
+		}
+		seen++
+		if seen == 64 {
+			break
+		}
+	}
+	if def.f != nil {
+		r.definitions = append(r.definitions, def)
+	}
+	if ref.f != nil {
+		r.references = append(r.references, ref)
+	}
+}
+
+func (l *Library) find(ctx context.Context, q Lookup, prior []Span, hints lookupHints) (lookupResult, error) {
+	var r lookupResult
+	if !q.Valid() {
+		return r, nil
+	}
+	// Scoped guides are eligible only through automatic selection.
+	if q.Path != "" {
+		f := l.byPath[q.Path]
+		if f == nil || isGuide(f.name) {
+			return r, nil
+		}
+		if pos := lineOffset(f.data, q.Line); pos >= 0 {
+			if includes(prior, q.Path, "", q.Line) {
+				r.included = true
+			} else {
+				r.references = []candidate{{location: location{f: f, offset: pos, kind: category(f.name, false)}}}
+			}
+		}
+		return r, nil
+	}
+	for _, f := range l.files {
+		if err := ctx.Err(); err != nil {
+			return lookupResult{}, err
+		}
+		if !isGuide(f.name) {
+			r.search(f, q.Symbol, prior, hints)
+		}
+	}
+	slices.SortFunc(r.definitions, compareCandidates)
+	// Prefer a caller in another linked file. Without a direct link,
+	// a local use beats a coincidental method name elsewhere.
+	if len(r.definitions) > 0 {
+		for i, ref := range r.references {
+			if ref.f == r.definitions[0].f {
+				r.references[i].score += withDefinition
+			} else if hints.nearby[ref.f.name] {
+				r.references[i].score += linkedCaller
+			}
+		}
+	}
+	slices.SortFunc(r.references, compareCandidates)
+	return r, nil
+}
+
+func (r *lookupResult) pending() bool {
+	return len(r.definitions)+len(r.references) > 0
+}
+
+// Add one record. Give a use the second slot ahead of a second definition.
+// Try shorter candidates if a whole line would overrun this request's share.
+func (r *lookupResult) take(b *selectionBuilder, share, maxShare int) {
+	for r.pending() {
+		list := &r.definitions
+		if len(r.definitions) == 0 || r.added && len(r.references) > 0 {
+			list = &r.references
+		}
+		p := (*list)[0].location
+		line := bytes.Count(p.f.data[:p.offset], []byte{'\n'}) + 1
+		if includes(b.spans, p.f.name, "", line) {
+			r.included = true
+			*list = (*list)[1:]
+			continue
+		}
+		if len(b.prior)+len(b.spans) >= maxOutputFiles || b.limit-b.body.Len() < 128 {
+			b.limited = true
+			return
+		}
+		*list = (*list)[1:]
+		limited := b.limited
+		if b.add(p, share) || share < maxShare && b.add(p, maxShare) {
+			b.limited = limited
+			r.added = true
+			return
+		}
+		r.tooLarge = true
+	}
+}
+
+// Resolve serves at most two excerpts per distinct request. Reserve space
+// for each first answer, and redistribute unused space to later requests.
+func (l *Library) Resolve(ctx context.Context, queries []Lookup, scope LookupScope) (Selection, LookupCounts, error) {
+	var counts LookupCounts
 	if err := ctx.Err(); err != nil {
-		return Selection{}, 0, err
+		return Selection{}, counts, err
 	}
-	if len(queries) == 0 || len(queries) > MaxLookups || len(prior) >= maxOutputFiles || budget <= 0 {
-		return Selection{}, 0, nil
+	if len(queries) == 0 || len(queries) > MaxLookups {
+		return Selection{}, counts, nil
 	}
-	b := selectionBuilder{limit: min(budget, MaxBytes), prior: prior}
-	results := make([][]candidate, len(queries))
+	b := selectionBuilder{limit: min(scope.Bytes, MaxBytes), prior: scope.Prior}
+	hints := lookupHints{nearby: make(map[string]bool, len(scope.Nearby)), languages: map[string]bool{}}
+	for _, name := range scope.Nearby {
+		hints.nearby[name] = true
+		hints.languages[languageGroup(name)] = true
+	}
+	var results []lookupResult
 	for i, q := range queries {
-		if !q.Valid() || slices.Contains(queries[:i], q) {
+		if slices.Contains(queries[:i], q) {
+			counts.Repeated++
 			continue
 		}
-		if q.Path != "" {
-			// Scoped guides are eligible only through automatic selection.
-			if f := l.byPath[q.Path]; f != nil && !isGuide(f.name) {
-				results[i] = []candidate{{location: location{f: f, offset: lineOffset(f.data, q.Line), kind: category(f.name, false)}}}
-			}
-			continue
+		r, err := l.find(ctx, q, scope.Prior, hints)
+		if err != nil {
+			return Selection{}, LookupCounts{}, err
 		}
-		for _, f := range l.files {
-			if err := ctx.Err(); err != nil {
-				return Selection{}, 0, err
+		results = append(results, r)
+	}
+	for round := range 2 {
+		active, pairs := 0, 0
+		for i := range results {
+			if results[i].pending() {
+				active++
 			}
-			if isGuide(f.name) {
+			if round == 0 && len(results[i].definitions) > 0 && len(results[i].references) > 0 {
+				pairs++
+			}
+		}
+		// A long definition should leave room for a caller. Under tight
+		// limits, prioritize giving every request its first complete line.
+		if b.limit/(max(active+pairs, 1)) < 768 {
+			pairs = 0
+		}
+		for i := range results {
+			if !results[i].pending() {
 				continue
 			}
-			if pos, quality := lookupMatch(f, q.Symbol, prior); pos >= 0 {
-				results[i] = append(results[i], candidate{location{f: f, offset: pos, kind: category(f.name, false)}, quality})
-			}
-		}
-		slices.SortFunc(results[i], compareCandidates)
-	}
-	answered := 0
-	share := min(3072, b.limit/len(queries))
-	for round := range 2 {
-		for i := range results {
-			for len(results[i]) > 0 {
-				if len(prior)+len(b.spans) >= maxOutputFiles || b.limit-b.body.Len() < 128 {
-					b.limited = true
-					return b.selection(), answered, nil
-				}
-				match := results[i][0]
-				results[i] = results[i][1:]
-				if b.add(match.location, share) {
-					if round == 0 {
-						answered++
-					}
-					break
-				}
-			}
+			remaining := b.limit - b.body.Len()
+			results[i].take(&b, min(2560, remaining/(active+pairs)), min(maxExcerpt, remaining/active))
+			active--
 		}
 	}
-	return b.selection(), answered, ctx.Err()
+	for _, r := range results {
+		switch {
+		case r.added:
+			counts.Matched++
+		case r.included:
+			counts.Included++
+		case r.pending() || r.tooLarge:
+			counts.Limited++
+		default:
+			counts.Unavailable++
+		}
+	}
+	return b.selection(), counts, ctx.Err()
 }
