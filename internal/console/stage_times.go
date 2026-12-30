@@ -41,6 +41,28 @@ func (v *liveActivity) changeStage(next string, now time.Time) {
 	v.Stage, v.Since = next, now
 }
 
+// Close the last visit at the exact boundary used for the run's finish.
+// Only the per-stage totals leave the tracker. Late activity has its own
+// slice and cannot revise a finished run.
+func (a *runActivity) completedTimes(start *time.Time, end time.Time) []stageTime {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	v := &a.view
+	if start == nil || v.Since.Before(*start) || end.Before(v.Since) {
+		return nil
+	}
+	rows := slices.Clone(v.StageTimes)
+	last := slices.IndexFunc(rows, func(t stageTime) bool { return t.Stage == v.Stage })
+	if last < 0 {
+		return nil
+	}
+	rows[last].MS += end.UnixMilli() - v.Since.UnixMilli()
+	if !validStageTimes(rows, start, &end) {
+		return nil
+	}
+	return rows
+}
+
 // Do not infer timings for older runs. A saved breakdown is only usable
 // if every active millisecond is accounted for, excluding time in queue.
 func validStageTimes(rows []stageTime, start, end *time.Time) bool {

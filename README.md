@@ -52,7 +52,7 @@ Argus compares the whole PR against its merge base. The service selects relevant
 
 ## Follow a review
 
-Press Ctrl+K or ⌘ K to find a PR or a file and line. [Reviews → Findings](docs/finding-history.md#find-a-saved-finding) brings together confirmed findings, open discussions and private follow-ups. [Check why a review is taking time](docs/operations.md#why-is-my-review-taking-so-long) or [inspect the evidence](docs/review-workflow.md#reading-a-report).
+Press Ctrl+K or ⌘ K to find a PR or a file and line. [Reviews → Findings](docs/finding-history.md#find-a-saved-finding) brings together confirmed findings, open discussions and private follow-ups. Open a report to [inspect the evidence](docs/review-workflow.md#reading-a-report) or [compare stage times](docs/operations.md#compare-review-stages).
 
 <a name="try-a-policy-before-saving"></a>
 

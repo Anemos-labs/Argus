@@ -346,3 +346,62 @@ test('PR usage ranks measured values and keeps small screens and keyboard paging
   await page.getByLabel('Filter PR usage').selectOption('all');
   assert.equal(await page.locator('.pr-usage-row').count(),6);
 });
+
+test('review stages rank measured work, open the slowest attempts and restore project scope',async t=>{
+  const state=workspace();
+  const record=(number,seconds,extra={})=>{
+    const end=Date.now()-(400-number)*60000;
+    return attempt(number,'stage-'+number,1,{
+      createdAt:new Date(end-(seconds+8)*1000).toISOString(),
+      startedAt:new Date(end-(seconds+2)*1000).toISOString(),finishedAt:new Date(end).toISOString(),
+      stageTimes:[{stage:'access',ms:2000,visits:1},{stage:'review',ms:seconds*1000,visits:2}],
+      ...extra});
+  };
+  const atlas={repo:'Atlas/client',projectId:'p2'};
+  state.runs=[
+    ...Array.from({length:20},(_,i)=>record(i+1,i+1)),record(42,41,atlas),
+    record(55,441,{projectId:'p2'}),record(0,312),
+    record(66,70,{stageTimes:[{stage:'access',ms:3,visits:1}]}),
+    record(77,83,{status:'partial'}),record(89,99,{stageTimes:undefined}),
+    record(92,92,{status:'running',finishedAt:null})];
+  const {page,calls}=await session(t,{state,respond:()=>({json:report()})});
+  await navigate(page,'operations');
+  const stages=region(page,'Review stages');
+  const toggle=role(stages,'Review stages');
+  const table=page.getByRole('table',{name:'Completed review stages'});
+  await stages.getByText(/Reviewing changes · 11s · 21 reviews/).waitFor();
+  assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+  await toggle.press('Space');
+  await table.waitFor();
+  await selectProject(page).selectOption('p1');
+  const reviews=role(stages,'Reviews for Reviewing changes');
+  await stages.getByText(/Reviewing changes · 10.5s · 20 reviews/).waitFor();
+  assert.deepEqual(await table.locator('tr:visible').nth(1).locator('td').allTextContents(),['20','10.5s','19s']);
+  await reviews.press('Enter');
+  const list=stages.getByRole('list',{name:'Longest times for Reviewing changes'});
+  assert.equal(await list.getByRole('link').count(),5);
+  const slowest=list.getByRole('link').first();
+  assert.match(await slowest.innerText(),/Lyra\/merchant #20.*20s · 2 rounds/s);
+  const href='#/reviews/stage-20?timing=stages';
+  assert.equal(await slowest.getAttribute('href'),href);
+  await page.evaluate(axe.source);
+  for (const width of [1300,925,774,748,550,320]) {
+    await page.setViewportSize({width,height:730});
+    assert.equal(await stages.evaluate(el=>el.scrollWidth>el.clientWidth+1),false,String(width));
+  }
+  assert.deepEqual(await auditLayout(page),[]);
+  await slowest.click();
+  await page.locator('.stage-toggle[aria-expanded=true]:focus').waitFor();
+  await page.locator('main').getByRole('link',{name:'Performance',exact:true}).click();
+  await list.waitFor();
+  assert.equal(await selectProject(page).inputValue(),'p1');
+  assert.equal(await slowest.evaluate(el=>el===document.activeElement),true);
+  await reviews.click();
+  assert.equal(await list.isVisible(),false);
+  await selectProject(page).selectOption('p2');
+  await stages.getByText(/Reviewing changes · 41s · 1 review$/).waitFor();
+  assert.equal(await reviews.getAttribute('aria-expanded'),'false');
+  await selectProject(page).selectOption('p3');
+  assert.equal(await stages.count(),0);
+  assert.equal(calls.filter(c=>c.method!=='GET').length,0);
+});

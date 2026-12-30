@@ -240,8 +240,8 @@ func load(dir string) (catalog, error) {
 			return catalog{}, errors.New("invalid review history")
 		}
 		ids[r.ID] = true
-		// Read timing history before enabling it on disk. Older catalogs
-		// have no timings, and a bad interval must not hide a verdict.
+		// Older catalogs have no timings. An inconsistent breakdown
+		// must never hide the verdict or affect dispatch.
 		if !validStageTimes(r.StageTimes, r.StartedAt, r.FinishedAt) {
 			r.StageTimes = nil
 		}

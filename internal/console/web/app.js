@@ -486,6 +486,8 @@ function render(navigated = false) {
   }
   let detail = '';
   try { detail = decodeURIComponent(id || ''); } catch { /* Invalid fragment opens the list. */ }
+  const showTimes=current==='reviews' && detail && query==='timing=stages';
+  if (showTimes && view.timedRun===undefined) view.timedRun=detail;
   const [title, page] = pages[current];
   if (ctx.demo && !ctx.scope) ctx.example = exampleFor(current,detail,query);
   if (ctx.example) demo.exampleID=ctx.example.id;
@@ -521,12 +523,12 @@ function render(navigated = false) {
     slot.remove();
     previous.forEach(el=>el.remove());
   } else root.replaceChildren(skip,workspace);
-  if (navigated || firstView && main.querySelector('[data-focused-finding]')) {
+  const target=main.querySelector(showTimes?'.stage-toggle':'[data-focused-finding]');
+  if (navigated || firstView && target) {
     window.scrollTo(0, 0);
     main.focus({preventScroll:true});
-    const target=main.querySelector('[data-focused-finding]');
     target?.focus({preventScroll:true});
-    target?.scrollIntoView({block:'center'});
+    target?.scrollIntoView({block:showTimes?'start':'center'});
     if (current === 'settings' && detail === 'providers') {
       const section = main.querySelector('#providers');
       section?.focus({preventScroll:true});
@@ -551,6 +553,12 @@ window.addEventListener('hashchange', event => {
   const priorList = view.returnToRun && event.oldURL?.endsWith('#/'+reviewsPath(view)) &&
     location.hash==='#/reviews/'+encodeURIComponent(view.returnToRun) &&
     {id:view.returnToRun,path:reviewsPath(view),query:view.query,index:view.index,filtersOpen:view.filtersOpen};
+  // Keep only the stage selection for the round trip. Performance must
+  // reload the current measurements when the reader returns.
+  const ops=view.operations;
+  const timing=ops && event.oldURL?.endsWith('#/operations') && /^reviews\/[^/?]+\?timing=stages$/.test(path) &&
+    {to:path,group:ops.group,demo:ops.demo,scope:ops.scope,project:ops.project,
+      expanded:ops.expanded,sourceStage:ops.sourceStage,stagesOpen:ops.stagesOpen};
   view = {};
   const {queue,list,directory,inbox} = navigationState;
   const fromInbox = inbox && path===inboxPath && event.oldURL?.endsWith('#/'+inbox.to);
@@ -561,10 +569,14 @@ window.addEventListener('hashchange', event => {
   if (fromInbox) view.inbox = {...inbox.options,restore:inbox.to};
   if (fromQueue) view.triage = {...queue.options,restore:queue.id};
   if (fromList) view = {query:list.query,index:list.index,restore:list.id,returnToRun:list.id,filtersOpen:list.filtersOpen};
-  if (priorInbox) navigationState={inbox:priorInbox};
+  if (navigationState.timing && path==='operations' && event.oldURL?.endsWith('#/'+navigationState.timing.to)) {
+    view.operations={...navigationState.timing,restoreTiming:true};
+  }
+  if (timing) navigationState={timing};
+  else if (priorInbox) navigationState={inbox:priorInbox};
   else if (priorDirectory && /^projects\/[^/?]+$/.test(path)) navigationState = {directory:{path,options:priorDirectory}};
   else if (priorList) navigationState = {list:priorList};
-  else if (inbox || directory || !path.startsWith('reviews/') || (list && path!=='reviews/'+encodeURIComponent(list.id))) navigationState = {};
+  else if (inbox || directory || navigationState.timing || !path.startsWith('reviews/') || (list && path!=='reviews/'+encodeURIComponent(list.id))) navigationState = {};
   render(true);
   if (fromInbox) {
     const destination = [...root.querySelectorAll('.inbox-title')].find(el=>el.hash==='#/'+inbox.to)

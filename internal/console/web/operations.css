@@ -120,3 +120,39 @@
   .ops-provider dd {font-size:14px;margin:0;text-align:right}
   .ops-counts {font-size:12px}
 }
+
+.ops-stage-panel {font-variant-numeric:tabular-nums}
+.ops-stage-toggle {display:grid;grid-template-columns:auto 1fr auto;width:100%;text-align:left;
+  align-items:center;padding:16px var(--pad);gap:8px 20px;color:var(--text)}
+.ops-stage-toggle strong {display:flex;align-items:center;gap:9px;font-size:15px}
+.ops-stage-toggle span,.ops-stage-help,.stage-slowest {font-size:12.5px;color:var(--muted);line-height:1.55}
+.ops-stage-toggle:is(:hover,:focus-visible),.ops-stage-name:is(:hover,:focus-visible) {color:var(--gold)}
+.ops-stage-toggle[aria-expanded=true]>.icon,.ops-stage-name[aria-expanded=true]>.icon {transform:rotate(180deg)}
+.ops-stage-help {padding:0 var(--pad) 16px}
+.stage-slowest {text-align:left}
+.ops-stages th[scope=row],.ops-stages th:first-child {width:44%}
+.ops-stage-name {display:flex;gap:8px;align-items:center;color:var(--text);font-size:13px;text-align:left;min-height:32px}
+.ops-stage-name[aria-expanded=true] {color:var(--gold)}
+.ops-stages th>svg {display:block;width:calc(100% - 24px);height:11px;margin-left:24px}
+.ops-stages .stage-extra td {background:var(--canvas);padding:14px var(--pad)}
+.stage-slowest ol {list-style:none;margin:4px 0 0;padding:0}
+.stage-slowest a {display:grid;align-items:center;white-space:normal;grid-template-columns:minmax(0,1fr) 180px 160px auto;
+  text-align:right;gap:12px;padding:9px 0}
+.stage-slowest li+li {border-top:1px solid var(--rule)}
+.stage-slowest bdi {text-align:left;overflow-wrap:anywhere}
+.stage-slowest span {color:var(--muted)}
+.stage-slowest strong {color:var(--soft)}
+@media(max-width:760px) {
+  .ops-stage-toggle {grid-template-columns:minmax(0,1fr) auto;gap:5px}
+  .ops-stage-toggle>span {grid-column:1/-1;grid-row:2}
+  .ops-stages th[scope=row],.ops-stages th:first-child {width:100%}
+  .ops-stages .stage-extra {display:block;padding:0}
+  .ops-stages .stage-extra td {display:block}
+  .ops-stages .stage-extra td::before {display:none}
+  .ops-stages td[data-label=Median]::before {color:var(--gold)}
+  .ops-stages td[data-label=P95]::before {color:var(--blue)}
+  .stage-slowest a {grid-template-columns:1fr auto;gap:3px 10px;text-align:left}
+  .stage-slowest bdi,.stage-slowest span {grid-column:1/-1}
+  .stage-slowest bdi {font-size:13px}
+}
+.ops-stages tr[hidden] {display:none}

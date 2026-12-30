@@ -1,11 +1,5 @@
-import {h,svg,icon,duration,fmt} from './ui.js';
-
-export const stageNames={
-  access:'Checking access', fetch:'Fetching revisions', map:'Mapping code',
-  inventory:'Planning review', search:'Selecting context', review:'Reviewing changes',
-  synthesis:'Checking responses', verify:'Verifying results', publish:'Publishing results',
-  finalize:'Finalizing the check'
-};
+import {h,svg,icon,duration,fmt,anchor} from './ui.js';
+import {stageNames,stageReference,stageData} from './stagehistory.js';
 
 const explanations={
   access:'Argus checks project access and whether this job can start.',
@@ -20,44 +14,57 @@ const explanations={
   finalize:'Argus finishes the GitHub check, including checking discussions on completed reviews.'
 };
 
-const known=stage=>typeof stage==='string' && Object.hasOwn(stageNames,stage);
-function elapsed(ms) {
-  if (ms<1000) return ms===0?'<1 ms':fmt(ms)+' ms';
-  if (ms<10000) return Math.round(ms/10)/100+'s';
+export function elapsed(ms) {
+  if (ms<1000) return ms<1?'<1 ms':fmt(ms)+' ms';
+  if (ms<60000) return fmt(ms/1000)+'s';
   return duration(ms/1000);
 }
 
-// The current visit starts at the end of the last recorded interval.
-// Require a complete breakdown before displaying proportions. Older runs
-// have just the queue and review clocks, and cannot be reconstructed.
-export function stageData(run) {
-  const active=run.status==='running';
-  const live=active && run.live;
-  const rows=active?live?.stageTimes:run.stageTimes;
-  if (!Array.isArray(rows) || rows[0]?.stage!=='access' || rows.length>Object.keys(stageNames).length ||
-      run.status==='queued' || (active && (run.finishedAt || !known(live.stage)))) return null;
-  const start=Date.parse(run.startedAt), end=Date.parse(active?live.since:run.finishedAt);
-  if (!(start>0 && end>=start)) return null;
-  let remaining=end-start;
-  const seen=new Set();
-  for (const row of rows) {
-    if (!known(row?.stage) || seen.has(row.stage) || !Number.isSafeInteger(row.ms) || row.ms<0 || row.ms>remaining ||
-        !Number.isSafeInteger(row.visits) || row.visits<1 || row.visits>1000000) return null;
-    remaining-=row.ms;
-    seen.add(row.stage);
-  }
-  if (remaining!==0 || active && !seen.has(live.stage)) return null;
-  return {rows,start,end,current:active?live.stage:null};
+export function timedLink(run,label) {
+  return anchor('reviews/'+encodeURIComponent(run.id)+'?timing=stages',label,'text-link');
 }
 
-function stageRow({stage,visits},current) {
+function stageRow({stage,visits},current,reference) {
   const value=h('strong','');
   const bar=svg('rect',{height:6,rx:3});
+  const prior=reference?.stages.get(stage);
+  const count=reference?.matches.length;
+  const then=reference && h('span','stage-then',prior?
+    (count>1?'Median ':'Prior ')+elapsed(prior.median)+(prior.n<count?' · '+prior.n+'/'+count:''):'No prior time');
   const element=h('div',{class:'stage-row','data-stage':stage},
     h('dt','',stageNames[stage],visits>1 && h('span','stage-visits',fmt(visits)+' rounds'),
       current===stage && h('span','stage-now','Now')),
-    h('dd','',svg('svg',{'aria-hidden':'true',viewBox:'0 0 1000 6',preserveAspectRatio:'none'},bar),value));
-  return {element,bar,value};
+    h('dd','',svg('svg',{'aria-hidden':'true',viewBox:'0 0 1000 6',preserveAspectRatio:'none'},bar),value,then));
+  return {element,bar,value,prior};
+}
+
+function referenceInfo(run,reference,current) {
+  const {matches,last,active,queue}=reference;
+  const single=matches.length===1;
+  const earlier=matches[0].run;
+  const heading=single ? timedLink(earlier,last?'Previous matching review of this PR':'Similar PR #'+earlier.number) :
+    fmt(matches.length)+' similar PRs';
+  const paths=n=>fmt(n)+(n===1?' file':' files');
+  const scope=last ? paths(last.coverage.paths)+' then, '+paths(run.coverage.paths)+' now' :
+    paths(run.coverage.paths)+' per review';
+  const delta=h('strong','stage-delta');
+  const focus=h('span','');
+  const element=h('div',{class:'stage-reference',role:'group','aria-label':'Timing comparison'},
+    h('div','',h('strong','',heading),h('span','',scope)),
+    h('div','',delta,focus),
+    queue && h('div','',h('strong','','Queue wait · '+elapsed(queue.now)),
+      h('span','',(single?'Prior ':'Median ')+elapsed(queue.median))));
+  function update(total,largest,stage) {
+    const diff=total-active;
+    const text=(current?'Active so far':'Active time')+' · '+elapsed(total);
+    if (delta.textContent!==text) delta.textContent=text;
+    const prior=(single?'Prior ':'Median ')+elapsed(active);
+    let hint=prior;
+    if (diff>0 || !current && diff<0) hint+=' · '+elapsed(Math.abs(diff))+(diff>0?' longer':' shorter');
+    if (stage && largest>0) hint+='. Largest increase · '+stageNames[stage]+' (+'+elapsed(largest)+')';
+    if (focus.textContent!==hint) focus.textContent=hint;
+  }
+  return {element,update};
 }
 
 // Refresh times without rebuilding disclosure controls or announcing a
@@ -72,12 +79,16 @@ export function stageBreakdown(ctx,run) {
   if (!data || (data.current && ctx.failure)) return null;
   const {rows,start,end,current}=data;
   const id='stages-'+encodeURIComponent(run.id);
-  const items=rows.map(row=>stageRow(row,current));
+  const reference=stageReference(ctx,run,data);
+  const comparison=reference && referenceInfo(run,reference,current);
+  const items=rows.map(row=>stageRow(row,current,reference));
   const summary=h('span',{class:'stage-summary',id:id+'-summary'});
   const note=h('p','');
   const content=h('div',{id,class:'stage-body',hidden:ctx.view.timedRun!==run.id},
-    h('dl','stage-chart',items.map(item=>item.element)),note,
-    h('p','','Each stage includes all rounds. Parallel work counts once. Queue time is separate.'));
+    comparison?.element,h('dl','stage-chart',items.map(item=>item.element)),note,
+    h('p','','Each stage includes all rounds. Parallel work counts once. Queue time is separate.'),
+    reference && h('p','','Matches use the same project, target branch, models, team size, depth, review mode and context options.',
+      reference.matches.length>1 && ' One verified review per PR. Each median uses only reviews that recorded that stage.'));
   const toggle=h('button',{class:'stage-toggle',type:'button','aria-label':'Stage times',
     'aria-controls':id,'aria-describedby':summary.id,'aria-expanded':String(!content.hidden),onclick:()=>{
       content.hidden=!content.hidden;
@@ -88,15 +99,20 @@ export function stageBreakdown(ctx,run) {
   function refresh(now) {
     const extra=current?Math.max(0,now-end):0;
     const total=end-start+extra;
-    let longest=0,index=-1;
+    let longest=0,index=-1,increase=0,slower;
     for (const [i,row] of rows.entries()) {
       const time=row.ms+(row.stage===current?extra:0);
       if (time>longest) {longest=time;index=i;}
-      const {bar,value}=items[i];
+      const {bar,value,prior}=items[i];
+      if (prior && time-prior.median>increase) {
+        increase=time-prior.median;
+        slower=row.stage;
+      }
       bar.setAttribute('width',total?Math.round(1000*time/total):0);
       const label=elapsed(time);
       if (value.textContent!==label) value.textContent=label;
     }
+    comparison?.update(total,increase,slower);
     items.forEach(({element},i)=>element.classList.toggle('longest',index===i));
     const stage=rows[index]?.stage;
     const text=stage?(current?'Longest so far':'Longest stage')+' · '+stageNames[stage]+' · '+elapsed(longest):'Under 1 ms';

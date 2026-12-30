@@ -12,7 +12,7 @@
 | Check which files can inform a review | [Preview context locally](local-check.md#preview-review-context) and [write project guidance](briefing.md#project-guidance) |
 | Find who calls a file | [Code map](codemap.md) and [C# projects](codemap-dotnet.md) |
 | Review an open PR | [First review](first-review.md#review-a-real-pr) and [PR picker](github-inbox.md) |
-| Check whether a run is stuck | [Live progress](operations.md#why-is-my-review-taking-so-long) and [review history](review-workflow.md#finding-a-previous-review) |
+| Check why a run is slow | [Live progress](operations.md#why-is-my-review-taking-so-long) and [stage comparisons](operations.md#compare-review-stages) |
 | Understand a failed check | [Read the report](review-workflow.md#reading-a-report) and [interpret the result](review-trust.md#reading-the-result) |
 | Take findings into your editor | [Plan fixes](review-workflow.md#plan-fixes) and [locate reviewed lines](local-check.md#follow-up-on-review-findings) |
 | Respond to a comment | [GitHub discussions](review-discussions.md) and [maintainer replies](review-trust.md#replying-to-a-finding) |

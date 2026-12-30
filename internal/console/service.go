@@ -581,6 +581,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 			}
 		}
 		r.Outcome, r.FinishedAt = outcome, &end
+		r.StageTimes = activity.completedTimes(started, end)
 		if j.Number > 0 && j.Head == "" && r.Head != "" && p.Polling {
 			j.Head = r.Head
 			s.db.reserveWatch(p, j)
