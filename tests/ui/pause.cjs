@@ -142,7 +142,7 @@ test('a late response cannot carry a pending pause or an error into a new sessio
   await role(page,'Sign out').click();
   await page.getByLabel('Console access token').fill('synthetic-token');
   await role(page,'Sign in').click();
-  await heading(page,'Security overview').waitFor();
+  await heading(page,'Review overview').waitFor();
   await navigate(page,'settings');
   assert.equal(await pause(page).isEnabled(),true);
   const reply = page.waitForResponse(res => res.url().endsWith('/api/model/pause'));

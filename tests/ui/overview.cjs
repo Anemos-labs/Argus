@@ -83,7 +83,7 @@ test('discovery keeps a new project manual until the operator chooses and saves 
   await submit(page,'Add project');
   await heading(page,selected.repo).waitFor();
   await link(page,'Overview').click();
-  await heading(page,'Security overview').waitFor();
+  await heading(page,'Review overview').waitFor();
   await delivery(page).getByText('Manual',{exact:true}).waitFor();
   assert.equal(await page.getByRole('progressbar').count(),0);
   assert.equal(await link(page,'Configure reviews').getAttribute('href'),'#/projects/p1');
@@ -221,7 +221,7 @@ test('overview links preserve calendar window, organization and relevant outcome
     assert.deepEqual(await reports(),expected);
     if(title!=='Findings') {
       await page.goBack();
-      await heading(page,'Security overview').waitFor();
+      await heading(page,'Review overview').waitFor();
       assert.equal(await page.getByLabel('Date range').inputValue(),'7');
       assert.equal(await page.getByLabel('Organization').inputValue(),'Lyra');
     }
@@ -283,7 +283,7 @@ test('an unchanged server snapshot still ages a check and advances the local rev
     assert.equal(response.request().headers()['if-none-match'],tag);
     assert.equal(response.status(),webkit?200:304);
   };
-  await heading(page,'Security overview').click();
+  await heading(page,'Review overview').click();
   await poll(new Date(2030,3,10,23,56));
   await delivery(page).getByText('Check overdue').waitFor();
   await page.getByRole('region',{name:'Review metrics'}).getByRole('link').filter({hasText:'PR reviews'}).click();
@@ -406,4 +406,40 @@ test('finished passes with coverage gaps contribute to duration and keep a parti
   await page.locator('main tbody a.row-link').waitFor();
   assert.equal(await page.getByLabel('Status',{exact:true}).inputValue(),'finished');
   await page.locator('main tbody').getByText('Partial coverage').waitFor();
+});
+
+test('the first review explains its effects and a paused project explains why it cannot start',async t=>{
+  const state=fixture();
+  state.projects=[state.projects[0]];
+  const {page,calls}=await session(t,{state,width:375});
+  await heading(page,'Review a pull request').waitFor();
+  await page.getByText(/can post comments on GitHub/).waitFor();
+  assert.equal(await page.getByRole('region',{name:'Review metrics'}).count(),0);
+  assert.ok(await role(page,'Run review').isEnabled());
+  state.projects[0].enabled=false;
+  await role(page,'Refresh state').click();
+  await page.getByText(/All projects are paused/).waitFor();
+  assert.ok(await role(page,'Run review').isDisabled());
+  assert.equal(await page.locator('.disabled-control').getAttribute('title'),'Enable a project in Projects first.');
+  assert.deepEqual(calls,[]);
+});
+
+test('a paused project with a missing provider shows both blockers while maps need no provider',async t=>{
+  const state=fixture();
+  state.projects=[state.projects[0]];
+  state.projects[0].enabled=false;
+  state.system.engine=false;
+  const {page,calls}=await session(t,{state});
+  await page.getByText(/All projects are paused/).waitFor();
+  await page.locator('main .note').getByText(/Astra is unavailable/).waitFor();
+  const hint=async()=>page.locator('.disabled-control').filter({has:role(page,'Run review')}).getAttribute('title');
+  assert.match(await hint(),/Enable a project.*provider is unavailable/);
+  await navigate(page,'projects/p1');
+  assert.match(await hint(),/Enable this project.*provider is unavailable/);
+  await navigate(page,'map/p1');
+  assert.match(await page.locator('.disabled-control').filter({has:role(page,'Build code map')}).getAttribute('title'),/^Enable this project in its review settings first\.$/);
+  state.projects[0].enabled=true;
+  await refresh(page);
+  assert.ok(await role(page,'Build code map').isEnabled());
+  assert.deepEqual(calls,[]);
 });
