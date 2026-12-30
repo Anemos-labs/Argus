@@ -1,5 +1,6 @@
 import {h, icon, anchor, sourceURL, button, badge, modal, note, panel, fmt, table, field, relative} from './ui.js';
 import {changeSize, pastUsage, priorWorkload, reviewerPlan} from './workload.js';
+import {reviewStartHint} from './automation.js';
 
 const commit = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
 const endpoint = project => 'projects/' + encodeURIComponent(project.id);
@@ -405,6 +406,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous,{si
     const allowed = preview.allowed && !needsIsolation;
     const paid = project.models?.length > 0;
     const history = reviewHistoryFor(ctx.runs,project,preview);
+    const hint=allowed && !history.length && project.automatic && preview.private && reviewStartHint(ctx,project,preview);
     const provider = paid ? 'Heimdallm · $' + fmt(project.budget) + ' budget' : 'Astra · ChatGPT subscription';
     const limit = allowed && !paid && h('input',{type:'number',min:1,max:1000,step:1,value:passes,
       required:true,inputmode:'numeric',autocomplete:'off','aria-label':'Maximum review passes',
@@ -429,6 +431,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous,{si
     const body = h('div','dialog-content',revision,
       changed && note('The target branch or commits changed since your last view. Check the new head and base before approving.','amber'),
       history.length>0 && reviewHistory(history,paid,dialog,leave),
+      hint && note(hint.label+' · '+hint.detail,hint.tone==='amber'?'amber':'blue'),
       !allowed && note(needsIsolation ? 'Review blocked. This project needs an available file-only worker.' :
         'Review blocked. Check the project settings and recheck the review provider in Settings before requesting a new preview.','red'),
       h('div','revision-policy',

@@ -43,7 +43,7 @@ function exampleLists(ctx,projects) {
   add(2,'Retry a checkout after the connection drops');
   add(3,'Add a delivery estimate to order receipts',{number:833,head:'b8e9'.padEnd(40,'0')});
   add(4,'Check tax rounding for split orders',{head:'fa81'.padEnd(40,'0')});
-  add(5,'Show transfers awaiting settlement',{draft:true,number:834});
+  add(7,'Show transfers awaiting settlement',{draft:true,number:834});
   add(6,'Send receipts in the customer’s language');
   add(8,'Carry a discount over to the replacement order',{baseRef:'release'});
   return lists;

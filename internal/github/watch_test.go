@@ -108,6 +108,41 @@ func watchRow(number int) map[string]any {
 	return r
 }
 
+func TestInboxOriginMatchesWatchWithoutSharingIdentity(t *testing.T) {
+	rows := []map[string]any{watchRow(1), watchRow(2), watchRow(3), watchRow(4), watchRow(5)}
+	for _, r := range rows {
+		r["draft"] = false
+	}
+	rows[1]["draft"] = true
+	rows[2]["user"].(map[string]any)["type"] = "Bot"
+	rows[3]["head"].(map[string]any)["repo"].(map[string]any)["fork"] = true
+	delete(rows[4], "author_association")
+	c := watchClient(t, watchMetadata(), watchReply{body: rows})
+	list, err := c.OpenPullRequests(t.Context(), inboxRepo, 11)
+	if err != nil || len(list.Pulls) != len(rows) {
+		t.Fatalf("open list: %v", err)
+	}
+	for _, r := range list.Pulls {
+		if r.AutomaticOrigin(true) != (r.Number <= 2) || r.AutomaticOrigin(false) != (r.Number <= 2 || r.Number == 4) {
+			t.Errorf("wrong origin hint for %d", r.Number)
+		}
+		raw, err := json.Marshal(r)
+		var fields map[string]any
+		if err != nil || json.Unmarshal(raw, &fields) != nil || len(fields) != 7 || strings.Contains(string(raw), "sample-author") {
+			t.Fatal("origin detail escaped into inbox JSON")
+		}
+	}
+	w, err := c.WatchPullRequests(t.Context(), inboxRepo, 11)
+	if err != nil || len(w.Pulls) != len(rows) {
+		t.Fatalf("watch list: %v", err)
+	}
+	for _, r := range w.Pulls {
+		if r.Eligible != (r.Number == 1) {
+			t.Errorf("watch changed eligibility for PR %d", r.Number)
+		}
+	}
+}
+
 func TestWatchMinimalSnapshotAndInboxCompatibility(t *testing.T) {
 	a, b, c := watchRow(1), watchRow(2), watchRow(3)
 	a["updated_at"], a["author_association"] = "2026-01-03T12:00:00Z", "OWNER"

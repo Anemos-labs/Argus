@@ -570,7 +570,12 @@ func TestConsoleGitHubInbox(t *testing.T) {
 	f.call("/api/projects/72-801/pulls", nil, 200)
 }
 
-func TestConsoleGitHubInboxDisabledDuringRefresh(t *testing.T) {
+func TestConsoleGitHubInboxChangedDuringRefresh(t *testing.T) {
+	t.Run("disabled", func(t *testing.T) { changedDuringList(t, true) })
+	t.Run("automatic enabled", func(t *testing.T) { changedDuringList(t, false) })
+}
+
+func changedDuringList(t *testing.T, disable bool) {
 	f := newGitHubConsole(t)
 	f.register(71, "Atlas/Beacon", 200)
 	cfg := f.state().project(t, "71-701").Policy
@@ -599,14 +604,22 @@ func TestConsoleGitHubInboxDisabledDuringRefresh(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("inbox lookup did not start")
 	}
-	cfg.Enabled = false
+	if disable {
+		cfg.Enabled = false
+	} else {
+		cfg.Automatic = true
+	}
 	f.call(atlasAPI+"settings", cfg, 200)
 	unblock()
 	<-done
 	if w.Code != 409 || bytes.Contains(w.Body.Bytes(), []byte("Fixture inbox")) || w.Header().Get("Cache-Control") != "no-store" {
-		t.Fatal("a late inbox response escaped after project disablement")
+		t.Fatal("a late inbox response escaped after a policy change")
 	}
-	f.call(path, nil, 409)
+	if disable {
+		f.call(path, nil, 409)
+	} else if !bytes.Contains(f.call(path, nil, 200), []byte(`"reviewStart":"preview"`)) {
+		t.Fatal("new list missing the updated policy")
+	}
 }
 
 func TestConsoleGitHubDiscoveryAndAccessChanges(t *testing.T) {

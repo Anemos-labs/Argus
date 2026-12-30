@@ -18,6 +18,10 @@ For console-only reviews, choose **Manual** and leave signed commands off.
 
 ## Which changes start work?
 
+For a specific PR, open [**Open PRs**](github-inbox.md#why-hasnt-a-review-started).
+You can see why it needs a manual start or when Argus expects to check
+again. Checking the list never requests a review.
+
 The first complete read records eligible open PRs without starting any
 reviews. Use **Run review** to approve one of those revisions explicitly.
 Later reads queue a new eligible PR, a new head commit on an existing PR,

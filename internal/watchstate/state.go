@@ -76,6 +76,14 @@ func (s State) Validate() error {
 	return nil
 }
 
+// Recorded checks a PR and commit in an already validated project ledger.
+// A receipt can describe the initial snapshot, a canceled job or a manual
+// start. It never implies that a review finished.
+func (s State) Recorded(number int, head string) bool {
+	_, known := slices.BinarySearchFunc(s.Seen, Revision{Number: number, Head: head}, compare)
+	return known
+}
+
 // Pause requires a fresh silent baseline on resume, preserving all receipts.
 // An ordinary restart can resume the last committed state without calling Pause.
 func (s *State) Pause() {
@@ -103,10 +111,8 @@ func (s *State) Observe(list github.WatchList) ([]github.WatchPull, error) {
 		if !r.valid() || (i > 0 && list.Pulls[i-1].Number <= p.Number) {
 			return nil, ErrSnapshot
 		}
-		if p.Eligible {
-			if _, known := slices.BinarySearchFunc(s.Seen, r, compare); !known {
-				pending = append(pending, p)
-			}
+		if p.Eligible && !s.Recorded(p.Number, p.Head) {
+			pending = append(pending, p)
 		}
 	}
 	if len(pending) > MaxRevisions-len(s.Seen) {

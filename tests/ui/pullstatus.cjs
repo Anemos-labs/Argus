@@ -93,6 +93,83 @@ function openPull(number,changes={}) {
 const openRow=(page,ref)=>page.locator('.pull-queue-row').filter({hasText:ref});
 const lists=calls=>calls.filter(c=>c.target.endsWith('/pulls')).map(c=>c.target);
 
+function watched(p,watch={}) {
+  return {...p,automatic:true,polling:true,watchStatus:{reason:'current',baseline:true,
+    lastSuccess:new Date().toISOString(),nextDue:new Date(Date.now()+180000).toISOString(),...watch}};
+}
+
+test('Open PRs explains the next check, draft and seen heads without starting a review',async t=>{
+  const state=fixture();
+  state.system.runtime='file-only';
+  state.projects[0]=watched(state.projects[0]);
+  const pulls=[openPull(31),openPull(32,{draft:true}),openPull(33,{draft:true,reviewStart:'recorded'}),
+    openPull(34,{reviewStart:'preview'}),openPull(35,{reviewStart:'started'}),
+    openPull(36,{reviewStart:'recorded'}),openPull(37,{reviewStart:'recorded'})];
+  state.runs=[{...statuses().runs[0],number:36,status:'completed',gateConclusion:'success'},
+    {...statuses().runs[1],number:37,status:'running',finishedAt:null}];
+  const {page,calls}=await session(t,{state,width:360,respond:call=>{
+    if (call.target.endsWith('/preview')) return {json:revision(33,{draft:true,head:'d'.repeat(40)})};
+    return {json:{partial:false,pulls}};
+  }});
+  await link(page,'Open PRs').click();
+  const row=n=>openRow(page,'Lyra/merchant #'+n);
+  await row(31).getByText('Watching').waitFor();
+  await row(31).getByText(/Next check around/).waitFor();
+  await row(33).getByText('Manual start').waitFor();
+  await row(32).getByText(/Ready for review/).waitFor();
+  await row(33).getByText(/already saw this commit/).waitFor();
+  await row(34).getByText(/confirm automatic access/).waitFor();
+  await row(35).getByText(/already started/).waitFor();
+  await row(36).getByText('Check passed').waitFor();
+  await row(37).getByText('Running').waitFor();
+  for (const n of [36,37]) assert.doesNotMatch(await row(n).innerText(),/already saw|manual/i);
+  await openRow(page,'Atlas/client #32').getByText('Automatic reviews are off.').waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.equal(calls.length,2);
+  await role(row(33),'Preview review').click();
+  const confirm=page.getByRole('dialog',{name:'Confirm review'});
+  await confirm.getByText(/Ready for review/).waitFor();
+  assert.doesNotMatch(await confirm.innerText(),/already saw/);
+  assert.equal(await role(confirm,'Start review').isDisabled(),true);
+  assert.deepEqual(calls.slice(2),[{method:'POST',target:'/api/projects/p1/preview',data:{number:33}}]);
+});
+
+test('Open PRs distinguishes the first check, daily allowance, incomplete checks and GitHub events',async t=>{
+  const state=fixture();
+  state.system.runtime='file-only';
+  state.projects=[watched(state.projects[0],{baseline:false}),watched(state.projects[1],{reason:'incomplete'}),
+    {...watched(project('Atlas/ops','p3')),automaticUsage:{used:4,pending:0,limit:4,blocked:true,resetAt:'2027-01-04T00:00:00Z'}},
+    {...project('Lyra/site','p4'),automatic:true},{...project('Lyra/public','p5'),private:false}];
+  const {page,calls}=await session(t,{state,respond:()=>({json:{partial:false,pulls:[openPull(21),openPull(22,{draft:true})]}})});
+  await link(page,'Open PRs').click();
+  await openRow(page,'Lyra/merchant #21').getByText(/first check skips existing/).waitFor();
+  await openRow(page,'Lyra/merchant #22').getByText(/Wait for the first check/).waitFor();
+  await openRow(page,'Atlas/client #21').getByText(/missed some PRs/).waitFor();
+  await openRow(page,'Atlas/ops #21').getByText('Daily limit reached',{exact:true}).waitFor();
+  await openRow(page,'Atlas/ops #21').getByText(/00:00 UTC/).waitFor();
+  assert.equal(await role(openRow(page,'Atlas/ops #21'),'Preview review').isDisabled(),false);
+  await openRow(page,'Lyra/site #21').getByText(/A new push/).waitFor();
+  await openRow(page,'Lyra/public #22').getByText(/Public PRs need your approval/).waitFor();
+  assert.equal(lists(calls).length,5);
+  assert.equal(calls.length,5);
+});
+
+test('Run review explains waiting before approval and never treats a list hint as a permit',async t=>{
+  const state=fixture();
+  state.system.runtime='file-only';
+  state.projects=[watched(state.projects[0])];
+  const {page,calls}=await session(t,{state,respond:()=>({json:{partial:false,pulls:[
+    openPull(33,{reviewStart:'recorded'}),openPull(34,{draft:true})]}})});
+  await role(page,'Run review').click();
+  const dialog=page.getByRole('dialog',{name:'Run review'});
+  await dialog.getByText(/already saw this commit/).waitFor();
+  await dialog.getByText(/Ready for review/).waitFor();
+  await dialog.getByRole('button',{name:/#33/}).click();
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].method,'GET');
+});
+
 test('Open PRs discovers work across enabled projects and previews the latest revision only on demand',async t=>{
   const state=fixture();
   state.projects.push({...project('Elsewhere/disabled','p3'),enabled:false});

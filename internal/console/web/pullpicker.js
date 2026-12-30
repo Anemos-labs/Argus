@@ -1,5 +1,6 @@
 import {h, icon, button, badge, field, hash, relative, note} from './ui.js';
 import {reviewHistoryFor} from './revision.js';
+import {reviewStartHint} from './automation.js';
 
 // Read the identity locally. A pasted URL is never fetched or sent as part
 // of a request. Only a registered project ID and an integer reach the API.
@@ -35,13 +36,16 @@ export function resultSearch(term,cache,describe) {
   return (run,item)=>tests.every(test=>test(run,item));
 }
 
-function pullSummary(pull,history) {
+function pullSummary(ctx,project,pull,partial) {
+  const history=reviewHistoryFor(ctx.runs,project,pull);
+  const start=!history.length && project.automatic && reviewStartHint(ctx,project,pull,partial);
   return h('span', 'pull-summary',
     h('span', 'pull-title', h('code', '', '#' + pull.number), h('bdi', '', pull.title || 'Untitled pull request')),
     h('span', 'pull-details', pull.draft && badge('Draft', 'neutral', false),
       pull.baseRef && h('span', 'inline', icon('branch',14), h('bdi', '', pull.baseRef)),
       pull.head && hash(pull.head), pull.updatedAt && relative(pull.updatedAt)),
-    history.map(item=>h('span','pull-history',icon('clock',14),item.label+' · '+item.result)));
+    history.map(item=>h('span','pull-history',icon('clock',14),item.label+' · '+item.result)),
+    start && h('span','pull-history',icon('clock',14),start.label+' · '+start.detail));
 }
 
 // Loading, filtering and selecting a PR never request a preview. Only the
@@ -163,7 +167,7 @@ export function pullPicker(ctx,choose,options,number,previous) {
             previous={head:pull.head,base:pull.base,baseRef:pull.baseRef};
             update();
             submit.focus();
-          }},pullSummary(pull,reviewHistoryFor(ctx.runs,project(),pull)),icon('right'));
+          }},pullSummary(ctx,project(),pull,result.partial),icon('right'));
         const terms = ['#' + pull.number,pull.title,pull.baseRef,pull.head,pull.draft && 'draft']
           .filter(Boolean).join(' ').toLowerCase();
         return {terms,element,number:pull.number};
