@@ -41,6 +41,7 @@ func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 		{"check", "--html", "one.html", "--html", "two.html"},
 		{"check", "--coverage"}, {"scan", "--coverage="}, {"check", "--coverage", "--html", "new.html"},
 		{"demo", "--json"}, {"demo", "--port", "9999"}, {"demo", "anything"},
+		{"scan", "--tests"}, {"check", "--tests", "--json"}, {"check", "--tests", "--html", "-"},
 	} {
 		dir := t.TempDir()
 		if out := invoke(t, dir, 2, args...); strings.Contains(out, dir) {
@@ -137,8 +138,14 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	}
 	var checked localcheck.Report
 	raw := invoke(t, dir, 0, "check", "--plan", filepath.Join(dir, "fix.json"), "--json")
-	if json.Unmarshal([]byte(raw), &checked) != nil || checked.FollowUp == nil || checked.FollowUp.Findings[0].Status != "edited" || strings.Contains(raw, "export const") {
+	if json.Unmarshal([]byte(raw), &checked) != nil || checked.FollowUp == nil || checked.FollowUp.Findings[0].Status != "edited" || strings.Contains(raw, "export const") ||
+		checked.TestPlan == nil || len(checked.TestPlan.First) != 1 || checked.TestPlan.First[0].Path != "cart.test.ts" || len(checked.TestPlan.Unlinked) != 0 {
 		t.Fatal(raw)
+	}
+	focused := invoke(t, dir, 0, "check", "--tests", "--coverage", "local.info")
+	if !strings.Contains(focused, "Tests to run first (1 of 1)") || !strings.Contains(focused, "cart.test.ts → cart.ts → price.ts") ||
+		!strings.Contains(focused, "Missed line 1") || !strings.Contains(focused, "No tests ran") || strings.Contains(focused, "Context preview") || strings.Contains(focused, "Callers to inspect") {
+		t.Fatal("unexpected test-only output", focused)
 	}
 	if out := invoke(t, dir, 0, "check"); !strings.Contains(out, "Context preview  ·  Parallel passes 1/1") ||
 		!strings.Contains(out, "AGENTS.md:1-2") || !strings.Contains(out, "Guidance") || strings.Contains(out, "Keep amounts") {
@@ -160,6 +167,12 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 			}
 		}
 		raw := invoke(t, dir, 1, append(args, "--json", "--fail-on-gaps")...)
+		focused := invoke(t, dir, 1, append(args, "--tests", "--fail-on-gaps")...)
+		for _, s := range []string{"evidence is incomplete", "image.bin  ·  Outside the map", "price.ts  ·  Removed or renamed", "previous revision"} {
+			if !strings.Contains(focused, s) || strings.Contains(focused, "Tests to run first") {
+				t.Fatal(s, focused)
+			}
+		}
 		gaps := invoke(t, dir, 1, append(args, "--html", "-", "--fail-on-gaps")...)
 		if !strings.Contains(gaps, "Binary or invalid text.") || !strings.Contains(gaps, "image.bin") || strings.Contains(gaps, "opaque") {
 			t.Fatal("missing review gap or included binary content")

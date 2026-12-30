@@ -60,8 +60,8 @@ function checklist(data,rows,group,viewed) {
       const across=file.relatedEdits?.filter(link=>link.across).length;
       if (across) lines.push('    Check '+amount(across,'direct link')+' to edits in other passes.');
     }
-    if (file.source?.testRoute) lines.push('    Nearest test · '+file.source.testRoute.join(' → '));
-    if (file.impact?.route.length>1) lines.push('    '+(file.impact.previous?'Previous route · ':'')+file.impact.route.join(' → '));
+    lines.push(...testChecklist(file,r));
+    if (!file.pick && file.impact?.route.length>1) lines.push('    '+(file.impact.previous?'Previous route · ':'')+file.impact.route.join(' → '));
   }
   return lines.join('\n')+'\n';
 }
@@ -114,6 +114,7 @@ function openReport(data) {
     filter();
   }
   if (r.coverage) coverageOverview($('imported'),r.coverage,model,choose);
+  testOverview($('test-plan'),r,choose);
   comparisonOverview($('comparison'),r,model);
   passOverview($('passes'),r,model,choose);
   for (const id of keyGroups) {
@@ -155,6 +156,7 @@ function openReport(data) {
       b.title=f.path;
       if (index===i) b.setAttribute('aria-current','true');
       if (flag) b.append(element('span',done?'mark done':'mark',flag));
+      else if (f.pick) b.append(element('small','pick-label','#'+f.pick.rank));
       else if (scan && f.source?.consumers) b.append(element('small','',amount(f.source.consumers,'caller')));
       list.append(b);
     }

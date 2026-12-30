@@ -631,3 +631,84 @@ test('branch scan compares complete loop membership and keeps a prior-only repor
   await page.getByText('Import loop · 3 files at the branch point').click();
   assert.deepEqual(await page.locator('#comparison .prior-group code').allTextContents(),['a.ts','b.ts','c.ts']);
 });
+
+test('suggested test order explains shared changes, other tests and unmatched paths offline',async t=>{
+  const {page,git,open,write,button,group,details}=await reportFixture(t);
+  write('fee.ts','export const fee = 0;\n');
+  write('tax.ts','export const tax = 0;\n');
+  write('extra.ts','export const extra = 0;\n');
+  write('a.test.ts',"import './fee';\n");
+  write('b.test.ts',"import './fee';\nimport './tax';\n");
+  write('z.test.ts',"import './price';\n");
+  git('add','.');
+  git('commit','-qm','Add checkout tests');
+  for(const path of ['fee','price','tax','extra']) write(path+'.ts','export const '+path+' = 50;\n');
+  write('z.test.ts',"import './price';\n// Check the new price\n");
+  git('add','.');
+  await open('check','--staged');
+  const card=page.getByRole('region',{name:'Suggested test order'});
+  await card.getByRole('heading',{name:'Start with 2 of 4 tests'}).waitFor();
+  await card.getByText(/4 of 5 paths matched/).waitFor();
+  await button('View test order').press('Enter');
+  assert.equal(await group.inputValue(),'first');
+  assert.equal(await page.evaluate(()=>document.activeElement.title),'z.test.ts');
+  assert.equal(await button('View test order').getAttribute('aria-pressed'),'true');
+  await details.getByText('This test changed.').waitFor();
+  await page.keyboard.press('ArrowDown');
+  await details.getByRole('heading',{name:'Suggested order · 2 of 2'}).waitFor();
+  const changes=details.locator('section').filter({has:page.getByRole('heading',{name:'Linked changes · 2'})});
+  assert.deepEqual(await changes.getByRole('button').allTextContents(),['fee.ts','tax.ts']);
+  await changes.getByRole('button',{name:'tax.ts'}).click();
+  assert.equal(await group.inputValue(),'all');
+  await details.getByRole('heading',{name:'tax.ts'}).waitFor();
+  await details.getByText('Suggested test 2',{exact:true}).waitFor();
+  await button('Back to b.test.ts').click();
+  assert.equal(await group.inputValue(),'first');
+  const download=page.waitForEvent('download');
+  await button('Save checklist').click();
+  const saved=readFileSync(await (await download).path(),'utf8');
+  assert.deepEqual(saved.split('\n').filter(row=>row.startsWith('[')),['[ ] z.test.ts','[ ] b.test.ts']);
+  assert.match(saved,/Suggested order · 1 of 2 · Changed test/);
+  assert.match(saved,/b\.test\.ts → fee\.ts\n    b\.test\.ts → tax\.ts/);
+  assert.doesNotMatch(saved,/a\.test\.ts|export const|extra\.ts/);
+  await group.selectOption('tests');
+  assert.deepEqual(await page.locator('#list .file').evaluateAll(rows=>rows.map(r=>r.title)),
+    ['z.test.ts','b.test.ts','a.test.ts','cart.test.ts']);
+  for (const width of [1040,920,860,720,360,320]) {
+    await page.setViewportSize({width,height:700});
+    await page.emulateMedia({colorScheme:width>800?'light':'dark'});
+    assert.equal(await page.evaluate(()=>[...document.querySelectorAll('body,#list,#test-plan,#detail,button')]
+      .some(e=>e.scrollWidth>e.clientWidth+2)),false,'Overflow at '+width);
+  }
+  await button('1 unmatched path').click();
+  assert.equal(await group.inputValue(),'unlinked');
+  await details.getByRole('heading',{name:'extra.ts'}).waitFor();
+  await details.getByText(/No static path from a test/).waitFor();
+  await open('scan');
+  assert.equal(await card.count(),0);
+});
+
+test('test order distinguishes edits outside the map from old routes and supports unchanged fix plan files',async t=>{
+  const {page,git,open,write,button,group,details}=await reportFixture(t);
+  write('AGENTS.md','# New guidance\n');
+  await open('check');
+  assert.equal(await page.locator('#test-plan').isVisible(),false);
+  await group.selectOption('unlinked');
+  await details.getByText('Outside the code map. Check this path manually.').waitFor();
+  const fix={format:'argus-plan-v1',repo:'team/demo',number:3,head:git('rev-parse','HEAD'),
+    findings:['price.ts','cart.ts'].map(path=>({path,line:1,severity:'medium'}))};
+  write('follow.json',JSON.stringify(fix));
+  await open('check','--plan','follow.json');
+  await button('View test order').click();
+  await details.getByRole('heading',{name:'Linked files in the fix plan · 2'}).waitFor();
+  await details.getByRole('button',{name:'price.ts',exact:true}).click();
+  await details.getByText('Suggested test 1',{exact:true}).waitFor();
+  git('rm','-q','price.ts');
+  await open('check','--staged');
+  await page.getByRole('heading',{name:'No current test within 3 links'}).waitFor();
+  assert.equal(await button('View test order').count(),0);
+  await button('1 unmatched path').click();
+  await details.getByText(/Removed or renamed/).waitFor();
+  await group.selectOption('tests');
+  await details.getByRole('heading',{name:'Route in the previous revision'}).waitFor();
+});

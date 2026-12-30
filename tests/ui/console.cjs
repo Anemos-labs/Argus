@@ -153,6 +153,9 @@ test('file-only runtime is visible before starting work and the license opens on
   await role(picker,'Copy command').click();
   await picker.getByText(/Command selected/).waitFor();
   assert.equal(await page.evaluate(()=>getSelection().toString()),'argus check --html review.html');
+  await role(picker,'Copy test command').click();
+  await picker.getByText(/Command selected/).waitFor();
+  assert.equal(await page.evaluate(()=>getSelection().toString()),'argus check --tests');
   await role(page,'Cancel').click();
   assert.deepEqual(calls,[pullList()]);
 });

@@ -33,6 +33,61 @@ If you have test results for the selected snapshot, add
 `--coverage coverage.xml` to either command. [Import test coverage](test-coverage.md)
 explains how to combine LCOV, Cobertura and Go reports and inspect missed lines.
 
+## Choose tests to run first
+
+`argus check` suggests a starting order. For just the test plan, use
+`--tests` with any change scope. The focused view skips history and
+reviewer excerpts. It keeps the same review gap detection.
+
+```sh
+argus check --tests
+argus check --staged --tests
+argus check --plan plan.json --tests
+```
+
+Suppose you changed three checkout calculations and updated a tax test.
+The tax test reaches one calculation. The checkout test reaches both of
+the others. Start with those two, then use the remaining suggestions to
+check scenarios the first tests might miss.
+
+```text
+Tests to run first (2 of 3)
+  1. tests/tax.test.ts  ·  changed test  ·  1 linked file
+     tests/tax.test.ts → src/amount.ts
+  2. tests/checkout.test.ts  ·  2 linked files
+     tests/checkout.test.ts → src/delivery.ts
+     tests/checkout.test.ts → src/total.ts
+
+Other tests to consider (1)
+  tests/amount.test.ts → src/amount.ts
+```
+
+1. Run the suggested files with your project's test runner. Changed tests
+   come first. With `--plan`, Argus targets the selected finding locations,
+   even when the files are unchanged.
+2. Check any unmatched paths. Argus distinguishes removed files, files
+   outside the map, paths with no known test and paths more than three
+   links from a test. A previous route can still suggest a useful test
+   after a deletion. Only tests present in the current map appear.
+3. Run your usual full suite before merging. Static routes cannot tell
+   whether an assertion covers the changed behavior. To see which lines
+   ran, add [your coverage report](test-coverage.md).
+
+**How the order works.** Argus looks for the nearest tests within three
+static links. Among those it favors the test that reaches the most files
+still waiting for a match, breaking ties by path. Each matched file appears
+once in the first group. A test may reach other files too. This heuristic
+doesn't predict failures, runtimes or the smallest possible set. After
+100,000 link visits Argus keeps a nearest test per file and flags the
+limited search for alternatives.
+
+In an [offline report](#open-an-offline-report), choose **View test order**
+or select **Tests to run first** in the file picker. Open a test to follow
+its links, then **Save checklist** for a copy in that order. **Tests to try**
+keeps the other candidates. **No nearby test** shows unmatched paths.
+The summary stays hidden for a single match with no alternatives or a
+change entirely outside the map.
+
 ## Open an offline report
 
 Run one of these commands in your project. Choose a new output filename.
@@ -260,7 +315,9 @@ argus scan --json
 ```
 
 `--json` writes one versioned object to standard output. Errors go to
-standard error. The text view limits long sections to eight entries.
+standard error. The default text view limits long sections to eight entries.
+The focused `--tests` view shows the complete test list. Use it separately
+from `--html` or `--json`, which already include the suggested order.
 JSON includes all results within the [analysis limits](briefing.md).
 Treat reports as project data. They include paths and Git IDs.
 
@@ -277,6 +334,8 @@ Treat reports as project data. They include paths and Git IDs.
 | `changes` | Edited paths. For mapped files, `consumers` counts direct callers outside tests. `testDistance` counts links to the nearest test. Absent values mean zero or no known link. Deleted paths use the earlier map. |
 | `changes[].testRoute` | One current route from a test to that edit within three links, when available. In plan mode, only selected targets qualify. A test may reach multiple edits. |
 | `tests`, `callers`, `checks` | Each test or caller appears once with one route. A route marked `previous` comes from the earlier tree. Checks identify paths that need attention. |
+| `testPlan.first` | Ordered subset of current tests. Each entry has a `path` and one of the shortest `routes` to each assigned file. A one-element route marks a targeted test itself. |
+| `testPlan.unlinked`, `testPlan.limited` | Unmatched paths with a reason of `removed`, `outside_map`, `no_link` or `too_far` (with `distance`). The optional limit flag indicates reduced choice between nearest tests. |
 | `map`, `files` | Map coverage and limits. A full scan includes eligible files. Each `callers` index in a file points to a zero-based position in that list. |
 | `checks[].members` | For scan loops, every member as a zero-based `files` index. The example route uses `path` and `related`. |
 | `checks[].status` | In `scan --base`, `new`, `changed` or `same` for each current group. |

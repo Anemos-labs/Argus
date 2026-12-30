@@ -29,8 +29,9 @@ type ChangePreview struct {
 
 // PreviewChange uses the same admission, path screening and grouping code
 // as a live PR. No provider, installation, saved policy or human attestation
-// participates. A local preview has no ability to pass a check.
-func PreviewChange(ctx context.Context, dir, base, head string, d changes.Diff, after codemap.ScanReport) ChangePreview {
+// participates. A local preview has no ability to pass a check. Callers
+// can skip optional context selection without changing gap detection.
+func PreviewChange(ctx context.Context, dir, base, head string, d changes.Diff, after codemap.ScanReport, withContext bool) ChangePreview {
 	out := Outcome{Head: head}
 	(&Runner{}).checkRequirements(ctx, dir, base, webhook.Job{}, &out, d)
 	p := ChangePreview{
@@ -61,7 +62,7 @@ func PreviewChange(ctx context.Context, dir, base, head string, d changes.Diff, 
 	p.StandardPasses, p.ParallelPasses = standard.Planned, parallel.Planned
 	p.Trimmed, p.Excluded = parallel.ContextTrimmed, parallel.Excluded
 	p.Omissions = append(p.Omissions, parallel.Omissions...)
-	if len(passes) > 0 {
+	if withContext && len(passes) > 0 {
 		p.Groups = previewGroups(d, passes, links, limited)
 		p.Context = previewContext(ctx, dir, head, d, passes, after)
 	}

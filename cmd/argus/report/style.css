@@ -201,3 +201,21 @@ footer {display:flex;flex-wrap:wrap;justify-content:space-between;color:var(--mu
   .pass-entry {grid-template-columns:minmax(0,1fr)}
   .pass-entry>:first-child {grid-row:auto;justify-self:start}
 }
+
+#test-plan {
+  display:flex;align-items:center;justify-content:space-between;gap:12px 20px;
+  padding:14px 18px;margin-top:12px;background:var(--surface);
+  border:1px solid var(--rule);border-radius:13px;
+}
+.plan-copy h2 {font-size:16px;letter-spacing:-.01em}
+.plan-copy p {font-size:14px;margin-top:4px;max-width:76ch}
+.plan-actions {display:flex;flex-wrap:wrap;gap:8px;flex-shrink:0}
+.plan-actions button[aria-pressed=true] {border-color:var(--warm);background:var(--tint);color:var(--warm)}
+.pick-label {color:var(--good);font-weight:620}
+@media(max-width:900px) {
+  #test-plan {align-items:start;flex-direction:column;padding:13px 15px}
+  .plan-actions button {font-size:13px;padding:6px 9px}
+}
+@media(forced-colors:active) {
+  .plan-actions button[aria-pressed=true] {border-color:Highlight;border-width:2px}
+}

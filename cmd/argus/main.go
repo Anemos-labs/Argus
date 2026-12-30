@@ -21,6 +21,7 @@ import (
 const help = `Argus  ·  Local review tools
 
   argus check                  Staged and unstaged edits to tracked files
+  argus check --tests          Which tests to run first and which files to check by hand
   argus check --staged         Changes ready to commit
   argus check --unstaged       Edits since staging
   argus check --base main      Commits on this branch since it split from main
@@ -30,7 +31,7 @@ const help = `Argus  ·  Local review tools
   argus demo                   Explore a sample review in your browser
 
 Run check and scan in a Git worktree. New files enter scope after git add.
-Check previews relevant tests, callers and project guidance. Both commands
+Check suggests a test order, callers and project guidance. Both commands
 use static links without running tests or editing the repository.
 Demo opens a loopback server and needs no repository.
 None of these commands requires a provider.
@@ -99,7 +100,7 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		htmlFile = s
 		return nil
 	})
-	var staged, unstaged, failGaps bool
+	var staged, unstaged, failGaps, testsOnly bool
 	var base, plan string
 	var invalidBase bool
 	options.Func("base", "", func(s string) error {
@@ -115,6 +116,7 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		options.BoolVar(&unstaged, "unstaged", false, "")
 		options.StringVar(&plan, "plan", "", "")
 		options.BoolVar(&failGaps, "fail-on-gaps", false, "")
+		options.BoolVar(&testsOnly, "tests", false, "")
 	}
 	err := options.Parse(args[1:])
 	if err == flag.ErrHelp {
@@ -133,10 +135,13 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		}
 		return fail("Invalid options. Run argus --help for examples.")
 	}
+	if testsOnly && (*asJSON || htmlFile != "") {
+		return fail("Use --tests for terminal output. HTML and JSON already include the test order.")
+	}
 	if *asJSON && htmlFile != "" {
 		return fail("Choose one output format, --html or --json.")
 	}
-	req := localcheck.Request{Dir: dir, Scope: localcheck.Tracked, Coverage: reports}
+	req := localcheck.Request{Dir: dir, Scope: localcheck.Tracked, Coverage: reports, TestsOnly: testsOnly}
 	var selected int
 	options.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -193,7 +198,7 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 			_, err = fmt.Fprintln(out, "Review evidence is incomplete. Check the gaps in the report.")
 		}
 	} else {
-		_, err = io.WriteString(out, render(report))
+		_, err = io.WriteString(out, renderText(report, testsOnly))
 	}
 	if err != nil {
 		return fail("Could not write the report.")

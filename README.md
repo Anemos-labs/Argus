@@ -22,6 +22,7 @@ Run `go install ./cmd/argus` from this checkout. Then run any of these commands 
 | --- | --- |
 | See affected tests, callers and [nearby guidance](docs/local-check.md#preview-review-context) for tracked edits | `argus check` |
 | Check exactly what you staged | `argus check --staged` |
+| Choose [which tests to run first](docs/local-check.md#choose-tests-to-run-first) and see what they reach | `argus check --tests` |
 | Find [edits your tests missed](docs/test-coverage.md) using LCOV, Cobertura or Go results | `argus check --coverage coverage.xml` |
 | Explore tests, callers and [edits reviewers may see together](docs/local-check.md#see-which-edits-reviewers-read-together) offline | `argus check --html review.html` |
 | Review committed changes since branching from main | `argus check --base main` |
