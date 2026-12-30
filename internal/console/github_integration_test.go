@@ -398,15 +398,22 @@ func (f *githubConsole) next() consoleExecution {
 func (f *githubConsole) idle() ghConsoleView {
 	f.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		view := f.state()
-		if view.System.Waiting == 0 && view.System.Active == 0 {
+	for {
+		// Building the entire dashboard takes the service lock also needed
+		// by the worker. Poll the queue alone, then verify the API once.
+		waiting, active := f.s.q.Snapshot()
+		if len(waiting) == 0 && len(active) == 0 {
+			view := f.state()
+			if view.System.Waiting != 0 || view.System.Active != 0 {
+				f.t.Fatalf("idle queue reported %d waiting, %d active", view.System.Waiting, view.System.Active)
+			}
 			return view
+		}
+		if !time.Now().Before(deadline) {
+			f.t.Fatalf("worker did not become idle (%d waiting, %d active)", len(waiting), len(active))
 		}
 		time.Sleep(time.Millisecond)
 	}
-	f.t.Fatal("worker did not become idle")
-	return ghConsoleView{}
 }
 
 func (f *githubConsole) deliver(event string, payload map[string]any, want int) {
