@@ -118,3 +118,21 @@ export function sample() {
     projects, runs
   };
 }
+
+// The sample code map contains one test and nine source links. These IDs
+// follow the same alphabetical order as a saved scan.
+export function sampleScan(base) {
+  const files = [
+    ['cmd/server/main.go',1,[],0],
+    ['src/api/router.go',1,[0],0],
+    ['src/audit/events.go',0,[4,6],2],
+    ['src/orders/pricing.go',0,[4,7],2],
+    ['src/orders/service.go',3,[1,5,7],1],
+    ['src/orders/service_test.go',1,[],0],
+    ['src/orders/store.go',1,[4],2],
+    ['src/receipts/render.go',2,[],0]
+  ].map(([path,dependencies,callers,testDistance],i)=>({
+    path,dependencies,callers,testDistance,consumers:callers.filter(id=>id!==5).length,test:i===5,bytes:1200+i*101
+  }));
+  return {base,files,indexed:9,excluded:1,links:9,tests:1,skipped:0,unresolved:0,partial:false,cycles:[],copies:[]};
+}

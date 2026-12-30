@@ -636,7 +636,10 @@ export function codeMap(ctx, id) {
   const report = run?.map || project?.map;
   const title = heading(run ? 'Impact map' : 'Code map',
     run ? run.repo + (run.number ? ' #' + run.number : ' · Default branch') : 'Follow a file’s callers and dependencies on the default branch.',
-    project && !run && projectSelector(ctx, project, 'map'), project && !run && runControl(ctx, project, true));
+    project && !run && projectSelector(ctx, project, 'map'),
+    project && !run && report && (ctx.system.repositoryScan || ctx.demo) &&
+      anchor('scan/' + encodeURIComponent(project.id), 'Repository scan', 'button', 'scan'),
+    project && !run && runControl(ctx, project, true));
   if (!project) return [title, panel(null, null, empty('map','Add a project to build its map',
     'Index a default branch once and reuse unchanged files across review runs.', connectButton(ctx)))];
   if (!report) return [title, panel(null,null,empty('map','No code map yet',

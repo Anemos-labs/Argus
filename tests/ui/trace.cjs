@@ -307,3 +307,206 @@ test('a disconnected or misordered route never creates controls for response dat
   assert.equal(await submit(page).isEnabled(),true);
   assert.equal(calls.length,1);
 });
+
+function scanState() {
+  const state=fixture();
+  state.system.repositoryScan=true;
+  Object.assign(state.projects[0],{map:{base,files:11,edges:10,paths:['lib/money.ts'],links:[]},mapAt:new Date().toISOString(),policyRevision:'policy-one'});
+  return state;
+}
+function scanData() {
+  const files=[
+    ['app/preview.ts',[1,8],2,0],
+    ['app/view.ts',[0],2,0],
+    ['lib/money.ts',[0,1,3,5,7],0,2],
+    ['lib/orders.ts',[6],1,1],
+    ['lib/parser.ts',[5,7,8],0,0],
+    ['pages/details.ts',[8],2,0],
+    ['tests/order.test.ts',[],1,0],
+    ['web/checkout.ts',[],2,0],
+    ['web/receipt.ts',[],3,0]
+  ].map(([path,callers,dependencies,testDistance],i)=>({path,callers,dependencies,testDistance,bytes:320,
+    consumers:callers.filter(j=>j!==6).length,test:i===6}));
+  return {base,files,indexed:11,links:13,tests:1,skipped:0,unresolved:0,partial:false,excluded:2,
+    cycles:[{members:[0,1],route:[0,1,0]}],copies:[[3,7]]};
+}
+
+const selectScan = (page,path)=>page.getByRole('checkbox',{name:'Select '+path,exact:true});
+const scanPaths = page=>page.locator('.scan-rows .scan-path').allTextContents();
+async function downloadJSON(page,label) {
+  const event=page.waitForEvent('download');
+  await role(page,label).click();
+  const file=await event;
+  assert.match(file.suggestedFilename(),/^argus-a{12}-(?:scan|plan)\.json$/);
+  const stream=await file.createReadStream();
+  const chunks=[];
+  for await (const chunk of stream) chunks.push(chunk);
+  return JSON.parse(Buffer.concat(chunks));
+}
+
+test('repository scan plans a change across shared callers and a loop without posting selected paths',async t=>{
+  const {page,calls}=await session(t,{state:scanState(),respond:()=>({json:scanData()})});
+  await navigate(page,'map/p1');
+  await page.getByRole('main').getByRole('link',{name:'Repository scan'}).click();
+  await heading(page,'Repository scan').waitFor();
+  await role(page,'All files').waitFor();
+  assert.deepEqual(calls,[{target:'/api/projects/p1/map/scan',method:'POST',data:{base,policyRevision:'policy-one'}}]);
+  assert.equal(await role(page,'Change plan').isDisabled(),true);
+  assert.equal((await scanPaths(page))[0],'lib/money.ts');
+  assert.equal(await page.locator('.scan-rows a').first().getAttribute('href'),'https://github.com/Lyra/merchant/blob/'+base+'/lib/money.ts');
+  assert.deepEqual(await downloadJSON(page,'Download JSON'),{version:1,repository:'Lyra/merchant',branch:'main',...scanData()});
+  await selectScan(page,'lib/money.ts').press('Space');
+  await role(page,'View plan').click();
+  await page.getByText('1 test · 6 callers within 3 links').waitFor();
+  const first=page.locator('.scan-affected').first();
+  assert.deepEqual(await first.locator('code').allTextContents(),['tests/order.test.ts','lib/orders.ts','lib/money.ts']);
+  await page.getByLabel('Search depth').selectOption('1');
+  await page.getByText('0 tests · 5 callers within 1 link').waitFor();
+  await page.getByLabel('Search depth').selectOption('6');
+  await role(page,'All files').click();
+  await page.getByRole('searchbox').fill('Orders.TS');
+  assert.deepEqual(await scanPaths(page),['lib/orders.ts']);
+  await selectScan(page,'lib/orders.ts').click();
+  await role(page,'Change plan').click();
+  const plan=await downloadJSON(page,'Download plan');
+  assert.equal(plan.depth,6);
+  assert.equal(plan.revision,base);
+  assert.deepEqual(plan.selected,['lib/money.ts','lib/orders.ts']);
+  assert.deepEqual(plan.candidateTests,[['tests/order.test.ts','lib/orders.ts']]);
+  assert.equal(new Set(plan.dependentFiles.map(path=>path[0])).size,5);
+  await role(page,'Remove lib/money.ts').click();
+  await page.getByText('1 test · 0 callers within 6 links').waitFor();
+  await role(page,'Clear').click();
+  assert.equal(await role(page,'Change plan').isDisabled(),true);
+  assert.equal(calls.length,1);
+  assert.equal(new URL(page.url()).hash,'#/scan/p1');
+});
+
+test('repository scan filters leads and groups without turning a missing test link into a coverage claim',async t=>{
+  const report={...scanData(),partial:true,unresolved:3,skipped:2};
+  const {page,calls}=await session(t,{state:scanState(),respond:()=>({json:report})});
+  await navigate(page,'scan/p1');
+  await page.getByText(/2 skipped entries, 3 unresolved imports/).waitFor();
+  await role(page,'Check tests').click();
+  assert.deepEqual(await scanPaths(page),['lib/parser.ts']);
+  await page.getByLabel('Search depth').selectOption('1');
+  assert.deepEqual(await scanPaths(page),['lib/money.ts','lib/parser.ts']);
+  await page.getByLabel('Minimum callers').selectOption('10');
+  await page.getByText(/No files match these caller/).waitFor();
+  await role(page,'Import loops').click();
+  assert.deepEqual(await page.locator('.scan-route code').allTextContents(),['app/preview.ts','app/view.ts','app/preview.ts']);
+  await role(page,'Identical files').click();
+  assert.deepEqual(await scanPaths(page),['lib/orders.ts','web/checkout.ts']);
+  await page.getByRole('searchbox').fill('web/');
+  assert.deepEqual(await scanPaths(page),['web/checkout.ts']);
+  await page.getByRole('searchbox').fill('missing');
+  await role(page,'Reset filters').click();
+  await role(page,'All files').click();
+  await page.getByRole('combobox',{name:'Show',exact:true}).selectOption('tests');
+  await selectScan(page,'tests/order.test.ts').click();
+  await role(page,'Change plan').click();
+  await page.getByText('Selected test',{exact:true}).waitFor();
+  assert.equal(calls.length,1);
+});
+
+test('repository scan discards late projects, revisions and policies, and keeps selection across unrelated updates',async t=>{
+  const state=scanState();
+  const other=state.projects[1];
+  const later='e'.repeat(40);
+  Object.assign(other,{map:{...state.projects[0].map,base:later},policyRevision:'other'});
+  let release;
+  const delayed=new Promise(resolve=>{release=resolve;});
+  const {page,calls}=await session(t,{state,respond:async call=>{
+    if (call.target.includes('/p1/')) await delayed;
+    const report=scanData();
+    report.files[2].path=call.data.policyRevision+'.ts';
+    return {json:{...report,base:call.data.base}};
+  }});
+  const first=page.waitForResponse(r=>r.url().endsWith('/p1/map/scan'));
+  await navigate(page,'scan/p1');
+  await page.getByText('Reading the saved code map…').waitFor();
+  await page.getByLabel('Project',{exact:true}).selectOption('p2');
+  await selectScan(page,'other.ts').click();
+  release();
+  await first;
+  assert.equal(await selectScan(page,'policy-one.ts').count(),0);
+  await role(page,'Refresh state').click();
+  await role(page,'View plan').waitFor();
+  assert.equal(calls.length,2);
+  other.policyRevision='next';
+  await role(page,'Refresh state').click();
+  await selectScan(page,'next.ts').waitFor();
+  assert.equal(await role(page,'Change plan').isDisabled(),true);
+  other.map={...other.map,base:'4'.repeat(40)};
+  await role(page,'Refresh state').click();
+  await page.locator('.scan-rows a[href*="/blob/444444"]').first().waitFor();
+  assert.equal(calls.length,4);
+});
+
+test('repository scan handles missing maps, stale reports, failed reads and sample mode',async t=>{
+  const state=scanState();
+  let attempt=0;
+  const {page,calls}=await session(t,{state,respond:()=>{
+    if (++attempt===1) return {status:409,json:{error:'Rebuild the map.'}};
+    return {json:{...scanData(),base:attempt===2?'c'.repeat(40):base}};
+  }});
+  await navigate(page,'scan/p2');
+  await heading(page,'Build a code map first').waitFor();
+  await role(page,'Build code map').waitFor();
+  assert.equal(calls.length,0);
+  await navigate(page,'scan/p1');
+  await page.getByText('Rebuild the map.').waitFor();
+  await role(page,'Try scan again').click();
+  await page.getByText(/different revision/).waitFor();
+  assert.equal(await role(page,'All files').count(),0);
+  await role(page,'Try scan again').click();
+  await role(page,'Import loops').waitFor();
+  await role(page,'Explore sample data').click();
+  await navigate(page,'scan');
+  await selectScan(page,'src/orders/service.go').click();
+  await role(page,'View plan').click();
+  assert.equal(await page.locator('.scan-rows a').count(),0);
+  assert.equal(await role(page,'Download JSON').count(),0);
+  assert.equal(calls.length,3);
+});
+
+test('repository scan limits large result windows, keeps long paths readable and escapes filenames',async t=>{
+  const data=scanData();
+  const name='src/<i data-path>who?</i>/part #1 '+ 'a'.repeat(164) +'.tsx';
+  data.files[0].path=name;
+  while(data.files.length<12000) {
+    data.files.push({path:'lib/group'+String(data.files.length).padStart(5,'0')+'.js',bytes:300,dependencies:0,consumers:0});
+  }
+  data.copies=[data.files.map((_,i)=>i)];
+  data.indexed=data.files.length;
+  const {page,calls}=await session(t,{state:scanState(),respond:()=>({json:data})});
+  await navigate(page,'scan/p1');
+  await page.getByText('1–12 of 12,000 files').waitFor();
+  await role(page,'Next').click();
+  await page.getByText('13–24 of 12,000 files').waitFor();
+  await page.getByRole('searchbox').fill('11999');
+  await selectScan(page,'lib/group11999.js').click();
+  await role(page,'Identical files').click();
+  assert.equal(await page.locator('.scan-member').count(),12);
+  await role(page,'Next files').click();
+  await page.locator('.scan-member input').first().press('Space');
+  assert.equal(await page.locator('.scan-member input').first().isChecked(),true);
+  await role(page,'Previous files').click();
+  await selectScan(page,name).click();
+  assert.equal(await page.locator('[data-path]').count(),0);
+  assert.match(await page.locator('.scan-member a').first().getAttribute('href'),/%3Ci%20data-path%3Ewho%3F.*%231/);
+  await page.evaluate(axe.source);
+  for (const [view,width] of [['Identical files',320],['Import loops',675],['Change plan',1050],['All files',1360]]) {
+    await role(page,view).click();
+    await page.setViewportSize({width,height:820});
+    assert.deepEqual(await auditLayout(page),[],view+' at '+width);
+    assert.deepEqual(await page.locator('.scan-body').evaluate(el=>[el,...el.querySelectorAll('.scan-file,.scan-tools,.scan-route,.scan-selection,.scan-group')]
+      .filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className)),[]);
+  }
+  await page.getByLabel('Color theme').first().selectOption('light');
+  await page.evaluate(()=>{
+    for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
+  });
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.equal(calls.length,1);
+});

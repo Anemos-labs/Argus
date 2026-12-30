@@ -45,6 +45,17 @@ func matchesFixture(pattern, path string) bool {
 	return path != ""
 }
 
+// IsFixturePath matches a repository-relative path against validated project
+// patterns. Apply it before assembling either review evidence or scan results.
+func IsFixturePath(patterns []string, name string) bool {
+	for _, pattern := range patterns {
+		if matchesFixture(pattern, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // checkRequirements has already consumed the complete inventory. Filter only
 // the task list for an explicitly previewed file-only review. The project
 // setting cannot change evidence used by policy, supply or revision checks.
@@ -53,14 +64,9 @@ func modelScope(cfg Config, j webhook.Job, diff changes.Diff) (changes.Diff, int
 		return diff, 0
 	}
 	pieces := make([]changes.Diff, 0, len(diff.Pieces))
-nextPiece:
 	for _, piece := range diff.Pieces {
-		if len(piece.Files) == 1 && !piece.Files[0].Gitlink {
-			for _, pattern := range cfg.FixturePaths {
-				if matchesFixture(pattern, piece.Files[0].Path) {
-					continue nextPiece
-				}
-			}
+		if len(piece.Files) == 1 && !piece.Files[0].Gitlink && IsFixturePath(cfg.FixturePaths, piece.Files[0].Path) {
+			continue
 		}
 		pieces = append(pieces, piece)
 	}

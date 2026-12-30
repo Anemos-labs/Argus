@@ -47,6 +47,7 @@ erasure of previously allocated disk blocks.
 | Daily map checks | One saved schedule per opted-in project with the latest check, last success, next due time, result and failure count. Turning off **Check the code map daily** or changing the default branch clears it. Disabling the project pauses checks while retaining the schedule. |
 | [Webhook delivery receipts](webhooks.md#receipts) | A shared store keeps up to 8,192 delivery digests for 24 hours by default. Project removal leaves these receipts to expire normally. |
 | Default-branch map | One reusable snapshot per installation and repository ID, replaced when reindexed. Removal deletes the cache and stored summary. |
+| [Repository scan](repository-scan.md) | The service derives the report from the saved map on demand. Selections live in the open page. Downloaded JSON files remain on your device after project removal. |
 | Project notes | Eligible for 1–90 days after human confirmation, with 30 days as the default. Stale and expired notes stay available for operator inspection until revoked or removed with the project. |
 | Organization policies | The same confirmation period applies. They stay stored until explicitly revoked. |
 | Review checkout | Each worker uses a temporary directory and requests cleanup on return. A host crash can interrupt cleanup. |

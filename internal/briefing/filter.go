@@ -35,6 +35,10 @@ func safePath(s string) bool {
 	return sourcePath(s, false)
 }
 
+// SourceCandidate applies the same path exclusions as the live evidence
+// library. Callers still need to check project-specific exclusions.
+func SourceCandidate(name string) bool { return sourcePath(name, true) }
+
 // Live reviews also consider project documentation and interface source.
 // Standalone assessments retain their versioned file selection.
 func sourcePath(s string, live bool) bool {

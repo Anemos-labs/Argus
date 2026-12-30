@@ -68,6 +68,7 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	api.HandleFunc("POST /api/projects/{id}/runs/{run}/feedback", s.findingFeedback)
 	api.HandleFunc("GET /api/projects/{id}/map", s.neighborhood)
 	api.HandleFunc("POST /api/projects/{id}/map/trace", s.traceMap)
+	api.HandleFunc("POST /api/projects/{id}/map/scan", s.scanMap)
 	api.HandleFunc("GET /api/projects/{id}/pulls", s.pullRequests)
 	api.HandleFunc("POST /api/projects/{id}/memory", s.notes)
 	api.HandleFunc("POST /api/projects/{id}/memory/{note}/{action}", s.notes)
@@ -165,6 +166,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		"appName": s.appName, "bot": s.cfg.Review.Bot, "webhook": s.cfg.Live && s.hook != nil, "offline": !s.cfg.Live, "setupLocked": s.cfg.Credentials != nil, "heimdallm": s.heimdallm}
 	evaluation := s.eval.snapshot()
 	system["activityFeed"] = true
+	system["repositoryScan"] = true
 	system["rulePreview"] = true
 	system["runDeletion"] = true
 	system["pullStatus"] = s.cfg.Live && s.app != nil && !s.closing

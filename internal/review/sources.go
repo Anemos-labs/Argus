@@ -80,15 +80,7 @@ func (r *reviewContext) open(ctx context.Context, src, head string, fixtures []s
 		priority = append(priority, m.ImpactedPaths...)
 	}
 	lib, err := briefing.OpenLibrary(ctx, src, head, priority, func(name string) bool {
-		if r.excluded[name] {
-			return true
-		}
-		for _, pattern := range fixtures {
-			if matchesFixture(pattern, name) {
-				return true
-			}
-		}
-		return false
+		return r.excluded[name] || IsFixturePath(fixtures, name)
 	})
 	if err != nil {
 		if ctx.Err() != nil {

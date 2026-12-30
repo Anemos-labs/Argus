@@ -2,6 +2,8 @@
 
 A map helps a reviewer follow a changed file into the rest of the project. Each arrow points **from a consumer to its dependency**. For example, if a handler imports a service that calls a changed library, both the handler and service are possible callers. The reviewer still needs to check the source and confirm how the PR changes behavior.
 
+For a project-wide view, open [Repository scan](repository-scan.md). Select files to find tests and callers before editing, or explore circular imports and identical files.
+
 ## How a review uses a map
 
 1. The service supplies a standalone Git clone, an installation and repository identity, and the full commit ID of the trusted base. A baseline scan omits the PR head.
