@@ -549,7 +549,8 @@ test('GitHub summaries, merge checks and review scheduling save and reopen indep
   await role(dialog,'Safeguards').click();
   const policy=dialog.getByRole('region',{name:'Merge policy',exact:true});
   assert.match(await describedBy(check),/Critical and high findings fail the check.*separately from PR comments.*Checks write.*Argus \/ review.*branch rules/);
-  assert.equal(await policy.getByRole('checkbox').count(),0);
+  assert.equal(await policy.getByRole('checkbox',{name:/Also block on unconfirmed concerns/}).isChecked(),false);
+  assert.match(await describedBy(check),/Unconfirmed concerns are advisory/);
   await policy.getByText('What else can stop the check from passing?',{exact:true}).click();
   await policy.getByText(/earlier revisions.*maintainer reply.*resolved/i).waitFor();
   assert.match(await policy.innerText(),/Fixed:.*Intentional:.*False positive:.*Not applicable:.*three meaningful words/);
@@ -599,6 +600,37 @@ test('GitHub summaries, merge checks and review scheduling save and reopen indep
   assert.equal(await option(dialog,manual).isChecked(),true);
   await submit(page,'Cancel');
   assert.equal(calls.length,3);
+});
+
+test('strict checking is explicit, survives editing and has no effect when checks are off',async t=>{
+  const {page,dialog,edit,calls}=await setup(t,{gate:'all'},{githubReports:true,githubThreads:true});
+  const check=mergeCheck(dialog);
+  const strict=dialog.getByRole('checkbox',{name:/Also block on unconfirmed concerns/});
+  await edit();
+  assert.equal(await strict.isChecked(),false);
+  await strict.check();
+  assert.match(await describedBy(check),/Unconfirmed concerns at this severity also require action/);
+  await submit(page,'Save settings');
+  assert.deepEqual(calls.at(-1),saved({gate:'all-strict'}));
+  await page.getByText('Any confirmed finding · Strict',{exact:true}).waitFor();
+  await edit();
+  assert.equal(await check.inputValue(),'all');
+  assert.equal(await strict.isChecked(),true);
+  await check.selectOption('high');
+  await submit(page,'Save settings');
+  assert.deepEqual(calls.at(-1),saved({gate:'high-strict'}));
+  await edit();
+  assert.equal(await check.inputValue(),'high');
+  assert.equal(await strict.isChecked(),true);
+  await strict.uncheck();
+  await submit(page,'Save settings');
+  assert.deepEqual(calls.at(-1),saved({gate:'high'}));
+  await edit();
+  await strict.check();
+  await check.selectOption('off');
+  assert.equal(await strict.isVisible(),false);
+  await submit(page,'Save settings');
+  assert.deepEqual(calls.at(-1),saved());
 });
 
 test('synthetic fixture directories are opt-in on live file-only deployments and can be explicitly cleared', async t => {
