@@ -16,7 +16,11 @@ Open the run from **Live activity**. The **Waiting** clock measures time in the 
 
 Once a job starts, **Elapsed** includes fetching, mapping, selecting context, reviewing, verifying and publishing. **Stage** times only the current step. The deadline shows how much time the job has left before it times out. For a finished review, the report separates **Time in queue** from **Review time** when both intervals are available.
 
-Worker replies count answers received. A review can still fall short if too few answers cover the assigned changes or cite valid lines. Open the verification count to see any recorded gaps. Some earlier runs required a usable answer from every assigned reviewer. Their reports show the saved totals when available. A failed or partial review with zero findings leaves changes to check.
+For a parallel review, look at the label above the progress bar. **Search replies**, **Reviewer replies** and **Verification replies** each count answers for the current step. The bar starts over for a new step or group of assignments. Argus shows it only when it has consistent counts for all groups.
+
+For example, **6 of 8** reviewer replies with **2 active** means two requests are still in progress. A single changed file can remain unverified while Argus checks the answers. Open **Usage and assignments** for model details, requests sent, token counts and file coverage. **Last event** shows when Argus last heard from a model process. A quiet interval alone cannot tell you whether a request is stuck.
+
+After the review, open the verification count to see any recorded gaps. A review can fall short if too few answers cover the assigned changes or cite valid lines. Some earlier runs required a usable answer from every assigned reviewer. Their reports show the saved totals when available. A failed or partial review with zero findings leaves changes to check.
 
 ## Which reviews count
 

@@ -17,10 +17,16 @@ const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', p
 const state = status => badge(capitalize(status), tone[status] || 'neutral');
 const runPath = run => 'reviews/' + encodeURIComponent(run.id);
 const running = run => run.status === 'running' || run.status === 'queued';
-const elapsed = run => run.startedAt && (run.finishedAt || run.status === 'running') ?
-  ((run.finishedAt ? Date.parse(run.finishedAt) : Date.now()) - Date.parse(run.startedAt)) / 1000 : NaN;
-const runDuration = run => run.status === 'running' && run.startedAt ?
-  h('time', {datetime:run.startedAt,'data-timer':true}, duration(elapsed(run))) : duration(elapsed(run));
+function elapsed(run,ctx) {
+  if (!run.startedAt || (!run.finishedAt && run.status!=='running')) return NaN;
+  const end=run.finishedAt ? Date.parse(run.finishedAt) : ctx?.demo ? ctx.data.sampledAt : Date.now();
+  return (end-Date.parse(run.startedAt))/1000;
+}
+function runDuration(run,ctx) {
+  const text=duration(elapsed(run,ctx));
+  return run.status==='running' && run.startedAt && !ctx?.demo ?
+    h('time', {datetime:run.startedAt,'data-timer':true}, text) : text;
+}
 const cost = run => run.models?.length ? (run.costUsd > 0 ? '$' + run.costUsd.toFixed(4) : '—') : 'Subscription · no estimate';
 const runName = run => run.number ? '#' + run.number : 'Code map';
 const triggerNames = new Map([
@@ -196,7 +202,7 @@ export function reviewTable(runs,ctx,latest = ctx?.system.pullStatus === true ? 
             run.head && h('span', 'inline', icon('commit', 13), hash(run.head)),pullLabel(run,latest)))),
       runState(run,latest && run.number>0 && !latest.has(run)),
       findingCount(run,marked),
-      runDuration(run), relative(run.createdAt),
+      runDuration(run,ctx), relative(run.createdAt),
       canDelete(ctx,run) ? h('div','run-actions',deleteButton(ctx,run),view) : view
     ];
   });
@@ -821,7 +827,7 @@ export function reviewDetail(ctx, id) {
   const message=run.message && !shortfall && !queuedHint && !(active && run.coverage?.parallel) &&
     note(run.message, run.status === 'failed' ? 'red' : run.status === 'partial' ? 'amber' : 'blue');
   const waited=queueTime(run);
-  const seconds=elapsed(run);
+  const seconds=elapsed(run,ctx);
   const timing=!active && waited && seconds>=0 && h('small','outcome-timing',
     'Time in queue '+waited+' · Review time '+(seconds<1?'under 1s':duration(seconds)));
   // Saved runs can predate the current allocation rules. Use the recorded
@@ -832,7 +838,7 @@ export function reviewDetail(ctx, id) {
       panel('Run details', null, h('dl', 'settings-list',
         item('Trigger', triggerNames.get(run.reason) || run.reason || '—'),
         run.startedAt && item('Started', date(run.startedAt)), run.finishedAt && item('Finished', date(run.finishedAt)),
-        seconds>=0 && item('Duration', runDuration(run)),
+        seconds>=0 && item('Duration', runDuration(run,ctx)),
         run.number > 0 && item('Review policy', run.panel ? 'Independent panel' : capitalize(run.depth)),
         run.number>0 && active && run.team>0 && item('Reviewer limit',teamSummary(ctx.system,run)),
         run.number>0 && validCount(assignments) && item('Reviewer assignments',fmt(assignments)),

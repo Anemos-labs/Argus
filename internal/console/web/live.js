@@ -53,8 +53,8 @@ function clockText(at, kind, now) {
 }
 
 // Only clocks advance between snapshots. All progress comes from the runner.
-export function tickLive(nowMs) {
-  for (const el of document.querySelectorAll('[data-live-at]')) {
+export function tickLive(nowMs, root=document) {
+  for (const el of root.querySelectorAll('[data-live-at]')) {
     const next = clockText(Number(el.dataset.liveAt), el.dataset.liveClock, nowMs);
     if (el.textContent !== next) el.textContent = next;
   }
@@ -139,6 +139,49 @@ function stats(run, live, groups, detail, delegated, leads) {
     live.lastEvent && metric('Last event',clock(live.lastEvent,'age') || '—'));
 }
 
+// Only the dispatcher knows the roster for this wave. A model can still
+// have an unknown allocation while a different model is already replying.
+function replyProgress(ctx, run, tally, live, title, breakdown) {
+  const labels = {review:'Reviewer replies',search:'Search replies',synthesis:'Verification replies'};
+  if (!Object.hasOwn(labels,live.stage) || !count(tally?.active) ||
+      !live.groups.every(g=>g?.expected>0 && g.workers+g.active<=g.started)) return null;
+
+  const {workers,expected,started,active}=tally;
+  const coverage=run.coverage;
+  const next=live.stage==='search' ? 'Argus looks up supporting code before the review.' :
+    live.stage==='synthesis' ? 'Argus is checking the reviewers’ evidence against the changes.' :
+    'Argus checks the replies before marking files verified.';
+  const path=coverage.paths===1 && Array.isArray(live.targets) && live.targets.length===1 && live.targets[0];
+  const retries=live.groups.reduce((total,g)=>total+(count(g.retrying) && g.retrying<=g.expected?g.retrying:0),0);
+  const age=clock(live.lastEvent,'age');
+  const open=ctx.view.liveUsage ||= new Set();
+  const id='usage-'+encodeURIComponent(run.id);
+  const content=h('div',{id,class:'live-breakout',hidden:!open.has(run.id)},breakdown);
+  const toggle=h('button',{type:'button','aria-label':'Usage and assignments for '+title,
+    'aria-expanded':String(!content.hidden),'aria-controls':id,onclick:()=>{
+      content.hidden=!content.hidden;
+      if (content.hidden) open.delete(run.id);
+      else open.add(run.id);
+      toggle.setAttribute('aria-expanded',String(!content.hidden));
+    }},icon('right',14),'Usage and assignments');
+  return h('div','live-replies',
+    h('div','reply-heading',
+      h('strong','',labels[live.stage],' ',h('span','',ratio(workers,expected))),
+      active>0 && h('span','',fmt(active)+' active'),
+      !tally.done && started<expected && h('span','',fmt(expected-started)+' waiting to start'),
+      retries>0 && h('span','',fmt(retries)+' retried'),
+      tally.done && workers<expected && h('span','',fmt(expected-workers)+' missing'),
+      age && h('span','reply-age','Last event ',age)),
+    h('progress',{value:workers,max:expected,'aria-label':labels[live.stage],
+      'aria-valuetext':ratio(workers,expected)}),
+    h('div','reply-explanation',path && h('bdi','',path),h('span','',next)),
+    h('div','reply-options',toggle,
+      live.responses>0 && h('span','',fmt(live.responses)+(live.responses===1?' provider turn':' provider turns')),
+      hasPaths(coverage) && h('span','',coverage.paths===1 ? (coverage.verified?'1 file verified':'1 file unverified') :
+        ratio(coverage.verified,coverage.paths)+' files verified')),
+    content);
+}
+
 function job(ctx, run, detail, first, current) {
   const queued = run.status === 'queued';
   const live = !queued && run.live || {};
@@ -158,12 +201,13 @@ function job(ctx, run, detail, first, current) {
   const since = clock(live.since);
   const deadline = detail && clock(live.deadline,'deadline');
   const shown = detail ? groups : groups.slice(0,4);
+  const singlePass=parallel && pass && planned===1 && started===1 && batch===1;
   const header = h('div','live-line',
       !detail && h('a',{class:'live-link',href:'#/'+path(run),'aria-label':'Open live run for '+title},
         icon(run.number ? 'reviews' : 'map',16),h('bdi','',title),icon('right',14)),
       h('strong','live-stage',h('span',{class:pulse ? 'live-dot pulsing' : 'live-dot','aria-hidden':'true'}),stage),
-      pass && h('span','live-pass',(parallel ? 'Passes started ' : 'Pass ')+ratio(started,planned)),
-      parallel && count(batch) && batch > 0 && h('span','live-wave',
+      pass && !singlePass && h('span','live-pass',(parallel ? 'Passes started ' : 'Pass ')+ratio(started,planned)),
+      parallel && !singlePass && count(batch) && batch > 0 && h('span','live-wave',
         fmt(batch)+(batch===1 ? ' pass' : ' passes')+' scheduled in this wave'),
       h('div','live-times',
         waited && h('span','','Waited ',waited),
@@ -181,20 +225,11 @@ function job(ctx, run, detail, first, current) {
     inputTokens:(run.inputTokens || 0)+(live.inputTokens || 0),
     outputTokens:(run.outputTokens || 0)+(live.outputTokens || 0),
     responses:(run.providerTurns || 0)+(live.responses || 0)} : live;
-  const metrics = [
-    queued && h('p','live-hint',queueHint(ctx,run)),
+  const breakdown = [
     filling && h('div','pool-status',
       h('span','',fmt(run.team)+' concurrent slots'),
       h('progress',{max:tally.expected,value:tally.workers,'aria-label':'Assignments returned'}),
       h('span','',fmt(tally.expected-tally.started)+' queued')),
-
-    !parallel && run.number > 0 && !groups.length && preparing(live.stage) &&
-      h('p','live-hint','Review activity is pending while Argus prepares the changes.'),
-    run.coverage?.fixtures>0 && h('p','live-hint',fmt(run.coverage.fixtures)+' fixture paths outside model scope'),
-    parallel && splits>0 && h('p','live-hint',
-      fmt(splits)+(splits===1?' incomplete pass was':' incomplete passes were')+
-      ' split into smaller groups. Each still requires independent checks.'),
-    parallel && deletionLabel && h('p','live-hint',deletionLabel+'. Each inconclusive single-file deletion gets at most one more review.'),
     searching && h('p','live-hint','The model can request related source before review. Search replies do not count as reviewer votes.'),
     parallel && dispatchStats(tally,live,leads),
     !queued && stats(run,statsSoFar,groups,detail,!parallel && tally,leads),
@@ -214,6 +249,17 @@ function job(ctx, run, detail, first, current) {
     !queued && hasPaths(run.coverage) && h('p','live-hint live-verification',filling?'Verification follows the current assignments. Paths count when all pieces pass.':verification),
     detail && !queued && (binary > 0 || excluded > 0) && h('p','live-hint',
       [binary > 0 && fmt(binary)+' binary paths',excluded > 0 && fmt(excluded)+' excluded paths'].filter(Boolean).join(' · '))];
+  const summary=parallel && replyProgress(ctx,run,tally,statsSoFar,title,breakdown);
+  const metrics = [
+    queued && h('p','live-hint',queueHint(ctx,run)),
+    !parallel && run.number > 0 && !groups.length && preparing(live.stage) &&
+      h('p','live-hint','Review activity is pending while Argus prepares the changes.'),
+    run.coverage?.fixtures>0 && h('p','live-hint',fmt(run.coverage.fixtures)+' fixture paths outside model scope'),
+    parallel && splits>0 && h('p','live-hint',
+      fmt(splits)+(splits===1?' incomplete pass was':' incomplete passes were')+
+      ' split into smaller groups. Each still requires independent checks.'),
+    parallel && deletionLabel && h('p','live-hint',deletionLabel+'. Each inconclusive single-file deletion gets at most one more review.'),
+    ...(summary ? [summary] : breakdown)];
   // Moving the canvas to a detached replacement row releases pointer capture
   // during a drag. Leave it mounted and change just the surrounding controls.
   if (current && scene && scene.parentNode === wrapper && wrapper.parentNode === current) {
@@ -237,8 +283,9 @@ function board(ctx, runs, detail, extra) {
   const label = detail ? 'Run progress' : 'Live activity';
   const section = h('section',{class:'panel live-board','aria-label':label},
     h('div','panel-top',h('div','inline',icon('activity',17),h('h2','',label),
-      ctx.failure ? badge('Last sync','amber',false) : ctx.demo && badge('Sample','neutral',false)),extra),
+      ctx.demo ? badge('Sample snapshot','neutral',false) : ctx.failure && badge('Last sync','amber',false)),extra),
     runs.map((run,index)=>job(ctx,run,detail,index===0)));
+  if (ctx.demo) tickLive(ctx.data.sampledAt,section);
   boards.set(section,()=>{
     const focused = document.activeElement;
     const label = focused.getAttribute('aria-label');
@@ -250,7 +297,7 @@ function board(ctx, runs, detail, extra) {
     });
     if (focused.isConnected && document.activeElement!==focused) focused.focus({preventScroll:true});
     else if (!focused.isConnected && label) {
-      [...section.querySelectorAll('a[aria-label]')].find(el=>el.getAttribute('aria-label')===label)?.focus({preventScroll:true});
+      [...section.querySelectorAll('a[aria-label],button[aria-label]')].find(el=>el.getAttribute('aria-label')===label)?.focus({preventScroll:true});
     }
   });
   return section;

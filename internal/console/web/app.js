@@ -577,7 +577,7 @@ document.addEventListener('visibilitychange', () => {
   else poll();
 });
 setInterval(poll, 15000);
-setInterval(() => { if (!document.hidden) tickLive(Date.now()); }, 1000);
+setInterval(() => { if (!document.hidden && !demo) tickLive(Date.now()); }, 1000);
 // Fetch only the transient counters in between catalog refreshes. A new
 // stage, pass or run requires a matching coverage and project snapshot.
 async function sampleActivity() {
