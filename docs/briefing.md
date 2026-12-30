@@ -11,6 +11,12 @@ For example, changing a discount inside `CalculatePrice` can bring in a checkout
 - Names near edits and removed lines guide the search. Related files, tests and documentation share the remaining space with surrounding code. Matches are ordered by local evidence, frequency and dependency hints. Source is untrusted. Excerpts cannot authorize findings outside the assigned changes.
 - **Supporting context** shows counts for the prepared input. Older runs without this measurement have no breakdown. The search data and excerpts stay out of the catalog, GitHub report and project memory.
 
+## Additional lookups
+
+All live PRs use the automatic selection above. Parallel Heimdallm reviews can also ask for up to four exact identifiers or file locations per pass. One model sees the change and the first selection and can request missing evidence before the review begins. For example, a model can ask for the definition of `applyDiscount` after seeing it called in one of the supplied excerpts. Each request can return up to two additional ranges at the same revision. These ranges share the 24 KiB excerpt allowance and 48-record limit. The service searches its screened files in memory. Requests cannot invoke Git, read the working tree, contact other services or change the revision.
+
+**Supporting context** reports how many requests added new excerpts. Already supplied lines, absent names and excluded paths can leave a query with no new results. If the model returns an unusable selection, the original evidence remains available. A failed provider process or uncertain spend stops new work. Search answers and requested names stay out of the catalog. Selection consumes provider budget and cannot verify a file.
+
 ## Standalone measurement
 
 `internal/briefing` prepares a short, deterministic set of source excerpts from a pinned PR head. The experiment asks whether giving the reviewer a nearby contract and caller up front reduces repeated file lookups. The measurements below cover preparation and source selection only.

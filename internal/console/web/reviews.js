@@ -442,7 +442,11 @@ function reviewSources({sources:s,number}) {
       fmt(total)+(total===1?' excerpt prepared':' excerpts prepared')+' from the PR revision. Counts can repeat across passes. Only verified changes count toward coverage.' :
       'Argus prepared no extra excerpts for this review.',
       s.limited===true && ' Some files exceeded search limits.',
-      s.clipped===true && ' Only a selection fit alongside the changes.'));
+      s.clipped===true && ' Only a selection fit alongside the changes.'),
+    validCount(s.searchPlans) && s.searchPlans>0 && h('p','result-reasons',
+      s.lookups>0 ? 'Model requests returned new excerpts for '+fmt(s.matched||0)+' of '+fmt(s.lookups)+' lookups.' :
+        s.searchUnavailable===s.searchPlans ? 'Argus used the automatic selection alone.' : 'The model requested no additional excerpts.',
+      s.searchUnavailable>0 && ' No usable search response for '+fmt(s.searchUnavailable)+(s.searchUnavailable===1?' pass.':' passes.')));
 }
 
 function reviewProgressSummary(run) {

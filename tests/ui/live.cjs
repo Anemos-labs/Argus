@@ -123,6 +123,16 @@ test('parallel waves count dispatched, active and replying workers across collap
   assert.equal(await metric(detail,'Leads dispatched').innerText(),'2 of 2');
   assert.equal(await metric(detail,'Lead replies').innerText(),'1 of 2');
   assert.match(await detail.innerText(),/Leads check completed worker responses/);
+  Object.assign(run.live,{stage:'search',responses:0,events:1,groups:[
+    {label:'Model',expected:1,started:1,active:1,workers:0,responses:0,events:1,done:false}
+  ]});
+  await detail.locator('.live-stage').filter({hasText:'Selecting context'}).waitFor();
+  assert.equal(await metric(detail,'Worker replies').count(),0);
+  assert.equal(await metric(detail,'Lead replies').count(),0);
+  assert.equal(await metric(detail,'Active searches').innerText(),'1');
+  assert.equal(await metric(detail,'Searches dispatched').innerText(),'1 of 1');
+  assert.equal(await metric(detail,'Search replies').innerText(),'0 of 1');
+  assert.deepEqual(await auditLayout(page),[]);
   assert.deepEqual(calls,[]);
 });
 

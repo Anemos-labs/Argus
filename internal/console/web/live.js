@@ -3,7 +3,7 @@ import {activityScene} from './constellation.js';
 
 const stages = {
   access:'Checking access', fetch:'Fetching revisions', map:'Mapping code',
-  inventory:'Planning review', review:'Reviewing changes', synthesis:'Checking responses',
+  inventory:'Planning review', search:'Selecting context', review:'Reviewing changes', synthesis:'Checking responses',
   verify:'Verifying results', publish:'Publishing results'
 };
 const preparing = stage => ['access','fetch','map','inventory'].includes(stage);
@@ -96,12 +96,13 @@ function groupCard(group, detail, parallel, leads) {
 }
 
 function dispatchStats(tally, live, leads) {
-  if (!tally && !preparing(live.stage) && live.stage !== 'review' && !leads) return null;
+  const searching=live.stage==='search';
+  if (!tally && !searching && !preparing(live.stage) && live.stage !== 'review' && !leads) return null;
   const reported = tally && count(tally.active);
   return h('dl','live-stats live-dispatch',
-    metric(leads ? 'Active leads' : 'Active workers',reported ? fmt(tally.active) : 'Pending'),
-    metric(leads ? 'Leads dispatched' : 'Workers dispatched',reported ? ratio(tally.started,tally.expected) : 'Pending'),
-    metric(leads ? 'Lead replies' : 'Worker replies',tally ? workerCount(tally,true) : 'Pending'));
+    metric(searching ? 'Active searches' : leads ? 'Active leads' : 'Active workers',reported ? fmt(tally.active) : 'Pending'),
+    metric(searching ? 'Searches dispatched' : leads ? 'Leads dispatched' : 'Workers dispatched',reported ? ratio(tally.started,tally.expected) : 'Pending'),
+    metric(searching ? 'Search replies' : leads ? 'Lead replies' : 'Worker replies',tally ? workerCount(tally,true) : 'Pending'));
 }
 
 function stats(run, live, groups, detail, delegated, leads) {
@@ -129,6 +130,7 @@ function job(ctx, run, detail, first, current) {
   const {splits,deletionLabel} = replacementPasses(run.coverage);
   const parallel = !queued && run.coverage?.parallel === true;
   const leads = live.stage === 'synthesis';
+  const searching=live.stage==='search';
   const tally = groupTally(groups,parallel);
   const stage = queued ? 'Queued' : Object.hasOwn(stages,live.stage) ? stages[live.stage] : 'In progress';
   const title = run.repo + (run.number ? ' #' + run.number : ' · Code map');
@@ -153,10 +155,10 @@ function job(ctx, run, detail, first, current) {
   const wrapper = scene && (current?.querySelector('details.live-map') ||
     h('details',{class:'live-map',open:Boolean(document.querySelector('.live-map[open]') && scene.hasAttribute('data-orbit-slot'))},
       h('summary','',icon('map',15),'Dependency map',h('span','','Explore file relationships')),scene));
-  const filling=parallel && !leads && count(tally?.started) && count(run.team) && tally.expected>run.team;
+  const filling=parallel && !searching && !leads && count(tally?.started) && count(run.team) && tally.expected>run.team;
   const oneModel = parallel && groups.length===1 && tally && count(tally.active);
   const solo=groups[0];
-  const statsSoFar = parallel && (live.stage==='review' || leads) ? {...live,
+  const statsSoFar = parallel && (live.stage==='review' || leads || searching) ? {...live,
     inputTokens:(run.inputTokens || 0)+(live.inputTokens || 0),
     outputTokens:(run.outputTokens || 0)+(live.outputTokens || 0),
     responses:(run.providerTurns || 0)+(live.responses || 0)} : live;
@@ -173,6 +175,7 @@ function job(ctx, run, detail, first, current) {
       fmt(splits)+(splits===1?' incomplete pass was':' incomplete passes were')+
       ' split into smaller groups. Each still requires independent checks.'),
     parallel && deletionLabel && h('p','live-hint',deletionLabel+'. Each inconclusive single-file deletion gets at most one more review.'),
+    searching && h('p','live-hint','The model can request related source before review. Search replies do not count as reviewer votes.'),
     parallel && dispatchStats(tally,live,leads),
     !queued && stats(run,statsSoFar,groups,detail,!parallel && tally,leads),
     oneModel && h('div','pool-owner',

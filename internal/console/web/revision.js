@@ -442,7 +442,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
           h('p','','Argus sends the changes and selected code, tests and documentation from this revision to the provider.'),
           paid && ctx.system.runtime === 'file-only' && h('p','',
             'A one-pass PR gets 8 reviewers and '+fmt(project.models.length)+(project.models.length===1?' final check.':' final checks.')+
-            ' Larger changes share up to '+fmt(project.team)+' concurrent reviewers, at most 8 per file.'),
+            ' Larger changes share up to '+fmt(project.team)+' concurrent reviewers, at most 8 per file. Each pass may use one extra model request to select context.'),
           paid ? h('p','','Heimdallm receives source context and may charge for each pass. ' +
             'Heimdallm automatically runs as many passes as needed. All passes share one budget. Requests in flight can exceed it.') :
             field('Maximum review passes',limit,h('span',{id:'revision-pass-hint'},

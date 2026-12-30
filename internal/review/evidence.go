@@ -47,6 +47,7 @@ func AssessRestricted(ctx context.Context, cfg Config, src, parent, base, head s
 // and revision checks remain in the caller's trusted process.
 type workerInput struct {
 	src, parent, evidence string
+	search                searchRoom
 }
 
 // Repository visibility determines admission, posting and which project
@@ -72,7 +73,8 @@ func prepareWorker(ctx context.Context, cfg Config, src, parent, base, head stri
 	if !cfg.FileOnly && (cfg.Restricted || out == nil || out.Restricted) {
 		return workerInput{}, ErrEvidenceMode
 	}
-	evidence, err := cfg.buildEvidence(ctx, src, base, head, d, out)
+	var search searchRoom
+	evidence, err := cfg.prepareEvidence(ctx, src, base, head, d, out, &search)
 	if err != nil {
 		return workerInput{}, err
 	}
@@ -95,7 +97,7 @@ func prepareWorker(ctx context.Context, cfg Config, src, parent, base, head stri
 	if err != nil {
 		return workerInput{}, err
 	}
-	return workerInput{src: filepath.Join(job, "src"), parent: job, evidence: evidence}, nil
+	return workerInput{src: filepath.Join(job, "src"), parent: job, evidence: evidence, search: search}, nil
 }
 
 func (cfg Config) nativeBatch() bool {
@@ -126,6 +128,10 @@ func assignmentMap(m codemap.Report, d changes.Diff, limit int) string {
 }
 
 func (cfg Config) buildEvidence(ctx context.Context, src, base, head string, d changes.Diff, out *Outcome) (string, error) {
+	return cfg.prepareEvidence(ctx, src, base, head, d, out, nil)
+}
+
+func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d changes.Diff, out *Outcome, search *searchRoom) (string, error) {
 	// Partial concerns the verified objects and ranges. Truncated concerns
 	// their presentation. Neither can be recovered from the worker's cwd.
 	// Only a single, fully inventoried deletion can borrow the optional
@@ -183,11 +189,18 @@ func (cfg Config) buildEvidence(ctx context.Context, src, base, head string, d c
 		var focus briefing.Focus
 		focus, impact = r.focus(d, mapping, min(3<<10, mapLimit))
 		// Reserve the complete change and its labels before optional text.
-		budget := maxEvidenceSource - len(d.Context) - len(guide) - len(notes) - len(impact) - 1400
+		budget := min(briefing.MaxBytes, maxEvidenceSource-len(d.Context)-len(guide)-len(notes)-len(impact)-1400)
+		if search != nil && cfg.nativeBatch() && r.library.Len() > 1 {
+			search.budget = budget / 3
+			budget -= search.budget
+		}
 		var err error
 		selection, err = r.library.Related(ctx, focus, budget)
 		if err != nil {
 			return "", err
+		}
+		if search != nil && search.budget > 0 {
+			search.prior = selection.Spans
 		}
 		excerpts = "Optional HEAD excerpts. Start and end are inclusive line numbers. Check actual usage, tests and requirements. Only assigned changes count toward coverage.\n" + selection.Context
 	} else if !d.OmitExcerpts && !borrowsExcerptSpace {

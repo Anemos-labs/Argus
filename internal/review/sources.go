@@ -11,13 +11,17 @@ import (
 // ReviewSources measures what Argus assembled. Only aggregate counts are
 // retained. An excerpt is neither proof of model attention nor coverage.
 type ReviewSources struct {
-	Searchable int  `json:"searchable"`
-	Limited    bool `json:"limited,omitempty"`
-	Changed    int  `json:"changed,omitempty"`
-	Source     int  `json:"source,omitempty"`
-	Tests      int  `json:"tests,omitempty"`
-	Docs       int  `json:"docs,omitempty"`
-	Clipped    bool `json:"clipped,omitempty"`
+	Searchable        int  `json:"searchable"`
+	Limited           bool `json:"limited,omitempty"`
+	Changed           int  `json:"changed,omitempty"`
+	Source            int  `json:"source,omitempty"`
+	Tests             int  `json:"tests,omitempty"`
+	Docs              int  `json:"docs,omitempty"`
+	Clipped           bool `json:"clipped,omitempty"`
+	SearchPlans       int  `json:"searchPlans,omitempty"`
+	SearchUnavailable int  `json:"searchUnavailable,omitempty"`
+	Lookups           int  `json:"lookups,omitempty"`
+	Matched           int  `json:"matched,omitempty"`
 }
 
 type reviewContext struct {
