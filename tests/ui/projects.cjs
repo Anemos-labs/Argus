@@ -1,7 +1,7 @@
 // Synthetic console snapshots only. The browser harness intercepts every
 // request. Saving a mode here cannot check GitHub or schedule a review.
 const assert = require('node:assert/strict');
-const {test} = require('node:test');
+const {suite,test} = require('node:test');
 const axe = require('axe-core');
 const {role,link,project,fixture,revision,session,navigate,submit,auditLayout} = require('./browser.cjs');
 
@@ -28,6 +28,8 @@ const saved = (changes={}) => ({method:'POST',target:'/api/projects/p1/settings'
   gate:'off',rules:[],models:[],...changes
 }});
 
+// Each case has its own browser context and intercepted responses.
+suite('Project administration',{concurrency:2},()=>{
 test('project directory filters instantly and restores the selected repository on return',async t=>{
   const state=fixture();
   Object.assign(state.projects[0],{branch:'Release/2027',gate:'high-strict'});
@@ -1705,4 +1707,5 @@ test('rule templates use editable pairs and a late test response cannot describe
   await submit(page,'Save settings');
   const rules=[{name:'Include tests for source changes',when:'src/**',require:'tests/**'}];
   assert.deepEqual(calls,[{method:'POST',target:'/api/rules/preview',data:{rules,changed:['src/cart.ts'],removed:[]}},saved({rules})]);
+});
 });
