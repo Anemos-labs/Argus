@@ -125,7 +125,7 @@ function deleteButton(ctx,run) {
 // Keep the search term in this tab only, outside the URL and browser storage.
 // A single return trip from a table row can restore the filtered page.
 function rememberList(ctx,run,links) {
-  if (ctx?.view?.focus === undefined) return;
+  if (!ctx?.navigationState || ctx.view?.focus === undefined) return;
   for (const link of links) link.addEventListener('click',event=>{
     if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const {query,index}=ctx.view;
@@ -135,8 +135,9 @@ function rememberList(ctx,run,links) {
 
 function runBadge(run) {
   // Completion only describes execution. Reserve green for a passing check.
-  if (run.number && run.status==='completed') return badge('Completed','neutral');
-  return finishedWithGaps(run) ? badge('Partial coverage','amber') : state(run.status);
+  if (finishedWithGaps(run)) return badge('Partial coverage','amber');
+  if (run.number>0 && run.status==='completed') return badge('Completed','neutral');
+  return state(run.status);
 }
 
 function runState(run) {
@@ -176,16 +177,33 @@ export function reviewTable(runs,ctx,latest = ctx?.system.pullStatus === true ? 
   return table(['Run', 'Status', 'Findings', 'Duration', 'Requested', ''], rows, 'runs-table');
 }
 
+// A concern is a location, never a confirmed finding or a discussion.
+// Its file and line refer to the exact head checked by this run.
+function unconfirmedLocations(run,url) {
+  if (!(run.unresolved>0)) return null;
+  const rows=run.unconfirmed || [];
+  function location({path,line}) {
+    const text=h('code','',path+':'+line);
+    if (!url || !/^[a-f0-9]{40}([a-f0-9]{24})?$/i.test(run.head) || typeof path!=='string' ||
+        !Number.isSafeInteger(line) || line<1 || path.split('/').some(part=>!part || part==='.' || part==='..')) return text;
+    const encoded=path.split('/').map(encodeURIComponent).join('/');
+    return h('a',{class:'text-link',target:'_blank',rel:'noopener noreferrer',
+      href:'https://github.com/'+run.repo+'/blob/'+run.head+'/'+encoded+'#L'+line},text,icon('external',13));
+  }
+  return h('details',{class:'panel discussion-details unconfirmed',open:run.gateConclusion==='action_required' && !pendingSupply(run)},
+    h('summary','',rows.length?'Unconfirmed locations · '+fmt(rows.length)+' shown':'Unconfirmed concerns · '+fmt(run.unresolved)),
+    h('p','panel-copy','These concerns lack independent agreement. ',
+      rows.length ? 'Check the cited lines in the reviewed revision.' : 'No locations were retained. Check the full diff for this revision.',
+      rows.length>0 && rows.length<run.unresolved && ' Some locations were omitted.'),
+    rows.length>0 && h('ul',{class:'revision-categories','aria-label':'Unconfirmed locations'},
+      rows.map(item=>h('li','',location(item),
+        h('span','',capitalize(item.severity)+' · '+fmt(item.confirms)+(item.confirms===1?' confirmation':' confirmations'))))));
+}
+
 function teams(run) {
   const rows = run.teams || [];
   if (!rows.length) return null;
   return panel('Review teams', run.unresolved > 0 ? badge(fmt(run.unresolved) + ' unresolved','amber') : null,
-    run.unconfirmed?.length > 0 && h('details','discussion-details',
-      h('summary','','Unconfirmed locations · '+fmt(run.unconfirmed.length)+' shown'),
-      h('p','panel-copy','These concerns lack independent agreement. Check the cited lines in the reviewed revision.'),
-      h('ul',{class:'revision-categories','aria-label':'Unconfirmed locations'},
-        run.unconfirmed.map(item=>h('li','',h('code','',item.path+':'+item.line),
-          h('span','',capitalize(item.severity)+' · '+fmt(item.confirms)+(item.confirms===1?' confirmation':' confirmations')))))),
     table(['Model and focus','Requested','Responded','Usable','Nominated','Corroborated','Input tokens','Response tokens','Cost'],
       rows.map(team => [
         h('div', 'stack', h('code','',team.model), h('small','',team.focus)),
@@ -602,7 +620,7 @@ export function reviewDetail(ctx, id) {
   const current = latestReviews(ctx);
   const latest = ctx.system.pullStatus === true ? new Set(current.map(item=>item.run)) : null;
   const queue = queueNavigation(ctx,id,current);
-  const listOrigin = ctx.navigationState.list;
+  const listOrigin = ctx.navigationState?.list;
   const origin = queue ? ctx.navigationState.queue.origin : listOrigin?.id===id ? listOrigin.path :
     latest && run?.number && !latest.has(run) && !running(run) ? 'reviews?scope=all' : 'reviews';
   const back = queue || anchor(origin,'All runs','back','left');
@@ -689,8 +707,10 @@ export function reviewDetail(ctx, id) {
         filter.empty
       ] :
         waiting ? h('p','panel-copy','Awaiting review results.') :
-        empty('shield', 'No findings recorded', run.status === 'completed' ? 'This run returned no findings.' :
+        empty('shield', 'No findings recorded', run.unresolved>0 ? 'Check the unconfirmed concerns separately.' :
+          run.status === 'completed' ? 'This run returned no findings.' :
           'An unfinished review cannot establish that a pull request is clear.'));
+  const concerns=!active && run.number>0 && unconfirmedLocations(run,url);
   const coverage=reviewProgressSummary(run);
   const omissions=!active && coverageOmissions(run);
   const gate=run.number>0 && discussionRequirements(run,url);
@@ -701,11 +721,11 @@ export function reviewDetail(ctx, id) {
   const disclosure = discussions.entries.size>0 && h('details','panel discussion-details',
     h('summary','', 'Review details, code context and usage'),details,usage);
   const outcome = !active && run.number>0 && reviewOutcome(run,newer,{
-    findings:findingList, rules, safety, gate,
+    findings:findingList, concerns, rules, safety, gate,
     coverage:omissions || (run.coverage?.parallel && coverage), details:disclosure || details
   });
   const sections = !outcome ? [coverage,omissions,gate,delivery,message,details,check,safety,rules,usage,findingList] :
-    [outcome,message,delivery,findingList,rules,gate,safety,check,coverage,omissions,disclosure || [details,usage]];
+    [outcome,message,delivery,concerns,findingList,rules,gate,safety,check,coverage,omissions,disclosure || [details,usage]];
   return [
     back,
     heading(run.repo + ' ' + runName(run), h('span', 'inline', runBadge(run), pullLabel(run,latest), 'Requested ' + date(run.createdAt)),

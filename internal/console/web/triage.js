@@ -144,7 +144,7 @@ const primaryClick = event => !event.button && !event.ctrlKey && !event.metaKey 
 const position = (items,id) => items.findIndex(row=>row.run.id===id || row.previous?.run.id===id);
 
 export function queueNavigation(ctx,id,latest) {
-  const queue = ctx.navigationState.queue;
+  const queue = ctx.navigationState?.queue;
   if (!queue?.visited.has(id)) return null;
   queue.id=id;
   const items = ordered(latest.map(classify).filter(item=>item.reasons.length),queue.options);

@@ -159,3 +159,9 @@
   .outcome-jumps {gap:1px 4px}
   .outcome-jumps button {min-height:40px}
 }
+.unconfirmed .revision-categories li {grid-template-columns:minmax(0,1fr) auto}
+.unconfirmed .text-link {min-width:0;white-space:normal}
+.unconfirmed .text-link code {color:inherit;overflow-wrap:anywhere}
+@media (max-width:640px) {
+  .unconfirmed .revision-categories li {grid-template-columns:minmax(0,1fr)}
+}

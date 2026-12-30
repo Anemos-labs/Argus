@@ -366,3 +366,29 @@ test('unconfirmed locations are distinguishable from findings in the local repor
   await rows.getByText('src/example.js:51',{exact:true}).waitFor();
   await rows.getByText('Medium · 1 confirmation',{exact:true}).waitFor();
 });
+
+test('a check needing attention exposes its unconfirmed lines even without a team table',async t=>{
+  const state=fixture();
+  const head='a'.repeat(40);
+  state.runs=[running(state.projects[0],{head,status:'completed',finishedAt:at(-2),live:null,coverage:null,
+    gateConclusion:'action_required',unresolved:3,unconfirmed:[
+      {path:'src/a #b.js',line:77,severity:'medium',confirms:1},
+      {path:'../other',line:8,severity:'low',confirms:0}]})];
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/active');
+  await heading(page,'Merge check needs action').waitFor();
+  const concerns=page.getByRole('list',{name:'Unconfirmed locations'});
+  await concerns.waitFor();
+  assert.equal(await concerns.getByRole('link').count(),1);
+  const location=link(concerns,'src/a #b.js:77');
+  assert.equal(await location.getAttribute('href'),'https://github.com/Lyra/merchant/blob/'+head+'/src/a%20%23b.js#L77');
+  assert.equal(await location.getAttribute('rel'),'noopener noreferrer');
+  await page.getByText(/Some locations were omitted/).waitFor();
+  await page.getByText('Unconfirmed locations · 2 shown').click();
+  await role(page,'3 unconfirmed concerns').click();
+  await concerns.waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.equal(await role(page,'Rate finding').count(),0);
+  assert.deepEqual(calls,[]);
+});

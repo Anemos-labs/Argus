@@ -271,10 +271,9 @@ function blocked(ctx, action, project) {
   if (ctx.system.offline) return 'This deployment is offline. GitHub actions are unavailable.';
   if (!ctx.system.github) return ctx.system.setupLocked ? 'GitHub access is managed externally. See Settings.' :
     'Connect a GitHub App in Settings first.';
-  if (project && !project.enabled) return 'Enable this project in its review settings first.';
-  if (!project && !ctx.projects.some(p => p.enabled)) return 'Enable a project in Projects first.';
-  if (action === 'review' && !(project ? reviewerAvailable(ctx.system, project) :
-      ctx.projects.some(p => p.enabled && reviewerAvailable(ctx.system, p)))) {
+  const active = (project ? [project] : ctx.projects).filter(p => p.enabled);
+  if (!active.length) return project ? 'Enable this project in its review settings first.' : 'Enable a project in Projects first.';
+  if (action === 'review' && !active.some(p => reviewerAvailable(ctx.system,p))) {
     return 'The configured provider is unavailable. Check the service status in Settings.';
   }
   return '';

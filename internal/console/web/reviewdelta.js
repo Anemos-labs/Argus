@@ -116,6 +116,7 @@ export function reviewDelta(ctx, run) {
   toggle.setAttribute('aria-controls',content.id);
   let request = 0;
   let clearFilter;
+  let filtering = false;
   const changed = () => content.dispatchEvent(new Event('filterchange'));
   function expand(open) {
     toggle.setAttribute('aria-expanded',String(open));
@@ -125,6 +126,7 @@ export function reviewDelta(ctx, run) {
   function close() {
     request++;
     clearFilter = undefined;
+    filtering = false;
     delete ctx.view.reviewDelta;
     expand(false);
     content.replaceChildren();
@@ -150,6 +152,7 @@ export function reviewDelta(ctx, run) {
     });
     function filter() {
       const active = saved.filter;
+      filtering = Boolean(active);
       for (const el of controls) el.setAttribute('aria-pressed',String(el.dataset.state === active));
       markers.forEach((el,i) => el.classList.toggle('delta-filtered', Boolean(active) && current.get(i).state !== active));
       status.textContent = active ? 'Showing ' + counts[active] + ' of ' + markers.length + ' current findings. ' +
@@ -189,8 +192,8 @@ export function reviewDelta(ctx, run) {
       const matched = delta?.state === 'available' && resolveDelta(ctx,run,delta);
       if (!matched) throw new Error();
       const comparison = {id:run.id,head:run.head,priorHead:matched.prior.head,delta};
-      ctx.view.reviewDelta = comparison;
       show(comparison,matched);
+      ctx.view.reviewDelta = comparison;
     } catch {
       if (!current()) return;
       content.replaceChildren(h('div','delta-error',
@@ -211,5 +214,5 @@ export function reviewDelta(ctx, run) {
     if (matched && matched.prior.head === saved.priorHead) show(saved,matched);
     else delete ctx.view.reviewDelta;
   }
-  return {toggle,content,markers,reset:() => clearFilter?.(),filtered:() => Boolean(ctx.view.reviewDelta?.filter)};
+  return {toggle,content,markers,reset:() => clearFilter?.(),filtered:() => filtering};
 }

@@ -35,7 +35,7 @@ function verdict(run,newer,urgent) {
     gate?.unavailable ? 'Check GitHub access and rerun the review to verify discussion status.' :
     gate?.blocked ? 'Check the required replies and resolutions across all revisions.' :
     urgent ? 'Start with the high or critical findings and verify the cited lines.' :
-    run.unresolved ? 'Inspect the locations that reviewers could not confirm.' :
+    run.unresolved ? 'Check the unconfirmed concerns before deciding whether to rerun the review.' :
     run.findings?.length ? 'Check the findings against the reviewed commit.' :
     'Check the saved result and the branch rules on GitHub.';
   if (blocked) return [failed?'Merge check failed':'Merge check needs action',next,failed?'red':'amber'];
@@ -73,7 +73,8 @@ export function reviewOutcome(run,newer,sections) {
       h('div','stack',h('h2','',title),h('p','',instruction)),
       newer && anchor('reviews/'+encodeURIComponent(newer.id),'View latest review','button small','reviews')),
     h('div','outcome-jumps',
-      jump(sections.findings,'reviews',count(findings.length,'saved finding')+(urgent?' · '+fmt(urgent)+' high or critical':'')),
+      findings.length>0 && jump(sections.findings,'reviews',count(findings.length,'saved finding')+(urgent?' · '+fmt(urgent)+' high or critical':'')),
+      jump(sections.concerns,'warning',count(run.unresolved,'unconfirmed concern')),
       rules>0 && jump(sections.rules,'shield',count(rules,'unmet rule')),
       !historical && pendingSupply(run) && jump(sections.safety,'shield','Verify changes'),
       run.discussionGate && discussionStatus(run.discussionGate).blocked && jump(sections.gate,'branch','Discussion requirements'),
