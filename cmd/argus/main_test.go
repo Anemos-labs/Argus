@@ -234,3 +234,25 @@ func TestReportSeparatesLiteralPathsAndExecutableAssets(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewGroupsDistinguishFilteredAndUnsampledPasses(t *testing.T) {
+	c := &review.ChangePreview{
+		ParallelPasses: 3,
+		Groups: &review.GroupPreview{
+			Passes: []review.PassPreview{{Changes: []int{1, 3}, NoExcerpts: "screened"}, {Changes: []int{2}, NoExcerpts: "size"}, {Changes: []int{0}}},
+			Links:  [][2]int{{1, 3}, {0, 1}}, Across: 1, Limited: true,
+		},
+		Context: &review.ContextPreview{SearchSkipped: true, Passes: []review.ContextPass{{Number: 1}, {Number: 2}}},
+	}
+	var text strings.Builder
+	contextPreview(&text, c)
+	for _, want := range []string{"1 direct link within passes", "1 across passes", "sample is incomplete",
+		"Pass 1  ·  2 files  ·  Privacy screening", "Pass 2  ·  1 file  ·  The diff uses", "No excerpt search"} {
+		if !strings.Contains(text.String(), want) {
+			t.Fatal("missing", want, text.String())
+		}
+	}
+	if strings.Contains(text.String(), "0 searchable") || strings.Contains(text.String(), "Pass 3  ·") {
+		t.Fatal("invented sample", text.String())
+	}
+}

@@ -275,7 +275,7 @@ test('coverage distinguishes trimmed surrounding lines from changed lines', asyn
     await navigate(page,'reviews/'+id);
     await result.waitFor();
     const note=result.getByText(/omitted optional surrounding lines/);
-    if (count) assert.equal(await note.textContent(),'Argus omitted optional surrounding lines for '+count+'. All changed lines remained required.');
+    if (count) assert.equal(await note.textContent(),'Argus omitted optional surrounding lines for '+count+'. Affected passes skipped optional excerpts. All changed lines remained required.');
     else assert.equal(await note.count(),0);
   }
   assert.deepEqual(calls,[]);

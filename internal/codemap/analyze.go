@@ -68,6 +68,7 @@ type Report struct {
 	Partial           bool `json:"partial"`
 	Truncated         bool `json:"truncated"`
 	supporting        *supportingIndex
+	edits             []Link
 }
 
 // IndexTotals describes the resolved PR graph before sampling. If the

@@ -21,7 +21,7 @@ function overview(r,scan) {
     (m.skipped+m.excluded)+' skipped or excluded · '+amount(m.unresolved,'unresolved import')+'.');
   const c=v?.context;
   if (c?.unavailable) info('Review input preview unavailable.');
-  else if (c) info('Review input preview · '+amount(c.searchable,'searchable file')+' · '+(c.passes?.length||0)+' of '+v.parallelPasses+
+  else if (c) info('Review input preview · '+(c.searchSkipped?'No excerpt search for this sample':amount(c.searchable,'searchable file'))+' · '+(c.passes?.length||0)+' of '+v.parallelPasses+
     ' parallel passes sampled.'+(c.limited || c.passes?.some(x=>x.limited)?' Some map, search or excerpt limits were reached.':''));
   if (p) info('Recent edits · '+amount(p.compared,'commit comparison')+' · '+p.broad+' broad changes skipped.'+
     (p.limited?' The history sample reached a limit.':'')+' Files can change together without sharing an import.');
@@ -45,6 +45,11 @@ function checklist(data,rows,group,viewed) {
     for (const item of file.findings) lines.push('    '+findingState(item));
     for (const c of file.checks) lines.push('    '+c.message);
     if (file.measurement) lines.push(...coverageChecklist(file.measurement));
+    if (file.passes && (r.review.parallelPasses>1 || file.passes[0].reason)) {
+      for (const pass of file.passes) lines.push('    Estimated '+pass.label.toLowerCase()+' · '+excerptStatus(pass));
+      const across=file.relatedEdits?.filter(link=>link.across).length;
+      if (across) lines.push('    Check '+amount(across,'direct link')+' to edits in other passes.');
+    }
     if (file.source?.testRoute) lines.push('    Nearest test · '+file.source.testRoute.join(' → '));
     if (file.impact?.route.length>1) lines.push('    '+(file.impact.previous?'Previous route · ':'')+file.impact.route.join(' → '));
   }
@@ -69,12 +74,15 @@ function openReport(data) {
   $('title').textContent=label;
   $('kind').textContent=scan?'Repository scan':r.followUp?'Fix plan':'Local review';
   overview(r,scan);
+  const passOptions=element('optgroup');
+  passOptions.label='Estimated parallel passes';
   for (const g of groups.values()) {
     if (!g.rows.length && ![firstGroup,'all'].includes(g.id)) continue;
-    const option=element('option','',g.label);
+    const option=element('option','',g.n?g.label+' · '+amount(g.rows.length,'file'):g.label);
     option.value=g.id;
-    group.append(option);
+    (g.n?passOptions:group).append(option);
   }
+  if (passOptions.childElementCount) group.append(passOptions);
   group.value=firstGroup;
   find.value='';
   remaining.checked=false;
@@ -88,6 +96,7 @@ function openReport(data) {
     filter();
   }
   if (r.coverage) coverageOverview($('imported'),r.coverage,model,choose);
+  passOverview($('passes'),r,model,choose);
   for (const id of keyGroups) {
     const {rows:members,label}=groups.get(id);
     const metric=button(element('b','',members.length.toLocaleString('en')),()=>choose(id));
@@ -143,12 +152,12 @@ function openReport(data) {
       if (focus==='list') selected.scrollIntoView({block:'nearest'});
     }
   }
-  function openFile(file) {
+  function openFile(file,pass) {
     const i=rows.indexOf(file);
     back.push({group:group.value,text:find.value,remaining:remaining.checked,selected:current()});
     if (back.length>50) back.shift();
-    if (i!==-1) return select(i,'detail');
-    group.value='all';
+    if (!pass && i!==-1) return select(i,'detail');
+    group.value=pass || 'all';
     find.value='';
     remaining.checked=false;
     update(file,'detail');
@@ -186,7 +195,7 @@ function openReport(data) {
     if (back.length) detail.append(button('Back to '+back.at(-1).selected.path,goBack,'text'));
     if (!wide.matches) detail.append(button('Return to files',()=>select(index,'list'),'text'));
     detail.append(tools);
-    details(detail,file,model,data,openFile);
+    details(detail,file,model,data,openFile,group.value);
     if (focus && focus!=='list') {
       let target={mark,previous,next}[focus] || detail;
       if (target.disabled) target=detail;

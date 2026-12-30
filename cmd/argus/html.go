@@ -29,6 +29,9 @@ var detailsJS string
 //go:embed report/measurements.js
 var coverageJS string
 
+//go:embed report/groups.js
+var groupsJS string
+
 //go:embed report/style.css
 var style string
 
@@ -41,7 +44,7 @@ func inlineAsset(s string) (content, digest string) {
 }
 
 func writeHTML(out io.Writer, r localcheck.Report) error {
-	js, scriptHash := inlineAsset(strings.Join([]string{indexJS, detailsJS, coverageJS, app}, "\n"))
+	js, scriptHash := inlineAsset(strings.Join([]string{indexJS, detailsJS, coverageJS, groupsJS, app}, "\n"))
 	css, styleHash := inlineAsset(style)
 	omissions := map[string]string{}
 	if r.Review != nil {

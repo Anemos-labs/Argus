@@ -24,6 +24,7 @@ type ChangePreview struct {
 	Requirements      []policy.Failure `json:"requirements"`
 	RemovedTests      int              `json:"removedTests"`
 	Context           *ContextPreview  `json:"context,omitempty"`
+	Groups            *GroupPreview    `json:"groups,omitempty"`
 }
 
 // PreviewChange uses the same admission, path screening and grouping code
@@ -50,12 +51,18 @@ func PreviewChange(ctx context.Context, dir, base, head string, d changes.Diff, 
 		p.Omissions = append(p.Omissions, gaps.Omissions...)
 		return p
 	}
-	passes, parallel := planPasses(d, batchPathBytes)
-	_, standard := planPasses(d, 0)
+	var links []codemap.Link
+	limited := true
+	if after.Base == head && head != "" {
+		links, limited = editedLinks(d, after)
+	}
+	passes, parallel := planPasses(d, batchPathBytes, links...)
+	_, standard := planPasses(d, 0, links...)
 	p.StandardPasses, p.ParallelPasses = standard.Planned, parallel.Planned
 	p.Trimmed, p.Excluded = parallel.ContextTrimmed, parallel.Excluded
 	p.Omissions = append(p.Omissions, parallel.Omissions...)
 	if len(passes) > 0 {
+		p.Groups = previewGroups(d, passes, links, limited)
 		p.Context = previewContext(ctx, dir, head, d, passes, after)
 	}
 	return p

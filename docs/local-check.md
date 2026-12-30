@@ -160,6 +160,28 @@ more context. A live review can have different pass boundaries, project
 exclusions, map hints or space reserved for history and discussions.
 Missing optional context leaves the review gap exit code unchanged.
 
+## See which edits reviewers read together
+
+Run `argus check --staged --html review.html`. Open **Review groups** when
+the report predicts multiple parallel passes or a pass that must skip
+optional excerpts. A pass is the set of edits assigned to reviewers together.
+
+Suppose a PR changes `price.ts` and the checkout code that imports it.
+If the edits fit together, Argus tries to keep them in the same pass.
+If they split, choose **Show across passes**. Open the checkout file and
+follow **Depends on** to `price.ts`. **Back** restores your previous list
+and filters. Saving the checklist includes estimated pass numbers for the
+visible files.
+
+The link count uses up to 512 direct relationships between changed files
+in the local map. Both files must have one pass each. A file split into
+sections appears in each of its groups. Only the first three passes get
+an excerpt preview. **No excerpt preview** means no sample is available.
+The report separately flags passes that skip excerpts after screening or
+because a large deletion needs the space. Live grouping can differ with
+project settings, a different target branch or retries. See
+[how Argus assigns edits](evidence.md#which-edits-go-together).
+
 ## Read the report
 
 - **Review gaps** point to binary files, unsupported types, size limits
@@ -210,6 +232,7 @@ Treat reports as project data. They include paths and Git IDs.
 | `head`, `mergeBase` | Real commit IDs when available |
 | `beforeTree`, `afterTree` | Compared tree IDs. Temporary trees can disappear when the command exits. |
 | `review` | Inventory, pass estimates, up to 100 named omissions and any supply checks. Absent for a scan or empty comparison. |
+| `review.groups` | Optional parallel plan. Each `passes[].changes` list contains zero-based indices into `changes`. The optional `noExcerpts` reason is `screened` or `size`. Each `links` pair gives caller and dependency indices. `across` counts links crossing passes. `limited` flags an incomplete map or link sample. |
 | `review.context` | Optional search count, limits and sampled passes. Each `excerpts` entry contains a kind, path and line range. Source text stays out of the report. |
 | `followUp` | For `--plan`, the reviewed commit and findings in plan order. The `current` line appears only for `unchanged` and `shifted`. Other states are `edited`, `line_removed`, `path_removed` and `unknown`. |
 | `changes` | Edited paths. For mapped files, `consumers` counts direct callers outside tests. `testDistance` counts links to the nearest test. Absent values mean zero or no known link. Deleted paths use the earlier map. |

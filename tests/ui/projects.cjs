@@ -243,7 +243,7 @@ test('merged discussions have a separate saved scope with clear disclosure and a
   assert.equal(calls.length,0);
   await submit(page,'Save settings');
   assert.deepEqual(calls,[saved({discussionContext:true,mergedDiscussions:true})]);
-  await page.getByText('This PR and merged PRs',{exact:true}).waitFor();
+  await page.locator('#main').getByText('This PR and merged PRs',{exact:true}).waitFor();
   await edit();
   assert.ok(await choice('This PR and merged PRs').isChecked());
   await choice('This PR only').check();

@@ -9,6 +9,9 @@ import (
 )
 
 const (
+	// MaxEditLinks bounds the in-memory review planner independently of
+	// the smaller sample for the console and provider.
+	MaxEditLinks   = 512
 	maxPaths       = 80
 	maxLinks       = 160
 	maxHops        = 3
@@ -16,6 +19,20 @@ const (
 	maxChainEdges  = 40
 	maxChainFanout = 2
 )
+
+// EditLinks returns the current PR graph's direct relationships between
+// changed files. An unchanged caller can fill the public sample, so use
+// the graph before sampling. Never serialize this separate working set.
+func (r *Report) EditLinks() []Link {
+	if r == nil {
+		return nil
+	}
+	return slices.Clone(r.edits)
+}
+
+func directLink(l Link) bool {
+	return l.Kind == "imports" || l.Kind == "uses" || l.Kind == "embeds"
+}
 
 func (r *Report) sample(paths []string) []string {
 	if len(paths) > maxPaths {
@@ -61,7 +78,7 @@ func (r *Report) impact(delta tree, before, after graph) []string {
 	outgoing := make(map[string][]Link)
 	seen := make(map[Link]bool)
 	var direct []Link
-	for _, g := range []graph{after, before} {
+	for revision, g := range []graph{after, before} {
 		for _, l := range g.links {
 			if seen[l] {
 				continue
@@ -73,6 +90,9 @@ func (r *Report) impact(delta tree, before, after graph) []string {
 			}
 			if changed[l.From] {
 				direct = append(direct, l)
+				if revision == 0 && len(r.edits) < MaxEditLinks && changed[l.To] && l.From != l.To && directLink(l) {
+					r.edits = append(r.edits, l)
+				}
 			}
 		}
 	}

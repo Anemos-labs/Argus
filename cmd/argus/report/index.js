@@ -92,5 +92,6 @@ function indexReport(report) {
   group('pairs','Edited together',all.filter(f=>f.pairs.length));
   if (scan) group('often','Often edited',all.filter(f=>f.edits).sort((a,b)=>b.edits-a.edits||order(a,b)));
   else group('all','All paths',all);
-  return {files,groups,scan};
+  const passes=indexPasses(report,files,groups,all);
+  return {files,groups,scan,passes};
 }
