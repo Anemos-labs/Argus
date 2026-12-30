@@ -41,7 +41,7 @@ func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 		{"check", "--html", "one.html", "--html", "two.html"},
 		{"check", "--coverage"}, {"scan", "--coverage="}, {"check", "--coverage", "--html", "new.html"},
 		{"demo", "--json"}, {"demo", "--port", "9999"}, {"demo", "anything"},
-		{"scan", "--tests"}, {"check", "--tests", "--json"}, {"check", "--tests", "--html", "-"},
+		{"scan", "--tests", "--json"}, {"scan", "--tests", "--html", "-"}, {"check", "--tests", "--json"}, {"check", "--tests", "--html", "-"},
 	} {
 		dir := t.TempDir()
 		if out := invoke(t, dir, 2, args...); strings.Contains(out, dir) {
@@ -98,6 +98,14 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 		t.Fatal(out)
 	}
 	write("local.info", "TN:unpublished-run\nSF:price.ts\nDA:1,0\nend_of_record\n")
+	if out := invoke(t, dir, 0, "scan", "--tests"); !strings.Contains(out, "No test priorities") || !strings.Contains(out, "--coverage FILE") {
+		t.Fatal(out)
+	}
+	testFocus := invoke(t, dir, 0, "scan", "--tests", "--coverage", "local.info")
+	if !strings.Contains(testFocus, "1. price.ts  ·  Missed line 1") || !strings.Contains(testFocus, "cart.test.ts → cart.ts → price.ts") ||
+		strings.Contains(testFocus, "Most shared files") || strings.Contains(testFocus, "unpublished") {
+		t.Fatal(testFocus)
+	}
 	if out := invoke(t, dir, 0, "check", "--coverage", "local.info"); !strings.Contains(out, "No changes") || strings.Contains(out, "Review estimate") {
 		t.Fatal(out)
 	}
@@ -196,6 +204,12 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	git("add", "price.ts")
 	git("commit", "-qm", "Link cart")
 	output := invoke(t, dir, 0, "scan", "--base", "HEAD~1", "--coverage", "local.info")
+	focus := invoke(t, dir, 0, "scan", "--tests", "--base", "HEAD~1", "--coverage", "local.info")
+	for _, phrase := range []string{"1. price.ts  ·  Missed line 1", "2. cart.ts  ·  Lost test link", "Earlier test path  ·  cart.test.ts → cart.ts → price.ts"} {
+		if !strings.Contains(focus, phrase) {
+			t.Fatal("expected", phrase, focus)
+		}
+	}
 	for _, phrase := range []string{"Branch scan · ", "1 newly seen", "Newly seen ·", "2 files lost a route", "cart.test.ts → cart.ts → price.ts", "only to HEAD"} {
 		if !strings.Contains(output, phrase) {
 			t.Fatal("expected", phrase, output)

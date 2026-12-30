@@ -17,7 +17,7 @@ func regionLabel(p testcoverage.Region) string {
 	return fmt.Sprintf("%d–%d", p.Start, p.End)
 }
 
-func measurements(b *strings.Builder, report *testcoverage.Report, scan bool) {
+func measurementTotals(b *strings.Builder, report *testcoverage.Report, scan bool) {
 	if report == nil {
 		return
 	}
@@ -45,6 +45,13 @@ func measurements(b *strings.Builder, report *testcoverage.Report, scan bool) {
 	if report.Ambiguous+report.Unmatched > 0 {
 		fmt.Fprintf(b, "  Report paths  ·  %d unmatched  ·  %d ambiguous. Check repository paths and source roots.\n", report.Unmatched, report.Ambiguous)
 	}
+}
+
+func measurements(b *strings.Builder, report *testcoverage.Report, scan bool) {
+	if report == nil {
+		return
+	}
+	measurementTotals(b, report, scan)
 	// Explicit misses first. Do not bury them under a long list of files
 	// absent from a partial test run.
 	issues := 0
@@ -66,36 +73,40 @@ func measurements(b *strings.Builder, report *testcoverage.Report, scan bool) {
 			case "no_overlap":
 				b.WriteString("No measurements in scope")
 			default:
-				var locs []string
-				limited := file.Truncated
-				for _, p := range file.Regions {
-					if p.Hit {
-						break
-					}
-					if len(locs) == 6 {
-						limited = true
-						break
-					}
-					label := "line "
-					if p.StartColumn != 0 {
-						label = "block "
-					} else if p.Start != p.End {
-						label = "lines "
-					}
-					locs = append(locs, label+regionLabel(p))
-				}
-				if len(locs) == 0 {
-					b.WriteString("Missed measurements. Location limit reached.")
-				} else {
-					b.WriteString("Missed " + strings.Join(locs, ", "))
-				}
-				if len(locs) > 0 && limited {
-					b.WriteString(" …")
-				}
+				missedLocations(b, file, 6)
 			}
 			b.WriteByte('\n')
 		}
 	}
 	more(b, issues)
 	b.WriteString("  Use reports from this snapshot. Argus cannot verify their revision or what the tests assert.\n")
+}
+
+func missedLocations(b *strings.Builder, file testcoverage.File, limit int) {
+	var locs []string
+	limited := file.Truncated
+	for _, p := range file.Regions {
+		if p.Hit {
+			break
+		}
+		if len(locs) == limit {
+			limited = true
+			break
+		}
+		label := "line "
+		if p.StartColumn != 0 {
+			label = "block "
+		} else if p.Start != p.End {
+			label = "lines "
+		}
+		locs = append(locs, label+regionLabel(p))
+	}
+	if len(locs) == 0 {
+		b.WriteString("Missed measurements. Location limit reached.")
+	} else {
+		b.WriteString("Missed " + strings.Join(locs, ", "))
+	}
+	if len(locs) > 0 && limited {
+		b.WriteString(" …")
+	}
 }

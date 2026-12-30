@@ -8,6 +8,29 @@ import (
 	"github.com/anemos-labs/argus/internal/testcoverage"
 )
 
+// Keep observations distinct from the graph. A file can still report
+// execution after losing a link, or have misses despite a direct test.
+func (r *Report) testEvidence() map[string]codemap.TestEvidence {
+	observations := make(map[string]codemap.TestEvidence)
+	if r.Coverage != nil {
+		for _, f := range r.Coverage.Files {
+			if f.State == "measured" {
+				observations[f.Path] = codemap.TestEvidence{
+					Measured: true, Missed: f.Lines.Missed > 0 || f.Blocks.Missed > 0,
+				}
+			}
+		}
+	}
+	if r.Comparison != nil {
+		for _, p := range r.Comparison.Lost {
+			e := observations[p]
+			e.Lost = true
+			observations[p] = e
+		}
+	}
+	return observations
+}
+
 // The review diff uses the next surviving line (or EOF) for pure deletion
 // comments. Remove these anchors from merged ranges before matching results.
 func addedRanges(f changes.File) [][2]int {

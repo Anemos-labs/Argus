@@ -15,6 +15,58 @@ use `argus scan --base main --html branch.html`. This can reveal a lost
 test link in a file the PR never edited. The comparison uses local commits
 and leaves the saved service map alone.
 
+## Where to add tests first
+
+Open **Repository scan → Check tests**. Start with the first file.
+Inspect the suggested caller or follow a test link to see what the
+test asserts. Select the file and choose **View plan** for more paths.
+To try this with sample data, look for `src/receipts/render.go`.
+
+Argus uses this order. Each file appears once.
+
+1. **Measured misses.** If you [open local results](#use-local-test-results),
+   a missed line or block comes first even when a test imports that file.
+2. **Lost test links.** Only [local branch comparisons](local-check.md#find-where-to-add-tests)
+   can identify a route that existed at the branch point. A lost link
+   still appears when the supplied tests recorded some execution.
+3. **No test link.** Check files with at least three recent edits or three
+   direct callers outside tests.
+4. **Distant test.** The same thresholds apply if the shortest path to a test
+   takes more than three links.
+
+The last two groups cover files without matching measurements. Within
+each group, Argus orders by most [recent edits](#find-files-that-change-together),
+then most callers, then path. The list guides investigation. A test link
+cannot prove execution, and execution cannot prove a useful assertion.
+
+To change the caller threshold or distance, choose **Test list → By callers**.
+That view uses only the graph. Return to **Priorities** for the combined list.
+
+## Use local test results
+
+1. Check out the commit shown above the scan. Run your normal tests with
+   coverage on that revision.
+2. Run `argus scan --coverage coverage.xml --json > scan.json` with the
+   path to your [LCOV, Cobertura or Go report](test-coverage.md). Choose a
+   new output filename. Shell redirection replaces an existing file.
+3. In **Check tests → Priorities**, choose **Use local test results**,
+   select the JSON file and choose **Show results**. Follow **See line**
+   to inspect the first available miss on GitHub.
+4. Choose **Remove results** to return to the static list.
+
+The browser checks the full scan commit. It cannot verify which revision
+produced the original counters. Use a CLI scan up to 24 MiB. For a larger
+scan use the [offline HTML view](local-check.md#open-an-offline-report).
+Only measurements for visible source files can affect this list. The page
+uses its saved map and edit counts even when the CLI used a different
+history depth or included a branch comparison.
+
+The file stays in this tab. Loading results sends no request to Argus,
+stores nothing in the project and leaves downloads and checks unchanged.
+Reloading or switching projects clears the local results. A report with
+only hits can remove a static suggestion even if the suite measured just
+part of that file.
+
 ## Find tests for a change
 
 1. Open **Repository scan** and choose your project. If there is no baseline, choose **Build code map**, wait for the update to finish and return to the scan.
@@ -60,7 +112,8 @@ file was created or replaced with a different type. Renames start over.
 - A pair needs at least three shared edits, at least half the edits to
   the file in question and a quarter of the edits to the other file.
   This reduces suggestions for files that change on almost every commit.
-- A scan lists up to 24 frequent files and 24 pairs. A single change
+- **Often edited** includes every eligible file with at least three edits.
+  A scan samples up to 24 pairs of files that changed together. A single change
   gets up to eight suggestions, at most three per edited file.
 
 **No history view?** A standalone map refresh fetches one revision.
@@ -74,7 +127,7 @@ to check locally. This feature never runs an extra fetch.
 | View | What makes an entry appear | Next step |
 | --- | --- | --- |
 | **All files** | All eligible source and test files, ordered by direct callers outside tests | Check shared files before changing a contract. |
-| **Check tests** | At least three direct callers outside tests and no visible test within three links by default | Adjust both limits. Look for external or indirect tests before deciding to write one. |
+| **Check tests** | [Test priorities](#where-to-add-tests-first) from edit history, callers, test links and optional local measurements | Check missed locations and nearby tests. Choose **By callers** to adjust both limits. |
 | **Import loops** | Two or more non-test files can all reach one another through imports | Follow the example loop. Review the full group before moving a shared dependency. |
 | **Identical files** | Two or more non-test files of at least 256 bytes have identical Git contents | Check whether they should change together. Independent copies can be intentional. |
 | **Often edited** | Repeated changes on the saved branch | Review files that change together, especially tests outside the import graph. |
@@ -92,4 +145,4 @@ Each loop group shows a single route, which can be shorter than the group. Searc
 
 Opening the page reads the saved map through an authenticated request. The scan creates no review run, comments, check or memory. Filters, file selection and change planning work in the page. Opening a source link takes you to GitHub. Downloads include repository paths and relationships. Keep these files with the project.
 
-The scan export identifies files by their zero-based position in the alphabetical `files` array. The `callers`, `cycles[].members`, `cycles[].route` and `copies` arrays use those positions. The plan export expands paths so another tool can read it independently. Both exports are versioned. Neither contains source code, symbols or Git blob IDs.
+The scan export identifies files by their zero-based position in the alphabetical `files` array. The `callers`, `testPriorities`, `cycles[].members`, `cycles[].route` and `copies` arrays use those positions. The plan export expands paths so another tool can read it independently. Both exports are versioned. Neither contains source code, symbols or Git blob IDs.

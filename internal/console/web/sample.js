@@ -152,7 +152,8 @@ export function sampleScan(base) {
   }));
   const path=(id,edits)=>({path:files[id].path,edits,test:files[id].test});
   const tests=path(5,11),service=path(4,10),pricing=path(3,10),receipt=path(7,6);
+  for (const row of [tests,service,pricing,receipt]) files.find(f=>f.path===row.path).recentEdits=row.edits;
   const patterns={compared:36,broad:1,often:[tests,service,pricing,receipt],together:[
     {file:pricing,other:tests,shared:7},{file:service,other:tests,shared:7},{file:pricing,other:receipt,shared:5}]};
-  return {base,files,indexed:9,excluded:1,links:9,tests:1,skipped:0,unresolved:0,partial:false,cycles:[],copies:[],patterns};
+  return {base,files,indexed:9,excluded:1,links:9,tests:1,skipped:0,unresolved:0,partial:false,cycles:[],copies:[],patterns,testPriorities:[7]};
 }

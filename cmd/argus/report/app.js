@@ -151,7 +151,7 @@ function openReport(data) {
         slash===-1?null:element('span','folder',f.path.slice(0,slash+1)));
       const b=button(name,()=>select(i,wide.matches?'list':'detail'),'file');
       const done=viewed.has(f);
-      const flag=flagFor(f,done);
+      const flag=group.value==='priorities' && !done ? testSignal(f) : flagFor(f,done);
       b.setAttribute('aria-label',f.path+(flag?', '+flag:''));
       b.title=f.path;
       if (index===i) b.setAttribute('aria-current','true');

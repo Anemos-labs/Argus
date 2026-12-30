@@ -88,3 +88,54 @@ func TestCoverageOmitsUnchangedMovedAndDeletedFiles(t *testing.T) {
 		t.Fatal("counted a deletion or move", x.Coverage)
 	}
 }
+
+func TestScanPrioritiesCombineMissesLostLinksAndHistory(t *testing.T) {
+	r := newRepo(t)
+	r.write("price.ts", "export const price=5\n")
+	r.write("checkout.ts", "import './price'\n")
+	r.write("checkout.test.ts", "import './checkout'\n")
+	r.write("tax.test.ts", "import './tax'\n")
+	r.write("tax.ts", "export const tax=0\n")
+	r.write("currency.ts", "export const currency='CAD'\n")
+	r.write("welcome.ts", "export const text='welcome'\n")
+	for _, p := range []string{"basket", "order", "preview"} {
+		r.write(p+".ts", "import './currency'\nimport './welcome'\n")
+	}
+	r.save()
+	for _, n := range []string{"1", "2", "3"} {
+		r.write("tax.ts", "export const tax="+n+"\n")
+		r.write("currency.ts", "export const currency="+n+"\n")
+		r.write("flags.ts", "export const disabled="+n+"\n")
+		r.save()
+	}
+	r.cmd("switch", "-qc", "feature")
+	r.cmd("rm", "checkout.test.ts")
+	r.save()
+	r.write("suite.info", "SF:tax.ts\nDA:1,0\nend_of_record\nSF:welcome.ts\nDA:1,1\nend_of_record\nSF:price.ts\nDA:1,0\nend_of_record\n")
+	paths := func(p Report) []string {
+		var names []string
+		for _, i := range p.TestPriorities {
+			names = append(names, p.Files[i].Path)
+		}
+		return names
+	}
+	p := r.covered(Scan, "main", "suite.info")
+	if got := paths(p); !slices.Equal(got, []string{"tax.ts", "price.ts", "checkout.ts", "currency.ts", "flags.ts"}) {
+		t.Fatalf("unexpected test priorities %v", got)
+	}
+	if p.Files[p.TestPriorities[0]].TestDistance != 1 || p.Files[p.TestPriorities[4]].RecentEdits != 3 ||
+		!slices.Equal(p.Comparison.Lost, []string{"checkout.ts", "price.ts"}) {
+		t.Fatal("missing or invented test evidence")
+	}
+	q, err := Run(t.Context(), Request{Dir: r.dir, Scope: Scan, Ref: "main", TestsOnly: true, Coverage: []string{filepath.Join(r.dir, "suite.info")}})
+	if err != nil || !slices.Equal(paths(p), paths(q)) || q.Patterns == nil {
+		t.Fatal("focused scan must retain history and matching priorities", err)
+	}
+	if got := paths(r.report(Scan)); !slices.Equal(got, []string{"currency.ts", "flags.ts", "welcome.ts"}) {
+		t.Fatalf("unexpected static order %v", got)
+	}
+	r.write("flags.ts", "export const disabled=4\n")
+	if changed := r.report(Tracked); len(changed.TestPriorities) > 0 {
+		t.Fatal("check inherited a repository-wide list")
+	}
+}

@@ -44,6 +44,7 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff, changeset, 
 			r.Map.PreviousPartial = before.Partial
 			r.Comparison = compareTests(maps)
 		}
+		r.TestPriorities = codemap.TestPriorities(r.Files, r.testEvidence())
 		r.groups(maps)
 		return
 	}

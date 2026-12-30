@@ -212,6 +212,9 @@ footer {display:flex;flex-wrap:wrap;justify-content:space-between;color:var(--mu
 .plan-actions {display:flex;flex-wrap:wrap;gap:8px;flex-shrink:0}
 .plan-actions button[aria-pressed=true] {border-color:var(--warm);background:var(--tint);color:var(--warm)}
 .pick-label {color:var(--good);font-weight:620}
+.test-advice {margin-top:12px;padding:12px 14px;border-left:3px solid var(--warm);background:var(--tint);font-size:14px}
+.test-advice>p {margin:4px 0}
+.test-advice .path-link {max-width:100%}
 @media(max-width:900px) {
   #test-plan {align-items:start;flex-direction:column;padding:13px 15px}
   .plan-actions button {font-size:13px;padding:6px 9px}
