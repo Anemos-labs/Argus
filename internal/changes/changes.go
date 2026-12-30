@@ -21,6 +21,10 @@ import (
 type File struct {
 	Path  string
 	Lines [][2]int
+	// Omission identifies the first failed inventory step for a named path.
+	// Unrepresentable paths stay anonymous. The inventory can be incomplete
+	// even when no file has a recorded omission.
+	Omission string `json:"-"`
 	// DeletionAnchors lists surviving HEAD rows for pure removals. Like
 	// Lines, it is a prompt hint only. Quote remains authoritative.
 	DeletionAnchors []int `json:"-"`
@@ -182,6 +186,7 @@ func read(ctx context.Context, dir, base, head string, pieces bool) (Diff, error
 			c = c.source()
 		}
 		if !c.regular() {
+			f.Omission = "unsupported"
 			d.InventoryComplete = false
 			emit(*f, &p, "[unsupported file type]\n")
 			continue
@@ -195,18 +200,21 @@ func read(ctx context.Context, dir, base, head string, pieces bool) (Diff, error
 		// Account per path as well as per Git object. A large blob may be
 		// copied into hundreds of paths without increasing the batch size.
 		if !aok || !bok || len(a)+len(b) > bytesLeft {
+			f.Omission = "size"
 			d.InventoryComplete = false
 			emit(*f, &p, "[source exceeds byte limit]\n")
 			continue
 		}
 		bytesLeft -= len(a) + len(b)
 		if !text(a) || !text(b) {
+			f.Omission = "binary"
 			d.BinaryFiles++
 			emit(*f, &p, "[binary, invalid text or over limit]\n")
 			continue
 		}
 		needed := lineCount(a) + lineCount(b)
 		if needed > linesLeft {
+			f.Omission = "lines"
 			d.InventoryComplete = false
 			emit(*f, &p, "[binary, invalid text or over limit]\n")
 			continue
@@ -216,6 +224,7 @@ func read(ctx context.Context, dir, base, head string, pieces bool) (Diff, error
 		hunks, err := g.hunks(c, oldLines, newLines)
 		if errors.Is(err, errLarge) {
 			d.InventoryComplete = false
+			f.Omission = "diff"
 			emit(*f, &p, "[diff over limit]\n")
 			continue
 		}

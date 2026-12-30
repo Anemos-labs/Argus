@@ -2,6 +2,10 @@
 
 Use **Repository scan** before opening a PR. It looks across the saved default branch for files that depend on your change, potential tests, import loops and repeated code. It uses the full eligible [code map](codemap.md), including entries outside the interactive map sample. It runs locally on the Argus service and uses no model credits.
 
+Working in a local checkout? Run [`argus check`](local-check.md) to
+automatically trace the files you edited or `argus scan` to check the
+committed HEAD revision without connecting to the service.
+
 ## Find tests for a change
 
 1. Open **Repository scan** and choose your project. If there is no baseline, choose **Build code map**, wait for the update to finish and return to the scan.

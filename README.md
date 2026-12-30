@@ -2,9 +2,18 @@
 
 Argus is a self-hosted GitHub App that checks pull requests for changes that could break behavior or violate project rules. Independent reviewers inspect the changes. Argus checks their evidence, shows which files they verified and can post findings or a merge check on GitHub.
 
-[Try the console offline](#try-the-console) · [Plan a change](docs/repository-scan.md) · [Connect GitHub](#connect-github) · [Choose what blocks a merge](#decide-what-blocks-a-merge)
+[Check a local change](docs/local-check.md) · [Try the console offline](#try-the-console) · [Connect GitHub](#connect-github) · [Choose what blocks a merge](#decide-what-blocks-a-merge)
 
-**Before opening a PR**, open [Repository scan](docs/repository-scan.md), select the files you plan to edit and choose **View plan**. Follow the paths from potential tests and callers to your files. You can also check for import loops and identical files across the saved default branch. The scan uses no model credits.
+## Before opening a PR
+
+Run `go install ./cmd/argus` from this checkout. In the project you're editing,
+use [`argus check`](docs/local-check.md) to find related tests, affected callers
+and review gaps. Use `argus check --staged` for the next commit or
+`argus check --base main` for the branch.
+
+For the entire codebase, run `argus scan` on the committed revision or choose
+[Repository scan](docs/repository-scan.md) in the console to explore the
+saved default branch. These local checks use no model credits.
 
 ## What does a reviewer see?
 

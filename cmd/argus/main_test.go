@@ -1,0 +1,114 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/anemos-labs/argus/internal/localcheck"
+)
+
+func invoke(t *testing.T, dir string, want int, args ...string) string {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := run(t.Context(), dir, args, &stdout, &stderr)
+	if code != want || (code == 2) != (stderr.Len() != 0) || (code == 2) != (stdout.Len() == 0) {
+		t.Fatalf("args %v gave %d stdout %q stderr %q", args, code, stdout.String(), stderr.String())
+	}
+	if code == 2 {
+		return stderr.String()
+	}
+	return stdout.String()
+}
+
+func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
+	for _, args := range [][]string{nil, {"--help"}, {"check", "-h"}, {"scan", "--help"}} {
+		if out := invoke(t, t.TempDir(), 0, args...); !strings.Contains(out, "argus check --staged") {
+			t.Fatal("missing help")
+		}
+	}
+	for _, args := range [][]string{
+		{"typo"}, {"scan", "--staged"}, {"check", "--staged", "--unstaged"}, {"check", "--base", "main", "--staged"},
+		{"check", "--base", ""}, {"scan", "--fail-on-gaps"}, {"check", "unexpected-path"}, {"check", "--unknown"}, {"check", "--json"},
+	} {
+		dir := t.TempDir()
+		if out := invoke(t, dir, 2, args...); strings.Contains(out, dir) {
+			t.Fatal("private path in error")
+		}
+	}
+}
+
+func TestCLITextJSONAndExitCodes(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		c := exec.CommandContext(t.Context(), "git", args...)
+		c.Dir = dir
+		c.Env = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_ATTR_NOSYSTEM=1", "LC_ALL=C",
+			"GIT_AUTHOR_NAME=Demo", "GIT_COMMITTER_NAME=Demo", "GIT_AUTHOR_EMAIL=demo@example.invalid", "GIT_COMMITTER_EMAIL=demo@example.invalid"}
+		if err := c.Run(); err != nil {
+			t.Fatal("fixture", err)
+		}
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git("init", "--template=", "-b", "main")
+	write("price.ts", "export const amount = 3;\n")
+	write("cart.ts", "import {amount} from './price';\nexport const total = amount;\n")
+	write("cart.test.ts", "import {total} from './cart';\nconsole.log(total);\n")
+	git("add", "--all")
+	git("commit", "-m", "Start")
+	if out := invoke(t, dir, 0, "scan"); !strings.Contains(out, "Most shared files") || !strings.Contains(out, "3 files") {
+		t.Fatal(out)
+	}
+	if out := invoke(t, dir, 0, "check"); !strings.Contains(out, "No changes") {
+		t.Fatal(out)
+	}
+	git("rm", "-q", "price.ts")
+	write("image.bin", "\x00opaque")
+	git("add", "image.bin")
+	for _, mode := range []string{"--staged", ""} {
+		args := []string{"check"}
+		if mode != "" {
+			args = append(args, mode)
+		}
+		text := invoke(t, dir, 0, args...)
+		for _, s := range []string{"Review gaps", "image.bin", "cart.ts → price.ts", "cart.test.ts → cart.ts → price.ts", "previous revision"} {
+			if !strings.Contains(text, s) {
+				t.Fatal("missing", s, text)
+			}
+		}
+		raw := invoke(t, dir, 1, append(args, "--json", "--fail-on-gaps")...)
+		var result localcheck.Report
+		if !json.Valid([]byte(raw)) || json.Unmarshal([]byte(raw), &result) != nil || result.Version != 1 || len(result.Tests) != 1 ||
+			result.Review.Binary != 1 || !result.Gaps || strings.Contains(raw, "opaque") {
+			t.Fatal("invalid JSON report")
+		}
+	}
+	if text := invoke(t, dir, 0, "check", "--unstaged", "--fail-on-gaps"); !strings.Contains(text, "No changes") {
+		t.Fatal(text)
+	}
+	git("rm", "-qf", "image.bin")
+	if text := invoke(t, dir, 0, "check", "--staged", "--fail-on-gaps"); !strings.Contains(text, "removed module") {
+		t.Fatal(text)
+	}
+}
+
+func TestTextLimitsKeepFullCounts(t *testing.T) {
+	p := localcheck.Report{Scope: localcheck.Scan, Head: strings.Repeat("a", 40), Map: &localcheck.MapStats{Partial: true}}
+	for range 10 {
+		p.Checks = append(p.Checks, localcheck.Check{Path: "src/one.ts", Kind: "import_cycle", Related: []string{"a", "b", "c", "d", "e", "f"}, Message: "Check this."})
+	}
+	text := render(p)
+	if strings.Count(text, "Check this.") != 8 || !strings.Contains(text, "+ 2 more in --json") || !strings.Contains(text, "mapping was incomplete") || !strings.Contains(text, "… +1") {
+		t.Fatal(text)
+	}
+}

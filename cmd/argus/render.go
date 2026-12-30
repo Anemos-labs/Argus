@@ -1,0 +1,192 @@
+package main
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/anemos-labs/argus/internal/codemap"
+	"github.com/anemos-labs/argus/internal/localcheck"
+	"github.com/anemos-labs/argus/internal/review"
+)
+
+const rows = 8
+
+func count(n int, singular string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+	return fmt.Sprintf("%d %ss", n, singular)
+}
+
+func label(r localcheck.Report) string {
+	switch r.Scope {
+	case localcheck.Scan:
+		return "Repository at " + r.Head[:8]
+	case localcheck.Base:
+		return "Branch commits · " + r.MergeBase[:8] + " → " + r.Head[:8]
+	case localcheck.Staged:
+		return "Staged changes"
+	case localcheck.Unstaged:
+		return "Unstaged changes"
+	default:
+		return "Tracked edits"
+	}
+}
+
+func describe(o review.ReviewOmission) string {
+	switch o.Reason {
+	case "withheld":
+		return "Withheld by the privacy filter. Inspect the change before sharing it."
+	case "binary":
+		return "Binary or invalid text. Inspect it manually."
+	case "size":
+		return "Source exceeds the review byte limit. Split this change."
+	case "lines":
+		return "The review line limit was reached. Split this change."
+	case "unsupported":
+		return "Unsupported file type. Check for a symbolic link."
+	case "diff":
+		return "The Git diff exceeded the review limit."
+	default:
+		return "The complete change did not fit. Review it manually."
+	}
+}
+
+func preview(b *strings.Builder, r localcheck.Report) {
+	c := r.Review
+	if c == nil {
+		return
+	}
+	if !c.InventoryComplete || c.Excluded+c.Binary > 0 {
+		b.WriteString("\nReview gaps\n")
+		if !c.InventoryComplete {
+			b.WriteString("  Git inventory incomplete. Model work would stop before the first pass.\n")
+		}
+		for _, o := range c.Omissions[:min(rows, len(c.Omissions))] {
+			at := o.Path
+			if o.Line > 0 {
+				at += fmt.Sprintf(":%d", o.Line)
+			}
+			fmt.Fprintf(b, "  %s  ·  %s\n", at, describe(o))
+		}
+		more(b, len(c.Omissions))
+	}
+	if len(c.Requirements) > 0 {
+		b.WriteString("\nRequires human verification on GitHub\n")
+		for _, item := range c.Requirements {
+			fmt.Fprintf(b, "  %s  ·  %s\n", item.Path, item.Name)
+		}
+	}
+	if c.InventoryComplete {
+		fmt.Fprintf(b, "\nReview estimate  ·  Parallel passes %d  ·  Standard passes %d\n", c.ParallelPasses, c.StandardPasses)
+		if c.Trimmed > 0 {
+			fmt.Fprintf(b, "  Reduced surrounding text for %s.\n", count(c.Trimmed, "file"))
+		}
+	}
+}
+
+func more(b *strings.Builder, n int) {
+	if n > rows {
+		fmt.Fprintf(b, "  + %d more in --json\n", n-rows)
+	}
+}
+
+func impacts(b *strings.Builder, title string, items []localcheck.Impact) {
+	if len(items) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "\n%s (%d)\n", title, len(items))
+	for _, item := range items[:min(rows, len(items))] {
+		where := ""
+		if item.Previous {
+			where = "  ·  previous revision"
+		}
+		if len(item.Route) == 1 {
+			where = "  ·  changed test"
+		}
+		fmt.Fprintf(b, "  %s%s\n", strings.Join(item.Route, " → "), where)
+	}
+	more(b, len(items))
+}
+
+func render(r localcheck.Report) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Argus  ·  %s", label(r))
+	if r.Review != nil {
+		fmt.Fprintf(&b, "  ·  %s\n", count(r.Review.Paths, "path"))
+	}
+	if r.Filtered > 0 {
+		fmt.Fprintf(&b, "\nGit filters apply to %s. Argus kept staged versions. Stage intended edits and use --staged.\n", count(r.Filtered, "path"))
+	}
+	if r.Scope != localcheck.Scan {
+		if r.Review == nil {
+			return b.String() + "\nNo changes in this comparison. Untracked files stay outside the review.\n"
+		}
+		preview(&b, r)
+	} else {
+		fmt.Fprintf(&b, "  ·  %s  ·  %s\n", count(r.Map.Files, "file"), count(r.Map.Tests, "test file"))
+	}
+	if len(r.Checks) > 0 {
+		fmt.Fprintf(&b, "\nWhat to check (%d)\n", len(r.Checks))
+		for _, c := range r.Checks[:min(rows, len(r.Checks))] {
+			const limit = 5
+			fmt.Fprintf(&b, "  %s", c.Path)
+			if len(c.Related) > 0 {
+				sep := " → "
+				if c.Kind == "identical_files" {
+					sep = " = "
+				}
+				b.WriteString(sep + strings.Join(c.Related[:min(limit, len(c.Related))], sep))
+				if len(c.Related) > limit {
+					fmt.Fprintf(&b, " … +%d", len(c.Related)-limit)
+				}
+			}
+			fmt.Fprintf(&b, "\n    %s\n", c.Message)
+		}
+		more(&b, len(r.Checks))
+	} else if r.Scope == localcheck.Scan {
+		b.WriteString("\nNo import loops, identical files or shared files far from tests were found in the map.\n")
+	}
+	if r.Scope == localcheck.Scan {
+		files := slices.Clone(r.Files)
+		slices.SortFunc(files, func(a, b codemap.ScanFile) int {
+			return cmp.Or(cmp.Compare(b.Consumers, a.Consumers), strings.Compare(a.Path, b.Path))
+		})
+		n := 0
+		for _, f := range files {
+			if f.Test || f.Consumers == 0 {
+				continue
+			}
+			if n == 0 {
+				b.WriteString("\nMost shared files\n")
+			}
+			fmt.Fprintf(&b, "  %s  ·  %s\n", f.Path, count(f.Consumers, "direct caller"))
+			n++
+			if n == 5 {
+				break
+			}
+		}
+	} else {
+		impacts(&b, "Tests to consider", r.Tests)
+		impacts(&b, "Callers to inspect", r.Callers)
+		if len(r.Tests) == 0 {
+			fmt.Fprintf(&b, "\nNo related tests found within %d links. Check coverage manually.\n", r.Depth)
+		}
+	}
+	m := r.Map
+	fmt.Fprintf(&b, "\nStatic map  ·  %s  ·  %s", count(m.Files, "file"), count(m.Links, "link"))
+	if m.Skipped+m.Excluded > 0 {
+		fmt.Fprintf(&b, "  ·  %d skipped or excluded", m.Skipped+m.Excluded)
+	}
+	if m.Unresolved > 0 {
+		fmt.Fprintf(&b, "  ·  %d unresolved imports", m.Unresolved)
+	}
+	b.WriteString("\n")
+	if m.Partial || m.PreviousPartial || m.ImportLimit {
+		b.WriteString("Some mapping was incomplete. Check unlisted dependencies manually.\n")
+	}
+	b.WriteString("Local analysis only. No model calls or tests ran. Project rules apply during PR review.\n")
+	return b.String()
+}
