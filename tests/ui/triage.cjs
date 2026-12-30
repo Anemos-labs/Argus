@@ -382,6 +382,12 @@ test('sample queue uses sample reports only and never submits an action', async 
   await queue(page).getByText('At check · 1 missing reason').waitFor();
   await reports(page).first().click();
   await page.getByRole('region',{name:'PR discussion requirements'}).getByText(/0 open · 1 missing a valid reason/).waitFor();
+  await role(page,'View sample threads').click();
+  const dialog=page.getByRole('dialog',{name:'Current PR discussions'});
+  await dialog.getByText('Reply with a reason').waitFor();
+  assert.equal(await dialog.getByRole('link').count(),0);
+  assert.equal(await role(dialog,'Check again').count(),0);
+  await role(dialog,'Done').click();
   await heading(page,'Run details').waitFor();
   assert.equal(await role(page,'Run again').count(),0);
   await role(page,'Exit preview').click();

@@ -63,6 +63,7 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	api.HandleFunc("POST /api/runs/{id}/report/preview", s.previewReport)
 	api.HandleFunc("POST /api/runs/{id}/report", s.postReport)
 	api.HandleFunc("POST /api/runs/{id}/report/sync", s.syncDiscussions)
+	api.HandleFunc("POST /api/runs/{id}/discussions/check", s.checkDiscussions)
 	api.HandleFunc("GET /api/runs/{id}/comparison", s.compareRuns)
 	api.HandleFunc("POST /api/projects/{id}/runs/{run}/feedback", s.findingFeedback)
 	api.HandleFunc("GET /api/projects/{id}/map", s.neighborhood)
@@ -167,6 +168,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	system["rulePreview"] = true
 	system["runDeletion"] = true
 	system["pullStatus"] = s.cfg.Live && s.app != nil && !s.closing
+	system["discussionChecks"] = s.cfg.Live && s.app != nil && !s.closing
 	system["fixturePaths"] = s.reportsAvailable()
 	system["githubReports"] = s.reportsAvailable()
 	system["githubThreads"] = s.reportsAvailable()

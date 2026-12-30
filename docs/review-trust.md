@@ -139,6 +139,24 @@ The check reflects the discussion state when the review finished. Rerun
 after editing or deleting an explanation. Argus never resolves discussions
 automatically or sends model replies.
 
+### Checking replies before a rerun
+
+If an open PR has a blocked discussion check, open **PR discussion requirements → Check current threads**.
+This reads GitHub across all revisions without starting a model or posting to the PR.
+Argus lists each thread that still needs a reply or resolution once. A resolved
+thread may still need a valid reason. **Outdated** means the line has changed.
+
+Open a thread on GitHub, [reply in that thread](#replying-to-a-finding) and
+resolve the conversation as appropriate. Choose **Check again** to verify
+the current list. If GitHub returns an incomplete list, inspect the PR directly.
+The saved result stays unchanged until a new review publishes a new check.
+Project rules, findings and supply verification still apply.
+
+The console's `POST /api/runs/{id}/discussions/check` uses the saved project's
+read-only installation access. It returns counts and the original comment IDs
+and status flags for outstanding Argus threads. Argus discards reply text and
+author details during reconciliation. The console drops the list on close.
+
 Use **Sync discussions** to refresh reply counts, resolution and outdated
 status. When **Open discussion** takes you to another tab, Argus also
 checks once when you return to the same review. Status is unknown before the first successful sync. The console's

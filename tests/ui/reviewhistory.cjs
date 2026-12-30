@@ -311,6 +311,110 @@ test('the PR discussion check keeps overlapping blockers across revisions separa
   assert.deepEqual(calls,[]);
 });
 
+test('current threads link only outstanding Argus work and leave the recorded check unchanged',async t=>{
+  const gate={total:4,open:2,missingReasons:2};
+  const state=history(run('blocked',42,1,{gateConclusion:'action_required',discussionGate:gate}));
+  state.system.discussionChecks=true;
+  const pending=[
+    {root:'9007199254740993',open:false,missingReason:true,outdated:true},
+    {root:'12',open:true,missingReason:false,outdated:false},
+    {root:'13',open:true,missingReason:true,outdated:false}
+  ];
+  const results=[{...gate,pending},{total:4,open:0,missingReasons:0,pending:[]}];
+  const {page,calls}=await session(t,{state,width:320,respond:()=>({json:results.shift()})});
+  await navigate(page,'reviews/blocked');
+  const panel=page.getByRole('region',{name:'PR discussion requirements'});
+  const check=role(panel,'Check current threads');
+  await panel.getByText('Blocked',{exact:true}).waitFor();
+  assert.deepEqual(calls,[]);
+  assert.equal(await check.count(),1);
+  await check.click();
+  const dialog=page.getByRole('dialog',{name:'Current PR discussions'});
+  await dialog.getByText('3 of 4 threads need attention').waitFor();
+  const list=dialog.getByRole('list',{name:'Threads needing attention'});
+  const links=list.getByRole('link');
+  assert.deepEqual(await links.evaluateAll(items=>items.map(a=>[a.href,a.target,a.rel])),
+    pending.map(t=>['https://github.com/Lyra/merchant/pull/42#discussion_r'+t.root,'_blank','noopener noreferrer']));
+  const items=list.getByRole('listitem');
+  assert.match(await items.first().innerText(),/Reply with a reason/);
+  await items.first().getByText('Resolved').waitFor();
+  await items.first().getByText('Outdated').waitFor();
+  await items.nth(1).getByText('Resolve the thread').waitFor();
+  await items.nth(2).getByText('Reply with a reason and resolve').waitFor();
+  await dialog.getByText('How to write a valid reply').click();
+  assert.deepEqual(await dialog.locator('code:visible').allTextContents(),['Fixed:','Intentional:','False positive:','Not applicable:']);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await role(dialog,'Check again').click();
+  await dialog.getByText(/No open threads or missing reasons/).waitFor();
+  assert.equal(await list.count(),0);
+  await dialog.getByText(/new review.*update the check/i).waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  await panel.getByText('Blocked',{exact:true}).waitFor();
+  await panel.getByText(/2 open · 2 missing/).waitFor();
+  assert.deepEqual(calls,Array(2).fill({method:'POST',target:'/api/runs/blocked/discussions/check',data:{}}));
+});
+
+test('thread lookup rejects inconsistent, incomplete and unsafe links without stale results',async t=>{
+  const gate={total:2,open:1,missingReasons:1};
+  const state=history(run('r',42,1,{gateConclusion:'action_required',discussionGate:gate}));
+  state.system.discussionChecks=true;
+  const thread={root:'11',open:true,missingReason:true,outdated:false};
+  const malformed=[
+    {...gate,pending:[]},{...gate,total:1,pending:[thread]},
+    {...gate,pending:[{...thread,root:'12#outside'}]},
+    {...gate,pending:[{...thread,root:11}]},
+    {...gate,pending:[{...thread,open:'no'}]},
+    {...gate,open:2,missingReasons:2,pending:[thread,thread]}
+  ];
+  const responses=[{json:{...gate,pending:[thread]}},...malformed.map(json=>({json})),
+    {status:502,json:{error:'raw response detail'}}];
+  const {page}=await session(t,{state,respond:()=>responses.shift()});
+  await navigate(page,'reviews/r');
+  const check=role(page,'Check current threads');
+  await check.waitFor();
+  await check.click();
+  const dialog=page.getByRole('dialog',{name:'Current PR discussions'});
+  await dialog.getByRole('listitem').waitFor();
+  const refresh=role(dialog,'Check again');
+  for (let i=0;i<=malformed.length;i++) {
+    await refresh.click();
+    await dialog.getByText(/Could not verify all Argus threads/).waitFor();
+    assert.equal(await dialog.getByRole('listitem').count(),0);
+    assert.doesNotMatch(await dialog.innerHTML(),/outside|raw response detail|discussion_r/);
+  }
+  assert.equal(responses.length,0);
+  await role(dialog,'Done').click();
+  await dialog.waitFor({state:'hidden'});
+});
+
+test('thread lookup pages locally, closes on navigation and stays off for archived reports',async t=>{
+  const gate={total:15,open:15,missingReasons:0};
+  const state=history(run('open',42,1,{gateConclusion:'action_required',discussionGate:gate}),
+    run('past',43,2,{pullState:'merged',gateConclusion:'action_required',discussionGate:gate}));
+  state.system.discussionChecks=true;
+  const pending=Array.from({length:15},(_,i)=>({root:String(100+i),open:true,missingReason:false,outdated:false}));
+  const {page,calls}=await session(t,{state,respond:()=>({json:{...gate,pending}})});
+  const check=role(page,'Check current threads');
+  await navigate(page,'reviews/open');
+  await check.click();
+  const dialog=page.getByRole('dialog',{name:'Current PR discussions'});
+  const more=role(dialog,'Show more threads');
+  await more.waitFor();
+  assert.equal(await dialog.getByRole('link').count(),10);
+  await more.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await dialog.getByRole('link').count(),15);
+  assert.equal(await page.evaluate(()=>document.activeElement.innerText.trim()),'Thread 11');
+  assert.equal(await more.count(),0);
+  await navigate(page,'reviews/past');
+  await dialog.waitFor({state:'hidden'});
+  await heading(page,'Archived report').waitFor();
+  assert.equal(await check.count(),0);
+  assert.deepEqual(calls,[{method:'POST',target:'/api/runs/open/discussions/check',data:{}}]);
+});
+
 test('unavailable discussion checks block, cleared checks pass and older reports omit the check', async t=>{
   const clear={total:2,open:0,missingReasons:0};
   const state=history(
