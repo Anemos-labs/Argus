@@ -1,10 +1,11 @@
 const assert = require('node:assert/strict');
-const {test} = require('node:test');
+const {suite,test} = require('node:test');
 const axe = require('axe-core');
 const {role,link,heading,last,revision,project,fixture,origin,session,navigate,submit,approveReview,auditLayout} = require('./browser.cjs');
 
 const pullList = (id='p1') => ({target:'/api/projects/'+id+'/pulls',method:'GET',data:null});
 
+suite('Console workflows',{concurrency:2},()=>{
 test('same-origin login, failed attempt, session expiry and sign out leave no browser storage', async t => {
   const {page, expire} = await session(t, {signedIn:false});
   const password = page.getByLabel('Console access token');
@@ -1317,4 +1318,5 @@ test('dependency changes use text, distinguish partial results and stay separate
   assert.equal(await dialog.getByRole('checkbox').count(),1);
   assert.equal(await dialog.getByLabel(/I approve reviewing PR/).isChecked(),false);
   assert.deepEqual(await auditLayout(page),[]);
+});
 });
