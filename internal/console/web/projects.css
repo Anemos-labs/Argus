@@ -1,3 +1,61 @@
+.project-directory {container:directory / inline-size}
+.project-directory .panel-top {padding-block:14px 8px;min-height:54px}
+.directory-filters {display:grid;align-items:center;gap:10px;grid-template-columns:minmax(240px,1fr) minmax(460px,auto);padding:0 var(--pad) 15px}
+.directory-options {display:grid;grid-template-columns:auto auto auto;gap:10px}
+.directory-filters .directory-toggle,.directory-applied {display:none}
+.directory-filters select {width:100%}
+.directory-search {display:flex;align-items:center;position:relative}
+.directory-search>.icon {position:absolute;left:11px;color:var(--muted);pointer-events:none}
+.directory-search input[type=search] {padding-left:35px}
+.projects-table {table-layout:fixed;white-space:normal}
+.projects-table :is(th,td) {padding-inline:12px}
+.projects-table :is(th,td):first-child {width:24%;padding-left:var(--pad)}
+.projects-table :is(th,td):nth-child(2) {width:19%}
+.projects-table :is(th,td):nth-child(4) {width:17%}
+.projects-table :is(th,td):last-child {width:201px;text-align:right;padding-right:var(--pad)}
+.projects-table td:last-child>.inline {justify-content:flex-end}
+.projects-table td .row-link {min-width:0;max-width:none}
+.projects-table td .badge {white-space:normal}
+.projects-table td .stack {gap:5px}
+.projects-table td bdi {min-width:0}
+@container directory (max-width:1020px) {
+  .projects-table :is(th,td):last-child {width:132px}
+}
+@container directory (max-width:810px) {
+  .directory-filters {grid-template-columns:minmax(0,1fr) auto}
+  .directory-filters .directory-toggle {display:inline-flex}
+  .directory-filters[data-expanded] .directory-toggle .icon {transform:rotate(180deg)}
+  .directory-options,.directory-applied {grid-column:1/-1}
+  .directory-filters:not([data-expanded]) .directory-options {display:none}
+  .directory-filters:not([data-expanded]) .directory-applied:not(:empty) {display:block}
+}
+@container directory (max-width:719px) {
+  .projects-table,.projects-table tbody {display:block}
+  .projects-table thead {position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+  .projects-table tr {display:grid;grid-template-columns:1fr 1.25fr 1fr;gap:16px;padding:16px var(--pad);border-top:1px solid var(--rule)}
+  .projects-table tbody tr td:nth-child(n) {width:auto;display:grid;align-content:start;min-width:0;gap:5px;border:0;padding:0;text-align:left;font-size:13px}
+  .projects-table td:first-child {grid-column:1/3}
+  .projects-table td .row-link {font-size:15px}
+  .projects-table td:nth-child(n+2):nth-child(-n+4)::before {content:attr(data-label);font-size:12px;color:var(--muted)}
+  .projects-table td:last-child {grid-column:3;grid-row:1;justify-self:end;align-self:start}
+}
+@container directory (max-width:610px) {
+  .projects-table tr {grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+  .projects-table td:first-child,.projects-table td:nth-child(3),.projects-table td:last-child {grid-column:1/-1}
+  .projects-table td:nth-child(4) {grid-column:2;grid-row:2}
+  .projects-table td:last-child {grid-row:auto;justify-self:start}
+  .projects-table td:last-child>.inline {justify-content:flex-start}
+  .projects-table .button.small {min-height:38px}
+}
+@container directory (max-width:520px) {
+  .directory-filters {gap:8px}
+  .directory-options {grid-template-columns:minmax(0,1fr)}
+  .directory-filters .directory-toggle {font-size:13px;gap:4px;padding-inline:9px}
+  .directory-search input[type=search] {font-size:13px}
+}
+@container directory (max-width:350px) {
+  .project-directory .panel-top {flex-wrap:wrap}
+}
 .project-summary {display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start;gap:var(--gap)}
 .project-insight {display:grid;gap:var(--gap);min-width:0}
 .saved-preview {padding:18px var(--pad)}

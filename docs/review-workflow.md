@@ -33,6 +33,10 @@ Try **Explore sample data** and open the first report from the queue. Filter by 
 
 ## Trying project settings
 
+In **Projects**, filter registered repositories by name, branch, provider or visibility. Combine terms such as `lyra private` with status, review mode and merge rule. On small screens, open **Filters**. Select **Strict mode** to find either threshold with unconfirmed concerns set to block. Returning from the project restores your filters and focuses the repository. Changing organizations clears them.
+
+**Needs attention** highlights setup or delivery problems. **Starts capped** shows projects where automatic or command starts have reached a limit or all remaining slots are reserved. A project can appear in both. **Review** opens the manual picker for the selected project. Manual reviews are outside the daily start limit and can still consume provider quota or incur charges.
+
 Open **Projects**, choose a repository and expand **How this policy works**. A private project offers examples such as a draft, a new PR and a fork. Every public PR needs manual approval. The preview explains the saved policy. GitHub access, author, current commits and available capacity still need verification for a real request.
 
 In **Edit settings**, use the section shortcuts to move between options. **Policy preview** follows your edits. Select **Preview** on narrow screens. No model runs, GitHub writes or settings changes occur while you explore the examples.
@@ -52,6 +56,8 @@ Dots mark edited sections. **Save settings** applies all sections together. Clos
 
 These references describe other products and individual experiences. They suggest tasks to test in Argus. They do not measure success for Argus users.
 
+- [GitHub's repository dashboard](https://blog.github.com/changelog/2026-02-24-repository-dashboard-is-now-generally-available/) combines search and filters. [A report about losing list position](https://github.com/orgs/community/discussions/207613) informed the return behavior. The directory keeps the query in memory and restores focus without putting a repository search in browser history.
+- [A Bugbot user saw only some repositories](https://forum.cursor.com/t/not-all-connected-github-repos-showed-on-bugbot-screen/163823), and [another saw conflicting usage signals](https://forum.cursor.com/t/bugbot-reviews-fail-with-usage-limit-reached-despite-on-demand-enabled-and-0-spent/179718). Argus counts matches against the registered projects in scope, keeps **Add project** separate and explains which starts count toward the daily limit.
 - [GitHub Copilot's review API](https://docs.github.com/en/rest/pulls/copilot-code-review) distinguishes active and completed reviews. A [report about repeat Bugbot runs](https://forum.cursor.com/t/bugbot-triggers-multiple-times-despite-once-per-pr-configuration/162801) illustrates how a changed base can surprise someone expecting a single review. Argus shows the exact revision match and the cost of starting again before approval.
 - [Qodo's PR triage](https://docs.qodo.ai/governance/pr-triage) uses priority and next actions. [GitHub dashboard feedback](https://github.com/orgs/community/discussions/197297) values time filters and flags the cost of dropping familiar context. Argus keeps the repository, PR number, revision and reason together in a compact row.
 - [CodeRabbit's status check](https://docs.coderabbit.ai/pr-reviews/status-check) distinguishes whether the reviewer finished from what it found. Argus shows the check conclusion and links to the rule, coverage or findings that need attention.
