@@ -1,6 +1,6 @@
 import {h, icon, anchor, button, modal, muted, capitalize} from './ui.js';
 import {blocked, editProject, runDialog} from './projects.js';
-import {checkLabel} from './reviews.js';
+import {checkLabel} from './revision.js';
 import {matchesRepo, pullReference} from './pullpicker.js';
 
 function report(run) {

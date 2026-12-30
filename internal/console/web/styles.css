@@ -235,8 +235,16 @@ body:has(dialog[open]) {overflow:hidden}
 .pull-title code {margin-right:8px;color:var(--gold)}
 .pull-details {display:flex;gap:12px;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:12px}
 .pull-details code {font-size:12px}
-.revision-dialog {width:570px;scroll-padding-block:84px 190px}
+.pull-history {display:flex;align-items:center;gap:6px;color:var(--blue);font-size:12px}
+.revision-dialog {width:600px;scroll-padding-block:84px 190px}
 .revision-dialog>.dialog-heading {position:sticky;top:0;background:var(--panel);z-index:1}
+.revision-dialog .dialog-content {gap:13px}
+.revision-history {display:grid;gap:6px;background:var(--gold-bg);padding:11px 14px;border-radius:9px}
+.revision-history>div {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px 12px}
+.revision-history p,.revision-history div.inline,.revision-policy p {color:var(--muted);font-size:13px}
+.revision-policy>div {display:grid;gap:6px;border-top:1px solid var(--rule);padding-top:12px}
+.revision-policy>div+div {margin-top:12px}
+.revision-policy:empty {display:none}
 .revision-footer {display:grid;gap:13px;position:sticky;bottom:0;padding:16px var(--pad);background:var(--panel);border-top:1px solid var(--control)}
 .revision-footer .dialog-actions {padding:0;border:0}
 .revision-footer:has(.form-error:not([hidden])) .check-field {display:none}
@@ -246,7 +254,7 @@ body:has(dialog[open]) {overflow:hidden}
 }
 .revision-details {display:grid;grid-template-columns:minmax(0,1fr);gap:5px}
 .revision-details>.inline {margin-bottom:3px}
-.revision-details code {border-radius:7px;border:1px solid var(--rule);padding:8px 11px;background:var(--canvas);margin-bottom:5px}
+.revision-details code {border-radius:7px;border:1px solid var(--rule);padding:6px 9px;background:var(--canvas);user-select:all}
 .supply-approval {border:1px solid color-mix(in srgb,var(--gold) 35%,var(--border));background:var(--gold-bg);padding:14px;border-radius:9px}
 .supply-approval>strong {color:var(--gold)}
 .supply-approval .findings {padding:0}

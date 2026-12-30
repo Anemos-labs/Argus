@@ -1,4 +1,5 @@
 import {h, icon, button, badge, field, hash, relative, note} from './ui.js';
+import {reviewHistoryFor} from './revision.js';
 
 // Read the identity locally. A pasted URL is never fetched or sent as part
 // of a request. Only a registered project ID and an integer reach the API.
@@ -19,12 +20,13 @@ export function matchesRepo(ref,project) {
   return Boolean(ref && project && (!ref.repo || project.repo.toLowerCase()===ref.repo));
 }
 
-function pullSummary(pull) {
+function pullSummary(pull,history) {
   return h('span', 'pull-summary',
     h('span', 'pull-title', h('code', '', '#' + pull.number), h('bdi', '', pull.title || 'Untitled pull request')),
     h('span', 'pull-details', pull.draft && badge('Draft', 'neutral', false),
       pull.baseRef && h('span', 'inline', icon('branch',14), h('bdi', '', pull.baseRef)),
-      pull.head && hash(pull.head), pull.updatedAt && relative(pull.updatedAt)));
+      pull.head && hash(pull.head), pull.updatedAt && relative(pull.updatedAt)),
+    history.map(item=>h('span','pull-history',icon('clock',14),item.label+' · '+item.result)));
 }
 
 // Loading, filtering and selecting a PR never request a preview. Only the
@@ -146,7 +148,7 @@ export function pullPicker(ctx,choose,options,number,previous) {
             previous={head:pull.head,base:pull.base,baseRef:pull.baseRef};
             update();
             submit.focus();
-          }},pullSummary(pull),icon('right'));
+          }},pullSummary(pull,reviewHistoryFor(ctx.runs,project(),pull)),icon('right'));
         const terms = ['#' + pull.number,pull.title,pull.baseRef,pull.head,pull.draft && 'draft']
           .filter(Boolean).join(' ').toLowerCase();
         return {terms,element,number:pull.number};

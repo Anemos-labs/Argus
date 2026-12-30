@@ -125,12 +125,12 @@ function relativeText(iso) {
 
 export function relative(iso) {
   if (!iso || !Number.isFinite(Date.parse(iso))) return '—';
-  return h('time', {datetime: iso, title: date(iso)}, relativeText(iso));
+  return h('time', {datetime: iso, 'data-relative':true, title: date(iso)}, relativeText(iso));
 }
 
 // Update changing labels even when a conditional request returns no new data.
 export function tick() {
-  for (const el of document.querySelectorAll('time[datetime]')) {
+  for (const el of document.querySelectorAll('time[data-relative],time[data-timer]')) {
     const next = el.hasAttribute('data-timer') ?
       duration((Date.now() - Date.parse(el.dateTime))/1000) : relativeText(el.dateTime);
     if (el.textContent !== next) el.textContent = next;
