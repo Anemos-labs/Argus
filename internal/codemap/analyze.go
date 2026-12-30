@@ -29,7 +29,9 @@ type Request struct {
 	Base, Head       string
 	MergeBase        string // optional PR fork point, distinct from the trusted tip
 	Rebuild          bool
-	SupportingInputs bool `json:"-"` // opt-in, in-memory offline replay hints
+	SupportingInputs bool              `json:"-"` // opt-in, in-memory offline replay hints
+	RecentChanges    bool              `json:"-"` // count file changes using the verified PR base
+	ExcludePattern   func(string) bool `json:"-"`
 	// Progress is called synchronously during Analyze. Return promptly and
 	// avoid re-entering cache operations from the callback.
 	Progress func(Activity) `json:"-"`
@@ -39,23 +41,24 @@ type Request struct {
 // review. Edges point from source to dependency. In a PR, links include both
 // pre-change and post-change relationships, including deleted and new paths.
 type Report struct {
-	Base          string         `json:"base"`
-	Head          string         `json:"head,omitempty"`
-	Files         int            `json:"files"`
-	Edges         int            `json:"edges"`
-	Parsed        int            `json:"parsed"`
-	Reused        int            `json:"reused"`
-	Skipped       int            `json:"skipped"`
-	Languages     map[string]int `json:"languages"`
-	HeadParsed    int            `json:"head_parsed"`
-	PRIndex       *IndexTotals   `json:"pr_index,omitempty"`
-	Changed       int            `json:"changed"`
-	Impacted      int            `json:"impacted"`
-	Paths         []string       `json:"paths"`
-	Links         []Link         `json:"links"`
-	ChangedPaths  []string       `json:"changed_paths,omitempty"`
-	TestPaths     []string       `json:"test_paths,omitempty"`
-	ImpactedPaths []string       `json:"impacted_paths,omitempty"`
+	Base          string          `json:"base"`
+	Head          string          `json:"head,omitempty"`
+	Files         int             `json:"files"`
+	Edges         int             `json:"edges"`
+	Parsed        int             `json:"parsed"`
+	Reused        int             `json:"reused"`
+	Skipped       int             `json:"skipped"`
+	Languages     map[string]int  `json:"languages"`
+	HeadParsed    int             `json:"head_parsed"`
+	PRIndex       *IndexTotals    `json:"pr_index,omitempty"`
+	Changed       int             `json:"changed"`
+	Impacted      int             `json:"impacted"`
+	Paths         []string        `json:"paths"`
+	Links         []Link          `json:"links"`
+	ChangedPaths  []string        `json:"changed_paths,omitempty"`
+	TestPaths     []string        `json:"test_paths,omitempty"`
+	Patterns      *ChangePatterns `json:"patterns,omitempty"`
+	ImpactedPaths []string        `json:"impacted_paths,omitempty"`
 	// CandidateLinks and UnresolvedImports describe the current graph.
 	// Gaps count lost coverage anywhere in the base or PR inputs.
 	CandidateLinks    int  `json:"candidate_links,omitempty"`
@@ -136,6 +139,11 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		if err != nil {
 			return Report{}, err
 		}
+		// Earlier indexes remain available for read-only search and scans.
+		// Reparse once during the next verified build for runner facts.
+		if base != nil && !base.RunnerFacts {
+			base = nil
+		}
 	}
 	report := Report{Base: req.Base, Head: req.Head, Languages: map[string]int{}, Paths: []string{}, Links: []Link{}}
 	warm := base != nil && base.Base == req.Base
@@ -152,7 +160,7 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		}
 		base = &snapshot{
 			Version: cacheVersion, Scope: store.key, Base: req.Base,
-			Files: index.files, Skipped: index.skipped,
+			Files: index.files, Skipped: index.skipped, RunnerFacts: true,
 		}
 		if err := ctx.Err(); err != nil {
 			return Report{}, err
@@ -176,10 +184,18 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 			return Report{}, err
 		}
 		base.resolved.partial = base.resolved.partial || report.Partial || report.Skipped != 0
+	}
+	enrich := req.RecentChanges && compare && base.Recent == nil
+	if enrich {
+		base.Recent = g.recent(ctx, req.Base, base.resolved.paths)
+	}
+	if !warm || enrich && base.Recent != nil {
 		if err := ctx.Err(); err != nil {
 			return Report{}, err
 		}
-		if err := store.write(base); err != nil {
+		// A valid existing index remains usable if optional enrichment
+		// cannot be persisted. Cold builds still require a durable map.
+		if err := store.write(base); err != nil && !warm {
 			return Report{}, err
 		}
 	}
@@ -236,6 +252,16 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		report.Partial = report.Partial || after.partial || report.ParseGaps != 0 || report.Skipped != 0
 		callers := report.impact(delta, before, after)
 		report.selectTests(delta, callers, base.Files, newFiles.files)
+		if req.RecentChanges && fork == req.Base && delta.skipped == 0 && base.Recent != nil {
+			focus, edited := map[string]bool{}, map[string]bool{}
+			for _, d := range delta.files {
+				edited[d.path] = true
+				if newFiles.files[d.path] != nil {
+					focus[d.path] = true
+				}
+			}
+			report.Patterns = base.patterns(focus, edited, req.ExcludePattern)
+		}
 		if req.SupportingInputs && fork == req.Base && !report.Partial && !report.Truncated {
 			report.supporting = report.indexSupporting(base, newFiles.files, after)
 		}

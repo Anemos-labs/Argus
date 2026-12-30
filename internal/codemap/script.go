@@ -156,25 +156,42 @@ func (f *file) tokens(src []byte, python bool) []scriptToken {
 
 func (f *file) parseJS(src []byte) {
 	t := f.tokens(src, false)
+	runner, declaration := false, false
+	add := func(module string, reexport bool) {
+		// Recognize only known runner names before addImport drops URI
+		// schemes (including node:test). No URI becomes a graph link.
+		if !reexport {
+			switch module {
+			case "node:test", "@playwright/test", "playwright/test", "@jest/globals", "vitest", "bun:test":
+				runner = true
+			}
+		}
+		f.addImport(module, "")
+	}
 	for i, tok := range t {
 		if tok.literal || i+1 >= len(t) || i > 0 && t[i-1].word == "." {
 			continue
 		}
 		switch tok.word {
 		case "require", "import", "export":
+		case "test", "it", "describe", "suite":
+			if !t[i+1].literal && t[i+1].word == "(" {
+				declaration = true
+			}
+			continue
 		default:
 			continue
 		}
 		next := t[i+1]
 		if tok.word == "import" && next.literal {
 			if next.word != "" {
-				f.addImport(next.word, "")
+				add(next.word, false)
 			}
 			continue
 		}
 		if next.word == "(" && tok.word != "export" {
 			if i+3 < len(t) && t[i+2].literal && t[i+2].word != "" && (t[i+3].word == ")" || t[i+3].word == ",") {
-				f.addImport(t[i+2].word, "")
+				add(t[i+2].word, false)
 			}
 			continue
 		}
@@ -189,12 +206,13 @@ func (f *file) parseJS(src []byte) {
 			}
 			if w == "from" && t[j+1].literal {
 				if t[j+1].word != "" {
-					f.addImport(t[j+1].word, "")
+					add(t[j+1].word, tok.word == "export")
 				}
 				break
 			}
 		}
 	}
+	f.Test = runner && declaration
 }
 
 func (f *file) parsePython(src []byte) {

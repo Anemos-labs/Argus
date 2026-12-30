@@ -481,3 +481,28 @@ test('missing, zero or malformed file counts never imply planned coverage or pri
   }
   assert.equal(posts(calls).length,5);
 });
+
+test('change history shows prior edit counts apart from current excerpts on the matching review',async t=>{
+  const state=fixture();
+  const r=previousReview(state,{findings:[],sources:{searchable:42,changed:1,tests:2,together:1}});
+  const source={path:'src/checkout.ts',edits:7},neighbor={path:'tests/ui/visit the shop.cjs',test:true,edits:5};
+  r.map={head:r.head,base:r.base,files:5,patterns:{compared:12,broad:1,together:[{file:source,other:neighbor,shared:4}]}};
+  state.runs=[r,{...r,id:'older',map:{...r.map,head:'c'.repeat(40)}},
+    {...r,id:'wrong-count',sources:{...r.sources,together:12},map:{...r.map,patterns:{...r.map.patterns,broad:11}}}];
+  const {page}=await session(t,{state,width:320});
+  await navigate(page,'reviews/previous');
+  const section=page.getByRole('region',{name:'Supporting context'});
+  await section.getByText('Often changed together · 1').click();
+  assert.match(await section.innerText(),/1 excerpt from files often edited/);
+  assert.match(await section.innerText(),/4 of 7 edits/);
+  assert.equal(await section.getByRole('link',{name:neighbor.path}).getAttribute('href'),
+    'https://github.com/'+r.repo+'/blob/'+r.head+'/tests/ui/visit%20the%20shop.cjs');
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  for (const id of ['older','wrong-count']) {
+    await navigate(page,'reviews/'+id);
+    await section.waitFor();
+    assert.equal(await section.locator('.review-patterns').count(),0);
+  }
+  assert.doesNotMatch(await section.innerText(),/12 excerpts from files often edited/);
+});

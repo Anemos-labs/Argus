@@ -26,12 +26,14 @@ var repoName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,100}/[a-zA-Z0-9_.-]{1,100}$
 // snapshot stores metadata, never worktree contents or a PR head. Loading
 // another commit's snapshot is only a hint for reusing matching blob IDs.
 type snapshot struct {
-	resolved graph
-	Version  int              `json:"version"`
-	Scope    string           `json:"scope"`
-	Base     string           `json:"base"`
-	Files    map[string]*file `json:"files"`
-	Skipped  int              `json:"skipped"`
+	resolved    graph
+	Version     int              `json:"version"`
+	Scope       string           `json:"scope"`
+	Base        string           `json:"base"`
+	Files       map[string]*file `json:"files"`
+	Skipped     int              `json:"skipped"`
+	Recent      *changeWindow    `json:"recent,omitempty"`
+	RunnerFacts bool             `json:"runnerFacts,omitempty"`
 }
 
 type cache struct {
@@ -164,6 +166,9 @@ func (c *cache) load(mode cacheRead) (*snapshot, error) {
 		}
 	}
 	s.resolved = view.resolved
+	if !s.Recent.valid(len(view.resolved.paths)) {
+		s.Recent = nil
+	}
 	return &s, nil
 }
 
@@ -218,6 +223,12 @@ func (c *cache) write(s *snapshot) error {
 		return err
 	}
 	if len(data)+len(index)+sha256.Size > maxCacheBytes {
+		if s.Recent != nil {
+			// Optional counts must never displace existing dependency data.
+			without := *s
+			without.Recent = nil
+			return c.write(&without)
+		}
 		return errors.New("codemap: metadata exceeds cache limit")
 	}
 	var salt [12]byte

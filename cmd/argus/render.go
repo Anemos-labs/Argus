@@ -179,6 +179,40 @@ func impacts(b *strings.Builder, title string, items []localcheck.Impact, plan b
 	more(b, len(items))
 }
 
+func recentChanges(b *strings.Builder, p *codemap.ChangePatterns, scan bool) {
+	if p == nil || len(p.Together) == 0 && (!scan || len(p.Often) == 0) {
+		return
+	}
+	fmt.Fprintf(b, "\nChange history  ·  %s compared", count(p.Compared, "recent commit"))
+	if p.Broad != 0 {
+		fmt.Fprintf(b, "  ·  %s skipped", count(p.Broad, "broad change"))
+	}
+	b.WriteString("\n")
+	if scan && len(p.Often) > 0 {
+		b.WriteString("  Frequently edited\n")
+		for _, f := range p.Often[:min(5, len(p.Often))] {
+			fmt.Fprintf(b, "    %s  ·  %s\n", f.Path, count(f.Edits, "edit"))
+		}
+	}
+	if len(p.Together) > 0 {
+		b.WriteString("  Often changed together\n")
+		for _, row := range p.Together[:min(5, len(p.Together))] {
+			action := "Inspect"
+			if row.Other.Test {
+				action = "Consider running"
+			}
+			fmt.Fprintf(b, "    %s %s  ·  changed in %d of %d edits to %s\n", action, row.Other.Path, row.Shared, row.File.Edits, row.File.Path)
+		}
+		b.WriteString("  Past edits are clues. Check the current behavior and test coverage.\n")
+	}
+	if len(p.Often) > 5 && scan || len(p.Together) > 5 {
+		b.WriteString("  More suggestions in --json.\n")
+	}
+	if p.Limited {
+		b.WriteString("  Only the strongest matches are included.\n")
+	}
+}
+
 func render(r localcheck.Report) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Argus  ·  %s", label(r))
@@ -246,9 +280,12 @@ func render(r localcheck.Report) string {
 		}
 		impacts(&b, testLabel, r.Tests, r.FollowUp != nil)
 		impacts(&b, callerLabel, r.Callers, r.FollowUp != nil)
-		if len(r.Tests) == 0 {
-			fmt.Fprintf(&b, "\nNo related tests found within %d links. Check coverage manually.\n", r.Depth)
+		if len(r.Tests) == 0 && !slices.ContainsFunc(r.Checks, func(c localcheck.Check) bool { return c.Kind == "check_tests" }) {
+			fmt.Fprintf(&b, "\nNo static route to a test within %d links. Check coverage manually.\n", r.Depth)
 		}
+	}
+	recentChanges(&b, r.Patterns, r.Scope == localcheck.Scan)
+	if r.Review != nil {
 		contextPreview(&b, r.Review)
 	}
 	m := r.Map

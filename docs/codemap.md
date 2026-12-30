@@ -61,6 +61,7 @@ intermediate branch states or certify complete map coverage.
 | `changed_paths`, `impacted_paths` | Samples of the two sets, with nearby callers prioritized |
 | `paths`, `links` | A baseline sample or a PR-focused neighborhood with dependencies and callers |
 | `test_paths` | Up to 24 suggested test sources, with changed tests first and nearest callers next |
+| `patterns` | When available, [recent edits](repository-scan.md#find-files-that-change-together) on the target branch. Counts stay separate from dependency routes. |
 | `skipped`, `partial` | Inputs omitted for safety or resource limits, or incomplete parsing or resolution |
 | `truncated` | Coverage, traversal or display limits omitted information |
 

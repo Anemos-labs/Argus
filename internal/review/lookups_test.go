@@ -144,8 +144,11 @@ func TestLookupFallbackKeepsWholeRecords(t *testing.T) {
 	} {
 		r := reviewContext{}
 		job := batchPass{evidence: strings.Repeat(" ", maxEvidenceSource-len(extraHeader)-tc.room),
-			search: searchRoom{prior: make([]briefing.Span, tc.count), budget: 1024, spare: s}}
+			search: searchRoom{prior: make([]briefing.Span, tc.count), budget: 1024, spare: s, recurring: []string{"b.go"}}}
 		r.supplement(&job, briefing.Selection{})
+		if r.counts.Together != max(0, tc.added-1) {
+			t.Fatal("only count the recurring test if its excerpt fit")
+		}
 		if len(job.evidence) > maxEvidenceSource || strings.Count(job.evidence, row) != tc.added ||
 			r.counts.Source+r.counts.Tests != tc.added || r.counts.Clipped != (tc.added < 2) {
 			t.Fatal("invalid filler accounting", tc)

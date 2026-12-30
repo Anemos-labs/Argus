@@ -13,9 +13,10 @@ import (
 )
 
 type searchRoom struct {
-	budget int
-	prior  []briefing.Span
-	spare  briefing.Selection
+	budget    int
+	prior     []briefing.Span
+	spare     briefing.Selection
+	recurring []string
 }
 
 // Automatic selections contain one whole JSON line per span. Set aside
@@ -50,7 +51,7 @@ func (r *reviewContext) supplement(job *batchPass, pack briefing.Selection) {
 	} else if job.search.spare.Context != "" {
 		pack.Limited = true
 	}
-	r.record(pack)
+	r.record(pack, job.search.recurring)
 	if pack.Context != "" {
 		job.evidence += extraHeader + pack.Context
 	}

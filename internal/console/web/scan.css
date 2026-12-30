@@ -80,3 +80,45 @@
   .scan-cards button:last-child {flex-direction:row;align-items:center}
   .scan-filters>.field {flex:1 1 128px}
 }
+
+@media (min-width:1151px) {
+  .scan-cards.with-history {grid-template-columns:repeat(6,minmax(0,1fr))}
+}
+@media (min-width:761px) and (max-width:1150px) {
+  .scan-cards.with-history {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .scan-cards.with-history button {flex-wrap:nowrap;align-items:center}
+}
+.scan-edits {display:grid;gap:5px;align-self:start;color:var(--blue);font:600 13px/1.5 var(--title);font-variant-numeric:tabular-nums}
+.scan-edits progress {appearance:none;border:0;border-radius:6px;overflow:hidden;height:5px;background:var(--hover);width:98px}
+.scan-edits progress::-webkit-progress-bar {background:var(--hover)}
+.scan-edits progress::-webkit-progress-value {background:var(--blue)}
+.scan-edits progress::-moz-progress-bar {background:var(--blue)}
+.scan-history {align-items:start}
+.scan-history input {align-self:start}
+.scan-history .scan-record {gap:6px}
+.scan-pair,.scan-history details,.scan-hints p {font-size:12.5px;line-height:1.55;color:var(--soft)}
+.scan-pair {border-left:2px solid var(--border);padding-left:10px}
+.scan-pair .scan-path,.scan-related small .scan-path {font-size:12px}
+.scan-hints {background:var(--rail);padding:16px var(--pad);border-top:1px solid var(--rule)}
+.scan-hints h3 {margin:0;font-size:15px}
+.scan-hints p {margin:6px 0 14px}
+.scan-related {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-top:1px solid var(--rule)}
+.scan-related .scan-record {flex:1 1 340px;gap:6px}
+.scan-related .inline,.paired-paths small {flex-wrap:wrap;gap:6px}
+.scan-related small,.paired-paths small {font-size:12.5px;color:var(--soft)}
+.review-patterns {border-top:1px solid var(--rule);font-size:13px;min-width:0}
+.review-patterns summary,.scan-history summary {cursor:pointer;color:var(--blue);width:fit-content}
+.review-patterns summary {padding:13px 0 2px;font-weight:600}
+.review-patterns p {margin:8px 0 14px}
+.paired-paths {list-style:none;margin:0;padding:0;border:1px solid var(--rule);border-radius:9px}
+.paired-paths li {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:13px}
+.paired-paths li+li {border-top:1px solid var(--rule)}
+.paired-detail {display:grid;gap:6px;align-content:start;min-width:0}
+.paired-detail small {display:flex;align-items:center}
+@media (max-width:760px) {
+  .scan-cards.with-history button:last-child {grid-column:span 1}
+  .scan-cards.with-history button {flex-direction:column;align-items:start}
+  .scan-edits {display:flex;align-items:center;gap:10px}
+  .paired-paths li {grid-template-columns:minmax(0,1fr);gap:6px}
+  .paired-detail+.paired-detail {border-left:2px solid var(--border);padding-left:10px}
+}

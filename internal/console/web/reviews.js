@@ -15,6 +15,7 @@ import {matchesRepo, pullReference} from './pullpicker.js';
 import {measuredTokens, reportedCost, dollars, observedCost} from './usage.js';
 import {attemptsButton} from './prusage.js';
 import {fixPlan} from './fixplan.js';
+import {relatedEdits} from './patterns.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
   critical:'red', high:'orange', medium:'amber', low:'blue'};
@@ -458,7 +459,8 @@ function searchSummary({searchPlans:plans,searchUnavailable:failed=0,searchIssue
 
 // Only saved counts can describe the context prepared for this revision.
 // The map can include many more files and says nothing about provider input.
-function reviewSources({sources:s,number}) {
+function reviewSources(run) {
+  const {sources:s,number}=run;
   if (!number || !s || !validCount(s.searchable)) return null;
   if ([s.changed,s.source,s.tests,s.docs,s.guidance].some(n=>n!==undefined && !validCount(n))) return null;
   const groups=[['Edited code',s.changed],['Related code',s.source],['Tests',s.tests],['Documentation',(s.docs||0)+(s.guidance||0)]];
@@ -474,6 +476,10 @@ function reviewSources({sources:s,number}) {
       'Argus prepared no extra excerpts from the PR revision.',
       s.limited===true && ' Some files exceeded search limits.',
       s.clipped===true && ' Only a selection fit alongside the changes.'),
+    validCount(s.together) && s.together>0 && s.together<=(s.source||0)+(s.tests||0) && h('p','result-reasons',
+      'Current code includes '+fmt(s.together)+(s.together===1?' excerpt':' excerpts')+
+      ' from files often edited alongside this change.'),
+    relatedEdits(run),
     s.guidance>0 && h('p','result-reasons',
       'Documentation includes '+fmt(s.guidance)+(s.guidance===1?' excerpt':' excerpts')+
       ' from project guidance near the edits. These describe expected behavior. They cannot change the merge rules.'),

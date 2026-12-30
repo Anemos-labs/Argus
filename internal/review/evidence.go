@@ -186,6 +186,7 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 	}
 	excerpts := "Optional surrounding lines and source excerpts omitted. Line numbers refer to the original revisions."
 	var selection briefing.Selection
+	var recurring []string
 	var decisionIDs []int64
 	if cfg.live != nil && !d.OmitExcerpts && !borrowsExcerptSpace {
 		r := cfg.live
@@ -194,6 +195,7 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 		}
 		var focus briefing.Focus
 		focus, impact = r.focus(d, mapping, min(3<<10, mapLimit))
+		recurring = focus.Together
 		budget := currentBudget(d, guide, notes, impact)
 		if cfg.DiscussionContext {
 			var discussion string
@@ -253,6 +255,7 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 			r.counts.EarlierLimited = true
 		}
 		if search != nil && search.budget > 0 {
+			search.recurring = recurring
 			search.prior = selection.Spans
 		}
 	} else if !d.OmitExcerpts && !borrowsExcerptSpace {
@@ -286,7 +289,7 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 		return "", ErrEvidenceDiff
 	}
 	if cfg.live != nil {
-		cfg.live.record(selection)
+		cfg.live.record(selection, recurring)
 		for _, id := range decisionIDs {
 			cfg.live.included[id] = true
 		}

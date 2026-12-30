@@ -30,7 +30,7 @@ type ContextPass struct {
 // than the live PR map, which can use a newer base and a smaller sample.
 func previewLinks(after codemap.ScanReport, sample []changes.Diff) (codemap.Report, bool) {
 	const maxLinks = 512
-	m := codemap.Report{Head: after.Base}
+	m := codemap.Report{Head: after.Base, Patterns: after.Patterns}
 	edited := map[string]bool{}
 	for _, pass := range sample {
 		for _, f := range pass.Files {

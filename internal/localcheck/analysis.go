@@ -17,13 +17,29 @@ func index(scan codemap.ScanReport) map[string]codemap.ScanFile {
 	return m
 }
 
-func (r *Report) populate(maps codemap.Revisions, diff changes.Diff) {
+func (r *Report) targetPaths(diff changes.Diff) (edited, targets map[string]bool) {
+	edited = make(map[string]bool, len(diff.Files))
+	for _, f := range diff.Files {
+		edited[f.Path] = true
+	}
+	if r.FollowUp == nil {
+		return edited, edited
+	}
+	targets = map[string]bool{}
+	for _, item := range r.FollowUp.Findings {
+		if item.Status != "unknown" {
+			targets[item.Path] = true
+		}
+	}
+	return edited, targets
+}
+
+func (r *Report) populate(maps codemap.Revisions, diff changes.Diff, changeset, targets map[string]bool) {
 	after := maps.After
 	r.Map = &MapStats{Files: len(after.Files), Tests: after.Tests, Links: after.Links, Skipped: after.Skipped,
 		Excluded: after.Excluded, Unresolved: after.Unresolved, Partial: after.Partial, ImportLimit: maps.ImportLimit}
 	before := maps.Before
 	old, now := index(before), index(after)
-	changeset := make(map[string]bool, len(diff.Files))
 	deleted := make(map[string]bool)
 	if r.Scope == Scan {
 		r.Files = after.Files
@@ -33,7 +49,6 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff) {
 		r.Map.PreviousPartial = before.Partial
 		r.Depth = 3
 		for _, f := range diff.Files {
-			changeset[f.Path] = true
 			file, ok := now[f.Path]
 			if f.Deleted {
 				file, ok = old[f.Path]
@@ -46,15 +61,6 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff) {
 			if deleted[lost.Target] {
 				r.Checks = append(r.Checks, Check{"lost_import", lost.Caller, []string{lost.Target},
 					"A relative import still names a removed module. Check its new path or replacement."})
-			}
-		}
-		targets := changeset
-		if r.FollowUp != nil {
-			targets = make(map[string]bool)
-			for _, item := range r.FollowUp.Findings {
-				if item.Status != "unknown" {
-					targets[item.Path] = true
-				}
 			}
 		}
 		r.impact(before, after, now, targets)

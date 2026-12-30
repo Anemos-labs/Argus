@@ -40,6 +40,9 @@ export function planExport(project, report, selected, depth, plan) {
     tentative:report.tentative || 0, parseGaps:report.parseGaps || 0,
     depth, selected:[...selected].sort((a,b)=>a-b).map(path),
     candidateTests:plan.tests.map(route), dependentFiles:plan.callers.map(route),
+    ...plan.suggestions?.length && {historySuggestions:plan.suggestions.map(({id,from,shared,edits})=>({
+      path:path(id),selected:path(from),test:Boolean(report.files[id].test),shared,edits
+    }))},
     interpretation:'Static file paths run from a dependent to a selected file. No tests were executed.'
   };
 }

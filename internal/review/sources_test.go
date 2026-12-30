@@ -186,3 +186,63 @@ func TestLiveGuidanceFollowsPassScopeAndRetention(t *testing.T) {
 		}
 	}
 }
+
+func TestRepeatedEditsSelectOnlyScreenedCurrentNeighbors(t *testing.T) {
+	before := replaySnapshot{
+		"src/calc.ts":             "export function CalculateBill(){return 4}\n",
+		"tests/receipt.cjs":       "previousReceiptVersion();\n",
+		"cases/one/head/input.js": "fixtureUnavailable();\n",
+		"other.ts":                "notThisPass();\n",
+	}
+	current := maps.Clone(before)
+	current["src/calc.ts"] = "export function CalculateBill(){return 5}\n"
+	current["tests/receipt.cjs"] = "submitOrderAndExpectReceipt();\n"
+	dir, base, head := replayHistory(t, before, current)
+	diff, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil || len(diff.Pieces) != 2 {
+		t.Fatal(err)
+	}
+	var d changes.Diff
+	for _, p := range diff.Pieces {
+		if p.Files[0].Path == "src/calc.ts" {
+			d = p
+		}
+	}
+	m := &codemap.Report{Head: head, Base: base, Patterns: &codemap.ChangePatterns{Compared: 12}}
+	for _, names := range [][2]string{{"src/calc.ts", "tests/receipt.cjs"}, {"src/calc.ts", "cases/one/head/input.js"}, {"unrelated.ts", "other.ts"}, {"src/calc.ts", "gone.ts"}} {
+		m.Patterns.Together = append(m.Patterns.Together, codemap.EditedPair{
+			File: codemap.EditedPath{Path: names[0], Edits: 5}, Other: codemap.EditedPath{Path: names[1], Edits: 4, Test: true}, Shared: 4})
+	}
+	for _, restricted := range []bool{true, false} {
+		out := Outcome{Base: base, Head: head, Map: m, Restricted: restricted}
+		cfg := Config{FileOnly: true, Models: []string{"heimdallm/example/a"}, FixturePaths: []string{"cases/*/head/**"}}.forReview(&out)
+		cfg.live.scope(diff, []changes.Diff{d})
+		text, err := cfg.buildEvidence(t.Context(), dir, base, head, d, &out)
+		if err != nil || strings.Contains(text, "submitOrderAndExpectReceipt") || out.Sources.Together != 0 {
+			t.Fatal("inadmissible neighbor selected", err)
+		}
+		// Model a different commit that changed only the subject file.
+		original := maps.Clone(current)
+		original["src/calc.ts"] = before["src/calc.ts"]
+		dir2, a, b := replayHistory(t, original, current)
+		full, e := changes.ReadReview(t.Context(), dir2, a, b)
+		if e != nil || len(full.Pieces) != 1 {
+			t.Fatal(e)
+		}
+		m2 := *m
+		m2.Base, m2.Head = a, b
+		out = Outcome{Base: a, Head: b, Map: &m2, Restricted: restricted}
+		cfg = Config{FileOnly: true, Models: []string{"heimdallm/example/a"}, FixturePaths: []string{"cases/*/head/**"}}.forReview(&out)
+		cfg.live.scope(full, full.Pieces)
+		text, err = cfg.buildEvidence(t.Context(), dir2, a, b, full.Pieces[0], &out)
+		if err != nil || !strings.Contains(text, "submitOrderAndExpectReceipt") || out.Sources == nil || out.Sources.Together != 1 ||
+			out.Sources.Tests != 1 || out.Sources.EarlierEnabled || out.Sources.Earlier != 0 {
+			t.Fatal("missing current test or incorrect counts", out.Sources, err)
+		}
+		for _, bad := range []string{"previousReceiptVersion", "fixtureUnavailable", "notThisPass", "gone.ts", "unrelated.ts", "compared", "shared edits"} {
+			if strings.Contains(text, bad) {
+				t.Fatal("unrelated context", bad)
+			}
+		}
+	}
+}

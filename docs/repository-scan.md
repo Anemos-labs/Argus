@@ -23,6 +23,35 @@ The cart test depends on a file that uses the price calculation. Open the links 
 
 Argus follows static imports and symbol uses. It chooses one shortest route per dependent across your selection, even if several selected files share a test. A selected test also appears in the plan. A **caller** here means a file that depends on another file. The scan cannot establish that a particular function runs.
 
+## Find files that change together
+
+Open **Often edited**, select a file, then choose **View plan**. For
+example, a browser test may have changed in four of the last five edits
+to the checkout page. Look for it under **Often changed together** even
+if there is no import route. Check what the test actually exercises.
+Select **Add to plan** to include the file and find any further callers.
+If a route already reaches a file, you see that route only.
+The download keeps `historySuggestions` separate from `candidateTests`.
+
+Argus compares up to 64 commits with their first parent. A merge counts
+once. The root commit has no parent to compare. Changes to more than 32
+paths are skipped, including formatting sweeps. Counting stops when the
+file was created or replaced with a different type. Renames start over.
+
+- A file needs at least three edits. The bar compares its count with
+  the most frequently edited file in this view.
+- A pair needs at least three shared edits, at least half the edits to
+  the file in question and a quarter of the edits to the other file.
+  This reduces suggestions for files that change on almost every commit.
+- A scan lists up to 24 frequent files and 24 pairs. A single change
+  gets up to eight suggestions, at most three per edited file.
+
+**No history view?** A standalone map refresh fetches one revision.
+A PR review can add aggregate counts to the saved index for that exact
+base. Small projects, shallow clones and resource limits can also leave
+no matches. Run [`argus scan`](local-check.md) in a checkout with history
+to check locally. This feature never runs an extra fetch.
+
 ## Find maintenance work
 
 | View | What makes an entry appear | Next step |
@@ -31,6 +60,7 @@ Argus follows static imports and symbol uses. It chooses one shortest route per 
 | **Check tests** | At least three direct callers outside tests and no visible test within three links by default | Adjust both limits. Look for external or indirect tests before deciding to write one. |
 | **Import loops** | Two or more non-test files can all reach one another through imports | Follow the example loop. Review the full group before moving a shared dependency. |
 | **Identical files** | Two or more non-test files of at least 256 bytes have identical Git contents | Check whether they should change together. Independent copies can be intentional. |
+| **Often edited** | Repeated changes on the saved branch | Review files that change together, especially tests outside the import graph. |
 
 Each loop group shows a single route, which can be shorter than the group. Searching a group filters its member list and preserves the route for context. **Download JSON** includes the full example route and membership even when the page shows a shortened preview.
 

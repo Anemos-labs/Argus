@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/anemos-labs/argus/internal/review"
 	"io/fs"
 	"path/filepath"
 	"strings"
+
+	"github.com/anemos-labs/argus/internal/review"
 )
 
 // Scope determines exactly which trees are compared. Base and Scan use
@@ -31,6 +32,7 @@ type Request struct {
 }
 
 type snapshot struct {
+	source             git
 	private            git
 	filtered           int
 	head, base, target string
@@ -198,14 +200,14 @@ func capture(ctx context.Context, req Request, dir string) (snapshot, error) {
 	if err != nil {
 		return snapshot{}, err
 	}
-	s := snapshot{private: dst, head: head, base: head, target: head}
+	s := snapshot{source: src, private: dst, head: head, base: head, target: head}
 	if req.Scope == FollowUp {
 		// Work from the reviewed commit itself. A fork point after a
 		// rebase may contain different lines under the same path.
 		if head == "" || len(req.Plan.Head) != len(head) {
 			return snapshot{}, errPlanBase
 		}
-		if _, err := dst.run(ctx, nil, 128, "merge-base", "--is-ancestor", req.Plan.Head, head); err != nil {
+		if _, err := src.run(ctx, nil, 128, "merge-base", "--is-ancestor", req.Plan.Head, head); err != nil {
 			return snapshot{}, errPlanBase
 		}
 		s.base = req.Plan.Head

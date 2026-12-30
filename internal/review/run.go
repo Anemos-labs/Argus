@@ -359,6 +359,8 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if pr != nil {
 		// Keep the default branch's reusable index separate from other targets.
 		req.Base, req.Head, req.MergeBase = pr.Base.SHA, pr.Head.SHA, mergeBase
+		req.RecentChanges = true
+		req.ExcludePattern = func(p string) bool { return IsFixturePath(rn.Cfg.FixturePaths, p) }
 		if pr.Base.Ref != repo.DefaultBranch {
 			req.CacheDir = filepath.Join(dir, "target-cache")
 		}
