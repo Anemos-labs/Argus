@@ -55,6 +55,8 @@ function checklist(data,rows,group,viewed) {
     for (const g of file.departed||[]) lines.push('    Left group · '+checkNames[g.kind]);
     for (const c of file.checks) lines.push('    '+(c.status?scanStatus[c.status]+' · ':'')+c.message);
     if (file.measurement) lines.push(...coverageChecklist(file.measurement));
+    for (const item of file.recordedTests||[]) lines.push('    Recorded test · '+item.path+' · '+hitSummary(item.hit));
+    for (const item of file.reached||[]) lines.push('    Reached · '+item.path+' · '+hitSummary(item.hit));
     if (file.passes && (r.review.parallelPasses>1 || file.passes[0].reason)) {
       for (const pass of file.passes) lines.push('    Estimated '+pass.label.toLowerCase()+' · '+excerptStatus(pass));
       const across=file.relatedEdits?.filter(link=>link.across).length;
@@ -104,7 +106,7 @@ function openReport(data) {
   remaining.checked=false;
   const singular={findings:'Plan file',all:'Indexed file',edited:'Changed file',shared:'Shared file',
     branch:'Affected file',lost:'Lost test link',gained:'Gained test link',
-    tests:scan?'Test file':'Test to try',callers:'Caller'};
+    tests:scan?'Test file':r.coverage?.testReports || r.testPlan?.viaEmbed?.length?'Static suggestion':'Test to try',callers:'Caller'};
   const keyGroups=r.comparison?['branch','lost','gained','all']:scan?['all','checks','shared','tests']:
     r.followUp?['findings','edited','tests','callers']:['edited','checks','tests','callers'];
   function choose(id) {
@@ -156,6 +158,7 @@ function openReport(data) {
       b.title=f.path;
       if (index===i) b.setAttribute('aria-current','true');
       if (flag) b.append(element('span',done?'mark done':'mark',flag));
+      else if (group.value==='observed') b.append(element('small','',amount(f.reached.length,'file')));
       else if (f.pick) b.append(element('small','pick-label','#'+f.pick.rank));
       else if (scan && f.source?.consumers) b.append(element('small','',amount(f.source.consumers,'caller')));
       list.append(b);
@@ -235,7 +238,11 @@ function openReport(data) {
   }
   function update(requested,focus) {
     const text=find.value.trim().toLowerCase();
-    rows=active().rows.filter(f=>f.key.includes(text) && (!remaining.checked || !viewed.has(f)));
+    const observed=group.value==='observed';
+    find.placeholder=observed?'Filter by test or source path':'Filter paths';
+    find.setAttribute('aria-label',find.placeholder);
+    rows=active().rows.filter(f=>(!remaining.checked || !viewed.has(f)) &&
+      (f.key.includes(text) || observed && f.reached.some(item=>files.get(item.path).key.includes(text))));
     select(requested?rows.indexOf(requested):0,focus);
   }
   function filter() {

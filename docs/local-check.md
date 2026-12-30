@@ -32,7 +32,9 @@ outside Git stay out of scope. A local branch or commit works in place of
 
 If you have test results for the selected snapshot, add
 `--coverage coverage.xml` to either command. [Import test coverage](test-coverage.md)
-explains how to combine LCOV, Cobertura and Go reports and inspect missed lines.
+explains how to combine LCOV, Cobertura, coverage.py JSON and Go reports.
+To find [tests that reached an edit](test-coverage.md#which-tests-reached-my-edits),
+use a report with pytest-cov contexts or a separate report per test file.
 
 ## Choose tests to run first
 
@@ -82,12 +84,16 @@ doesn't predict failures, runtimes or the smallest possible set. After
 100,000 link visits Argus keeps a nearest test per file and flags the
 limited search for alternatives.
 
-In an [offline report](#open-an-offline-report), choose **View test order**
-or select **Tests to run first** in the file picker. Open a test to follow
-its links, then **Save checklist** for a copy in that order. **Tests to try**
-keeps the other candidates. **No nearby test** shows unmatched paths.
-The summary stays hidden for a single match with no alternatives or a
-change entirely outside the map.
+In an [offline report](#open-an-offline-report), choose **View test order**.
+Open a test to follow its links, then **Save checklist** for a copy in that
+order. The file picker keeps all candidates. **No nearby static test** shows
+unmatched paths. The order panel usually stays hidden for a single match
+with no alternatives or a change entirely outside the map.
+
+**Go embed only** means every mapped test path passes through Go's
+compile-time packaging step. For example, a Go test may load a script
+without running it. Look under **Recorded tests** for browser tests
+that reached the script, if your results identify them.
 
 ## Find where to add tests
 

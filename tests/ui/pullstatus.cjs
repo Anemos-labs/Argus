@@ -368,3 +368,45 @@ test('Open PRs stops on session expiry without displaying partial results to a n
   assert.equal(await page.getByText('Update delivery estimates').count(),0);
   assert.equal(lists(calls).length,2);
 });
+
+test('Open PRs clears filters and reports when project or GitHub access becomes unavailable',async t=>{
+  const state=fixture();
+  const {page,calls}=await session(t,{state,respond:()=>({json:{partial:false,pulls:[openPull(9)]}})});
+  await link(page,'Open PRs').click();
+  await page.getByText('2 PRs',{exact:true}).waitFor();
+  const search=page.getByLabel('Search open PRs');
+  await search.fill('missing');
+  await heading(page,'No matching PRs').waitFor();
+  await role(page,'Clear filters').click();
+  assert.equal(await search.inputValue(),'');
+  assert.equal(await search.evaluate(node=>node===document.activeElement),true);
+  assert.equal(await page.locator('.pull-queue-row').count(),2);
+  for (const p of state.projects) p.enabled=false;
+  await page.locator('#refresh').click();
+  await heading(page,'No enabled projects').waitFor();
+  state.system.github=false;
+  await page.locator('#refresh').click();
+  await heading(page,'GitHub unavailable').waitFor();
+  assert.equal(await page.locator('.pull-queue-row').count(),0);
+  assert.equal(lists(calls).length,2);
+});
+
+test('Open PRs discards a late response when a background refresh defers drawing new project settings',async t=>{
+  let release;
+  const state=fixture();
+  const {page,calls}=await session(t,{state,respond:({target})=>{
+    if (target.endsWith('/pulls')) return new Promise(resolve=>{
+      release=()=>resolve({json:{partial:false,pulls:[openPull(70)]}});
+    });
+  }});
+  await Promise.all([page.waitForRequest(/p1\/pulls$/),link(page,'Open PRs').click()]);
+  await page.getByLabel('Search open PRs').fill('delivery');
+  state.projects[0].policyRevision='new-settings';
+  await Promise.all([page.waitForResponse(/\/api\/state$/),
+    page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))]);
+  await page.waitForFunction(()=>!document.querySelector('#refresh').hasAttribute('aria-busy'));
+  release();
+  await page.getByText(/Project access changed/).waitFor();
+  assert.equal(await page.locator('.pull-queue-row').count(),0);
+  assert.equal(lists(calls).length,1);
+});

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/anemos-labs/argus/internal/review"
+	"github.com/anemos-labs/argus/internal/testcoverage"
 )
 
 // Scope determines exactly which trees are compared. Base and Scan use
@@ -29,7 +30,7 @@ type Request struct {
 	Scope    Scope
 	Ref      string
 	Plan     *review.FixPlan
-	Coverage []string
+	Coverage []testcoverage.Input
 	// TestsOnly skips optional history and review context for checks.
 	// Whole scans need the history to order test priorities.
 	TestsOnly bool

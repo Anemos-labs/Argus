@@ -26,7 +26,7 @@ function flagFor(f,done) {
   if (f.departed) return 'Left group';
   if (f.missed) return 'Missed';
   if (f.measurement?.state==='out_of_range') return 'Out of range';
-  const flag={check_tests:'No test link',test_link_lost:'Lost test link',shared_path:'Shared',removed_test:'Removed',
+  const flag={check_tests:'No static link',test_link_lost:'Lost test link',shared_path:'Shared',removed_test:'Removed',
     lost_import:'Import',import_cycle:'Loop',identical_files:'Copy'};
   if (f.checks.length) return flag[f.checks[0].kind] || 'Check';
   return '';
@@ -137,7 +137,8 @@ function details(parent,f,model,data,visit,selection) {
 
   const roles=[];
   if (f.changed) roles.push(f.source.deleted?'Removed file':'Changed file');
-  if (f.source?.test || f.role==='tests') roles.push('Test');
+  if (f.reached) roles.push('Recorded test');
+  else if (f.source?.test || f.role==='tests') roles.push('Test');
   if (f.role==='callers') roles.push('Caller');
   if (f.findings.length) roles.push('Fix plan');
   if (f.testRank) roles.push('Test priority '+f.testRank+' of '+r.testPriorities.length);
@@ -149,7 +150,7 @@ function details(parent,f,model,data,visit,selection) {
     const facts=[amount(src.consumers||0,'non-test caller')];
     if (model.scan) facts.push(amount(src.dependencies,'dependency','dependencies'));
     if (f.testRank && f.edits) facts.push(amount(f.edits,'recent edit'));
-    if (!src.test) facts.push(src.testDistance===1?'Direct test link':src.testDistance?
+    if (!src.test) facts.push(f.viaEmbed?'Go embed only':src.testDistance===1?'Direct test link':src.testDistance?
       'Nearest test is '+amount(src.testDistance,'link')+' away':'No static test link');
     parent.append(element('p','',(src.deleted?'Before removal · ':'')+facts.join('  ·  ')));
   } else if (src && !f.testGap) {
@@ -175,6 +176,9 @@ function details(parent,f,model,data,visit,selection) {
   }
   comparisonDetails(f,model,block,route);
   if (f.measurement) coverageDetail(f.measurement,block);
+  const observed=item=>element('div','line-item',path(item.path),element('small','',hitSummary(item.hit)));
+  if (f.recordedTests) pathList('Tests that reached this code',f.recordedTests,observed);
+  if (f.reached) pathList(model.scan?'Files reached':'Edited files reached',f.reached,observed);
   passDetails(f,model,block,visit,selection);
   if (f.checks.length) {
     const section=block('What to check');
@@ -199,7 +203,8 @@ function details(parent,f,model,data,visit,selection) {
     if (paths.length) block('Nearest test path',route(paths),
       element('small','','Run the test to check this behavior. A link alone cannot show coverage.'));
   }
-  links(model.scan?'Direct tests':'Tests to try',f.tests);
+  if (f.viaEmbed && !f.testRank) parent.append(element('p','',embedAdvice));
+  links(model.scan?'Direct tests':f.recordedTests || f.viaEmbed?'Static test links':'Tests to try',f.tests);
   links(model.scan?'Direct callers':'Callers to inspect',f.callers);
   pathList('Dependencies',f.dependencies,path);
 

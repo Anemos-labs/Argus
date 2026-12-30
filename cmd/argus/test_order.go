@@ -23,8 +23,19 @@ func testOrder(b *strings.Builder, r localcheck.Report, full bool) {
 	}
 
 	picked := make(map[string]bool, len(plan.First))
+	embedded := make(map[string]bool)
+	for _, path := range plan.ViaEmbed {
+		embedded[path] = true
+	}
 	if len(plan.First) > 0 {
-		fmt.Fprintf(b, "\nTests to run first (%d of %d)\n", len(plan.First), len(r.Tests))
+		title := "Tests to run first"
+		if r.Coverage != nil && r.Coverage.TestReports > 0 || len(embedded) > 0 {
+			title = "Static test suggestions"
+		}
+		fmt.Fprintf(b, "\n%s (%d of %d)\n", title, len(plan.First), len(r.Tests))
+		if len(embedded) > 0 {
+			fmt.Fprintf(b, "  %s linked only through Go embedding. Check runtime behavior separately.\n", count(len(embedded), "file"))
+		}
 		for i, test := range plan.First {
 			picked[test.Path] = true
 			if !full && i >= rows {
@@ -49,7 +60,11 @@ func testOrder(b *strings.Builder, r localcheck.Report, full bool) {
 				if len(route) < 2 {
 					continue
 				}
-				fmt.Fprintf(b, "     %s\n", strings.Join(route, " → "))
+				suffix := ""
+				if embedded[route[len(route)-1]] {
+					suffix = "  ·  Go embed"
+				}
+				fmt.Fprintf(b, "     %s%s\n", strings.Join(route, " → "), suffix)
 				if !full {
 					break
 				}
@@ -72,7 +87,7 @@ func testOrder(b *strings.Builder, r localcheck.Report, full bool) {
 	}
 	impacts(b, label, other, full)
 	if n := len(plan.Unlinked); n > 0 {
-		fmt.Fprintf(b, "\nNo current test within %d links for %s. Check manually.\n", r.Depth, count(n, "path"))
+		fmt.Fprintf(b, "\nNo static test path within %d links for %s. Check manually.\n", r.Depth, count(n, "path"))
 		if full {
 			for _, gap := range plan.Unlinked {
 				reason := "No static test link"

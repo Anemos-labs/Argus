@@ -32,6 +32,13 @@
 .scan-coverage {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:2px var(--pad) 10px}
 .scan-coverage small {flex:1 1 270px;color:var(--soft);line-height:1.5}
 .scan-coverage small:empty {display:none}
+.scan-hits {font-size:12.5px;color:var(--soft);overflow-wrap:anywhere}
+.scan-hits summary {width:fit-content;max-width:100%;padding:5px 0;color:var(--mint);cursor:pointer}
+.scan-hit-list {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:7px 0}
+.scan-hit-list .scan-pair {display:flex;flex-wrap:wrap;align-items:center;gap:0 18px;border-color:var(--mint)}
+.scan-hit-list a {display:inline-block;min-height:26px;padding:3px 0}
+.scan-hit-list .inline {gap:4px 12px;font-size:13px}
+.scan-hit-list .text-link {color:var(--blue)}
 .scan-missed {color:var(--gold);flex-wrap:wrap;font-size:13px;gap:10px}
 .scan-priority .scan-record {gap:7px}
 .scan-priority .scan-pair {overflow-wrap:anywhere}

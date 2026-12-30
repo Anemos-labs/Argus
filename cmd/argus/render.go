@@ -270,6 +270,7 @@ func renderText(r localcheck.Report, testsOnly bool) string {
 				b.WriteString("\nReview evidence is incomplete. Run the same check without --tests to inspect the gaps.\n")
 			}
 			measurements(&b, r.Coverage, false)
+			testExecutions(&b, r.Coverage, false, true)
 			testOrder(&b, r, true)
 			return b.String()
 		}
@@ -278,6 +279,7 @@ func renderText(r localcheck.Report, testsOnly bool) string {
 		fmt.Fprintf(&b, "  ·  %s  ·  %s\n", count(r.Map.Files, "file"), count(r.Map.Tests, "test file"))
 		if testsOnly {
 			measurementTotals(&b, r.Coverage, true)
+			testExecutions(&b, r.Coverage, true, true)
 			testPriorities(&b, r, true)
 			return b.String()
 		}
@@ -288,6 +290,7 @@ func renderText(r localcheck.Report, testsOnly bool) string {
 		checks = branchChecks(&b, r)
 	}
 	measurements(&b, r.Coverage, r.Scope == localcheck.Scan)
+	testExecutions(&b, r.Coverage, r.Scope == localcheck.Scan, false)
 	if len(checks) > 0 {
 		fmt.Fprintf(&b, "\nWhat to check (%d)\n", len(checks))
 		for _, c := range checks[:min(rows, len(checks))] {

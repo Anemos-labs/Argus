@@ -40,6 +40,8 @@ func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 		{"check", "--html"}, {"check", "--html", "--staged"}, {"scan", "--html", "-", "--json"}, {"check", "--html="},
 		{"check", "--html", "one.html", "--html", "two.html"},
 		{"check", "--coverage"}, {"scan", "--coverage="}, {"check", "--coverage", "--html", "new.html"},
+		{"scan", "--test-coverage"}, {"scan", "--test-coverage="}, {"check", "--test-coverage", "test.py"},
+		{"check", "--test-coverage", "=file.info"}, {"check", "--test-coverage", "test.py="},
 		{"demo", "--json"}, {"demo", "--port", "9999"}, {"demo", "anything"},
 		{"scan", "--tests", "--json"}, {"scan", "--tests", "--html", "-"}, {"check", "--tests", "--json"}, {"check", "--tests", "--html", "-"},
 	} {
@@ -47,6 +49,17 @@ func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 		if out := invoke(t, dir, 2, args...); strings.Contains(out, dir) {
 			t.Fatal("private path in error")
 		}
+	}
+	for _, args := range [][]string{
+		{"check", "--test-coverage=private-test.py"},
+		{"scan", "--coverage", "one", "--test-coverage", "--json"},
+	} {
+		if out := invoke(t, t.TempDir(), 2, args...); strings.Contains(out, "private") || !strings.Contains(out, "--test-coverage") {
+			t.Fatal("expected guidance for the missing test and report")
+		}
+	}
+	if out := invoke(t, t.TempDir(), 2, "check", "--test-coverage", "test.py=a", "--coverage"); !strings.Contains(out, "--coverage") {
+		t.Fatal("named the wrong option")
 	}
 }
 
@@ -111,6 +124,19 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	}
 	write("price.ts", "export const amount = 4;\n")
 	write("local.xml", `<coverage><packages><package><classes><class filename="price.ts"><lines><line number="1" hits="1"/></lines></class></classes></package></packages></coverage>`)
+	write("only.info", "TN:private-run\nSF:price.ts\nDA:1,1\nend_of_record\n")
+	observed := invoke(t, dir, 0, "check", "--tests", "--test-coverage", "cart.test.ts=local.xml", "--test-coverage", "cart.test.ts=only.info")
+	for _, text := range []string{"Tests that reached edits (1)", "cart.test.ts  ·  1 file", "price.ts:1  ·  1 line", "Static test suggestions"} {
+		if !strings.Contains(observed, text) || strings.Contains(observed, "private-run") {
+			t.Fatal("missing test measurements or exposed report metadata", observed)
+		}
+	}
+	if out := invoke(t, dir, 0, "scan", "--tests", "--test-coverage", "cart.test.ts=only.info"); !strings.Contains(out, "Tests with recorded hits (1)") {
+		t.Fatal(out)
+	}
+	if out := invoke(t, dir, 2, "check", "--test-coverage", "private.ts=only.info"); strings.Contains(out, "private") || !strings.Contains(out, "tracked test") {
+		t.Fatal(out)
+	}
 	missed := invoke(t, dir, 0, "check", "--coverage", "local.info", "--fail-on-gaps")
 	if !strings.Contains(missed, "0 hit  ·  1 missed") || !strings.Contains(missed, "price.ts  ·  Missed line 1") {
 		t.Fatal(missed)

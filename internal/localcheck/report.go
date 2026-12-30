@@ -60,8 +60,9 @@ type Change struct {
 	Mapped  bool   `json:"mapped,omitempty"`
 	// As in ScanFile, zero means no known route or a test itself. For a
 	// deletion these counts describe the file before the change.
-	TestDistance int `json:"testDistance,omitempty"`
-	Consumers    int `json:"consumers,omitempty"`
+	TestDistance int  `json:"testDistance,omitempty"`
+	TestViaEmbed bool `json:"testViaEmbed,omitempty"`
+	Consumers    int  `json:"consumers,omitempty"`
 	// One current route per eligible edit. A single test can exercise
 	// several edits even though Report.Tests lists each test just once.
 	TestRoute []string `json:"testRoute,omitempty"`
