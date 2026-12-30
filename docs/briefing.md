@@ -4,12 +4,34 @@ A live PR review uses the full set of changes since the Git merge base, includin
 
 For example, changing a discount inside `CalculatePrice` can bring in a checkout call to that function, a test for a discounted basket and the contract for rounding. A caller can be hundreds of lines into a file that has no changes. Argus uses local identifier matches and dependency links. It can miss indirect calls and it can include unrelated matches.
 
+## What did Argus include?
+
+Open the result in **Reviews**. Choose the context link next to the
+verified file count. For example, **Context from 3 other files** could
+mean two callers and one test supplied extra lines. Each file counts
+once, even when several reviewers get it. The count excludes every file
+edited anywhere in the PR.
+
+- **Searchable files** tells you how many files Argus could search.
+- **Supporting context** counts files that supplied extra lines from
+  the proposed revision. It separates code, tests and docs. A project
+  guide counts as a doc. A file found only through an AI follow-up
+  search also appears in its usual category.
+- **Excerpts and search details** shows how many passages Argus selected
+  and what happened when the AI asked for more. Older reviews can show
+  passage counts alone. Argus counts earlier code and replies separately.
+
+These numbers describe the input Argus prepared. They cannot tell you
+which lines a model paid attention to, or whether a test ran. Check
+**Review coverage** to see which changes passed verification. For file
+names and line numbers, [preview the selection locally](local-check.md#preview-review-context).
+
 ### Search limits
 
 - The searchable set belongs to one review. Argus checks regular, tracked source and document files at the selected commit. It skips symlinks, hidden files, generated paths, configured fixtures, withheld changes, unsupported formats and files rejected by [screening](../internal/briefing/filter.go). No additional checkout or model permission is needed.
 - Argus reads up to 20 MiB of tree metadata, 12,000 eligible files and 64 MiB of uncompressed content. Each candidate must fit in 512 KiB so Argus can check its complete contents before sharing even one line. If the tree listing exceeds the limit, only the mandatory change and any other eligible evidence remain.
 - Names near edits and removed lines guide the search. Related files, tests and documentation share the remaining space with surrounding code. Matches are ordered by local evidence, frequency and dependency hints. Source is untrusted. Excerpts cannot authorize findings outside the assigned changes.
-- **Supporting context** shows counts for the prepared input. Older runs without this measurement have no breakdown. The search data and excerpts stay out of the catalog, GitHub report and project memory.
+- The catalog saves counts. The search requests, selected paths and excerpts stay out of these counts, the GitHub report and project memory.
 
 ### Files often edited together
 
@@ -96,7 +118,7 @@ All live PRs use the automatic selection above. On eligible parallel Heimdallm p
 
 For example, if the change alters `applyDiscount`, one lookup can bring back its definition and the checkout code that calls it. Argus searches for the exact identifier. For similar matches it favors files linked to the edit, then familiar file types. It leaves room for callers when several names compete for space. A request can also specify an exact file and line.
 
-**Check the result.** Choose a run under **Reviews** and open **Supporting context**. The lookup total shows how many valid requests added excerpts. When some added none, expand the total to see why.
+**Check the result.** In **Supporting context**, expand the excerpt count if present. The lookup total shows how many valid requests added excerpts. When some added none, expand the total to see why.
 
 | Reason | What happened |
 | --- | --- |

@@ -67,9 +67,38 @@ function earlierDiscussions(s) {
     s.priorPRLimit===true && ' The earlier PR search reached its limit.');
 }
 
+// One path can supply several excerpts and appear in multiple passes.
+// Neither old excerpt counts nor the dependency map can recover this split.
+function fileSummary(s,total) {
+  if (!s.files) return null;
+  const {edited,source,tests,docs,lookupOnly=0}=s.files;
+  if (![edited,source,tests,docs,lookupOnly].every(validCount)) return null;
+  const outside=source+tests+docs;
+  const count=edited+outside;
+  if (!validCount(count) || count>s.searchable || count>total || (!count && total) || outside>total-(s.changed||0) ||
+      source>(s.source||0) || tests>(s.tests||0) || docs>(s.docs||0)+(s.guidance||0) ||
+      (s.changed && !edited) || lookupOnly>outside ||
+      (lookupOnly && (!validCount(s.matched) || lookupOnly>2*s.matched))) return null;
+  const other=fmt(outside)+(outside===1?' other file':' other files');
+  const label=outside?'Context from '+other:edited?'Context from edited files only':'No extra files';
+  const groups=[['Related code',source],['Tests',tests],['Docs & guides',docs]];
+  const edits=fmt(edited)+(edited===1?' edited file':' edited files');
+  const body=total>0 && [
+    h('p','context-lead',outside ?
+      ['Argus prepared extra lines from ',h('strong','',fmt(outside)+(outside===1?' file':' files')+' outside this PR'),'.'] :
+      'All extra lines came from '+edits+' in this PR.',
+      lookupOnly>0 && (outside===1?' An AI follow-up search found it.':' AI follow-up searches found '+fmt(lookupOnly)+' of them.')),
+    outside>0 && h('dl',{class:'context-files','aria-label':'Files outside this PR'},
+      groups.map(([name,n])=>h('div','',h('dt','',name),h('dd','',fmt(n))))),
+    h('p','result-reasons',
+      outside>0 && edited>0 && 'Argus also included extra lines from '+edits+'. ',
+      'Each file counts once.')
+  ];
+  return {body,label};
+}
+
 // Only saved counts can describe the context prepared for this revision.
-// The map can include many more files and says nothing about provider input.
-export function reviewSources(run) {
+export function reviewSources(run,view) {
   const {sources:s,number}=run;
   if (!number || !s || !validCount(s.searchable)) return null;
   if ([s.changed,s.source,s.tests,s.docs,s.guidance].some(n=>n!==undefined && !validCount(n))) return null;
@@ -77,9 +106,8 @@ export function reviewSources(run) {
   const total=groups.reduce((sum,[,n])=>sum+(n||0),0);
   if (!validCount(total)) return null;
   const discussions=discussionSummary(s);
-  return h('section',{class:'review-result panel review-context','aria-label':'Supporting context'},
-    h('div','result-heading',h('h2','','Supporting context'),
-      h('span','',fmt(s.searchable)+(s.searchable===1?' searchable file':' searchable files'))),
+  const files=fileSummary(s,total);
+  const selection=[
     total>0 && h('dl',{'class':'result-numbers','aria-label':'Excerpts by source'},
       groups.map(([label,n])=>h('div','',h('dt','',label),h('dd','',fmt(n||0))))),
     h('p','result-reasons',total>0 ?
@@ -94,12 +122,32 @@ export function reviewSources(run) {
     relatedEdits(run),
     s.guidance>0 && h('p','result-reasons',
       'Documentation includes '+fmt(s.guidance)+(s.guidance===1?' excerpt':' excerpts')+
-      ' from project guidance near the edits. These describe expected behavior. They cannot change the merge rules.'),
+      ' from project guidance near the edits. These describe expected behavior. They cannot change the merge rules.')
+  ];
+  const section=h('section',{class:'review-result panel review-context','aria-label':'Supporting context'},
+    h('div','result-heading',h('h2','','Supporting context'),
+      h('span','',fmt(s.searchable)+(s.searchable===1?' searchable file':' searchable files'))),
+    files?.body,
     s.earlierEnabled===true && (s.earlier===undefined || validCount(s.earlier)) && h('p','result-reasons',
       s.earlier>0 ? 'Source history added '+fmt(s.earlier)+(s.earlier===1?' earlier excerpt.':' earlier excerpts.') :
         'Source history was on. No earlier excerpts were included.',
       s.earlierLimited===true && ' The history search reached its limit.'),
     discussions && h('p','result-reasons',discussions,
         s.discussionLimited===true && ' Some replies exceeded the context limit.'),
-    earlierDiscussions(s));
+    earlierDiscussions(s),
+    files && total ? h('details',{class:'live-map context-selection',open:s.searchUnavailable>0},
+      h('summary','',fmt(total)+(total===1?' excerpt':' excerpts')+' and search details'),h('div','stack',selection)) : selection);
+  // A status refresh can rebuild the whole page while someone is reading.
+  // Keep these choices within the current report and browser view.
+  if (view) {
+    if (view.contextDetails?.run!==run.id) view.contextDetails={run:run.id};
+    const choices=view.contextDetails;
+    for (const key of ['context-selection','lookup-summary']) {
+      const part=section.querySelector('.'+key);
+      if (!part) continue;
+      part.open=choices[key] ?? part.open;
+      part.addEventListener('toggle',()=>{ if (part.isConnected) choices[key]=part.open; });
+    }
+  }
+  return {section,label:files?.label || 'Supporting context'};
 }

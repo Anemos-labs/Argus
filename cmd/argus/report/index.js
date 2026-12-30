@@ -115,7 +115,9 @@ function indexReport(report) {
     if (report.testPlan?.unlinked.length) group('unlinked','No nearby static test',report.testPlan.unlinked.map(g=>files.get(g.path)));
     group('callers','Callers',report.callers.map(i=>files.get(i.path)));
     group('gaps','Review gaps',all.filter(f=>f.gaps.length));
-    group('context','Review input',all.filter(f=>f.context.length));
+    const preview=all.filter(f=>f.context.length);
+    group('context','Review input',preview);
+    group('outside','Context outside edits',preview.filter(f=>!f.changed));
   }
   group('pairs','Edited together',all.filter(f=>f.pairs.length));
   if (scan) group('often','Often edited',all.filter(f=>f.edits).sort((a,b)=>b.edits-a.edits||order(a,b)));

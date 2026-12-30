@@ -44,7 +44,9 @@ Use a [live installation](docs/isolation.md#live-review), connect a [provider](d
 
 ## How a review works
 
-Argus compares the whole PR against its merge base. The service selects relevant code, tests and documentation. Reviewers work in empty, isolated workspaces. They receive screened evidence through the configured provider. Public PRs, forks, bots and unverifiable origins need manual approval for each revision.
+Argus reviews the combined changes across all commits in the PR. It looks for related code, tests and docs in the proposed version of the repository. Each AI reviewer works in isolation with the changes and selected excerpts. Public PRs, forks, bots and unverifiable origins need approval to start each revision.
+
+Open a result under **Reviews** to see [how many other files supplied extra lines](docs/briefing.md#what-did-argus-include). For a local preview with file names and line numbers, run [`argus check --html review.html`](docs/local-check.md#preview-review-context).
 
 <a name="will-argus-remember-a-developers-explanation"></a>
 

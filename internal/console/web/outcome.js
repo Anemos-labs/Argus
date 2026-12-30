@@ -161,7 +161,7 @@ export function reviewOutcome(run,newer,sections,view) {
       measured && jump(sections.omissions || sections.coverage || sections.details,'activity',
         (c.paths===1 ? c.verified===1?'1 file verified':'1 file unverified' : fmt(c.verified)+' of '+fmt(c.paths)+' paths verified')+
         (sections.omissions?' · View gaps':'')),
-      jump(sections.sources,'file','Supporting context'),
+      jump(sections.sources,'file',sections.sourceLabel),
       jump(sections.details,'clock','Run details and usage')),
     compareChecks(run,view));
 }

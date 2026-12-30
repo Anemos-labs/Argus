@@ -4,11 +4,13 @@ function indexPasses(report,files,groups,all) {
   const plan=report.review?.groups;
   if (!plan?.passes?.length) return [];
   const edits=report.changes.map(change=>files.get(change.path));
-  const samples=new Map(report.review.context?.passes?.map(p=>[p.number,p.excerpts.length]));
+  const samples=new Map(report.review.context?.passes?.map(p=>[p.number,p.excerpts]));
   const passes=plan.passes.map((p,i)=>{
     const n=i+1;
     const rows=p.changes.map(index=>edits[index]);
-    const group={id:'pass-'+n,label:'Pass '+n,rows,n,reason:p.noExcerpts,samples:samples.get(n)};
+    const excerpts=samples.get(n);
+    const group={id:'pass-'+n,label:'Pass '+n,rows,n,reason:p.noExcerpts,samples:excerpts?.length,
+      outside:excerpts?.filter(e=>!files.get(e.path).changed) || []};
     for (const file of rows) (file.passes??=[]).push(group);
     if (plan.passes.length>1) groups.set(group.id,group);
     return group;
@@ -33,10 +35,14 @@ function excerptStatus(pass) {
 
 function passOverview(parent,report,model,choose) {
   const {passes}=model;
-  if (!passes.length || passes.length===1 && !passes[0].reason) return;
+  if (!passes.length) return;
+  const grouped=passes.length>1 || passes[0].reason;
+  const outside=model.groups.get('outside').rows.length;
+  if (!grouped && !outside) return;
   const {across,limited,links}=report.review.groups;
-  const heading=element('summary','',element('strong','','Review groups'),
-    element('span','',amount(passes.length,'pass','passes')+(across?' · '+amount(across,'link')+' across passes':'')));
+  const extra=amount(outside,'file')+' outside your edits';
+  const heading=element('summary','',element('strong','',grouped?'Review groups':'Context preview'),
+    element('span','',grouped?amount(passes.length,'pass','passes')+(across?' · '+amount(across,'link')+' across passes':''):extra));
   const body=element('div','pass-overview');
   parent.hidden=false;
   parent.append(heading,body);
@@ -46,7 +52,19 @@ function passOverview(parent,report,model,choose) {
     group.focus({preventScroll:true});
     group.scrollIntoView({block:'nearest'});
   }
-  body.append(element('p','','A pass is a set of edits reviewers read together. This estimate uses the changes eligible for parallel review. Live settings, the code map and retries can change it.'));
+  if (outside) {
+    const sample=report.review.context;
+    const f=sample.files;
+    const summary=f && f.source+f.tests+f.docs===outside ?
+      'Code '+f.source+' · Tests '+f.tests+' · Docs and guides '+f.docs:'';
+    body.append(element('div','pass-summary',
+      element('small','',grouped && summary?extra+' · '+summary:summary||extra),button('Show other files',()=>show('outside'),'text')));
+    const partial=sample.passes.length<passes.length;
+    body.append(element('p','',(partial?'Only the first '+sample.passes.length+' of '+passes.length+' passes are shown. ':'')+
+      'Each file counts once. The live review may pick different lines.'));
+  }
+  if (!grouped) return;
+  body.append(element('p','','A pass is a set of edits reviewers read together. Live settings, the code map and retries can change the groups.'));
   if (links.length || limited) {
     body.append(element('div','pass-summary',element('small','',
       amount(links.length-across,'direct link')+' within passes · '+across+' across. Only files in a single pass count.'+

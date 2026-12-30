@@ -283,12 +283,23 @@ in the selected revision.
 
 ```text
 Context preview  ·  Parallel passes 1/1  ·  6 searchable files
+  4 files outside your edits  ·  Code 1  ·  Tests 1  ·  Docs and guides 2
   Edited code    shop/price.ts:1
   Related code   shop/checkout.ts:1-2
   Test           tests/price.test.ts:1-2
   Guidance       shop/AGENTS.md:1-2
   Documentation  docs/pricing.md:1-2
 ```
+
+To see the full sample, run `argus check --staged --html review.html`.
+Open **Context preview** or **Review groups** and choose **Show other
+files**. The list excludes every edited path, even one assigned to a
+different group. Each file appears once.
+
+Open an edited file and expand the excerpts under **Review input preview**
+to see the other files that could accompany it. Select a path to inspect
+the line ranges. **Back** restores your filters. **Save checklist** includes
+the preview ranges for visible files. The report contains no source text.
 
 Check the listed ranges if a requirement seems easy to miss. Keep
 [project guidance](briefing.md#project-guidance) near the code it describes
@@ -379,6 +390,7 @@ Treat reports as project data. They include paths and Git IDs.
 | `review` | Inventory, pass estimates, up to 100 named omissions and examples of dependency or build changes. The `requirements` key keeps its existing name for compatibility. Absent for a scan or empty comparison. |
 | `review.groups` | Optional parallel plan. Each `passes[].changes` list contains zero-based indices into `changes`. The optional `noExcerpts` reason is `screened` or `size`. Each `links` pair gives caller and dependency indices. `across` counts links crossing passes. `limited` flags an incomplete map or link sample. |
 | `review.context` | Optional search count, limits and sampled passes. Each `excerpts` entry contains a kind, path and line range. Source text stays out of the report. |
+| `review.context.files` | Distinct paths in the sample. `edited` counts changed paths with extra lines. `source`, `tests` and `docs` count other files. Absent if there was no search. |
 | `followUp` | For `--plan`, the reviewed commit and findings in plan order. The `current` line appears only for `unchanged` and `shifted`. Other states are `edited`, `line_removed`, `path_removed` and `unknown`. |
 | `changes` | Edited paths. For mapped files, `consumers` counts direct callers outside tests. `testDistance` counts links to the nearest test. Absent values mean zero or no known link. Deleted paths use the earlier map. |
 | `changes[].testRoute` | One current route from a test to that edit within three links, when available. In plan mode, only selected targets qualify. A test may reach multiple edits. |

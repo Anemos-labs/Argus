@@ -68,7 +68,9 @@ func fillMissing(pack *briefing.Selection, spare briefing.Selection, missing, ro
 }
 
 func (r *reviewContext) supplement(job *batchPass, pack briefing.Selection, missing int) {
+	requested := len(pack.Spans)
 	if pack.Context == "" && job.search.spare.Context != "" {
+		requested = 0
 		limited := pack.Limited
 		var rest briefing.Selection
 		pack, rest = splitSelection(job.search.spare, job.room(), maxPanelRecords-len(job.search.prior))
@@ -76,7 +78,7 @@ func (r *reviewContext) supplement(job *batchPass, pack briefing.Selection, miss
 	} else if job.search.spare.Context != "" {
 		fillMissing(&pack, job.search.spare, missing, job.room(), maxPanelRecords-len(job.search.prior))
 	}
-	r.record(pack, job.search.recurring)
+	r.record(pack, job.search.recurring, requested)
 	if pack.Context != "" {
 		job.evidence += extraHeader + pack.Context
 	}
