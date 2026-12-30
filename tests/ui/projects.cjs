@@ -1272,6 +1272,20 @@ test('project summaries open the matching section and keep the chosen example ac
   assert.deepEqual(calls,[]);
 });
 
+test('the Rules shortcut at the rule limit focuses the first editable name',async t=>{
+  const rules=Array.from({length:16},(_,i)=>({name:'Module '+i,when:'modules/'+i+'/**',require:''}));
+  const {page,dialog,calls}=await setup(t,{rules});
+  await role(page,'Edit rules').click();
+  assert.equal(await role(dialog,'Add rule').isDisabled(),true);
+  assert.equal(await dialog.getByLabel('Rule name').first().evaluate(el=>el===document.activeElement),true);
+  await role(dialog,'Remove').first().click();
+  await role(dialog,'Triggers').click();
+  await role(dialog,'Rules').click();
+  assert.equal(await role(dialog,'Add rule').evaluate(el=>el===document.activeElement),true);
+  await discardPolicy(page);
+  assert.deepEqual(calls,[]);
+});
+
 test('edited sections track unsaved inputs and protect against accidental dismissal', async t=>{
   const {page,dialog,edit,calls}=await setup(t,{}, {rulePreview:true});
   await edit();

@@ -160,11 +160,15 @@ function sectionValues(section) {
     .map(el=>[el.name,el.value]));
 }
 
-export function dismissPolicy(dialog) {
+export function dismissPolicy(dialog,afterClose) {
+  function leave() {
+    dialog.close();
+    afterClose?.();
+  }
   const changed=[...dialog.querySelectorAll('.policy-sections [data-edited]')].map(el=>el.textContent);
-  if (!changed.length) return dialog.close();
+  if (!changed.length) return leave();
   const keep=button('Keep editing',()=>prompt.close());
-  const discard=button('Discard changes',()=>{ prompt.close(); dialog.close(); },null,'danger');
+  const discard=button('Discard changes',()=>{ prompt.close(); leave(); },null,'danger');
   const prompt=modal('Discard changes?',[
     h('div','dialog-content',h('p','','You have unsaved changes in ',h('strong','',changed.join(', ')),'.')),
     h('div','dialog-actions',keep,discard)
@@ -176,7 +180,10 @@ export function sectionNavigation(dialog,sections,preview,startAt) {
   const nav=h('div',{class:'policy-sections',role:'group','aria-label':'Settings sections'});
   const header=dialog.querySelector('.dialog-heading');
   function jump(target,focus) {
-    focus?.focus({preventScroll:true});
+    // At the rule limit the Add button is disabled. Focus the first rule
+    // instead, including after a rule has been added or removed in this form.
+    const control=focus?.disabled ? target.querySelector('input:enabled, select:enabled, textarea:enabled') : focus;
+    control?.focus({preventScroll:true});
     target.scrollIntoView({block:'start'});
   }
   for (const [label,section,target] of sections) nav.append(button(label,()=>jump(section,target),null,'small quiet'));
@@ -208,7 +215,7 @@ export function sectionNavigation(dialog,sections,preview,startAt) {
     for (let i=1;i<sections.length;i++) {
       if (sections[i][1].getBoundingClientRect().top<=edge) current=i;
     }
-    if (dialog.scrollHeight-dialog.clientHeight-dialog.scrollTop<2) current=sections.length-1;
+    if (dialog.scrollTop>0 && dialog.scrollHeight-dialog.clientHeight-dialog.scrollTop<2) current=sections.length-1;
     for (const [i,el] of [...nav.children].entries()) {
       if (i===current) el.setAttribute('aria-current','location');
       else el.removeAttribute('aria-current');

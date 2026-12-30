@@ -38,8 +38,9 @@ export function providerHelp(ctx, provider = '', editing = false) {
   if (editing) link.addEventListener('click', event => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const dialog = link.closest('dialog');
-    if (dialog?.hasAttribute('aria-busy')) event.preventDefault();
-    else dialog?.close();
+    if (!dialog) return;
+    event.preventDefault();
+    if (!dialog.hasAttribute('aria-busy')) dismissPolicy(dialog,()=>ctx.go('settings'));
   });
   return h('span','',message,' ',link,editing && '. Leaving discards unsaved edits.');
 }

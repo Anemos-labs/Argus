@@ -75,6 +75,10 @@ test('managed provider links lead to Settings without saving project edits or st
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
   await link(dialog,'Add a Heimdallm key in Settings').click();
+  await role(page,'Keep editing').click();
+  assert.equal(await dialog.getByLabel('Heimdallm model ID').inputValue(),'heimdallm/sample/one');
+  await link(dialog,'Add a Heimdallm key in Settings').click();
+  await role(page,'Discard changes').click();
   await dialog.waitFor({state:'hidden'});
   await heading(page,'Settings').waitFor();
   state.system.providerSetup.busy = true;
