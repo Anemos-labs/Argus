@@ -1,27 +1,39 @@
 # Argus
 
-Argus is a self-hosted GitHub App for pull request review. It uses [Sleipnir](https://github.com/Anemos-labs/Sleipnir) to coordinate independent, read-only checks of changed behavior and project safeguards. The name comes from Argus, the many-eyed guardian of Greek mythology.
+Argus is a self-hosted GitHub App that checks pull requests for changes that could break behavior or violate project rules. Independent reviewers inspect the changes. Argus checks their evidence, shows which files they verified and can post findings or a merge check on GitHub.
 
-The local console manages GitHub installations, review settings, path rules, model teams, jobs, repository maps and review memory. A single console administrator can manage every connected organization. Repository data is scoped by installation and project. Do not share an administrator login with people who should see only one organization.
+[Try the console offline](#try-the-console) · [Connect GitHub](#connect-github) · [Choose what blocks a merge](#decide-what-blocks-a-merge)
 
-Use **Overview** for setup progress, project status and recent activity. Once a project uses [outbound checks](docs/outbound-reviews.md) or signed events, reviews continue with the dashboard closed. Open [Performance](docs/operations.md) to compare wait times, outcomes and reported usage across projects. **Settings → Emergency pause** [stops new model work](docs/model-control.md) across every organization without disabling code maps.
+## What does a reviewer see?
 
-### Follow a review
+Suppose a PR changes a rounding rule in `CalculatePrice`. The change may be one line. To check its effect, Argus can supply the checkout code that calls it, a test for a discounted basket and the documented rounding rule.
 
-Paste a GitHub PR link into **Search** (Ctrl+K or ⌘ K) to find a saved report or open the review picker. **Run review** also accepts a number, `#42` or `owner/repo#42`. [Choose a PR and preview the commits](docs/review-workflow.md#finding-a-pull-request) before approving any work.
+| Question | What Argus does |
+| --- | --- |
+| Just the last commit? | Compares the proposed revision with the [Git merge base](https://git-scm.com/docs/git-merge-base), a common ancestor of the PR and its target branch. This covers the combined changes across commits. Reviewers get the added and removed lines for their assignment. |
+| What about files outside the diff? | Searches the proposed revision for related source, tests and docs. The service reads Git objects. Each isolated reviewer gets [selected excerpts](docs/briefing.md) with file names and line numbers. |
+| Can a model ask for more? | On eligible parallel Heimdallm passes, one model can ask for up to four additional identifiers or locations. Argus looks them up in the screened revision and shares the results with the reviewers. |
+| What about older code? | Earlier versions are off by default. To include them on future reviews, enable [Include earlier versions of changed files](docs/briefing.md#earlier-versions) once for the project. This can send deleted code to your provider. |
+| How do I check what happened? | In the report, **Supporting context** counts the excerpts Argus prepared. **Review coverage** shows what passed verification on parallel runs. A file on the dependency map may never have reached a reviewer. |
 
-**Overview → Review queue** groups work by pull request. Choose a project and a category, then open a report. **Previous PR** and **Next PR** move through the matching reports. **Review queue** takes you back to your place. Use **Reviews** to find a specific run or earlier revision.
+[Public and private PR reviewers work in an empty workspace](#review-access-and-approval), without the checkout or Git credentials. The file-only worker also disables shell access. Approving a public revision starts a review with those limits in place.
 
-The report separates the run status from the merge check. A completed review can still fail a check. Jump to the findings, unmet rules, coverage or usage from the result. Search findings by title, file or category and narrow them by severity, private rating, GitHub discussion or [revision comparison](docs/review-workflow.md#reading-a-report).
+## Follow a review
 
-Use the theme menu for Light, Dark or System. On a small screen, open the navigation menu to find it. Only your theme and sidebar choices persist in browser storage. **Explore sample data** opens a read-only workspace where you can try these controls.
+1. **Find the PR.** Paste its GitHub link into **Search** (Ctrl+K or ⌘ K). **Run review** also accepts `42`, `#42` or `owner/repo#42`. [Preview the commits](docs/review-workflow.md#finding-a-pull-request) before approving the review.
+2. **Check progress.** Open **Overview → Live activity** to see [time in the queue and time spent reviewing](docs/operations.md#why-is-my-review-taking-so-long). Open the job for its current step, deadline and team details. You can close the dashboard while it runs.
+3. **Read the result.** The [report](docs/review-workflow.md#reading-a-report) separates review completion from the GitHub check. A completed review can still block a merge. A failed review with zero findings can leave files unverified. Open the coverage count to inspect any recorded gaps.
+4. **Work through the queue.** Filter **Overview → Review queue** by project and category. **Previous PR** and **Next PR** keep those filters. Use **Reviews** for earlier attempts and [Performance](docs/operations.md) for timing, outcomes and reported usage.
 
-**Overview → Live activity** shows the active pass, elapsed time, and verified paths. Open a running job for its deadline and full team breakdown. While the page is visible, the console checks a small authenticated activity feed every second. Closing the page leaves the review running.
+### Why eight reviewers on a project with 128 slots?
 
-* Open **Dependency map** when you want to inspect relationships. Drag to orbit or tilt, use the wheel or trackpad to zoom, and select the percentage to reset the camera. Incoming events leave the camera in place. **Expand** fills the window.
-* Use **Clusters** to inspect connected files or select a file to follow its immediate links. The map shows a bounded sample of static relationships. Missing links can reflect sampling or unsupported imports. A target marks assigned work and cannot establish which files an individual agent read.
-* Argus assigns at most eight independent reviewers to a file at once. On file-only Heimdallm reviews, **Concurrent reviewers** limits parallel work across files. With one model, a small, one-pass PR gets eight independent reviews and one final check, even with a limit of 128. Replies and active requests come from the runner. A verified path needs a complete set of independent answers and a final check for every piece. [How to read the counters](docs/harness.md#interpreting-evidence).
-* The service discards the live feed when the job ends. The saved run includes coverage, results and reported usage. [Review dashboard design](docs/review-workflow.md).
+**Concurrent reviewers** sets capacity across files. Argus assigns at most eight independent reviewers to a file at once, shared across models. A one-pass PR using one Heimdallm model on the file-only worker can use **ten provider calls**. One selects supporting code, eight review independently and one checks the answers. Extra passes, verification across several models and retries can add calls. [How to read the counters](docs/harness.md#interpreting-evidence).
+
+Open **Dependency map** to follow callers and dependencies. Drag to orbit, scroll to zoom, select the percentage to reset, or use **Expand** for a larger view. **Clusters** groups connected files. The map samples static links and can miss dynamic calls.
+
+**Explore sample data** opens a read-only workspace. Choose Light, Dark or System from the theme menu, inside the navigation drawer on a phone. Only your theme and sidebar choices persist in browser storage.
+
+**Administrator access covers every connected organization.** Keep the login private. Argus scopes repository data by installation and project. **Settings → Emergency pause** [stops new model work](docs/model-control.md) across all organizations while keeping code maps available.
 
 ## Try the console
 
@@ -95,10 +107,10 @@ A [path rule](internal/policy/README.md) can require a separate changed file, su
 ## How a review works
 
 1. **Admit approved work.** The queue caps total and per-installation waiting work and schedules installations in turn. The service persists unattended starts before dispatch. [Outbound review records](docs/outbound-reviews.md) and [signed delivery receipts](docs/webhooks.md) survive restarts. Interrupted work is marked canceled in history and can be rerun manually.
-2. **Bind evidence to commits.** The worker resolves current GitHub identities, fetches with a separate read-only token and verifies the exact commits. The diff uses the merge base. It reads Git objects without trusting settings, executable hooks or a report in the proposed checkout.
+2. **Bind evidence to commits.** The service resolves current GitHub identities, fetches with a separate read-only token and verifies the exact commits. The diff uses the merge base. The service reads Git objects without trusting settings, executable hooks or a report in the proposed checkout.
 3. **Load context.** The [code map](docs/codemap.md) reuses unchanged Go, Python, Java, [C#](docs/codemap-dotnet.md), Rust and JS/TS records and reads changed objects for the PR overlay. Default-branch pushes refresh the trusted map even if individual PR reviews were skipped. Search the stored map for a path, follow callers and dependencies across several hops, and inspect the [context budget](docs/map-budget.md). Static analysis can miss dynamic dependencies.
 4. **Check memory on eligible reviews.** Project notes are pinned to regular files on the default branch. Content, deletion, mode changes or expiry can make a note ineligible. A human can reconfirm or revoke it. Explicit organization policies have a separate lifetime and stay inside the installation and owner. See [memory](docs/memory.md) for limitations. Unchanged bytes cannot establish that a statement still makes sense. Before posting, Argus rechecks the exact set of notes it used, the default branch name and the trusted revision.
-5. **Collect independent answers.** The default is eight workers plus a coordinator using Astra 6.3 at medium effort. At standard depth an Astra project can opt into eight independent sessions followed by a coordinator. A project can also opt into up to eight distinct Heimdallm models. On file-only reviews Argus dispatches Heimdallm workers directly across concurrent passes, then requests a separate check per model and eligible pass. Each model shares the worker count and budget. Review details show spending, usable responses, nominations and supporting models for each finding. The [harness guide](docs/harness.md) describes the credential and cost boundaries.
+5. **Collect independent answers.** Argus uses [Sleipnir](https://github.com/Anemos-labs/Sleipnir) to coordinate reviewers. The default is eight workers plus a coordinator using Astra 6.3 at medium effort. At standard depth an Astra project can opt into eight independent sessions followed by a coordinator. A project can also opt into up to eight distinct Heimdallm models. On file-only reviews Argus dispatches Heimdallm workers directly across concurrent passes, then requests a separate check per model and eligible pass. Each model shares the worker count and budget. Review details show spending, usable responses, nominations and supporting models for each finding. The [harness guide](docs/harness.md) describes the credential and cost boundaries.
 6. **Verify before publishing.** The service checks responder counts, structured answers, coverage and changed-line quotes. It requires two corroborating workers for survey and standard, three for deep. Corroboration uses line identity and shared terms, a heuristic. It checks the current head and base again. For ordinary reviews, an authenticated walkthrough is updated in place. New findings use GitHub COMMENT reviews, with a body fallback for rejected inline positions. [Compare revisions](docs/finding-history.md) in the console to see which observations recur or need another look.
 
 The reviewer looks for functional regressions and failures of explicit protections such as consent, project isolation, access rules and retention. No exploit generation, project execution or automatic repair is part of the review protocol. Sending a review to a provider may disclose source and relevant notes. Choose models and projects according to your data handling requirements.
