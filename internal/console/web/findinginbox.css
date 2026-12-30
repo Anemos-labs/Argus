@@ -1,0 +1,34 @@
+.inbox-scopes {padding-top:10px}
+.filters.inbox-toolbar {padding-block:0 12px;gap:8px}
+.inbox-toolbar select {flex:1 1 130px;width:auto;max-width:220px;font-size:13px}
+.inbox-summary {display:flex;align-items:center;gap:12px;width:100%;grid-column:1/-1;color:var(--soft);font-size:13px}
+.inbox-toolbar .run-filter-tags .button {white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.inbox-list {padding:0;list-style:none}
+.inbox-row {display:grid;grid-template-columns:86px minmax(0,1fr) auto;align-items:start;gap:12px;padding:18px var(--pad);border-top:1px solid var(--rule)}
+.inbox-row:hover,.inbox-row:focus-within {background:color-mix(in srgb,var(--raised) 52%,transparent)}
+.inbox-row>.badge {justify-self:start}
+.inbox-row>.feedback-actions {justify-content:flex-end;margin:0;max-width:185px}
+.inbox-body {display:flex;align-items:start;flex-direction:column;gap:6px;font-size:12px;overflow-wrap:anywhere}
+.inbox-title {font-size:15px;color:var(--text);font-weight:640;line-height:1.45;scroll-margin-block:120px}
+.inbox-title:hover,.inbox-source:hover {color:var(--gold);text-decoration:underline;text-underline-offset:3px}
+.inbox-body>* {max-width:100%}
+.inbox-origin,.inbox-location {column-gap:10px;color:var(--muted)}
+.inbox-origin bdi {color:var(--soft);font-weight:570}
+.inbox-source {color:var(--blue)}
+.inbox-source .icon {display:inline-block;margin-left:5px;vertical-align:middle}
+.inbox-location code {font-size:12px}
+.inbox-thread {margin-top:4px}
+.findings [data-focused-finding] {background:var(--gold-bg);border-radius:6px;box-shadow:0 0 0 6px var(--gold-bg);scroll-margin-block:100px}
+.findings [data-focused-finding]:focus {outline:2px solid var(--gold);outline-offset:5px}
+@media (max-width:960px) {
+  .inbox-toolbar select {max-width:none}
+  .inbox-row {grid-template-columns:80px minmax(0,1fr)}
+  .inbox-row>.feedback-actions {grid-column:2;max-width:none;justify-content:start}
+}
+@media (max-width:550px) {
+  .inbox-toolbar select:last-child:nth-child(odd) {grid-column:1/-1}
+  .inbox-toolbar select {width:100%;padding-left:8px;font-size:12px}
+  .inbox-row {display:flex;flex-direction:column;gap:10px}
+  .inbox-body {min-width:0;max-width:100%}
+  .inbox-title {font-size:14px}
+}

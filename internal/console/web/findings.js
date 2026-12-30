@@ -1,7 +1,29 @@
-import {h, button, select, fmt, capitalize} from './ui.js';
+import {h, button, select, fmt, capitalize, reportURL} from './ui.js';
 
 export const severity = ['critical','high','medium','low','other'];
 export const findingLevel = finding => severity.includes(finding.severity) ? finding.severity : 'other';
+export const findingPath = (run,index) => 'reviews/'+encodeURIComponent(run.id)+'?finding='+(index+1);
+
+// Match what we can actually link to on this PR. Keep the original index
+// even when a higher severity finding appears first in a list.
+export function savedThreads(run) {
+  const report=run.githubReport;
+  const entries=new Map();
+  const synced=Number.isFinite(Date.parse(report?.syncedAt));
+  let open=0, resolved=0, outdated=0;
+  const threads=Array.isArray(report?.threads)?report.threads:[];
+  for (const thread of threads) {
+    if (!Number.isSafeInteger(thread?.index) || thread.index<0 || !run.findings?.[thread.index] ||
+        entries.has(thread.index) || !reportURL(run,thread.url,true)) continue;
+    if (synced) {
+      if (thread.resolved) resolved++;
+      else open++;
+      if (thread.outdated) outdated++;
+    }
+    entries.set(thread.index,{url:thread.url,resolved:!!thread.resolved,outdated:!!thread.outdated,replies:thread.replies ?? 0});
+  }
+  return {entries,synced,open,resolved,outdated,incomplete:entries.size!==threads.length};
+}
 
 // Rows are sorted by severity but the server, ratings, comparisons and GitHub
 // threads all use the original index. Filtering must never renumber a finding.

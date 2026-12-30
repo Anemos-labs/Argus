@@ -2,6 +2,7 @@ import {h, icon, anchor, button, modal, muted, capitalize} from './ui.js';
 import {blocked, editProject, runDialog} from './projects.js';
 import {checkLabel} from './revision.js';
 import {matchesRepo, pullReference} from './pullpicker.js';
+import {findingShortcuts, inboxPath} from './findinginbox.js';
 
 function report(run) {
   const check=run.status==='completed' && checkLabel(run);
@@ -9,7 +10,7 @@ function report(run) {
     name:run.repo + (run.number ? ' #'+run.number : ' · Code map'),
     key:run.number?'reviews':'map',target:'reviews/'+encodeURIComponent(run.id),
     detail:[run.head?.slice(0,8),check || capitalize(run.status)].filter(Boolean).join(' · '),
-    extras:[run.head,run.status,...(run.findings || []).map(f=>f.title)].join(' '),
+    extras:[run.head,run.status].join(' '),
     run
   };
 }
@@ -20,7 +21,7 @@ export function searchConsole(context,pages) {
   const ctx=context();
   if (!ctx) return;
   const input=h('input',{type:'search','aria-label':'Search console',autofocus:true,
-    autocomplete:'off',autocapitalize:'off',spellcheck:'false',placeholder:'Find a project, report or PR link'});
+    autocomplete:'off',autocapitalize:'off',spellcheck:'false',placeholder:'Project, finding, file or PR link'});
   const list=h('div','results');
   const status=h('span',{role:'status'});
   const toggle=button('Actions',()=>{
@@ -35,8 +36,10 @@ export function searchConsole(context,pages) {
   const projects=ctx.projects.map(p=>({name:p.repo,key:'projects',project:p,
     target:'projects/'+encodeURIComponent(p.id),detail:'Project'}));
   const runs=ctx.runs.map(report);
+  const shortcuts=findingShortcuts(ctx);
   const items=[
     ...Object.entries(pages).map(([key,[name]])=>({name,key,target:key,detail:'Page'})),
+    {name:'Findings',key:'scan',target:inboxPath,detail:'Saved findings'},
     ...projects,...runs
   ];
   function review(p,number) {
@@ -68,6 +71,10 @@ export function searchConsole(context,pages) {
       button(name,()=>open(item),item.key,'result');
     if (item.target) el.addEventListener('click',()=>dialog.close());
     el.title=item.name;
+    if (item.location) {
+      name.append(h('small','ellipsis',item.location));
+      el.title+=' · '+item.location;
+    }
     el.append(muted(item.detail));
     return el;
   }
@@ -77,7 +84,7 @@ export function searchConsole(context,pages) {
     toggle.setAttribute('aria-pressed',String(commands));
     const term=commands?text.slice(1).trim():text;
     const ref=pullReference(term);
-    let results;
+    let results, count;
     if (ref && (ref.repo || term.startsWith('#') || commands)) {
       // Show only this PR's saved reports. Never infer a repository from a
       // bare number or search across an organization boundary.
@@ -93,9 +100,19 @@ export function searchConsole(context,pages) {
         return words.every(word=>haystack.includes(word));
       };
       results=commands?actions.filter(matches):items.filter(matches);
-      if (term && !commands) results.push(...actions.filter(matches));
+      if (term && !commands) {
+        const reports=new Set(results.map(item=>item.run));
+        count=results.length;
+        for (const item of shortcuts(term,reports)) {
+          if (count++<40) results.push(item);
+        }
+        const options=actions.filter(matches);
+        results.push(...options);
+        count+=options.length;
+      }
     }
-    status.textContent=results.length>40?'First 40 of '+results.length:results.length+(results.length===1?' result':' results');
+    count ??= results.length;
+    status.textContent=count>40?'First 40 of '+count:count+(count===1?' result':' results');
     list.replaceChildren(...results.slice(0,40).map(result));
     list.scrollTop=0;
     if (!results.length) list.append(h('p','muted',commands?'No matching actions.':'No matches in this workspace.'));

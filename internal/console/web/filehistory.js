@@ -1,5 +1,6 @@
 import {h, icon, modal, anchor, button, select, badge, date, fmt, hash, sourceURL, reportLink} from './ui.js';
 import {canRate, ratingChoice} from './feedback.js';
+import {findingPath, savedThreads} from './findings.js';
 
 // Use only the organization's retained snapshots already in this console.
 // Keep original finding indices through every sort and filter. Matching a
@@ -18,10 +19,10 @@ export function fileHistory(ctx,project,current) {
         !Array.isArray(run.findings) || !(Date.parse(run.finishedAt)<=start) ||
         !(Date.parse(run.createdAt)<=Date.parse(run.finishedAt))) continue;
     const ratings=new Map((run.feedback || []).map(item=>[item.index,ratingChoice(item.outcome)]));
-    const threads=new Map((run.githubReport?.threads || []).map(item=>[item.index,item]));
+    const {entries:threads}=savedThreads(run);
     run.findings.forEach((finding,index)=>{
       if (!paths.has(finding.path) || !canRate(run,index)) return;
-      paths.get(finding.path).push({run,finding,rating:ratings.get(index),thread:threads.get(index)});
+      paths.get(finding.path).push({run,index,finding,rating:ratings.get(index),thread:threads.get(index)});
     });
   }
   return finding=>{
@@ -31,13 +32,13 @@ export function fileHistory(ctx,project,current) {
   };
 }
 
-function entry(ctx,current,location,{run,finding,rating,thread}) {
+function entry(ctx,current,location,{run,index,finding,rating,thread}) {
   const source=!ctx.demo && sourceURL(run.repo,run.head,finding.path,finding.line);
   const line='Line '+fmt(finding.line);
   const discussion=!ctx.demo && reportLink(run,thread?.url,true);
   const synced=discussion && Number.isFinite(Date.parse(run.githubReport.syncedAt));
   return h('li','file-record',
-    h('div','inline',anchor('reviews/'+encodeURIComponent(run.id),'PR #'+run.number,'text-link'),
+    h('div','inline',anchor(findingPath(run,index),'PR #'+run.number,'text-link'),
       current.number===run.number && badge('Same PR','blue',false),hash(run.head),
       run.status==='partial' && badge('Partial','amber',false),
       h('time',{datetime:run.finishedAt},date(run.finishedAt))),
@@ -95,6 +96,11 @@ function show(ctx,current,finding,records) {
   }
   render();
   const close=()=>dialog.close();
+  // Release modal focus before the router focuses the linked finding.
+  dialog.addEventListener('click',event=>{
+    if (event.target.closest('a[href^="#/reviews/"]') && !event.button && !event.ctrlKey &&
+        !event.metaKey && !event.shiftKey && !event.altKey) close();
+  });
   window.addEventListener('hashchange',close);
   dialog.addEventListener('close',()=>window.removeEventListener('hashchange',close),{once:true});
 }

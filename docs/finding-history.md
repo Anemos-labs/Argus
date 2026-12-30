@@ -5,12 +5,40 @@ again. **An earlier finding missing from the latest report can still matter.**
 Open the earlier review and inspect the change before closing a concern.
 Comparison never marks a finding fixed or resolves a GitHub conversation.
 
+## Find a saved finding
+
+Open **Reviews → Findings**. Try `orders.ts:33 #12`, a PR link or a few
+words from the title. Choose a repository, severity or private rating to
+narrow the list. On a phone, open **Filters**. The counts follow the filters.
+
+| View | What it includes |
+| --- | --- |
+| Latest | The newest review of each PR still open or of unknown status. A clean, failed or pending rerun keeps earlier findings out of this view. |
+| Open discussions | GitHub conversations still unresolved at the last sync, including earlier reviews and outdated lines. Closed and merged PRs are excluded. |
+| Follow-ups | Individual findings marked for [private follow-up](feedback.md#return-to-a-finding), even after a merge. |
+| All saved | Each saved occurrence, including repeated findings across reviews. |
+
+Choose the title to jump to the finding, the path to open the reviewed
+commit on GitHub, or **Open discussion** to read the thread. To refresh
+a status, open the review and select **Sync discussions**. An unsynced
+thread has unknown status. If multiple reports link to the same thread,
+**Open discussions** uses the most recent successful sync.
+
+Press Ctrl+K or ⌘ K anywhere to search for a title or path. The console
+searches the selected organization. Returning directly from a finding
+restores your list and filters. Search text stays in this tab and clears
+on reload.
+
+Only confirmed findings saved in completed and partial reviews appear
+here. Check the [review report](review-workflow.md#reading-a-report) for
+coverage, unconfirmed concerns, rules and the actual merge check.
+
 ## See earlier findings on a file
 
 Choose **File history** on a confirmed finding to see earlier reports for
 the same path in this project, including other PRs. The button appears when
 there is at least one eligible earlier finding. Filter by line number, PR or
-rated findings. Open a PR number to see the saved review, the line to see
+rated findings. Open a PR number to jump to the saved finding, the line to see
 the file at that commit, or **Open discussion** to read a linked thread.
 
 This list uses retained reviews that finished before the selected run began,

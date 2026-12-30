@@ -20,6 +20,21 @@ export function matchesRepo(ref,project) {
   return Boolean(ref && project && (!ref.repo || project.repo.toLowerCase()===ref.repo));
 }
 
+// Hash-prefixed numbers and GitHub references identify an exact PR. Plain
+// numbers can still match a commit fragment, filename or line number.
+export function resultSearch(term,cache,describe) {
+  const tests=term.trim().toLowerCase().split(/\s+/).filter(Boolean).map(word=>{
+    const ref=pullReference(word);
+    if (ref && (ref.repo || word.startsWith('#'))) return run=>ref.number===run.number && matchesRepo(ref,run);
+    return (run,item)=>{
+      const key=item || run;
+      if (!cache.has(key)) cache.set(key,describe(run,item).toLowerCase());
+      return cache.get(key).includes(word);
+    };
+  });
+  return (run,item)=>tests.every(test=>test(run,item));
+}
+
 function pullSummary(pull,history) {
   return h('span', 'pull-summary',
     h('span', 'pull-title', h('code', '', '#' + pull.number), h('bdi', '', pull.title || 'Untitled pull request')),

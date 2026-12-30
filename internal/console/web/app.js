@@ -3,6 +3,7 @@ import {tickLive, updateActivity} from './live.js';
 import {h, icon, anchor, button, iconButton, field, modal, toast, tick} from './ui.js';
 import {overview} from './overview.js';
 import {reviews, reviewDetail, reviewFilters, reviewsPath} from './reviews.js';
+import {inboxPath} from './findinginbox.js';
 import {searchConsole} from './search.js';
 import {projects} from './projects.js';
 import {settings} from './readiness.js';
@@ -479,6 +480,7 @@ function render(navigated = false) {
   pending = false;
   if (requested === 'reviews' && !id && view.focus === undefined) {
     Object.assign(view,reviewFilters(query));
+    if (new URLSearchParams(query).get('view')==='findings') view.inbox ||= {};
   } else if (requested === 'overview' && view.days === undefined) {
     view.days = reviewFilters(query).days;
   }
@@ -487,11 +489,12 @@ function render(navigated = false) {
   const [title, page] = pages[current];
   if (ctx.demo && !ctx.scope) ctx.example = exampleFor(current,detail,query);
   if (ctx.example) demo.exampleID=ctx.example.id;
-  document.title = (demo ? 'Sample · ' : '') + title + ' · Argus';
+  document.title = (demo ? 'Sample · ' : '') + (view.inbox?'Findings':title) + ' · Argus';
   const focused = document.activeElement;
+  const firstView = !root.querySelector('main[data-page]');
   const focusKey = focused?.getAttribute('aria-label') || focused?.id;
   const orbit = root.querySelector('.orbit');
-  const content = reserveScene(()=>current === 'reviews' && detail ? reviewDetail(ctx, detail) : page(ctx, detail));
+  const content = reserveScene(()=>current === 'reviews' && detail ? reviewDetail(ctx, detail, query) : page(ctx, detail));
   const main = h('main', {id:'main', 'data-page':current, tabindex: -1},
     ctx.example && exampleGuide(ctx.example),content);
   const skip = button('Skip to content', () => main.focus(), null, 'skip');
@@ -518,9 +521,12 @@ function render(navigated = false) {
     slot.remove();
     previous.forEach(el=>el.remove());
   } else root.replaceChildren(skip,workspace);
-  if (navigated) {
+  if (navigated || firstView && main.querySelector('[data-focused-finding]')) {
     window.scrollTo(0, 0);
     main.focus({preventScroll:true});
+    const target=main.querySelector('[data-focused-finding]');
+    target?.focus({preventScroll:true});
+    target?.scrollIntoView({block:'center'});
     if (current === 'settings' && detail === 'providers') {
       const section = main.querySelector('#providers');
       section?.focus({preventScroll:true});
@@ -534,25 +540,38 @@ function render(navigated = false) {
 }
 
 window.addEventListener('hashchange', event => {
+  if (event.newURL && event.newURL!==location.href) return;
   // History traversal has no link click. Keep the directory for a direct
   // trip into a project, including Forward after returning with Back.
   const priorDirectory = event.oldURL?.endsWith('#/projects') && view.directory;
+  const path = location.hash.slice(2) || 'overview';
+  // Keep private searches in this tab for the direct round trip only.
+  const priorInbox = view.inbox && event.oldURL?.endsWith('#/'+inboxPath) &&
+    /^reviews\/[^/?]+\?finding=[1-9][0-9]*$/.test(path) && {to:path,options:view.inbox};
   const priorList = view.returnToRun && event.oldURL?.endsWith('#/'+reviewsPath(view)) &&
     location.hash==='#/reviews/'+encodeURIComponent(view.returnToRun) &&
     {id:view.returnToRun,path:reviewsPath(view),query:view.query,index:view.index,filtersOpen:view.filtersOpen};
   view = {};
-  const {queue,list,directory} = navigationState;
-  const path = location.hash.slice(2) || 'overview';
+  const {queue,list,directory,inbox} = navigationState;
+  const fromInbox = inbox && path===inboxPath && event.oldURL?.endsWith('#/'+inbox.to);
   const fromQueue = path===queue?.origin;
   const fromList = path===list?.path;
   const fromDirectory = directory && path==='projects';
   if (fromDirectory) view.directory = directory.options;
+  if (fromInbox) view.inbox = {...inbox.options,restore:inbox.to};
   if (fromQueue) view.triage = {...queue.options,restore:queue.id};
   if (fromList) view = {query:list.query,index:list.index,restore:list.id,returnToRun:list.id,filtersOpen:list.filtersOpen};
-  if (priorDirectory && /^projects\/[^/?]+$/.test(path)) navigationState = {directory:{path,options:priorDirectory}};
+  if (priorInbox) navigationState={inbox:priorInbox};
+  else if (priorDirectory && /^projects\/[^/?]+$/.test(path)) navigationState = {directory:{path,options:priorDirectory}};
   else if (priorList) navigationState = {list:priorList};
-  else if (directory || !path.startsWith('reviews/') || (list && path!=='reviews/'+encodeURIComponent(list.id))) navigationState = {};
+  else if (inbox || directory || !path.startsWith('reviews/') || (list && path!=='reviews/'+encodeURIComponent(list.id))) navigationState = {};
   render(true);
+  if (fromInbox) {
+    const destination = [...root.querySelectorAll('.inbox-title')].find(el=>el.hash==='#/'+inbox.to)
+      || root.querySelector('#inbox-search');
+    destination?.focus({preventScroll:true});
+    destination?.scrollIntoView({block:'nearest'});
+  }
   if (fromDirectory) {
     const destination = [...root.querySelectorAll('.projects-table .row-link')].find(el=>el.hash==='#/'+directory.path)
       || root.querySelector('.directory-filters input');
