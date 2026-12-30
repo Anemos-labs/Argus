@@ -79,10 +79,10 @@ The summary in **Conversation** shows the reviewed commits, coverage, severity
 counts and pending safeguards. Individual findings can have their own threads
 under **Files changed**. **Anyone can read both on a public PR.**
 
-- **Future runs.** In **Projects → Edit settings**, enable **Publish restricted
-  review reports on GitHub**. Check the publication notice before approving
-  each revision. On deployments with inline discussions, the same approval
-  covers the summary and individual comments. The setting leaves past runs
+- **Future runs.** Open a project and choose **Edit GitHub settings**. Enable
+  **Post a summary and inline comments on GitHub** or, on deployments without
+  inline discussions, **Post a summary on GitHub**. Check the publication
+  notice before approving each revision. The setting leaves past runs
   and ordinary private reviews unchanged.
 - **One saved run.** Open the run under **Reviews → Preview GitHub report**.
   Choose a format and inspect the repository, commits, summary and any inline

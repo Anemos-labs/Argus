@@ -2,7 +2,7 @@ import {h, icon, svg, badge, date, fmt} from './ui.js';
 
 const defaultLimit = 4;
 const validLimit = value => Number.isInteger(value) && value >= 1 && value <= 100;
-const savedLimit = project => validLimit(project.dailyLimit) ? project.dailyLimit : defaultLimit;
+export const savedLimit = project => validLimit(project.dailyLimit) ? project.dailyLimit : defaultLimit;
 const canRefresh = (system, project) => project.private === true && system?.offline === false &&
   system.github === true && ['docker','file-only'].includes(system.runtime);
 const isCount = value => Number.isSafeInteger(value) && value >= 0;
@@ -41,8 +41,8 @@ export function automationFields(ctx, project) {
   return {
     element:h('div','automation-fields',
       option('allowCommands','Allow ' + command(s) + ' commands',commandHelp,project.allowCommands,privateRepo),
-      allowance,
-      option('mapRefresh','Check the code map daily',refreshHelp,project.mapRefresh,available)),
+      allowance),
+    map:option('mapRefresh','Check the code map daily',refreshHelp,project.mapRefresh,available),
     showLimit(on) {
       allowance.hidden = limit.disabled = !on;
     }

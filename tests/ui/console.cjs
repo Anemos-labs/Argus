@@ -75,6 +75,10 @@ test('managed provider links lead to Settings without saving project edits or st
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
   await link(dialog,'Add a Heimdallm key in Settings').click();
+  await role(page,'Keep editing').click();
+  assert.equal(await dialog.getByLabel('Heimdallm model ID').inputValue(),'heimdallm/sample/one');
+  await link(dialog,'Add a Heimdallm key in Settings').click();
+  await role(page,'Discard changes').click();
   await dialog.waitFor({state:'hidden'});
   await heading(page,'Settings').waitFor();
   state.system.providerSetup.busy = true;
@@ -832,6 +836,7 @@ test('catalog failures leave model entry available, enforce team limits and skip
   await lastID.fill('heimdallm/lyra/manual');
   assert.equal(await browse.isDisabled(),true);
   await role(policy,'Cancel').click();
+  await role(page,'Discard changes').click();
   state.system.offline = true;
   await page.reload();
   await role(page,'Edit settings').click();
@@ -992,6 +997,8 @@ test('narrow project settings and modal forms keep long identifiers usable', asy
   await dialog.getByLabel('Review provider').selectOption('heimdallm');
   await audit('Models');
   await role(dialog,'Cancel').click();
+  await audit('Discard changes');
+  await role(page,'Discard changes').click();
   await role(page,'Remove project').click();
   await audit('Removal');
   await role(dialog,'Cancel').click();

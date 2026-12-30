@@ -49,6 +49,13 @@ async function setup(t,project={},system={}) {
   return {...context,dialog,edit,watch:page.getByRole('region',{name:'Outbound PR checks'})};
 }
 
+async function discardPolicy(page) {
+  const editor=page.getByRole('dialog',{name:'Review settings'});
+  await role(editor,'Cancel').click();
+  await role(page,'Discard changes').click();
+  await editor.waitFor({state:'hidden'});
+}
+
 async function poll(page) {
   const response = page.waitForResponse(res=>res.url().endsWith('/api/state'));
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -482,7 +489,7 @@ test('restricted GitHub reports require a supported, per-project opt-in independ
   await poll(page);
   await page.setViewportSize({width:320,height:640});
   await edit();
-  await role(dialog,'Safeguards').click();
+  await role(dialog,'GitHub').click();
   const copy = (await publication(dialog).innerText()).replace(/\s+/g,' ');
   assert.match(copy,/Every PR in this public repository needs manual approval/i);
   assert.match(copy,/Project memory is excluded/i);
@@ -546,7 +553,7 @@ test('GitHub summaries, merge checks and review scheduling save and reopen indep
   const row=page.getByRole('row').filter({hasText:'Lyra/merchant'});
   const other=page.getByRole('row').filter({hasText:'Atlas/client'});
   await edit();
-  await role(dialog,'Safeguards').click();
+  await role(dialog,'GitHub').click();
   const policy=dialog.getByRole('region',{name:'Merge policy',exact:true});
   assert.match(await describedBy(check),/Critical and high findings fail the check.*separately from PR comments.*Checks write.*Argus \/ review.*branch rules/);
   assert.equal(await policy.getByRole('checkbox',{name:/Also block on unconfirmed concerns/}).isChecked(),false);
@@ -613,6 +620,7 @@ test('strict checking is explicit, survives editing and has no effect when check
   await submit(page,'Save settings');
   assert.deepEqual(calls.at(-1),saved({gate:'all-strict'}));
   await page.getByText('Any confirmed finding · Strict',{exact:true}).waitFor();
+  await page.locator('.saved-preview').getByText('Strict merge check').waitFor();
   await edit();
   assert.equal(await check.inputValue(),'all');
   assert.equal(await strict.isChecked(),true);
@@ -787,7 +795,7 @@ test('ineligible map checks and public commands stay off, including when GitHub 
   await poll(page);
   await role(dialog,'Save settings').click();
   await dialog.getByRole('alert').filter({hasText:/Daily map checks require/}).waitFor();
-  await submit(page,'Cancel');
+  await discardPolicy(page);
   for (const [privateRepo,github,offline] of [[true,false,false],[true,true,true],[false,true,false]]) {
     Object.assign(state.system,{github,offline});
     state.projects[0].private = privateRepo;
@@ -835,7 +843,7 @@ test('outbound mode is an explicit keyboard choice with baseline, publication an
   await dialog.getByText('Saved check status').waitFor();
   await option(dialog,manual).check();
   assert.equal(await save.getAttribute('aria-describedby'),null);
-  await submit(page,'Cancel');
+  await discardPolicy(page);
   assert.equal(calls.length,1);
 });
 
@@ -912,12 +920,12 @@ test('a background deployment change cannot enable a stale mode from an open edi
   await role(dialog,'Save settings').click();
   await dialog.getByRole('alert').filter({hasText:/mode is unavailable/}).waitFor();
   assert.deepEqual(calls,[]);
-  await submit(page,'Cancel');
+  await discardPolicy(page);
   await edit();
   assert.equal(await option(dialog,automatic).isDisabled(),true);
   await option(dialog,signed).check();
   await dialog.getByText(/handler is inactive/).waitFor();
-  await submit(page,'Cancel');
+  await discardPolicy(page);
 });
 
 test('an existing watch preserves provider and worker settings when the project is paused', async t => {
@@ -1027,7 +1035,7 @@ test('a background policy change keeps the original edit revision and requires r
   await dialog.getByRole('alert').filter({hasText:/settings changed.*refresh.*before saving/i}).waitFor();
   assert.equal(await commands(dialog).isChecked(),true);
   assert.deepEqual(calls,[saved({allowCommands:true,policyRevision:before})]);
-  await submit(page,'Cancel');
+  await discardPolicy(page);
   await role(page,'Edit settings').click();
   assert.equal(await dialog.getByLabel(/Enable project/).isChecked(),false);
   await submit(page,'Save settings');
@@ -1216,7 +1224,7 @@ test('watch settings, status and table fit a small phone and preserve keyboard a
   await audit('settings');
   await role(dialog,'Models').click();
   assert.equal(await dialog.getByLabel('Review provider').evaluate(el=>el===document.activeElement),true);
-  await role(dialog,'Safeguards').click();
+  await role(dialog,'GitHub').click();
   assert.equal(await dialog.getByLabel('GitHub merge check').evaluate(el=>el===document.activeElement),true);
   await page.setViewportSize({width:320,height:640});
   await checkReportLayout(dialog);
@@ -1233,8 +1241,209 @@ test('watch settings, status and table fit a small phone and preserve keyboard a
     return rect.top > 0 && rect.bottom < window.innerHeight &&
       el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
   }),true);
-  await submit(page,'Cancel');
+  await discardPolicy(page);
   await navigate(page,'projects');
   await audit('list');
   assert.deepEqual(calls,[]);
+});
+
+test('project summaries open the matching section and keep the chosen example across refreshes', async t=>{
+  const {page,state,dialog,calls}=await setup(t,{automatic:true,polling:true},{githubReports:true,githubThreads:true});
+  const preview=page.locator('.saved-preview');
+  const example=preview.getByLabel('Example with saved settings');
+  await example.selectOption('restricted');
+  await preview.getByText('No automatic PR comments').waitFor();
+  state.projects[0].githubReports=true;
+  await poll(page);
+  await preview.getByText(/eligible inline discussions/).waitFor();
+  assert.equal(await example.inputValue(),'restricted');
+  for (const [label,selector] of [
+    ['Edit triggers','input[name=enabled]'],['Edit models','select[name=provider]'],
+    ['Edit GitHub settings','select[name=gate]'],['Edit rules','.rule-header button']
+  ]) {
+    await role(page,label).click();
+    await dialog.waitFor();
+    assert.equal(await dialog.locator(selector).evaluate(el=>document.activeElement===el),true);
+    assert.equal(await dialog.getByLabel('Example pull request').inputValue(),'restricted');
+    await dialog.getByLabel('Example pull request').selectOption('ready');
+    await submit(page,'Cancel');
+    assert.equal(await example.inputValue(),'restricted');
+  }
+  assert.deepEqual(calls,[]);
+});
+
+test('the Rules shortcut at the rule limit focuses the first editable name',async t=>{
+  const rules=Array.from({length:16},(_,i)=>({name:'Module '+i,when:'modules/'+i+'/**',require:''}));
+  const {page,dialog,calls}=await setup(t,{rules});
+  await role(page,'Edit rules').click();
+  assert.equal(await role(dialog,'Add rule').isDisabled(),true);
+  assert.equal(await dialog.getByLabel('Rule name').first().evaluate(el=>el===document.activeElement),true);
+  await role(dialog,'Remove').first().click();
+  await role(dialog,'Triggers').click();
+  await role(dialog,'Rules').click();
+  assert.equal(await role(dialog,'Add rule').evaluate(el=>el===document.activeElement),true);
+  await discardPolicy(page);
+  assert.deepEqual(calls,[]);
+});
+
+test('edited sections track unsaved inputs and protect against accidental dismissal', async t=>{
+  const {page,dialog,edit,calls}=await setup(t,{}, {rulePreview:true});
+  await edit();
+  const edits=dialog.locator('.policy-sections [data-edited]');
+  const prompt=page.getByRole('dialog',{name:'Discard changes?'});
+  await dialog.getByLabel('Example pull request').selectOption('draft');
+  await dialog.getByLabel('Rule template').selectOption('docs');
+  assert.equal(await edits.count(),0);
+  await role(dialog,'Add rule').click();
+  await mergeCheck(dialog).selectOption('all');
+  assert.deepEqual(await edits.allTextContents(),['GitHub','Rules']);
+  await dialog.getByText('Unsaved',{exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await prompt.getByText('GitHub, Rules',{exact:true}).waitFor();
+  assert.equal(await role(prompt,'Keep editing').evaluate(el=>document.activeElement===el),true);
+  await page.keyboard.press('Escape');
+  await prompt.waitFor({state:'hidden'});
+  assert.equal(await dialog.getByLabel('Rule name').inputValue(),'Document API changes');
+  await role(dialog,'Close dialog').click();
+  await role(prompt,'Keep editing').click();
+  await role(dialog,'Remove').click();
+  await mergeCheck(dialog).selectOption('off');
+  assert.equal(await edits.count(),0);
+  await submit(page,'Cancel');
+  await edit();
+  await page.setViewportSize({width:320,height:640});
+  await dialog.getByLabel('Workers per review').fill('16');
+  assert.deepEqual(await edits.allTextContents(),['Models']);
+  await discardPolicy(page);
+  await edit();
+  assert.equal(await dialog.getByLabel('Workers per review').inputValue(),'8');
+  assert.deepEqual(calls,[]);
+});
+
+test('policy preview explains triggers, approval and publication separately without a request', async t=>{
+  const {page,dialog,edit,calls}=await setup(t,{}, {webhook:true,githubReports:true,githubThreads:true});
+  await edit();
+  const preview=dialog.locator('.policy-preview');
+  const scenario=preview.getByLabel('Example pull request');
+  await preview.getByText('Approval needed').waitFor();
+  await preview.getByText('GitHub comments').waitFor();
+  await option(dialog,automatic).check();
+  await preview.getByText('Automatic review eligible').waitFor();
+  await dailyLimit(dialog).fill('2');
+  await preview.getByText(/2 starts per UTC day/).waitFor();
+  await scenario.selectOption('existing');
+  await preview.getByText(/first scan records existing PRs/).waitFor();
+  await scenario.selectOption('draft');
+  await preview.getByText(/Drafts skip automatic/).waitFor();
+  await scenario.selectOption('command');
+  await preview.getByText(/Signed commands are off/).waitFor();
+  await commands(dialog).check();
+  await preview.getByText('Command eligible').waitFor();
+  await scenario.selectOption('restricted');
+  await preview.getByText(/excludes project memory/).waitFor();
+  await preview.getByText('No automatic PR comments').waitFor();
+  await postSummary(dialog).check();
+  await preview.getByText(/eligible inline discussions/).waitFor();
+  await mergeCheck(dialog).selectOption('high');
+  await preview.getByText(/Confirmed high and critical findings.*Unconfirmed concerns are advisory/).waitFor();
+  await dialog.getByRole('checkbox',{name:/Also block on unconfirmed concerns/}).check();
+  await preview.getByText(/Unconfirmed concerns at that threshold also block/).waitFor();
+  await dialog.getByLabel(/Enable project/).uncheck();
+  await preview.getByText('Project paused').waitFor();
+  await discardPolicy(page);
+  assert.deepEqual(calls,[]);
+});
+
+test('depth, budget and provider feedback track unsaved choices without changing the stored budget',async t=>{
+  const {page,dialog,edit,calls}=await setup(t,{budget:4.5},{heimdallm:true});
+  await edit();
+  const money=dialog.getByLabel('Heimdallm budget (USD)');
+  const provider=dialog.getByLabel('Review provider');
+  const preview=dialog.locator('.policy-preview');
+  assert.equal(await money.isVisible(),false);
+  await dialog.getByLabel('Review depth').selectOption('deep');
+  await dialog.getByText(/three confirmations/).waitFor();
+  await preview.getByText(/Deep · 8 workers/).waitFor();
+  await provider.selectOption('heimdallm');
+  await money.fill('8.75');
+  await dialog.getByLabel('Heimdallm model ID').fill('Not a model');
+  await preview.getByText('Check the models').waitFor();
+  await dialog.getByLabel('Heimdallm model ID').fill('heimdallm/example/demo');
+  await preview.getByText(/\$8.75 budget/).waitFor();
+  await money.fill('');
+  await preview.getByText('Check the settings').waitFor();
+  await provider.selectOption('astra');
+  await preview.getByText(/Uses your ChatGPT plan/).waitFor();
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved({depth:'deep',budget:4.5})]);
+});
+
+test('the public project preview is restricted, responsive and capability-aware',async t=>{
+  const {page,dialog,edit,calls,state}=await setup(t,{private:false},{githubReports:true});
+  await page.setViewportSize({width:320,height:640});
+  await edit();
+  const preview=dialog.locator('.policy-preview');
+  await role(dialog,'Preview').click();
+  await preview.getByText('Public pull request').waitFor();
+  await preview.getByText('Approval needed').waitFor();
+  await preview.getByText('No automatic PR comments').waitFor();
+  await postSummary(dialog).check();
+  await preview.getByText('Approval allows a summary on GitHub.').waitFor();
+  await page.evaluate(axe.source);
+  for (const [width,height] of [[320,640],[390,812],[1000,712],[1440,940]]) {
+    await page.setViewportSize({width,height});
+    assert.deepEqual(await auditLayout(page),[]);
+  }
+  await discardPolicy(page);
+  state.system.runtime='docker';
+  await poll(page);
+  await edit();
+  await preview.getByText('File-only worker needed').waitFor();
+  assert.deepEqual(calls,[]);
+});
+
+test('unavailable delivery and reserved starts are visible in a scheduling example',async t=>{
+  const {dialog,edit,calls}=await setup(t,{automatic:true,polling:true,automaticUsage:usage({used:3,blocked:true})});
+  await edit();
+  const preview=dialog.locator('.policy-preview');
+  await preview.getByText('No free starts at last check').waitFor();
+  await option(dialog,signed).check();
+  await preview.getByText('Delivery inactive').waitFor();
+  await option(dialog,manual).check();
+  await preview.getByText('Approval needed').waitFor();
+  assert.deepEqual(calls,[]);
+});
+
+test('rule templates use editable pairs and a late test response cannot describe new paths',async t=>{
+  const state=fixture();
+  state.system.rulePreview=true;
+  let release;
+  const response=new Promise(resolve=>{release=resolve;});
+  const {page,calls}=await session(t,{state,respond:call=>call.target==='/api/rules/preview'?response:undefined});
+  await navigate(page,'projects/p1');
+  await role(page,'Edit settings').click();
+  const dialog=page.getByRole('dialog',{name:'Review settings'});
+  await role(dialog,'Rules').click();
+  await dialog.getByLabel('Rule template').selectOption('tests');
+  await role(dialog,'Add rule').click();
+  assert.equal(await dialog.getByLabel('When this changes').inputValue(),'src/**');
+  assert.equal(await dialog.getByLabel('Require a separate change').inputValue(),'tests/**');
+  await dialog.getByText('Test these rules on sample paths').click();
+  const changed=dialog.getByLabel('Added or modified paths');
+  await role(dialog,'Test paths').click();
+  await dialog.getByText('Enter 1–64 sample paths.').waitFor();
+  assert.deepEqual(calls,[]);
+  await changed.fill('src/cart.ts');
+  const result=page.waitForResponse(r=>r.url().endsWith('/rules/preview'));
+  await role(dialog,'Test paths').click();
+  await changed.fill('other.ts');
+  release({json:{results:['missing']}});
+  await (await result).finished();
+  assert.equal(await dialog.getByText('Companion missing').count(),0);
+  await page.evaluate(axe.source);
+  await page.setViewportSize({width:320,height:670});
+  assert.deepEqual(await auditLayout(page),[]);
+  await submit(page,'Save settings');
+  const rules=[{name:'Include tests for source changes',when:'src/**',require:'tests/**'}];
+  assert.deepEqual(calls,[{method:'POST',target:'/api/rules/preview',data:{rules,changed:['src/cart.ts'],removed:[]}},saved({rules})]);
 });

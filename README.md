@@ -68,11 +68,15 @@ For a second organization, open [Projects → Add organization](docs/github-regi
 
 **Public repositories, forks, bot authors and unverifiable origins require explicit review of each revision.** An operator confirms the current commits in the authenticated console. This permission expires in five minutes and works once. [Restricted reviews](docs/evidence.md) require the file-only worker. Their reviewers receive the checked diff and bounded source excerpts in an empty workspace, without a working tree or stored memories. Restricted findings stay in Argus by default.
 
-To publish [a PR summary and inline discussions](docs/review-trust.md#github-reports-for-restricted-reviews), enable **Publish restricted review reports on GitHub** in the project's review settings. Each restricted revision still requires manual approval. For a saved run, choose **Reviews → Preview GitHub report** to approve a single publication without enabling future posts.
+To publish [a PR summary and inline discussions](docs/review-trust.md#github-reports-for-restricted-reviews), open the project, select **Edit GitHub settings** and turn on **Post a summary and inline comments on GitHub**. Deployments without inline discussions offer **Post a summary on GitHub**. Each restricted revision still requires manual approval. For a saved run, choose **Reviews → Preview GitHub report** to approve a single publication without enabling future posts.
 
 Argus updates one summary in **Conversation** and groups new findings in one GitHub review. Open **Files changed** to reply to each screened finding or resolve its discussion. **Sync discussions** refreshes thread status in Argus. Closing a discussion cannot verify a fix or turn a partial review into a passing check.
 
 [Dependency, registry, build and workflow changes](docs/supply-chain.md) require a separate human check, including updates proposed by Dependabot. Verify the source, publisher, release and lockfile before completing the [checklist for that revision](docs/verification-checklist.md). Argus checks file names and Git submodule modes. A match cannot establish whether a package is trustworthy. Argus does not install changed dependencies. The [dependency comparison](docs/dependency-delta.md) shows selected npm, Go and Python changes, [base image declarations](docs/docker-declarations.md) and [literal action references](docs/action-declarations.md). See [review approval and merge checks](docs/review-trust.md) for GitHub permissions, operator steps and check conclusions.
+
+### Try a policy before saving
+
+Open a project and expand **How this policy works**. Select an example PR to see which reviews need approval, who can see the results and how the merge check behaves. Open **Edit settings** to [try other options and test path rules](docs/review-workflow.md#trying-project-settings) without starting a review.
 
 ### Decide what blocks a merge
 
