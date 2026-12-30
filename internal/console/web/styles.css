@@ -685,8 +685,6 @@ summary:hover {color:var(--gold)}
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
-.policy-dialog {width:650px}
-.policy-dialog .dialog-actions {position:sticky;bottom:0;background:var(--panel);z-index:1}
 .rule-header {display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:8px}
 .rule {display:grid;gap:12px;min-width:0;margin:13px 0 0;padding:14px 16px;border-radius:10px;border:1px solid var(--border);background:var(--rail)}
 .rule legend {color:var(--muted);font-size:12px}
@@ -733,15 +731,6 @@ summary:hover {color:var(--gold)}
 }
 @media(max-width:570px) {
   .panel-top .muted {white-space:normal}
-}
-.policy-dialog {scroll-padding-block:80px 90px}
-.policy-dialog>.dialog-heading {position:sticky;top:0;z-index:2;background:var(--panel)}
-.policy-sections {display:flex;align-items:center;gap:2px}
-.policy-sections .button {padding-inline:8px}
-@media(max-width:600px) {
-  .policy-dialog {scroll-padding-top:120px}
-  .policy-dialog>.dialog-heading {flex-wrap:wrap;padding-block:10px}
-  .policy-sections {order:1;width:100%;margin-top:5px}
 }
 select:not([size]) {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 /* WebKit can propagate the intrinsic width of long option text outside

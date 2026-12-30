@@ -177,6 +177,28 @@ test('real offline API persists rules and scoped memory, then removes only the s
   await dialog.getByLabel('Rule name').fill('Service tests');
   await dialog.getByLabel('When this changes').fill('service/**');
   await dialog.getByLabel('Require a separate change').fill('tests/**');
+  await dialog.getByText('Test these rules on sample paths').click();
+  const paths=dialog.getByLabel('Added or modified paths');
+  const removed=dialog.getByLabel('Removed paths');
+  const results=dialog.getByRole('list',{name:'Sample path results'});
+  await paths.fill('service/cart.go');
+  await removed.fill('tests/cart_test.go');
+  await button('Test paths',dialog).click();
+  await results.getByText('Companion missing').waitFor();
+  await paths.fill('tests/cart_test.go');
+  await removed.fill('service/cart.go');
+  assert.equal(await results.count(),0);
+  await button('Test paths',dialog).click();
+  await results.getByText('Requirement met').waitFor();
+  await removed.fill('');
+  await button('Test paths',dialog).click();
+  await results.getByText('No trigger').waitFor();
+  await dialog.getByLabel('Require a separate change').fill('');
+  assert.equal(await results.count(),0);
+  await paths.fill('service/cart.go');
+  await button('Test paths',dialog).click();
+  await results.getByText('Manual review').waitFor();
+  await dialog.getByLabel('Require a separate change').fill('tests/**');
   await submit('Save settings');
   await page.getByText('Service tests').waitFor();
 

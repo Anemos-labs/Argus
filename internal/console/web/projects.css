@@ -1,3 +1,98 @@
+.project-summary {display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start;gap:var(--gap)}
+.project-insight {display:grid;gap:var(--gap);min-width:0}
+.saved-preview {padding:18px var(--pad)}
+.saved-preview .preview-body {margin-top:10px}
+.policy-summary {border-top:1px solid var(--rule);padding:14px 0 8px}
+.policy-caption {display:flex;align-items:center;justify-content:space-between;gap:4px;flex-wrap:wrap;padding:0 var(--pad) 6px}
+.policy-caption h3 {font-size:14px}
+.policy-caption .button {color:var(--gold)}
+.policy-caption .icon {color:var(--muted)}
+.project-summary .setting {padding:7px 0;min-height:34px}
+.policy-summary .setting {border-top:0}
+.project-summary .setting dt {flex-shrink:1}
+.project-summary .settings-list {padding-bottom:6px}
+@media (max-width:930px) {
+  .project-summary,.project-insight {grid-template-columns:minmax(0,1fr)}
+  .project-insight {display:contents}
+  .saved-preview {grid-row:1}
+}
+/* The entire editor is one form. Section shortcuts preserve unsaved fields
+   and native validation can focus any invalid control. */
+.policy-dialog {width:1060px;scroll-padding-block:82px 94px}
+.policy-dialog>.dialog-heading,.policy-dialog .dialog-actions {position:sticky;z-index:2;background:var(--panel)}
+.policy-dialog>.dialog-heading {top:0;gap:8px}
+.policy-dialog .dialog-actions {bottom:0}
+.policy-dialog .dialog-content {padding:0;gap:0}
+.policy-dialog .form-error {padding:16px 22px;border-top:1px solid var(--border);background:var(--tint-red)}
+.policy-sections {display:flex;align-items:center;gap:4px}
+.policy-sections .button {padding:7px 11px;font-size:13px}
+.policy-sections .button[aria-current] {background:var(--gold-bg);color:var(--gold)}
+.policy-sections .preview-jump {display:none}
+.policy-layout {display:grid;grid-template-columns:minmax(0,1fr) 326px;align-items:start}
+.policy-fields {grid-row:1;grid-column:1;min-width:0;border-right:1px solid var(--rule)}
+.policy-project {display:flex;align-items:center;color:var(--soft);gap:10px;padding:20px 26px 0;font-size:13px}
+.policy-project bdi {font-weight:550;min-width:0}
+.policy-group {display:grid;gap:17px;min-width:0;padding:23px 26px 26px}
+.policy-group+.policy-group {border-top:1px solid var(--border)}
+.policy-group>h3 {font-size:17px;gap:9px}
+.policy-group>h3 .icon {color:var(--gold)}
+.policy-group>h4 {font-size:15px;padding-top:15px;border-top:1px solid var(--rule)}
+.policy-group .fields {align-items:start}
+.policy-group>.model-settings {padding:0;border:0}
+.policy-group>.model-settings .model-settings {padding:0;border:0}
+.policy-group .mode-detail,.policy-help {color:var(--soft);line-height:1.55}
+.policy-group .mode-detail {font-size:12.5px}
+.policy-group .automation-fields {background:var(--raised)}
+.policy-group .check-field small,.policy-group .stack>small {line-height:1.55}
+.policy-preview {min-width:0;font-size:13px}
+.policy-layout>.policy-preview {grid-column:2;grid-row:1;position:sticky;top:68px;padding:22px;max-height:calc(100dvh - 210px);overflow:auto}
+.policy-preview>summary {display:flex;align-items:center;font:700 16px/1.4 var(--title);color:var(--text);gap:8px}
+.policy-preview>summary::-webkit-details-marker {display:none}
+.policy-preview>summary::after {content:'+';font:16px var(--mono);color:var(--muted);margin-left:auto}
+.policy-preview[open]>summary::after {content:'−'}
+.policy-preview>summary .icon {color:var(--gold)}
+.preview-body,.preview-output {display:grid;gap:14px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.preview-body {margin-top:7px}
+.preview-body p,.preview-body small {color:var(--muted);line-height:1.55}
+.preview-body select {width:100%;min-width:0;font-size:13px}
+.preview-verdict {border-radius:9px;padding:13px 14px;background:var(--rail);border:1px solid var(--border)}
+.preview-verdict .badge {white-space:normal}
+.preview-verdict p {margin-top:7px;color:var(--soft)}
+.preview-verdict .preview-limit {font-size:12px;border-top:1px solid var(--rule);padding-top:8px}
+.preview-steps {list-style:none;display:grid;gap:16px;padding:3px 0}
+.preview-steps li {display:grid;grid-template-columns:auto 1fr;gap:10px;position:relative}
+.preview-steps li:not(:last-child)::after {content:'';position:absolute;top:28px;bottom:-10px;left:8px;border-left:1px dashed var(--control)}
+.preview-steps .icon {margin-top:2px;color:var(--muted)}
+.preview-output>small {border-top:1px solid var(--border);padding-top:12px;font-size:12px}
+.review-activation {margin-right:auto;max-width:600px}
+@media(max-width:939px) {
+  .policy-dialog {width:710px}
+  .policy-layout {display:block}
+  .policy-fields {border:0}
+  .policy-layout>.policy-preview {position:static;max-height:none;padding:15px 22px;background:var(--rail);border-bottom:1px solid var(--border)}
+  .policy-sections .preview-jump {display:flex}
+  .policy-sections .button {padding:6px 9px}
+}
+@media(max-width:710px) {
+  .policy-dialog {scroll-padding-top:116px}
+  .policy-dialog>.dialog-heading {flex-wrap:wrap;padding:10px 15px}
+  .policy-sections {order:1;width:100%;gap:2px;justify-content:space-between;flex-wrap:wrap}
+  .policy-sections .button {padding:5px 7px;font-size:12px}
+  .policy-project {padding:16px 16px 0}
+  .policy-group {padding:18px 16px;gap:15px}
+  .policy-layout>.policy-preview {padding:12px 16px}
+  .policy-dialog .dialog-actions {padding:12px 15px}
+}
+@media(max-width:480px) {
+  .policy-dialog {max-width:100vw;max-height:100dvh;border:0;border-radius:0}
+  .policy-sections .button {padding:5px 3px;font-size:11.5px}
+  .policy-sections .preview-jump svg {display:none}
+  .policy-group .fields {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:350px) {
+  .policy-dialog>.dialog-heading {padding-inline:9px}
+  .policy-sections .button {font-size:11px}
+}
 /* Project scheduling shares the policy dialog's native form and focus order. */
 .review-mode {min-width:0;border:0;margin:0;padding:0}
 .review-mode legend {padding:0;margin-bottom:9px;font:700 15px/1.3 var(--title)}
@@ -81,3 +176,15 @@
   .policy-dialog:has(.review-mode) .dialog-heading,.policy-dialog:has(.review-mode) .dialog-actions {position:static}
   .policy-dialog:has(.review-mode),.policy-dialog:has(.review-activation:not([hidden])) {scroll-padding-block:12px}
 }
+.rule-header {flex-wrap:wrap;gap:10px}
+.rule-header select {max-width:100%;min-width:0;padding:5px 8px;font-size:12.5px;min-height:33px}
+.rule-hint {margin-top:6px}
+.rule-hint summary {font-size:12px;gap:6px}
+.rule-hint small {display:block;margin-top:7px}
+.rule-test {margin-top:14px;padding:13px 16px;border:1px solid var(--border);border-radius:9px}
+.rule-test>.stack {margin-top:14px;gap:10px}
+.rule-test .button {align-self:start;justify-self:start}
+.rule-test textarea {width:100%;font-size:12.5px;line-height:1.6}
+.rule-results:empty {display:none}
+.rule-results ul {list-style:none;padding:0}
+.rule-results li {border-top:1px solid var(--border);padding:10px 0;display:flex;justify-content:space-between;align-items:baseline;gap:6px 16px;flex-wrap:wrap}

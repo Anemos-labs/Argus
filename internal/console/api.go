@@ -36,6 +36,7 @@ func (s *Service) Admin(token string) (http.Handler, error) {
 	api.HandleFunc("GET /api/state", s.state)
 	api.HandleFunc("GET /api/activity", s.activityFeed)
 	api.HandleFunc("GET /api/operations", s.operations)
+	api.HandleFunc("POST /api/rules/preview", previewRules)
 	api.HandleFunc("POST /api/model/pause", s.pauseModel)
 	api.HandleFunc("POST /api/model/resume", s.resumeModel)
 	api.HandleFunc("POST /api/engine/refresh", s.refreshEngine)
@@ -163,6 +164,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		"appName": s.appName, "bot": s.cfg.Review.Bot, "webhook": s.cfg.Live && s.hook != nil, "offline": !s.cfg.Live, "setupLocked": s.cfg.Credentials != nil, "heimdallm": s.heimdallm}
 	evaluation := s.eval.snapshot()
 	system["activityFeed"] = true
+	system["rulePreview"] = true
 	system["runDeletion"] = true
 	system["pullStatus"] = s.cfg.Live && s.app != nil && !s.closing
 	system["fixturePaths"] = s.reportsAvailable()
