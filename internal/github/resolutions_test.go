@@ -129,6 +129,29 @@ func TestReviewResolutionsCounts(t *testing.T) {
 	}
 }
 
+func TestDiscussionChecklistKeepsOnlyActionableAppThreads(t *testing.T) {
+	c, f := resolutionClient(t)
+	const large = 9007199254740993
+	other := resolutionRoot(19)
+	other["performed_via_github_app"] = map[string]int64{"id": 43}
+	list := resolutionListing(t, resolutionRoot(large), resolutionRoot(11), resolutionRoot(12), resolutionRoot(13), other,
+		resolutionReply(21, large, "not a reason"), resolutionReply(22, 11, "Fixed: added receipt checks"),
+		resolutionReply(23, 13, "Intentional: preserve earlier behavior"))
+	nodes := []string{resolutionNode(large, 1, true, true), resolutionNode(11, 1, false, false),
+		resolutionNode(12, 0, false, true), resolutionNode(13, 1, true, false), resolutionNode(19, 0, false, false)}
+	f.load(list, nodes...)
+	got, err := c.ReviewChecklist(t.Context(), "team/project", 7)
+	wire, encodeErr := json.Marshal(got)
+	const want = `{"total":4,"open":2,"missingReasons":2,"pending":[{"root":"9007199254740993","open":false,"missingReason":true,"outdated":true},{"root":"11","open":true,"missingReason":false,"outdated":false},{"root":"12","open":true,"missingReason":true,"outdated":true}]}`
+	if err != nil || encodeErr != nil || string(wire) != want || f.reads != 1 || len(f.cursors) != 1 {
+		t.Fatalf("incorrect checklist or unexpected fields: %s %v", wire, err)
+	}
+	f.load(list, nodes[:len(nodes)-1]...)
+	if got, err := c.ReviewChecklist(t.Context(), "team/project", 7); err == nil || got.Total != 0 || len(got.Pending) != 0 {
+		t.Fatal("partial reconciliation must return no links")
+	}
+}
+
 func TestReviewResolutionsSameThreadAndAuthor(t *testing.T) {
 	c, f := resolutionClient(t)
 	trusted := User{ID: 21, Login: "case-Reviewer", Type: "User"}

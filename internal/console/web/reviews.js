@@ -4,6 +4,7 @@ import {runControl, runDialog, reviewerAvailable, modelList, reviewNotice} from 
 import {findingActions, followUpFindings} from './feedback.js';
 import {findingFilters, findingLevel, severity} from './findings.js';
 import {discussionStatus, reviewOutcome} from './outcome.js';
+import {checkThreads,replyHelp} from './threadcheck.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
 import {reviewSafety, replacementReport, pendingSupply, finishedWithGaps, coverageOmissions, checkLabel} from './revision.js';
@@ -475,24 +476,24 @@ function pullURL({repo,number}) {
 
 // This check covers the whole PR at review time. Syncing the individual
 // discussions linked to this run's findings cannot update its verdict.
-function discussionRequirements(run,url) {
+function discussionRequirements(ctx,project,run,url) {
   const gate=run.discussionGate;
   if (!gate) return null;
   const {total,open,missingReasons}=gate;
   const {unavailable,blocked}=discussionStatus(gate);
-  return h('section',{class:'panel stack','aria-label':'PR discussion requirements'},
-    h('div','inline',h('h2','','PR discussion requirements'),badge(blocked?'Blocked':'Passed',blocked?'red':'green')),
+  return h('section',{class:'panel discussion-check','aria-label':'PR discussion requirements'},
+    h('div','panel-top',h('h2','','PR discussion requirements'),badge(blocked?'Blocked':'Passed',blocked?'red':'green')),
     h('p','panel-copy',unavailable ?
       'Argus could not verify all GitHub review threads across all revisions at check time. Check GitHub access and run the review again.' :
       fmt(total)+(total===1?' thread':' threads')+' across all revisions at check time · '+fmt(open)+' open · '+
         fmt(missingReasons)+' missing a valid reason.'+(open && missingReasons?' A thread can count in both groups.':'')),
-    blocked && h('p','panel-copy','This blocks the Argus merge check. ',
-      !unavailable && ['For each missing reason, a repository owner, member or collaborator must reply in the same thread. ',
-        'Start with exactly one of ',h('code','','Fixed:'),', ',h('code','','Intentional:'),', ',
-        h('code','','False positive:'),' or ',h('code','','Not applicable:'),
-        ' followed by at least three meaningful words. Resolve each open thread and run the review again.']),
-    blocked && url && h('a',{href:url+'/files',target:'_blank',rel:'noopener noreferrer',class:'text-link'},
-      'View changed files on GitHub',icon('external',14)));
+    blocked && !unavailable && h('div','panel-copy',
+      missingReasons>0 && replyHelp(),
+      h('p','',open ? 'Resolve each open thread and run the review again.' :
+        'Run the review again after adding the missing '+(missingReasons===1?'reason.':'reasons.'))),
+    blocked && h('div','panel-actions',checkThreads(ctx,project,run,url),
+      url && h('a',{href:url+'/files',target:'_blank',rel:'noopener noreferrer',class:'text-link'},
+        'View changed files on GitHub',icon('external',14))));
 }
 
 function reportLink(run,url,discussion=false) {
@@ -826,7 +827,7 @@ export function reviewDetail(ctx, id) {
   const concerns=!active && run.number>0 && unconfirmedLocations(run,url);
   const coverage=reviewProgressSummary(run);
   const omissions=!active && coverageOmissions(run);
-  const gate=run.number>0 && discussionRequirements(run,url);
+  const gate=run.number>0 && discussionRequirements(ctx,project,run,url);
   const delivery=run.number>0 && reportDelivery(ctx,run,discussions,filter.jump);
   const newer = !active && run.number>0 && !closedPR(run) &&
     (current.find(({run:item})=>item.id!==run.id && item.repo===run.repo &&

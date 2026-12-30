@@ -25,11 +25,34 @@ type DiscussionStatus struct {
 // ReviewResolutions reconciles the read-only REST listing with GitHub's
 // thread metadata. A partial snapshot cannot establish a clean review.
 func (c *Client) ReviewResolutions(ctx context.Context, repo string, number int) (DiscussionStatus, error) {
+	checklist, err := c.ReviewChecklist(ctx, repo, number)
+	return checklist.DiscussionStatus, err
+}
+
+// DiscussionChecklist is a transient view. Only DiscussionStatus belongs in
+// a saved check. Neither view contains comment bodies or author identities.
+type DiscussionChecklist struct {
+	DiscussionStatus
+	Pending []DiscussionTask `json:"pending"`
+}
+
+// DiscussionTask identifies an App root needing a reply, resolution or both.
+// String encoding preserves the exact GitHub ID in the browser.
+type DiscussionTask struct {
+	Root          int64 `json:"root,string"`
+	Open          bool  `json:"open"`
+	MissingReason bool  `json:"missingReason"`
+	Outdated      bool  `json:"outdated"`
+}
+
+// ReviewChecklist uses the same reconciliation for the saved check and the
+// operator's read-only preview. No partial list escapes on error.
+func (c *Client) ReviewChecklist(ctx context.Context, repo string, number int) (DiscussionChecklist, error) {
 	if !c.allows(inbox) || !ValidRepo(repo) || !strings.EqualFold(c.scope.repo, repo) {
-		return DiscussionStatus{}, errScope
+		return DiscussionChecklist{}, errScope
 	}
 	if number < 1 || number > math.MaxInt32 {
-		return DiscussionStatus{}, errInput
+		return DiscussionChecklist{}, errInput
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -48,7 +71,7 @@ func (c *Client) ReviewResolutions(ctx context.Context, repo string, number int)
 		return p.rows, ctx.Err()
 	})
 	if err != nil {
-		return DiscussionStatus{}, err
+		return DiscussionChecklist{}, err
 	}
 
 	// Replies can precede their root in a listing. A reply to another
@@ -56,7 +79,7 @@ func (c *Client) ReviewResolutions(ctx context.Context, repo string, number int)
 	index := make(map[int64]int, len(comments))
 	for i, row := range comments {
 		if _, exists := index[row.id]; exists {
-			return DiscussionStatus{}, errResponse
+			return DiscussionChecklist{}, errResponse
 		}
 		index[row.id] = i
 	}
@@ -66,7 +89,7 @@ func (c *Client) ReviewResolutions(ctx context.Context, repo string, number int)
 		}
 		i, exists := index[row.parent]
 		if !exists || comments[i].parent != 0 {
-			return DiscussionStatus{}, errResponse
+			return DiscussionChecklist{}, errResponse
 		}
 		comments[i].replies++
 		comments[i].reason = comments[i].reason || row.reason
@@ -74,21 +97,21 @@ func (c *Client) ReviewResolutions(ctx context.Context, repo string, number int)
 
 	states, err := c.ReviewThreadStates(ctx, repo, number)
 	if err != nil {
-		return DiscussionStatus{}, err
+		return DiscussionChecklist{}, err
 	}
-	var status DiscussionStatus
+	status := DiscussionChecklist{Pending: []DiscussionTask{}}
 	for _, root := range comments {
 		if root.parent != 0 {
 			continue
 		}
 		state, ok := states[root.id]
 		if !ok || state.Replies != root.replies {
-			return DiscussionStatus{}, errResponse
+			return DiscussionChecklist{}, errResponse
 		}
 		delete(states, root.id)
 		owned, err := c.OwnsComment(ctx, Comment{ID: root.id, User: root.user, Via: root.via})
 		if err != nil {
-			return DiscussionStatus{}, err
+			return DiscussionChecklist{}, err
 		}
 		if !owned {
 			continue
@@ -100,12 +123,17 @@ func (c *Client) ReviewResolutions(ctx context.Context, repo string, number int)
 		if !root.reason {
 			status.MissingReasons++
 		}
+		if !state.Resolved || !root.reason {
+			status.Pending = append(status.Pending, DiscussionTask{
+				Root: root.id, Open: !state.Resolved, MissingReason: !root.reason, Outdated: state.Outdated,
+			})
+		}
 	}
 	if len(states) > 0 {
-		return DiscussionStatus{}, errResponse
+		return DiscussionChecklist{}, errResponse
 	}
 	if err := ctx.Err(); err != nil {
-		return DiscussionStatus{}, err
+		return DiscussionChecklist{}, err
 	}
 	return status, nil
 }

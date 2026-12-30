@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -10,6 +11,70 @@ import (
 
 	"github.com/anemos-labs/argus/internal/review"
 )
+
+// checkDiscussions is an on-demand, PR-wide read. It neither records a sync
+// for one report nor publishes a new check. The caller supplies only a run ID.
+func (s *Service) checkDiscussions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+		reject(w, 400, "Select a saved review to check its discussions.")
+		return
+	}
+	if !body(w, r, &struct{}{}) {
+		return
+	}
+	id := r.PathValue("id")
+	s.mu.Lock()
+	run := s.db.run(id)
+	if !s.cfg.Live || s.closing || s.app == nil || run == nil || run.FinishedAt == nil ||
+		run.Status != "completed" || run.Number < 1 || run.DiscussionGate == nil {
+		s.mu.Unlock()
+		reject(w, 409, "Open a completed review with a recorded discussion check.")
+		return
+	}
+	project := s.db.project(run.ProjectID)
+	if project == nil || !project.Enabled || project.Repo != run.Repo {
+		s.mu.Unlock()
+		reject(w, 409, reportChanged)
+		return
+	}
+	p, app, number, gate, report := *project, s.app, run.Number, run.DiscussionGate, run.GitHubReport
+	expected := max(gate.Total, run.Posted)
+	if report != nil {
+		expected = max(expected, report.Shown)
+	}
+	s.mu.Unlock()
+
+	const unavailable = "Could not verify all Argus discussions. Check the PR on GitHub."
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	client, err := app.InboxClientFor(ctx, p.Installation, p.Repo)
+	if err != nil {
+		reject(w, 502, unavailable)
+		return
+	}
+	meta, err := client.Repository(ctx, p.Repo)
+	if err != nil || meta.ID != p.RepositoryID || meta.Installation != p.Installation || meta.Private != p.Private || meta.Disabled {
+		reject(w, 409, reportChanged)
+		return
+	}
+	result, err := client.ReviewChecklist(ctx, p.Repo, number)
+	if err != nil || result.Total < expected {
+		reject(w, 502, unavailable)
+		return
+	}
+	s.mu.Lock()
+	latest, active := s.db.run(id), s.db.project(p.ID)
+	current := s.cfg.Live && !s.closing && s.app == app && latest != nil && latest.DiscussionGate == gate && latest.GitHubReport == report &&
+		latest.ProjectID == p.ID && latest.Number == number && latest.Repo == p.Repo && active != nil && active.Enabled &&
+		active.scope() == p.scope() && active.Private == p.Private && active.PolicyRevision == p.PolicyRevision
+	s.mu.Unlock()
+	if !current || ctx.Err() != nil {
+		reject(w, 409, reportChanged)
+		return
+	}
+	response(w, 200, result)
+}
 
 // A mode change only updates the conversation comment. Keep the previously
 // confirmed roots available for replies and metadata sync after a retry.

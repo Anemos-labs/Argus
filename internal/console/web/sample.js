@@ -86,6 +86,8 @@ export function sample() {
         usable:p.team,nominated:findings.length,corroborated:findings.length,inputTokens:23211,outputTokens:4238}] : [],
       gateConclusion:i===9?'action_required':reviewed ? (i === 2 || findings.some(f=>f.severity==='high') ? 'failure' : 'success') : '',
       discussionGate:i===9?{total:2,open:0,missingReasons:1}:undefined,
+      exampleThreads:i===9?{total:2,open:0,missingReasons:1,
+        pending:[{root:'1',open:false,missingReason:true,outdated:true}]}:undefined,
       checkComparison:comparisons[i],
       unresolved:i===6?1:0, unconfirmed:i===6?[{path:paths[0],line:34,severity:'low',confirms:1}]:[],
       policyFailures:i === 2 ? [{name:'Require service tests', path:paths[0], reason:'No matching test change in the pull request.'}] : [],

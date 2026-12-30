@@ -176,6 +176,19 @@ body:has(dialog[open]) {overflow:hidden}
 .dialog-heading h2 {font-size:18px}
 .dialog-content {display:flex;flex-direction:column;gap:17px;padding:22px;min-width:0;font-size:13.5px}
 .dialog-actions {gap:10px;justify-content:flex-end;border-top:1px solid var(--border)}
+.thread-check .dialog-actions {flex-wrap:wrap;padding:12px 16px}
+.thread-check .dialog-content,.thread-results {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.thread-check .dialog-content {padding:16px}
+.thread-results:empty {display:none}
+.thread-tasks {list-style:none;padding:0}
+.thread-tasks li {display:grid;gap:4px;padding-block:10px;border-top:1px solid var(--rule)}
+.thread-tasks .inline {gap:6px}
+.thread-tasks .text-link {margin-right:auto;min-height:32px}
+.thread-help summary {cursor:pointer;color:var(--gold);font-weight:550;padding-block:6px}
+.reply-help .inline {gap:6px;margin:9px 0 12px}
+.reply-help code {background:var(--raised);border:1px solid var(--border);border-radius:5px;padding:3px 6px;white-space:nowrap}
+.discussion-check .panel-actions {margin-top:0}
+.discussion-check .panel-actions .text-link {font-size:13px;white-space:normal}
 .run-info {background:var(--canvas);padding:15px;border:1px solid var(--border);border-radius:9px}
 .run-info p {font-size:13px;color:var(--muted);margin-top:4px}
 .pull-dialog {width:610px;scroll-padding-bottom:92px}
