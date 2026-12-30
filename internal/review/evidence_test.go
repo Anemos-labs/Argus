@@ -330,8 +330,8 @@ func TestBatchMapIncludesOnlyIncidentEdges(t *testing.T) {
 		{From: "unrelated", To: "other", Kind: "imports"},
 	}, ChangedPaths: []string{"unrelated"}}
 	d := changes.Diff{Files: []changes.File{{Path: "assigned"}}}
-	got := assignmentMap(m, d)
-	if strings.Contains(got, "unrelated") || !strings.Contains(got, "caller") || !strings.Contains(got, "direct") || len(m.Links) != 3 || assignmentMap(m, changes.Diff{}) != "" {
+	got := assignmentMap(m, d, maxEvidenceMap)
+	if strings.Contains(got, "unrelated") || !strings.Contains(got, "caller") || !strings.Contains(got, "direct") || len(m.Links) != 3 || assignmentMap(m, changes.Diff{}, maxEvidenceMap) != "" {
 		t.Fatal("assignment hints lost relevant edges, retained unrelated links or mutated the saved graph")
 	}
 }

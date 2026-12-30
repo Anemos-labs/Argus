@@ -51,6 +51,29 @@ func TestCheckComparisonIsAReadOnlyDashboardOverlay(t *testing.T) {
 	}
 }
 
+func TestParallelActivityOnlyCountsAssignedWork(t *testing.T) {
+	t.Parallel()
+	cfg := review.Config{Team: 128, Models: []string{"heimdallm/demo/a"}, FileOnly: true, Timeout: time.Hour}
+	a := newRunActivity(t.Context(), cfg, true, time.Now())
+	for _, stage := range []string{"access", "review", "synthesis", "review"} {
+		a.stage(stage)
+		if a.snapshot().Groups[0].Expected != 0 {
+			t.Fatal("capacity appeared as assignments before dispatch")
+		}
+		if stage == "access" {
+			continue
+		}
+		n := 8
+		if stage == "synthesis" {
+			n = 1
+		}
+		a.observe(harness.Activity{Expected: n, Events: 1, Started: 1, Active: 1})
+		if a.snapshot().Groups[0].Expected != n {
+			t.Fatal("lost actual assignments")
+		}
+	}
+}
+
 func TestRunActivityPassSnapshots(t *testing.T) {
 	now := time.Now().UTC()
 	cfg := review.Config{Models: []string{"heimdallm/demo/a", "heimdallm/demo/b", "heimdallm/demo/c"}, Team: 8, Timeout: time.Hour}

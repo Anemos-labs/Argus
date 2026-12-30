@@ -38,7 +38,7 @@ func TestDeletionRetryLedger(t *testing.T) {
 			cfg.Models = []string{"heimdallm/example/a"}
 			rn := Runner{Cfg: cfg}
 			out := Outcome{Restricted: true, Head: head, Base: base}
-			passes, c := planPasses(d, true, batchPathBytes)
+			passes, c := planPasses(d, batchPathBytes)
 			remaining := map[string]int{"retired.js": 1}
 			calls := 0
 			launch := func(_ context.Context, h harness.Config, _, _, _, _, _ string, goals []string) ([]string, harness.Stats, error) {

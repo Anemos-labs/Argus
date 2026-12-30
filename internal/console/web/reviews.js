@@ -770,7 +770,7 @@ export function reviewDetail(ctx, id) {
       panel('Run details', null, h('dl', 'settings-list',
         item('Trigger', run.reason || '—'), item('Started', date(run.startedAt)), item('Finished', date(run.finishedAt)),
         item('Duration', runDuration(run)), run.number > 0 && item('Review policy', (run.panel ? 'Independent panel' : capitalize(run.depth)) +
-          (run.team>0 ? ' · ' + fmt(run.team) + ' workers' : '')))),
+          (run.team>0 ? ' · '+fmt(run.team)+(run.coverage?.parallel ? ' concurrent slots' : ' worker limit') : '')))),
       panel('Code context', run.map && anchor('map/' + encodeURIComponent('run:' + run.id), 'Explore map', 'text-link'),
         h('dl', 'settings-list', run.baseRef && item('Base branch', h('bdi','',run.baseRef)),
           item('Base', hash(run.base || run.map?.base)), item('Head', hash(run.head || run.map?.head)),
@@ -802,7 +802,7 @@ export function reviewDetail(ctx, id) {
           'Output includes reported reasoning and discarded replies. Input includes cache reads and repeated context across assignments.':
           'This earlier run recorded total output including reasoning. A separate reasoning count is unavailable.')),
       run.restricted ? panel('Review memory',badge('Excluded','neutral',false),
-        h('p','panel-copy','Project memories are excluded from restricted reviews.')) :
+        h('p','panel-copy','Argus leaves out saved notes when a PR’s origin requires approval.')) :
       panel('Review memory', project && anchor('memory/' + encodeURIComponent(project.id), 'View memory', 'text-link'),
         active && !hasMemory ? h('p','panel-copy','No memory use reported yet.') :
         h('dl', 'settings-list', item('Included', fmt(run.memory?.included)), item('Active', fmt(run.memory?.active)),

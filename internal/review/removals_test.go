@@ -89,7 +89,7 @@ func TestWholeDeletionTradesOnlyOptionalExcerpts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	passes, c := planPasses(d, true, batchPathBytes)
+	passes, c := planPasses(d, batchPathBytes)
 	if len(passes) != 2 || c.Paths != 3 || c.Excluded != 0 || !deletedPass(passes[1]) {
 		t.Fatalf("expected one intact deletion, got %+v", c)
 	}
@@ -139,7 +139,7 @@ func TestLargerDeletionStillUsesBoundedSections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	passes, c := planPasses(d, true, batchPathBytes)
+	passes, c := planPasses(d, batchPathBytes)
 	if len(passes) < 2 || c.Paths != 1 || c.Excluded != 0 {
 		t.Fatal("large deletion was not split")
 	}

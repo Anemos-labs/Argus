@@ -42,6 +42,21 @@ test('partial coverage explains persistent omissions on this report and before r
   assert.deepEqual(posts(calls),[[preview,{number:31}]]);
 });
 
+test('review reports show recorded assignments per model, independent of the project limit',async t=>{
+  const state=fixture();
+  const models=['heimdallm/example/one','heimdallm/example/two','heimdallm/example/three'];
+  const run=previousReview(state,{team:128,models,coverage:{parallel:true,paths:1,verified:1,planned:1,started:1,completed:1},
+    teams:models.map((model,i)=>({model,requested:i===2?2:3,responded:i===2?2:3})),findings:[]});
+  state.runs=[run,{...run,id:'unknown',teams:[]}];
+  const {page}=await session(t,{state,width:360});
+  await navigate(page,'reviews/previous');
+  const list=page.locator('.model-list');
+  assert.deepEqual(await list.locator('.muted').allTextContents(),['3 assignments','3 assignments','2 assignments']);
+  await navigate(page,'reviews/unknown');
+  assert.equal(await list.locator('li').count(),3);
+  assert.doesNotMatch(await list.innerText(),/slots|assignments/);
+});
+
 test('coverage advice distinguishes binary changes, missing evidence and an interrupted pass',async t=>{
   const state=fixture();
   state.runs=['binary','incomplete','interrupted'].map((id,i)=>previousReview(state,{id,number:31+i,
@@ -60,8 +75,8 @@ test('coverage advice distinguishes binary changes, missing evidence and an inte
 
 test('a matching review can be opened from approval without spending another review or reusing consent',async t=>{
   const state=fixture();
-  state.system.heimdallm=true;
-  Object.assign(state.projects[0],{models:['heimdallm/lyra/slot-1'],budget:7.25,timeoutMinutes:65});
+  Object.assign(state.system,{heimdallm:true,runtime:'file-only'});
+  Object.assign(state.projects[0],{models:['heimdallm/lyra/slot-1'],budget:7.25,timeoutMinutes:65,team:128});
   const older=previousReview(state,{id:'older',createdAt:new Date(Date.now()-60000).toISOString()});
   state.runs=[older,previousReview(state,{gateConclusion:'action_required'})];
   const {page,calls}=await session(t,{state,width:360,respond:call=>{
@@ -74,6 +89,7 @@ test('a matching review can be opened from approval without spending another rev
   await role(page,'Preview revision').click();
   const dialog=page.getByRole('dialog',{name:'Confirm review'});
   await dialog.getByText(/Heimdallm · \$7.25 budget · 65 min limit/).waitFor();
+  await dialog.getByText(/8 reviewers and 1 final check.*128 concurrent reviewers, at most 8 per file/).waitFor();
   await dialog.getByText(/Another review can incur new charges/).waitFor();
   await dialog.getByText(/Requests in flight can exceed it/).waitFor();
   await dialog.getByText('Action required',{exact:true}).waitFor();

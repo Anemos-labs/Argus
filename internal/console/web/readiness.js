@@ -72,9 +72,9 @@ function isolation(ctx) {
       h('a',{href:'/api/licenses/sleipnir',class:'text-link',target:'_blank',rel:'noopener noreferrer'},
         icon('file',15),'Sleipnir v1.22.2 license')),
     guide(ctx, 'isolation-guide', 'How review isolation works',
-      'The selected worker mode applies to every organization. Recheck runtime reports local readiness. It cannot certify network isolation.',
-      'Review the provider selected in project settings before sharing code. A successful local check does not exercise the provider.',
-      'Restricted pull requests require the file-only runtime and manual approval for each revision. Workers receive supplied evidence in an empty workspace.'));
+      'Public and private PRs use the same isolated workspace. Argus reads the commits and supplies the evidence. Reviewers have no direct checkout access.',
+      'Your project’s provider receives code. Recheck runtime checks the local setup only. It cannot verify the provider or network isolation.',
+      'Public PRs, forks, bots and unverified authors need a file-only worker and approval for each revision. Argus excludes saved notes from these reviews.'));
 }
 
 function webhooks(ctx) {

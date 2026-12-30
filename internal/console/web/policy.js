@@ -47,8 +47,8 @@ function trigger(system, p, example) {
   if (!p.valid) return held('Check the settings','Complete the required fields and check the selected limits before saving.');
   if (p.invalidRoster) return held('Check the models','Add 1–8 distinct model IDs in the form heimdallm/author/model.');
   if (restricted) {
-    if (system.runtime!=='file-only') return held('File-only worker needed','Restricted PRs cannot run on this worker.');
-    return manual('Approve the exact commits. Argus reads files only and excludes project memory.');
+    if (system.runtime!=='file-only') return held('File-only worker needed','This PR needs a file-only deployment.');
+    return manual('Approve this revision once. Argus excludes project memory.');
   }
   const command = example==='command';
   if (command && !p.allowCommands) return manual('Signed commands are off. You can still select the PR in Argus.');
@@ -89,17 +89,18 @@ function describe(system,project,p,example) {
   const share = !restricted ? 'Argus can post a walkthrough and confirmed findings on GitHub.' :
     !p.githubReports ? 'Findings stay in Argus unless you approve a separate report.' :
       system.githubThreads ? 'Approval allows a summary and eligible inline discussions.' : 'Approval allows a summary on GitHub.';
+  const readers = p.external && system.runtime==='file-only' ? 'Up to '+fmt(Number(p.team))+' at once · 8 max per file' : '8 workers per pass';
   const spending = p.external ? 'Heimdallm · $'+Number(p.budget).toFixed(2)+' budget per review. In-flight requests can exceed it.' :
     'Uses your ChatGPT plan. No dollar cap applies.';
   return [
     h('div','preview-verdict',badge(reserved?'No free starts at last check':result.title,result.held || reserved?'amber':result.unattended?'blue':'neutral'),
       h('p','',result.detail),cap),
     !result.held && h('ol','preview-steps',
-      step('engine',capitalize(p.depth)+' · '+fmt(Number(p.team))+' workers · '+fmt(Number(p.timeoutMinutes))+' min',spending),
+      step('engine',capitalize(p.depth)+' · '+readers+' · '+fmt(Number(p.timeoutMinutes))+' min',spending),
       step(restricted && !p.githubReports ? 'lock':'reviews',restricted && !p.githubReports ? 'No automatic PR comments':'GitHub comments',share),
       step('shield',p.gate==='off'?'Merge check off':p.strict?'Strict merge check':'Merge check on',check+
         (p.gate==='off'?'':concerns+' Coverage, rules and discussion requirements still apply.'))),
-    h('small','',restricted?'This example uses restricted review rules.' :
+    h('small','',restricted?'Approval covers only the selected commits.' :
       'Assumes a trusted contributor in the same private, non-fork repository.',
       ' Actual requests still require GitHub verification.')
   ];

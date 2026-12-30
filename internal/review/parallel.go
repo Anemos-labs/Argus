@@ -17,6 +17,20 @@ import (
 
 type batchLauncher func(context.Context, harness.Config, string, string, string, string, string, []string) ([]string, harness.Stats, error)
 
+// Each independent reader gets a distinct perspective. A coordinator
+// verifies the results afterwards and never contributes an extra vote.
+const readersPerFile = 8
+
+// PRWorkerLimit leaves capacity for unrelated files in parallel reviews.
+// Delegated and panel sessions handle one shared assignment at a time.
+// Standalone evaluations keep their requested roster.
+func (cfg Config) PRWorkerLimit() int {
+	if cfg.FileOnly && len(cfg.Models) > 0 && !cfg.Panel {
+		return cfg.Team
+	}
+	return min(cfg.Team, readersPerFile)
+}
+
 type batchPass struct {
 	diff     changes.Diff
 	evidence string
@@ -122,14 +136,18 @@ func accountBatch(out *Outcome, responses []batchResponse, models []string, lead
 	out.Teams = mergePassTeams(out.Teams, teams)
 }
 
+// Reserve one spare reader beyond quorum. The cap applies to the
+// combined model roster before allocation, never to each model separately.
+func assignmentsForBatch(cfg Config, passes int) int {
+	readers := max(len(cfg.Models), quorum(cfg.Depth)+1)
+	return min(passes*readersPerFile, max(passes*readers, cfg.Team))
+}
+
 func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base string, work []batchPass, out *Outcome, progress func(string), launch batchLauncher) ([]*Report, error) {
 	cfg := rn.Cfg
 	cfg.Restricted = true
 	n := len(cfg.Models)
-	// Team is the concurrent request limit. Avoid replicating a short last
-	// pass hundreds of times. Keep one spare reader beyond the path quorum.
-	readers := max(n, quorum(cfg.Depth)+1)
-	assignments := max(len(work)*readers, min(cfg.Team, len(work)*8))
+	assignments := assignmentsForBatch(cfg, len(work))
 	allocateBatch(work, assignments, n)
 	tasks := make([][]string, n)
 	var files []changes.File
@@ -151,7 +169,7 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 		}
 	}
 	rn.startPass(changes.Diff{Files: files})
-	progress(fmt.Sprintf("Scheduling %d assignments across %d passes with %d slots.", assignments, len(work), cfg.Team))
+	progress(fmt.Sprintf("Reviewing %d passes with %d assignments. Up to %d reviewers per file.", len(work), assignments, readersPerFile))
 	balance := cfg.Budget - out.CostUSD
 	// Reserve a proportional part of the remaining cap for verification.
 	workerBudget := balance * float64(assignments) / float64(assignments+len(work)*n)
@@ -332,7 +350,7 @@ func regroup(d changes.Diff, report *Report) []changes.Diff {
 func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Outcome, passes []changes.Diff, c ReviewCoverage, combined *Report, remaining map[string]int, partial bool, progress func(string), launch batchLauncher) (*Report, error) {
 	cfg := rn.Cfg
 	cfg.Restricted = true
-	if !out.Restricted || !cfg.FileOnly || cfg.Panel || len(cfg.Models) == 0 || harness.ValidateModels(cfg.Models) != nil || cfg.Harness().ValidateMixed() != nil || cfg.Timeout <= 0 || harness.CheckCheckout(src) != nil {
+	if !cfg.nativeBatch() || harness.ValidateModels(cfg.Models) != nil || cfg.Harness().ValidateMixed() != nil || cfg.Timeout <= 0 || harness.CheckCheckout(src) != nil {
 		return nil, ErrEvidenceMode
 	}
 	check := func() bool {
@@ -341,9 +359,6 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 	}
 	if !check() {
 		return nil, errors.New("The checkout does not match the selected revision.")
-	}
-	if out.Map != nil {
-		cfg.RelatedPaths = out.Map.ImpactedPaths
 	}
 	c.Parallel = true
 	defer c.finish(out, remaining, passes)
@@ -368,8 +383,14 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 			break
 		}
 		var work []batchPass
+		active := make(map[string]bool)
 		for len(work) < width && cursor < len(passes) {
 			d := passes[cursor]
+			// A large file can span several assignments. Keep its sections
+			// and retries in different waves, including mixed-file passes.
+			if slices.ContainsFunc(d.Files, func(f changes.File) bool { return active[f.Path] }) {
+				break
+			}
 			cursor++
 			var text string
 			var err error
@@ -387,6 +408,9 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 				return nil, err
 			}
 			work = append(work, batchPass{diff: d, evidence: removals.context(d, text)})
+			for _, f := range d.Files {
+				active[f.Path] = true
+			}
 		}
 		if len(work) == 0 {
 			break

@@ -43,7 +43,7 @@ func git(ctx context.Context, dir, token string, args ...string) (string, error)
 // checkout fetches the default branch for validating memory and the PR's base
 // and head, which need not be on that branch. Do not persist authentication or
 // even a remote URL in the repository. The scan uses Git's PR merge base.
-func checkout(ctx context.Context, token, repo, defaultBranch, trusted, dir string, pr *github.PullRequest, objectsOnly bool) (string, error) {
+func checkout(ctx context.Context, token, repo, defaultBranch, trusted, dir string, pr *github.PullRequest) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	if token == "" || !github.ValidRepo(repo) || !objectID.MatchString(trusted) {
@@ -90,13 +90,9 @@ func checkout(ctx context.Context, token, repo, defaultBranch, trusted, dir stri
 		// An index refresh only needs immutable objects, no working tree.
 		return trusted, nil
 	}
-	if objectsOnly {
-		// Restricted reviews use immutable blobs and never materialize the PR
-		// tree, even inside this short-lived control-plane directory.
-		if _, err := git(ctx, dir, "", "update-ref", "--no-deref", "HEAD", head); err != nil {
-			return "", err
-		}
-	} else if _, err := git(ctx, dir, "", "checkout", "-q", "--detach", head, "--"); err != nil {
+	// All PRs use immutable objects. Never materialize repository files,
+	// even in this short-lived control-plane directory.
+	if _, err := git(ctx, dir, "", "update-ref", "--no-deref", "HEAD", head); err != nil {
 		return "", err
 	}
 	base, err := git(ctx, dir, "", "merge-base", pr.Base.SHA, head)

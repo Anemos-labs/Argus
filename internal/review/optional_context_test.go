@@ -38,7 +38,7 @@ func TestOptionalContextKeepsExactChangedLines(t *testing.T) {
 	if !strings.Contains(original, " 1|"+screened) || !sensitive.MatchString(original) {
 		t.Fatal("expected a screened unchanged numbered line")
 	}
-	passes, c := planPasses(d, true, batchPathBytes)
+	passes, c := planPasses(d, batchPathBytes)
 	if len(passes) != 1 || c.ContextTrimmed != 1 || c.Excluded != 0 || len(c.Omissions) != 0 {
 		t.Fatalf("unexpected coverage %+v", c)
 	}
@@ -64,9 +64,9 @@ func TestOptionalContextKeepsExactChangedLines(t *testing.T) {
 	if err != nil || strings.Contains(packet, screened) || !strings.Contains(packet, "+3|return 2;") {
 		t.Fatalf("unexpected worker evidence, error %v", err)
 	}
-	full, ordinary := planPasses(d, false, 0)
-	if len(full) != 1 || full[0].OmitExcerpts || ordinary.ContextTrimmed != 0 || full[0].Context != original || d.Pieces[0].Context != original {
-		t.Fatal("restricted planning mutated the original diff or ordinary review")
+	full, ordinary := planPasses(d, 0)
+	if len(full) != 1 || !full[0].OmitExcerpts || ordinary.ContextTrimmed != 1 || full[0].Context != p.Context || d.Pieces[0].Context != original {
+		t.Fatal("screening depends on the batch backend or mutated the original diff")
 	}
 }
 
@@ -74,7 +74,7 @@ func TestOptionalContextPreservesSurvivingDeletionAnchor(t *testing.T) {
 	screened := screenedDeclaration(t, "token", 7)
 	before := screened + "obsolete();\nreturn 2;\n"
 	d, _, _, _ := optionalContextDiff(t, before, strings.Replace(before, "obsolete();\n", "", 1))
-	passes, c := planPasses(d, true, batchPathBytes)
+	passes, c := planPasses(d, batchPathBytes)
 	if c.ContextTrimmed != 1 || len(passes) != 1 || !strings.Contains(passes[0].Context, "-2|obsolete();\n") ||
 		!strings.Contains(passes[0].Context, " 2|return 2;\n") || strings.Contains(passes[0].Context, screened) {
 		t.Fatal("deletion context stripped required evidence")
@@ -98,7 +98,7 @@ func TestOptionalContextWithholdsRequiredEvidence(t *testing.T) {
 			if tc.name == "malformed input" {
 				d.Pieces[0].Context += " unrecognized record\n"
 			}
-			passes, c := planPasses(d, true, batchPathBytes)
+			passes, c := planPasses(d, batchPathBytes)
 			if len(passes) != 0 || c.Excluded != 1 || c.ContextTrimmed != 0 || len(c.Omissions) != 1 || c.Omissions[0].Path != "widget.js" {
 				t.Fatalf("required or malformed evidence admitted, coverage %+v", c)
 			}
@@ -124,7 +124,7 @@ func TestOptionalContextScreensEverySegment(t *testing.T) {
 		if len(parts) < 2 || !strings.Contains(parts[0].Context, screened) {
 			t.Fatal("expected a real split change containing optional context")
 		}
-		passes, c := planPasses(d, true, batchPathBytes)
+		passes, c := planPasses(d, batchPathBytes)
 		if !strings.Contains(parts[0].Context, screened) {
 			t.Fatal("planning modified the original segment")
 		}

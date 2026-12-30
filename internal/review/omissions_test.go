@@ -25,7 +25,7 @@ func TestReviewOmissionsStayLocal(t *testing.T) {
 	d.Pieces[0].Truncated = true
 	d.Pieces[0].Segments = []changes.Diff{{Context: "visible"}, part}
 	d.Pieces[1].Truncated = true
-	passes, c := planPasses(d, true, batchPathBytes)
+	passes, c := planPasses(d, batchPathBytes)
 	if len(passes) != 0 || c.Excluded != 79 || c.Binary != 3 || len(c.Omissions) != 82 {
 		t.Fatal("incomplete omission ledger")
 	}
@@ -68,7 +68,7 @@ func TestReviewOmissionsSeparateFixturesFromBinaries(t *testing.T) {
 		t.Fatal("fixture filtering misidentified a binary path")
 	}
 	d.InventoryComplete = false
-	if _, c := planPasses(d, true, 0); len(c.Omissions) != 0 {
+	if _, c := planPasses(d, 0); len(c.Omissions) != 0 {
 		t.Fatal("attributed a binary path without a complete inventory")
 	}
 }
@@ -111,7 +111,7 @@ func TestReviewOmissionsScreenedAndBounded(t *testing.T) {
 	for i := range d.Pieces {
 		d.Pieces[i].Truncated = true
 	}
-	_, c := planPasses(d, true, 0)
+	_, c := planPasses(d, 0)
 	if c.Excluded != 110 || len(c.Omissions) != 100 {
 		t.Fatal("bounded details changed coverage counts")
 	}

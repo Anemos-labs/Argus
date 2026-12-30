@@ -163,20 +163,14 @@ func passPriority(path string) int {
 	return 0
 }
 
-// A restricted pass must preserve every changed line and anchor. When the
+// A review pass must preserve every changed line and anchor. When the
 // surrounding text triggers screening, retry with just that required input.
 // Screen every section before admitting any, including context-only sections.
-func screenPieces(piece changes.Diff, restricted bool) ([]changes.Diff, string) {
+func screenPieces(piece changes.Diff) ([]changes.Diff, string) {
 	if len(piece.Files) != 1 || piece.Partial {
 		return nil, "incomplete"
 	}
 	parts := []changes.Diff{piece}
-	if !restricted {
-		if piece.Context == "" {
-			return nil, "incomplete"
-		}
-		return parts, ""
-	}
 	if piece.Truncated {
 		if len(piece.Segments) == 0 {
 			return nil, "incomplete"
@@ -216,13 +210,13 @@ func screenPieces(piece changes.Diff, restricted bool) ([]changes.Diff, string) 
 // limit applies to a single reply, never to the number of changed files.
 const batchPathBytes = 1200
 
-func planPasses(diff changes.Diff, restricted bool, pathBudget int) ([]changes.Diff, ReviewCoverage) {
+func planPasses(diff changes.Diff, pathBudget int) ([]changes.Diff, ReviewCoverage) {
 	c := ReviewCoverage{Paths: len(diff.Files), Binary: diff.BinaryFiles}
 	c.recordBinaries(diff)
 	var passes []changes.Diff
 	groups := [3][]changes.Diff{}
 	for _, piece := range diff.Pieces {
-		parts, reason := screenPieces(piece, restricted)
+		parts, reason := screenPieces(piece)
 		if reason != "" {
 			c.excludePiece(piece, reason)
 			continue
@@ -294,19 +288,13 @@ func (rn *Runner) startPass(pass changes.Diff) {
 }
 
 func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j webhook.Job, diff changes.Diff, out *Outcome, progress func(string), run assessment) (*Report, error) {
-	cfg := rn.Cfg
-	cfg.Restricted = out.Restricted
-	hints := out.Memory.Context
-	if out.Map != nil {
-		cfg.RelatedPaths = out.Map.ImpactedPaths
-		hints = out.Map.Context(12288) + "\n" + hints
-	}
+	cfg := rn.Cfg.forReview(out)
 	pathBudget := 0
 	if cfg.nativeBatch() {
 		pathBudget = batchPathBytes
 	}
 	scoped, fixtures := modelScope(cfg, j, diff)
-	passes, c := planPasses(scoped, cfg.Restricted, pathBudget)
+	passes, c := planPasses(scoped, pathBudget)
 	if fixtures > 0 {
 		// Scoping removes text pieces but retains the complete inventory.
 		c.recordBinaries(diff)
@@ -332,7 +320,9 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 		}
 	}
 	if cfg.nativeBatch() {
-		return rn.parallelPasses(ctx, src, base, out, passes, c, combined, remaining, diff.Partial, progress, harness.Batch)
+		batch := *rn
+		batch.Cfg = cfg
+		return batch.parallelPasses(ctx, src, base, out, passes, c, combined, remaining, diff.Partial, progress, harness.Batch)
 	}
 	defer c.finish(out, remaining, passes)
 	for i := range passes {
@@ -362,7 +352,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 		progress(fmt.Sprintf("Reviewing pass %d of %d · %d of %d paths verified.", i+1, len(passes), c.Verified, c.Paths))
 		part := *out
 		part.Teams = nil
-		rep, stats, err := run(ctx, cfg, src, dir, base, out.Head, hints, &part, &passes[i])
+		rep, stats, err := run(ctx, cfg, src, dir, base, out.Head, "", &part, &passes[i])
 		out.InputTokens += stats.InputTokens
 		out.OutputTokens += stats.OutputTokens
 		out.Workers += stats.Workers

@@ -1,6 +1,7 @@
 package review
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,61 @@ import (
 	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/github"
 )
+
+// Trigger and publication rules never grant direct repository access.
+func TestAllLiveReviewsUseEmptyWorkspaces(t *testing.T) {
+	t.Parallel()
+	h, d, original := evidenceHistory(t)
+	for _, tc := range []struct {
+		name                                string
+		fileOnly, manualOnly, models, panel bool
+	}{
+		{"private automatic", true, false, false, false},
+		{"private panel", true, false, false, true},
+		{"private batch", true, false, true, false},
+		{"public batch", true, true, true, false},
+		{"private fork", true, true, false, false},
+		{"private gateway", false, false, false, false},
+		{"public gateway blocked", false, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := original
+			out.Restricted = tc.manualOnly
+			defaults := Config{FileOnly: tc.fileOnly, Work: t.TempDir(), Panel: tc.panel}
+			if tc.models {
+				defaults.Models = []string{"heimdallm/example/a"}
+			}
+			cfg := defaults.forReview(&out)
+			if !cfg.suppliedOnly() || cfg.nativeBatch() != tc.models ||
+				tc.fileOnly && !cfg.Harness().EvidenceOnly || defaults.suppliedOnly() {
+				t.Fatal("reviewer access changed with the approval policy or escaped its job")
+			}
+			input, err := prepareWorker(t.Context(), cfg, h.origin, "", h.fork, h.head, d, &out)
+			if tc.manualOnly && !tc.fileOnly {
+				if !errors.Is(err, ErrEvidenceMode) {
+					t.Fatal("unauthorized runtime")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.RemoveAll(input.parent)
+			for _, dir := range []string{input.src, filepath.Join(input.src, ".git")} {
+				entries, err := os.ReadDir(dir)
+				if err != nil || dir == input.src && (len(entries) != 1 || entries[0].Name() != ".git") ||
+					dir != input.src && len(entries) != 0 {
+					t.Fatal("worker can see checkout content")
+				}
+			}
+			if !strings.Contains(input.evidence, d.Context) || strings.Contains(input.evidence, "mutable text from") ||
+				strings.Contains(input.evidence, original.Memory.Context) == tc.manualOnly ||
+				out.Restricted != tc.manualOnly {
+				t.Fatal("unexpected review text, memory policy or publication rules")
+			}
+		})
+	}
+}
 
 // Exercise the real fetch, object comparison, map and evidence assembly with
 // the local-only synthetic transport. No model or provider profile is used.
@@ -26,7 +82,7 @@ func TestRestrictedObjectsOnlyCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := filepath.Join(parent, "src")
-	fork, err := checkout(t.Context(), pipelineToken+"contents", pipelineRepo, "main", h.main, src, &pr, true)
+	fork, err := checkout(t.Context(), pipelineToken+"contents", pipelineRepo, "main", h.main, src, &pr)
 	if err != nil || fork != h.fork {
 		t.Fatal("could not verify the expected common ancestor", err)
 	}

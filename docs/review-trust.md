@@ -63,6 +63,8 @@ and live evaluations.
 
 ## Restricted reviews
 
+Every PR uses the [same isolated source access](evidence.md). The term “restricted” describes which revisions require approval, which notes can be shared and where findings can be posted.
+
 Public projects, fork contributions, bots and uncertain authorship or
 source repository identity require manual approval and a file-only worker.
 Argus verifies Git objects without checking out PR files. The worker starts

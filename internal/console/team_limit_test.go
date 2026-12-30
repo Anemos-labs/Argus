@@ -84,9 +84,11 @@ func TestConsoleLargeTeamSettingsAndHistory(t *testing.T) {
 	if len(activity.Groups) != len(p.Models) {
 		t.Fatal("unexpected number of model groups")
 	}
-	for i, expected := range []int{86, 85, 85} {
+	// The sandbox gateway uses a single shared assignment. Keep the
+	// saved 256 limit but divide only eight reader slots across models.
+	for i, expected := range []int{3, 3, 2} {
 		if activity.Groups[i].Expected != expected {
-			t.Fatal("worker allocation did not share the single 256-worker team")
+			t.Fatal("worker allocation exceeded the per-file limit")
 		}
 	}
 	job.result <- review.Outcome{Status: "completed"}
