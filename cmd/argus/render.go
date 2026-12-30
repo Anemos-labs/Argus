@@ -26,6 +26,8 @@ func label(r localcheck.Report) string {
 		return "Repository at " + r.Head[:8]
 	case localcheck.Base:
 		return "Branch commits · " + r.MergeBase[:8] + " → " + r.Head[:8]
+	case localcheck.FollowUp:
+		return fmt.Sprintf("Fix plan  ·  %s #%d  ·  since %.8s", r.FollowUp.Repo, r.FollowUp.Number, r.FollowUp.Head)
 	case localcheck.Staged:
 		return "Staged changes"
 	case localcheck.Unstaged:
@@ -79,12 +81,34 @@ func preview(b *strings.Builder, r localcheck.Report) {
 			fmt.Fprintf(b, "  %s  ·  %s\n", item.Path, item.Name)
 		}
 	}
-	if c.InventoryComplete {
+	if c.InventoryComplete && r.FollowUp == nil {
 		fmt.Fprintf(b, "\nReview estimate  ·  Parallel passes %d  ·  Standard passes %d\n", c.ParallelPasses, c.StandardPasses)
 		if c.Trimmed > 0 {
 			fmt.Fprintf(b, "  Reduced surrounding text for %s.\n", count(c.Trimmed, "file"))
 		}
 	}
+}
+
+func planProgress(b *strings.Builder, p *localcheck.FollowUpReport) {
+	fmt.Fprintf(b, "\nSelected findings (%d)\n", len(p.Findings))
+	for _, item := range p.Findings[:min(rows, len(p.Findings))] {
+		msg := "Could not verify the original line"
+		switch item.Status {
+		case "unchanged":
+			msg = "Same line"
+		case "shifted":
+			msg = fmt.Sprintf("Same text now at %s:%d", item.Path, item.Current)
+		case "edited":
+			msg = "Line edited"
+		case "line_removed":
+			msg = "Line removed"
+		case "path_removed":
+			msg = "File removed or renamed"
+		}
+		fmt.Fprintf(b, "  %s:%d  ·  %s  ·  %s\n", item.Path, item.Line, item.Severity, msg)
+	}
+	more(b, len(p.Findings))
+	b.WriteString("  Check the behavior and run relevant tests. Line changes alone cannot confirm a fix.\n")
 }
 
 func more(b *strings.Builder, n int) {
@@ -134,7 +158,7 @@ func contextPreview(b *strings.Builder, c *review.ChangePreview) {
 	b.WriteString("  Local selection only. Project settings and model requests can change it.\n")
 }
 
-func impacts(b *strings.Builder, title string, items []localcheck.Impact) {
+func impacts(b *strings.Builder, title string, items []localcheck.Impact, plan bool) {
 	if len(items) == 0 {
 		return
 	}
@@ -146,6 +170,9 @@ func impacts(b *strings.Builder, title string, items []localcheck.Impact) {
 		}
 		if len(item.Route) == 1 {
 			where = "  ·  changed test"
+			if plan {
+				where = "  ·  test in plan"
+			}
 		}
 		fmt.Fprintf(b, "  %s%s\n", strings.Join(item.Route, " → "), where)
 	}
@@ -162,6 +189,9 @@ func render(r localcheck.Report) string {
 		fmt.Fprintf(&b, "\nGit filters apply to %s. Argus kept staged versions. Stage intended edits and use --staged.\n", count(r.Filtered, "path"))
 	}
 	if r.Scope != localcheck.Scan {
+		if r.FollowUp != nil {
+			planProgress(&b, r.FollowUp)
+		}
 		if r.Review == nil {
 			return b.String() + "\nNo changes in this comparison. Untracked files stay outside the review.\n"
 		}
@@ -210,8 +240,12 @@ func render(r localcheck.Report) string {
 			}
 		}
 	} else {
-		impacts(&b, "Tests to consider", r.Tests)
-		impacts(&b, "Callers to inspect", r.Callers)
+		testLabel, callerLabel := "Tests to consider", "Callers to inspect"
+		if r.FollowUp != nil {
+			testLabel, callerLabel = "Tests near the findings", "Callers near the findings"
+		}
+		impacts(&b, testLabel, r.Tests, r.FollowUp != nil)
+		impacts(&b, callerLabel, r.Callers, r.FollowUp != nil)
 		if len(r.Tests) == 0 {
 			fmt.Fprintf(&b, "\nNo related tests found within %d links. Check coverage manually.\n", r.Depth)
 		}

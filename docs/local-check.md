@@ -20,6 +20,7 @@ Run one command from anywhere in the project worktree.
 | What I'm about to commit | `argus check --staged` | HEAD to the Git index |
 | Only edits since staging | `argus check --unstaged` | Index to the tracked working files |
 | What I would open a PR for | `argus check --base origin/main` | Local merge base to HEAD, excluding uncommitted edits |
+| What changed since a finding | `argus check --plan plan.json` | Reviewed commit to tracked working files, including later commits |
 | Existing maintenance work | `argus scan` | The whole committed HEAD tree |
 
 New files appear after `git add`. A file marked with `git add -N` appears
@@ -52,6 +53,39 @@ The previous route explains why a surviving test may still matter after a
 deletion. Each route belongs to one revision. Argus prefers a route in the
 proposed files and searches up to three links away. Static links suggest
 where to test. They cannot establish which behavior a test exercises.
+
+## Follow up on review findings
+
+1. In Argus, open [**Plan fixes**](review-workflow.md#plan-fixes), choose
+   findings and select **Save plan**. On GitHub you can also expand **Check
+   locally** in an eligible completed report and save its JSON. That block
+   covers the locations shown at review time. Check for newer replies first.
+2. From the same project, run `argus check --plan /path/to/plan.json` using
+   the file you saved. Keep it outside the repository to avoid committing
+   project details. This command includes later commits and staged and
+   unstaged changes to tracked files.
+3. Check the behavior at the listed locations and run the relevant tests.
+   Repeat the command after editing. Argus leaves the plan, index and
+   GitHub discussions unchanged.
+
+| Result | What to check |
+| --- | --- |
+| Same line | The original text still lines up. A fix may be in a caller or dependency. |
+| Same text now at another line | Follow the new line number. Earlier additions or removals shifted it. |
+| Line edited or removed | Inspect the replacement or deletion. A changed line cannot establish that the issue is fixed. |
+| File removed or renamed | Follow the move manually. Argus will not guess a new file. |
+| Could not verify | Check the original line, file type and size. This counts as a gap. |
+
+Git aligns unchanged lines by their text. Repeated lines can be ambiguous.
+Test and caller routes start at the selected files, including files with
+no edits. Other local checks still cover the whole comparison.
+
+The reviewed commit must be available locally in this branch's history.
+After a rebase or force push, use a review of the new revision. Argus does
+not fetch old commits or read a remote URL to identify the project. Plans
+are limited to 100 locations and 128 KiB. Summary-only and incomplete
+GitHub reports omit the plan. It also stays out if adding it would
+displace findings or links.
 
 ## Preview review context
 
@@ -122,6 +156,7 @@ Treat reports as project data. They include paths and Git IDs.
 | `beforeTree`, `afterTree` | Compared tree IDs. Temporary trees can disappear when the command exits. |
 | `review` | Inventory, pass estimates, up to 100 named omissions and any supply checks. Absent for a scan or empty comparison. |
 | `review.context` | Optional search count, limits and sampled passes. Each `excerpts` entry contains a kind, path and line range. Source text stays out of the report. |
+| `followUp` | For `--plan`, the reviewed commit and findings in plan order. The `current` line appears only for `unchanged` and `shifted`. Other states are `edited`, `line_removed`, `path_removed` and `unknown`. |
 | `changes`, `tests`, `callers`, `checks` | Paths, routes and local observations. A route marked `previous` comes from the earlier tree. |
 | `map`, `files` | Map coverage and limits. A full scan includes eligible files. Each `callers` index in a file points to a zero-based position in that list. |
 

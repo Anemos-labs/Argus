@@ -93,13 +93,13 @@ const (
 
 // Read compares two full commit IDs. Supply the PR fork point as base.
 func Read(ctx context.Context, dir, base, head string) (Diff, error) {
-	return read(ctx, dir, base, head, false)
+	return read(ctx, dir, base, head, false, nil)
 }
 
 // ReadReview also retains one independent prompt for each supported change.
 // A clipped aggregate preview does not reduce the coverage of these pieces.
 func ReadReview(ctx context.Context, dir, base, head string) (Diff, error) {
-	return read(ctx, dir, base, head, true)
+	return read(ctx, dir, base, head, true, nil)
 }
 
 // JoinPieces combines a caller-sized batch without clipping its prompts.
@@ -128,7 +128,7 @@ func JoinPieces(pieces []Diff) Diff {
 	return d
 }
 
-func read(ctx context.Context, dir, base, head string, pieces bool) (Diff, error) {
+func read(ctx context.Context, dir, base, head string, pieces bool, tracker *lineTracker) (Diff, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	base, head = strings.ToLower(base), strings.ToLower(head)
@@ -231,6 +231,9 @@ func read(ctx context.Context, dir, base, head string, pieces bool) (Diff, error
 		if err != nil {
 			return Diff{}, err
 		}
+		if tracker != nil && !f.Gitlink {
+			tracker.changed(c.path, f.Deleted, len(oldLines), hunks)
+		}
 		quotes := make(map[int]string)
 		for _, h := range hunks {
 			start, end := h.new+1, h.new+h.added
@@ -266,6 +269,11 @@ func read(ctx context.Context, dir, base, head string, pieces bool) (Diff, error
 			if !full.truncated {
 				d.Pieces[len(d.Pieces)-1].Segments = splitEvidence(header, full.String(), *f, quotes)
 			}
+		}
+	}
+	if tracker != nil && !skipped.partial {
+		if err := tracker.verifyUnchanged(g, base, edits); err != nil {
+			return Diff{}, err
 		}
 	}
 	if ctx.Err() != nil {

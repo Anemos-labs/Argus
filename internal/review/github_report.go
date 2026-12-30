@@ -61,12 +61,15 @@ func GitHubReportBody(repo string, number int, out Outcome, mode string) (body s
 	if err := githubReportHeader(&b, repo, number, out); err != nil {
 		return "", 0, 0, err
 	}
+	var locations []PlanItem
 	if mode == "findings" {
 		for _, item := range githubReportRows(repo, out, b.Len()) {
 			if shown == 0 {
 				b.WriteString(githubReportHeading)
 			}
 			b.WriteString(item.row)
+			f := out.Findings[item.index]
+			locations = append(locations, locationItem(f.Path, f.Line, f.Severity))
 			shown++
 		}
 	}
@@ -75,6 +78,9 @@ func GitHubReportBody(repo string, number int, out Outcome, mode string) (body s
 		b.WriteString("**Summary only.** This update omits file locations and finding titles. Previously published discussions are unchanged.\n")
 	}
 	fmt.Fprintf(&b, "\n**Finding details** · %d shown · %d withheld.\n", shown, withheld)
+	if out.Status == "completed" && shown > 0 {
+		b.WriteString(planSection(repo, number, out.Head, locations, githubReportLimit-b.Len()))
+	}
 	return b.String(), shown, withheld, nil
 }
 

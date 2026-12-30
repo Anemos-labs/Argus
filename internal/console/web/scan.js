@@ -1,4 +1,4 @@
-import {h, icon, anchor, sourceURL, button, heading, panel, badge, empty, note, field, select, hash, relative, fmt} from './ui.js';
+import {h, icon, anchor, sourceURL, button, heading, panel, badge, empty, note, field, select, hash, relative, fmt, saveJSON} from './ui.js';
 import {connectButton, runControl, projectSelector} from './projects.js';
 import {sampleScan} from './sample.js';
 import {changePlan, fileOrder, planExport, sharedWithoutTest} from './scanplan.js';
@@ -8,15 +8,6 @@ const pageSize = 12;
 const selectionLimit = 32;
 const steps = depth=>count(depth,'link');
 const options = (name, items, value, change)=>field(name,select(name,items,String(value),e=>change(e.target.value)));
-
-function saveJSON(data, name) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)+'\n'],{type:'application/json'}));
-  const link = h('a',{href:url,download:name});
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),30000);
-}
 
 function fileLink(project, base, name) {
   const text = h('code','scan-path',name);

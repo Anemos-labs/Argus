@@ -48,7 +48,16 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff) {
 					"A relative import still names a removed module. Check its new path or replacement."})
 			}
 		}
-		r.impact(before, after, now, changeset)
+		targets := changeset
+		if r.FollowUp != nil {
+			targets = make(map[string]bool)
+			for _, item := range r.FollowUp.Findings {
+				if item.Status != "unknown" {
+					targets[item.Path] = true
+				}
+			}
+		}
+		r.impact(before, after, now, targets)
 	}
 	r.groups(before, after)
 	for _, f := range after.Files {

@@ -14,6 +14,7 @@ import {queueTime, replacementPasses, runProgress} from './live.js';
 import {matchesRepo, pullReference} from './pullpicker.js';
 import {measuredTokens, reportedCost, dollars, observedCost} from './usage.js';
 import {attemptsButton} from './prusage.js';
+import {fixPlan} from './fixplan.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
   critical:'red', high:'orange', medium:'amber', low:'blue'};
@@ -589,7 +590,7 @@ function reportDiscussions(ctx,run) {
         thread.resolved ? badge('Resolved','green') : badge('Open','blue'),
       synced && thread.outdated && badge('Outdated','amber',false),
       synced && validCount(replies) && muted(fmt(replies)+(replies===1?' reply':' replies')));
-    entries.set(thread.index,{content,resolved:!!thread.resolved,outdated:!!thread.outdated});
+    entries.set(thread.index,{content,url:thread.url,resolved:!!thread.resolved,outdated:!!thread.outdated});
   }
   return {entries,synced,open,resolved,outdated,incomplete:entries.size!==threads.length};
 }
@@ -814,7 +815,8 @@ export function reviewDetail(ctx, id) {
     const saved=ctx.view.findingFilters ||= {rating:'follow_up'};
     if (saved.rating==='follow_up' && !followUpFindings(run).length) saved.rating='';
   }
-  const filter=findingFilters(ctx,run,findings,discussions,comparison);
+  const plan=fixPlan(ctx,run,findings,discussions,archived(run));
+  const filter=findingFilters(ctx,run,findings,discussions,comparison,plan);
   const priorUsage = run.workers > 0 || run.inputTokens > 0 || run.outputTokens > 0 || run.costUsd > 0;
   const hasMemory = run.memory && Object.values(run.memory).some(n=>n>0);
   const waiting = active && !findings.length;
@@ -882,8 +884,8 @@ export function reviewDetail(ctx, id) {
   ];
   const unknownCount=!findings.length && (run.status!=='completed' || !Array.isArray(run.findings));
   const findingCount=muted(waiting?'Pending':unknownCount?'Unknown':fmt(findings.length));
-  const findingList=run.number > 0 && panel('Findings', comparison && !waiting ?
-      h('div','delta-toolbar',findingCount,comparison.toggle) : findingCount,
+  const findingList=run.number > 0 && panel('Findings', plan || comparison && !waiting ?
+      h('div','delta-toolbar',findingCount,plan?.button,comparison && !waiting && comparison.toggle) : findingCount,
       run.unsavedFindings>0 && note(fmt(run.unsavedFindings)+' additional confirmed findings exceeded the saved report limit. The list shows the highest severity findings first.','amber'),
       comparison?.content, filter.control,
       findings.length ? [

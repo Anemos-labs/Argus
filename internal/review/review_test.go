@@ -63,7 +63,7 @@ func TestFormat(t *testing.T) {
 	if Posted([]string{c, "other"})[Fingerprint(in[0])] != true {
 		t.Error("a posted finding is not found again")
 	}
-	w := Walkthrough("o/r", r, "")
+	w := Walkthrough("o/r", 3, r, "")
 	if strings.Contains(w, "Locale selection") || strings.Contains(w, "Duplicate label") {
 		t.Fatal("published an uncorroborated claim")
 	}

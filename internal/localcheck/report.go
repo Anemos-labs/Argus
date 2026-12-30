@@ -21,6 +21,7 @@ type Report struct {
 	BeforeTree string                `json:"beforeTree"`
 	AfterTree  string                `json:"afterTree"`
 	Review     *review.ChangePreview `json:"review,omitempty"`
+	FollowUp   *FollowUpReport       `json:"followUp,omitempty"`
 	Gaps       bool                  `json:"gaps"`
 	Filtered   int                   `json:"filtered,omitempty"`
 	Changes    []Change              `json:"changes"`
@@ -69,6 +70,12 @@ type Check struct {
 var safeRef = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_./~^-]{0,254}$`)
 
 func (req Request) validate() error {
+	if req.Scope == FollowUp || req.Plan != nil {
+		if req.Scope != FollowUp || req.Ref != "" || !req.Plan.Valid() {
+			return errPlan
+		}
+		return nil
+	}
 	switch req.Scope {
 	case Tracked, Staged, Unstaged, Scan:
 		if req.Ref == "" {
@@ -119,11 +126,18 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 	if req.Scope == Base {
 		r.MergeBase = s.base
 	}
-	if req.Scope != Scan && s.before == s.after {
+	if req.Scope != Scan && req.Scope != FollowUp && s.before == s.after {
 		return r, nil
 	}
 	var diff changes.Diff
-	if req.Scope != Scan {
+	if req.Scope == FollowUp {
+		var states []changes.LineState
+		diff, states, err = changes.ReadReviewAt(ctx, s.private.dir, s.base, s.target, req.Plan.Positions())
+		if err != nil {
+			return Report{}, errGit
+		}
+		r.recordProgress(req.Plan, states)
+	} else if req.Scope != Scan {
 		diff, err = changes.ReadReview(ctx, s.private.dir, s.base, s.target)
 		if err != nil {
 			return Report{}, errGit
@@ -136,7 +150,7 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 	if req.Scope != Scan {
 		preview := review.PreviewChange(ctx, s.private.dir, s.base, s.target, diff, maps.After)
 		r.Review = &preview
-		r.Gaps = r.Gaps || !preview.InventoryComplete || preview.Binary != 0 || preview.Excluded != 0 || preview.Paths == 0
+		r.Gaps = r.Gaps || !preview.InventoryComplete || preview.Binary != 0 || preview.Excluded != 0 || preview.Paths == 0 && s.before != s.after
 	}
 	r.populate(maps, diff)
 	return r, ctx.Err()

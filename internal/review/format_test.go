@@ -112,7 +112,7 @@ func TestIndependentEvidence(t *testing.T) {
 		t.Fatal("retained diagnostics")
 	}
 	r.Commit = "abcdef1"
-	walk := Walkthrough("o/r", &r, "")
+	walk := Walkthrough("o/r", 3, &r, "")
 	for _, want := range []string{"Evidence missing", "Toy policy", "https://github.com/o/r/blob/abcdef1/rule.go#L12"} {
 		if !strings.Contains(walk, want) {
 			t.Errorf("walkthrough omitted %q", want)
@@ -131,7 +131,7 @@ func TestHostileFormatting(t *testing.T) {
 	r := &Report{Depth: injected, Phase: injected, Commit: injected, Scan: injected, Findings: []Finding{f}, Seams: []Seam{{A: injected, B: injected, Checked: injected}}}
 	r.Map.Nodes = []Node{{Kind: "shard", Label: injected, Summary: injected}}
 	comment := Comment("o/r", "abcdef1", injected, f)
-	for _, text := range []string{comment, Walkthrough("o/r", r, injected), fallbackBody("o/r", "abcdef1", r.Findings), AgentPrompt(f)} {
+	for _, text := range []string{comment, Walkthrough("o/r", 3, r, injected), fallbackBody("o/r", "abcdef1", r.Findings), AgentPrompt(f)} {
 		for _, bad := range []string{"@team", "#123", "https://example.invalid", "<a>", "\u202e", "](https://example.invalid", "<!-- anemos-reviewer:finding 0000000000000000", "source-private", "do-not-echo", "../outside"} {
 			if strings.Contains(text, bad) {
 				t.Errorf("unsanitized %q in %q", bad, text)
@@ -191,7 +191,7 @@ func TestBoundedPublication(t *testing.T) {
 	if len(Posted([]string{b})) != maxPublished {
 		t.Error("lost a finding marker in fallback")
 	}
-	for _, text := range []string{b, Walkthrough("o/r", r, ""), Comment("o/r", r.Commit, "argus", items[0])} {
+	for _, text := range []string{b, Walkthrough("o/r", 3, r, ""), Comment("o/r", r.Commit, "argus", items[0])} {
 		if !utf8.ValidString(text) || len(text) > 60<<10 {
 			t.Fatalf("invalid or oversized GitHub comment, %d bytes", len(text))
 		}
@@ -200,7 +200,7 @@ func TestBoundedPublication(t *testing.T) {
 
 func TestNeverClaimCleanIncompleteReview(t *testing.T) {
 	for _, r := range []*Report{{Phase: "verify"}, {Phase: "done", Counts: Counts{Deferred: 1}}, {Phase: "done", Counts: Counts{Disputed: 1}}, {Phase: "done", Counts: Counts{Confirmed: 1}}, {Phase: "done", Findings: []Finding{{Status: "confirmed"}}}} {
-		if strings.Contains(Walkthrough("o/r", r, ""), "No confirmed findings") {
+		if strings.Contains(Walkthrough("o/r", 3, r, ""), "No confirmed findings") {
 			t.Fatal("incomplete or missing evidence looked clean")
 		}
 	}
@@ -230,7 +230,7 @@ func TestCoverageAndSingleCitation(t *testing.T) {
 			t.Errorf("expected %q exactly once in comment", want)
 		}
 	}
-	walk := Walkthrough("o/r", &r, "")
+	walk := Walkthrough("o/r", 3, &r, "")
 	for _, want := range []string{"No confirmed findings", "1 file", "1 line", "1/1 section reviewed", "https://github.com/o/r/blob/2222222/catalog/offers.go#L4"} {
 		if !strings.Contains(walk, want) {
 			t.Errorf("missing %q in walkthrough", want)
@@ -270,7 +270,7 @@ func BenchmarkFormatReview(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if Walkthrough("o/r", &r, "") == "" || Comment("o/r", r.Commit, "argus", r.Findings[0]) == "" {
+		if Walkthrough("o/r", 3, &r, "") == "" || Comment("o/r", r.Commit, "argus", r.Findings[0]) == "" {
 			b.Fatal("empty review")
 		}
 	}

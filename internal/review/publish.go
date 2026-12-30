@@ -42,7 +42,7 @@ func (rn *Runner) walkthrough(ctx context.Context, gh *github.Client, j webhook.
 			return c.ID
 		}
 	}
-	c, err := gh.Comment(ctx, j.Repo, j.Number, Walkthrough(j.Repo, rep, state))
+	c, err := gh.Comment(ctx, j.Repo, j.Number, Walkthrough(j.Repo, j.Number, rep, state))
 	if err != nil {
 		rn.publicationWarning("post walkthrough", err)
 		return 0
@@ -56,7 +56,7 @@ func (rn *Runner) update(ctx context.Context, gh *github.Client, j webhook.Job, 
 	if id == 0 {
 		return rn.walkthrough(ctx, gh, j, rep, state) != 0
 	}
-	if err := gh.EditComment(ctx, j.Repo, id, Walkthrough(j.Repo, rep, state)); err != nil {
+	if err := gh.EditComment(ctx, j.Repo, id, Walkthrough(j.Repo, j.Number, rep, state)); err != nil {
 		rn.publicationWarning("edit walkthrough", err)
 		return false
 	}
