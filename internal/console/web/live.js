@@ -16,11 +16,12 @@ const count = value => Number.isSafeInteger(value) && value >= 0;
 // A replacement retires one scheduled pass. Its replacement work is
 // already in planned. Older runs have splits but no deletionRetries.
 export function replacementPasses(coverage) {
-  const {planned, repacked = 0, deletionRetries = 0, completed = 0} = coverage || {};
+  const {planned, repacked = 0, deletionRetries = 0, completed = 0, partialPasses = 0, rejected = 0} = coverage || {};
   const unavailable = {effective:null, splits:0, deletionLabel:''};
   if (!count(planned) || !count(repacked) || repacked > planned) return unavailable;
   const effective = planned - repacked;
-  if (!count(completed) || completed > effective) return unavailable;
+  if (!count(completed) || completed > effective || !count(partialPasses) ||
+      partialPasses > effective - completed || !count(rejected) || rejected > effective - completed - partialPasses) return unavailable;
 
   // A missing breakdown must not invalidate an independently known total.
   if (!count(deletionRetries) || deletionRetries > repacked) {
@@ -191,7 +192,7 @@ function job(ctx, run, detail, first, current) {
   const live = !queued && run.live || {};
   const groups = Array.isArray(live.groups) ? live.groups.filter(Boolean) : [];
   const {started,planned,binary,excluded,batch} = run.coverage || {};
-  const {splits,deletionLabel} = replacementPasses(run.coverage);
+  const {effective,splits,deletionLabel} = replacementPasses(run.coverage);
   const parallel = !queued && run.coverage?.parallel === true;
   const leads = live.stage === 'synthesis';
   const searching=live.stage==='search';
@@ -268,6 +269,8 @@ function job(ctx, run, detail, first, current) {
     parallel && splits>0 && h('p','live-hint',
       fmt(splits)+(splits===1?' incomplete pass was':' incomplete passes were')+
       ' split into smaller groups. Each still requires independent checks.'),
+    parallel && effective!==null && run.coverage?.partialPasses>0 &&
+      h('p','live-hint','Argus kept the verified work. Only the remaining changes need review.'),
     parallel && deletionLabel && h('p','live-hint',deletionLabel+'. Each inconclusive single-file deletion gets at most one more review.'),
     ...(closing ? [h('p','live-hint',closing),stats(run,settled,[],detail,false,false)] : summary ? [summary] : breakdown),
     detail && !queued && stageBreakdown(ctx,run)];

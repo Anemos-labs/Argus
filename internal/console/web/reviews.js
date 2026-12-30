@@ -261,6 +261,7 @@ function reviewProgressSummary(run) {
   const sum=key=>teams.reduce((n,t)=>n+(t[key]||0),0);
   const b=c.ballots;
   const {effective,splits,deletionLabel}=replacementPasses(c);
+  const kept=effective!==null && c.partialPasses>0;
   const metric=(label,value)=>h('div','',h('dt','',label),h('dd','',value));
   const blocked=run.status==='failed' || run.status==='partial';
   const partial=run.status==='partial' && c.completed>0 && c.completed===effective;
@@ -271,11 +272,13 @@ function reviewProgressSummary(run) {
       h('span','',runDuration(run))),
     h('dl','result-numbers',
       metric(c.fixtures?'Verified in scope':'Verified paths',ratio(c.verified,c.paths)),
+      kept ? metric('Passes with results',ratio((c.completed??0)+c.partialPasses,effective)) :
       b ? metric('Passes verified', effective===null ? 'Unavailable' : ratio(c.completed??0,effective)) :
         metric('Passes started',ratio(c.started,c.planned)),
       teams.length>0 && metric('Worker replies',ratio(sum('responded'),sum('requested'))),
       teams.length>0 && metric(b?'Validated answers':'Parsed answers',fmt(b?.valid??sum('usable')))),
     h('progress',{'aria-label':'Verified paths',value:c.verified,max:c.paths||1}),
+    kept && h('p','result-reasons','Kept verified results from '+fmt(c.partialPasses)+(c.partialPasses===1?' partial pass.':' partial passes.')),
     trimmed && h('p','result-reasons',trimmed),
     c.fixtures>0 && h('p','result-reasons',fmt(c.paths+c.fixtures)+' changed paths · '+fmt(c.fixtures)+' fixture paths outside model scope'),
     (splits>0 || deletionLabel) && h('p','result-reasons',
@@ -606,7 +609,9 @@ export function reviewDetail(ctx, id, query) {
         h('dl', 'settings-list', run.baseRef && item('Base branch', h('bdi','',run.baseRef)),
           item('Base', hash(run.base || run.map?.base)), item('Head', hash(run.head || run.map?.head)),
           !active && run.coverage && !run.coverage.parallel && item('Paths verified',fmt(run.coverage.verified) + ' of ' + fmt(run.coverage.paths)),
-          !active && run.coverage && !run.coverage.parallel && (run.coverage.completed>0 ?
+          !active && run.coverage && !run.coverage.parallel && (run.coverage.partialPasses>0 && replacementPasses(run.coverage).effective!==null ?
+            item('Passes with results',fmt((run.coverage.completed??0)+run.coverage.partialPasses)+' of '+fmt(run.coverage.planned)) :
+            run.coverage.completed>0 ?
             item('Passes verified',fmt(run.coverage.completed) + ' of ' + fmt(run.coverage.planned)) :
             item('Passes started',fmt(run.coverage.started) + ' of ' + fmt(run.coverage.planned))),
           item(run.number ? 'Base files' : 'Indexed files', fmt(run.map?.files)),
@@ -667,7 +672,8 @@ export function reviewDetail(ctx, id, query) {
   const coverage=reviewProgressSummary(run);
   const context=reviewSources(run,ctx.view);
   const sources=context?.section;
-  const omissions=!active && coverageOmissions(run);
+  const gaps=!active && coverageOmissions(run);
+  const omissions=gaps?.details;
   const gate=run.number>0 && discussionRequirements(ctx,project,run,url);
   const delivery=run.number>0 && reportDelivery(ctx,run,discussions,filter.jump);
   const newer = !active && run.number>0 && !closedPR(run) &&
@@ -678,7 +684,7 @@ export function reviewDetail(ctx, id, query) {
     h('summary','', 'Review details, code context and usage'),details,usage);
   const outcome = !active && run.number>0 && reviewOutcome(run,newer,{
     findings:findingList, blocking:filter.blocking, concerns, rules, safety, gate, check, shortfall, canRerun, timing,
-    omissions,sources,sourceLabel:context?.label,coverage:run.coverage?.parallel && coverage, details:disclosure || details
+    omissions,inlineGaps:gaps?.inline,sources,sourceLabel:context?.label,coverage:run.coverage?.parallel && coverage, details:disclosure || details
   },ctx.view);
   const stages=!active && stageBreakdown(ctx,run);
   const sections = !outcome ? [coverage,omissions,gate,delivery,message,stages,sources,details,check,safety,rules,usage,findingList] :

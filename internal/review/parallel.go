@@ -350,17 +350,30 @@ func (job batchPass) retryDeletion(report *Report) bool {
 // votes against its original immutable pieces. JoinPieces does not retain
 // Pieces, so the replacements cannot cause further subdivisions.
 func regroup(d changes.Diff, report *Report) []changes.Diff {
-	if len(d.Pieces) < 2 || len(d.Pieces) != len(d.Files) || d.Partial || d.Truncated ||
-		report != nil && (complete(report) || len(report.Findings) > 0) {
+	if report != nil && (complete(report) || len(report.Findings) > 0) {
 		return nil
 	}
+	return retryParts(d, nil)
+}
+
+func retryParts(d changes.Diff, gaps map[string]string) []changes.Diff {
+	if len(d.Pieces) < 2 || len(d.Pieces) != len(d.Files) || d.Partial || d.Truncated {
+		return nil
+	}
+	var pending []changes.Diff
 	for i, p := range d.Pieces {
 		if len(p.Files) != 1 || p.Files[0].Path != d.Files[i].Path || p.Partial || p.Truncated {
 			return nil
 		}
+		if gaps == nil || gaps[d.Files[i].Path] != "" {
+			pending = append(pending, p)
+		}
+	}
+	if len(pending) == 0 || gaps != nil && len(pending) != len(gaps) {
+		return nil
 	}
 	var groups []changes.Diff
-	for chunk := range slices.Chunk(d.Pieces, min(4, (len(d.Pieces)+1)/2)) {
+	for chunk := range slices.Chunk(pending, min(4, (len(d.Pieces)+1)/2)) {
 		groups = append(groups, changes.JoinPieces(chunk))
 	}
 	return groups
@@ -380,7 +393,7 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 		return nil, errors.New("The checkout does not match the selected revision.")
 	}
 	c.Parallel = true
-	defer c.finish(out, remaining, passes)
+	defer c.finish(out, remaining, passes, base)
 	c.publish(out)
 	// Keep a backlog so each completed worker can free a slot immediately.
 	width := min(512, cfg.Team*4) / max(len(cfg.Models), quorum(cfg.Depth)+1)
@@ -451,7 +464,7 @@ waves:
 			if c.timedOut(ctx) {
 				break
 			}
-			if c.Completed == 0 {
+			if !c.hasResults() {
 				return nil, err
 			}
 			c.Stop = err.Error() + " No further work was started."
@@ -472,7 +485,13 @@ waves:
 			totals.Unanchored += v.Unanchored
 			if !complete(rep) {
 				d := work[i].diff
-				retry := regroup(d, rep)
+				kept := c.retain(remaining, combined, rep, d)
+				var retry []changes.Diff
+				if kept {
+					retry = retryParts(d, rep.gaps)
+				} else {
+					retry = regroup(d, rep)
+				}
 				if work[i].retryDeletion(rep) && !retriedDeletions[d.Files[0].Path] {
 					retriedDeletions[d.Files[0].Path] = true
 					retry = []changes.Diff{d}
@@ -483,10 +502,14 @@ waves:
 					// The normal dispatch loop rechecks policy and Git identity.
 					passes = append(passes, retry...)
 					c.Planned += len(retry)
-					c.Repacked++
+					if !kept {
+						c.Repacked++
+					}
 					continue
 				}
-				c.Rejected++
+				if !kept {
+					c.Rejected++
+				}
 				combined.Phase = "partial"
 				continue
 			}

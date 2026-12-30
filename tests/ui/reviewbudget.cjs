@@ -718,3 +718,56 @@ test('lookup reasons explain new excerpts without guessing about older or incons
   assert.equal(await list.getByRole('listitem').count(),1);
   assert.equal(calls.length,0);
 });
+
+test('partial groups put the missed files and fixed reasons beside the decision',async t=>{
+  const state=fixture();
+  const {head}=revision(31),fork='5'.repeat(40);
+  const omissions=[
+    {path:'lib/set #1/limit.go',reason:'unverified',cause:'readers',source:head},
+    {path:'src/removed.go',reason:'unverified',cause:'lead',source:fork},
+    {path:'lib/'+'x'.repeat(120)+'.go',reason:'unverified',cause:'line',source:head}
+  ];
+  const coverage={parallel:true,paths:12,verified:9,planned:2,started:2,partialPasses:1,rejected:1,ballots:{valid:8},omissions};
+  const run=previousReview(state,{status:'partial',gateConclusion:'neutral',coverage,findings:[]});
+  const full={...coverage,verified:12,rejected:0,completed:1,omissions:[]};
+  state.runs=[run,{...run,id:'full',number:32,status:'completed',gateConclusion:'success',coverage:full}];
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/previous');
+  const result=page.getByRole('region',{name:'Review outcome'});
+  const list=result.getByRole('list',{name:'Paths without verified coverage'});
+  await list.waitFor();
+  assert.deepEqual(await list.locator('span').allTextContents(),[
+    'Too few independent reviewers checked this file','The final reviewer didn’t confirm this file','Argus couldn’t verify a cited line']);
+  assert.equal(await list.getByRole('link').first().getAttribute('href'),
+    'https://github.com/Lyra/merchant/blob/'+head+'/lib/set%20%231/limit.go');
+  assert.equal(await list.getByTitle('Open file before deletion').getAttribute('href'),
+    'https://github.com/Lyra/merchant/blob/'+fork+'/src/removed.go');
+  const report=page.getByRole('region',{name:'Review coverage'});
+  assert.match(await report.getByText('Passes with results').locator('..').innerText(),/1 \/ 2/);
+  await report.getByText('Kept verified results from 1 partial pass.').waitFor();
+  assert.equal(await page.getByText('Passes verified',{exact:true}).count(),0);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await navigate(page,'reviews/full');
+  assert.equal(await list.count(),0);
+  assert.match(await report.getByText('Passes with results').locator('..').innerText(),/2 \/ 2/);
+  assert.match(await report.innerText(),/12 \/ 12/);
+  assert.deepEqual(posts(calls),[]);
+});
+
+test('gaps with missing labels or unknown diagnostics never invent a source link or a cause',async t=>{
+  const state=fixture();
+  const coverage={paths:5,verified:2,planned:1,started:1,partialPasses:1,omissions:[
+    {path:'src/changed.go',reason:'unverified',source:'main',cause:'private error'},
+    {path:'../outside',reason:'unverified',source:revision(31).head,cause:'line'}
+  ]};
+  state.runs=[previousReview(state,{status:'partial',gateConclusion:'neutral',coverage,findings:[]})];
+  const {page,calls}=await session(t,{state,width:360});
+  await navigate(page,'reviews/previous');
+  await page.getByRole('button',{name:/2 of 5 paths verified.*View gaps/}).click();
+  const list=page.getByRole('list',{name:'Paths without verified coverage'});
+  await list.getByText('Review did not verify this path').waitFor();
+  assert.equal(await list.getByRole('link').count(),0);
+  assert.doesNotMatch(await page.content(),/private error|outside\b.*unverified/);
+  assert.deepEqual(posts(calls),[]);
+});

@@ -20,6 +20,8 @@ type ballotCounts struct {
 // qualifiedBatch filters independent workers before synthesis. Each quota
 // returned is the actual number of valid workers from that model. Keep their
 // original identities so a lead cannot supply extra corroborating votes.
+// A lead can check a group as soon as any one file reaches quorum.
+// assemble still requires full independent coverage for each credited file.
 func qualifiedBatch(cfg Config, job batchPass) (valid map[string]string, quotas []int, counts ballotCounts, ok bool) {
 	valid = make(map[string]string, len(job.workers))
 	quotas = make([]int, len(cfg.Models))
@@ -33,6 +35,7 @@ func qualifiedBatch(cfg Config, job batchPass) (valid map[string]string, quotas 
 		readers[file.Path] = 0
 	}
 	ok = len(readers) > 0 && !job.diff.Partial && !job.diff.Truncated
+	mostReaders := 0
 	for id, raw := range job.workers {
 		// These are Argus-assigned slot IDs. A model's offsets may span
 		// multiple passes, so they need not start at zero in this pass.
@@ -79,6 +82,7 @@ func qualifiedBatch(cfg Config, job batchPass) (valid map[string]string, quotas 
 			if _, assigned := readers[path]; assigned && !checked[path] {
 				checked[path] = true
 				readers[path]++
+				mostReaders = max(mostReaders, readers[path])
 			}
 		}
 		if len(checked) == 0 {
@@ -95,10 +99,6 @@ func qualifiedBatch(cfg Config, job batchPass) (valid map[string]string, quotas 
 			ok = false
 		}
 	}
-	for _, n := range readers {
-		if n < quorum(cfg.Depth) {
-			ok = false
-		}
-	}
+	ok = ok && mostReaders >= quorum(cfg.Depth)
 	return
 }
