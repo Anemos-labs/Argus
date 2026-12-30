@@ -24,6 +24,33 @@ import (
 	"github.com/anemos-labs/argus/internal/webhook"
 )
 
+func TestCheckComparisonIsAReadOnlyDashboardOverlay(t *testing.T) {
+	f := newFeedbackFixture(t)
+	f.service.mu.Lock()
+	r := &f.service.db.Runs[0]
+	r.Number = 12
+	r.Outcome = review.Outcome{Status: "completed", GateConclusion: "action_required", Unresolved: 10, UnresolvedHigh: 1,
+		DiscussionGate: &review.DiscussionGate{}}
+	before, err := json.Marshal(f.service.db)
+	f.service.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := f.send(t.Context(), "/api/state", "")
+	var state struct{ Runs []runView }
+	if result.Code != 200 || json.Unmarshal(result.Body.Bytes(), &state) != nil || len(state.Runs) == 0 ||
+		state.Runs[0].GateConclusion != "action_required" || state.Runs[0].CheckComparison["all"] != "success" ||
+		state.Runs[0].CheckComparison["all-strict"] != "action_required" {
+		t.Fatal("missing comparison or modified conclusion")
+	}
+	f.service.mu.Lock()
+	after, err := json.Marshal(f.service.db)
+	f.service.mu.Unlock()
+	if err != nil || !bytes.Equal(before, after) || bytes.Contains(after, []byte("checkComparison")) {
+		t.Fatal("comparison changed the catalog")
+	}
+}
+
 func TestRunActivityPassSnapshots(t *testing.T) {
 	now := time.Now().UTC()
 	cfg := review.Config{Models: []string{"heimdallm/demo/a", "heimdallm/demo/b", "heimdallm/demo/c"}, Team: 8, Timeout: time.Hour}

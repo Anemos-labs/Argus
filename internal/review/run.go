@@ -207,6 +207,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 			return
 		}
 		out.GateConclusion = conclusion
+		if notice := policyNotice(rn.Cfg.Gate); out.Status == "completed" && notice != "" {
+			out.Message = strings.TrimSpace(notice + " " + out.Message)
+		}
 	}()
 	defer func() {
 		stopped := interrupted()

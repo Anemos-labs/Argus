@@ -65,7 +65,43 @@ function jump(target, glyph, text) {
   return h('button',{type:'button',onclick:go},icon(glyph,15),text,icon('down',13));
 }
 
-export function reviewOutcome(run,newer,sections) {
+const simulated=new Map([
+  ['success',['Pass','green']],['failure',['Fail','red']],['action_required',['Needs action','amber']]
+]);
+
+// A comparison is available only when the service retained enough evidence.
+// The historical verdict always comes from the stored GitHub conclusion.
+function compareChecks(run,view) {
+  const values=run.checkComparison;
+  if (!values || !simulated.has(run.gateConclusion) || run.status!=='completed' ||
+      !['all','high','all-strict','high-strict'].every(k=>simulated.has(values[k]))) return null;
+  const cell=mode=>{
+    const [text,tone]=simulated.get(values[mode]);
+    return h('td','',h('span',{class:'badge '+tone},text));
+  };
+  const row=(label,mode)=>h('tr','',h('th',{scope:'row'},label),cell(mode),cell(mode+'-strict'));
+  const canPass=values.all==='success' || values.high==='success';
+  const guidance=run.gateConclusion!=='success' && canPass ?
+    'A passing example leaves the original result unchanged. Run a new review to check the current revision.' :
+    !canPass ? 'Every option still needs attention. Check the findings, safeguards and discussions.' :
+    'Comparing options leaves the project and the original GitHub result unchanged.';
+  const details=h('details',{class:'check-comparison',open:view?.comparedRun===run.id},
+    h('summary','','Compare merge rules'),
+    h('div','comparison-grid',
+      h('div','stack',
+        h('strong','','Same review, different thresholds'),
+        h('p','','These examples apply today’s checks to the saved evidence and discussions. Strict mode also blocks on unconfirmed concerns at the selected severity.'),
+        h('p','',guidance)),
+      h('table',{'aria-label':'Merge check examples'},
+        h('thead','',h('tr','',['Severity','Confirmed only','Strict'].map(label=>h('th',{scope:'col'},label)))),
+        h('tbody','',row('Any severity','all'),row('High or critical','high')))));
+  details.addEventListener('toggle',()=>{
+    if (details.isConnected && view) view.comparedRun=details.open?run.id:null;
+  });
+  return details;
+}
+
+export function reviewOutcome(run,newer,sections,view) {
   const findings = run.findings || [];
   const urgent = findings.filter(item => ['high','critical'].includes(item.severity)).length;
   const [title,instruction,tone] = verdict(run,newer,urgent);
@@ -75,16 +111,20 @@ export function reviewOutcome(run,newer,sections) {
     c.verified>=0 && c.verified<=c.paths;
   const historical = newer || ['closed','merged','outdated'].includes(run.pullState);
   const rules = run.policyFailures?.length;
+  const knownEmpty=run.status==='completed' && Array.isArray(run.findings) &&
+    !findings.length && !run.unsavedFindings;
   return h('section',{class:'outcome panel '+tone,'aria-label':'Review outcome'},
     h('div','outcome-heading',h('span','outcome-icon',icon(glyph,20)),
       h('div','stack',h('h2','',title),h('p','',instruction)),
       newer && anchor('reviews/'+encodeURIComponent(newer.id),'View latest review','button small','reviews')),
     h('div','outcome-jumps',
       findings.length>0 && jump(sections.findings,'reviews',count(findings.length,'saved finding')+(urgent?' · '+fmt(urgent)+' high or critical':'')),
+      knownEmpty && run.unresolved>0 && jump(sections.findings,'reviews','0 confirmed findings'),
       jump(sections.concerns,'warning',count(run.unresolved,'unconfirmed concern')),
       rules>0 && jump(sections.rules,'shield',count(rules,'unmet rule')),
       !historical && pendingSupply(run) && jump(sections.safety,'shield','Verify changes'),
       run.discussionGate && discussionStatus(run.discussionGate).blocked && jump(sections.gate,'branch','Discussion requirements'),
       measured && jump(sections.coverage || sections.details,'activity',fmt(c.verified)+' of '+fmt(c.paths)+' paths verified'),
-      jump(sections.details,'clock','Run details and usage')));
+      jump(sections.details,'clock','Run details and usage')),
+    compareChecks(run,view));
 }

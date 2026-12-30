@@ -45,6 +45,45 @@ func ValidGate(mode string) bool {
 	return false
 }
 
+// A completed run keeps the policy it actually used in its local message.
+// Preserve the delivery suffix so posting a saved report can still update it.
+// Check comparisons never infer a mode from this text or project settings.
+func policyNotice(mode string) string {
+	switch mode {
+	case "high":
+		return "This run checked for confirmed high and critical findings. Unconfirmed concerns were advisory."
+	case "all":
+		return "This run checked for any confirmed finding. Unconfirmed concerns were advisory."
+	case "high-strict":
+		return "This run used strict mode for high and critical findings, including unconfirmed concerns at those severities."
+	case "all-strict":
+		return "This run used strict mode for all severities, including unconfirmed concerns."
+	}
+	return ""
+}
+
+// CompareChecks replays today's thresholds on the evidence from a single
+// finished check. No lookup, publication or change to the recorded verdict.
+func (o Outcome) CompareChecks() map[string]string {
+	if o.Status != "completed" || o.DiscussionGate == nil ||
+		(o.GateConclusion != "success" && o.GateConclusion != "failure" && o.GateConclusion != "action_required") ||
+		o.UnresolvedHigh < 0 || o.Unresolved < o.UnresolvedHigh || o.UnsavedFindings != 0 ||
+		(len(o.Findings) >= MaxFindingSummaries && !o.SummaryComplete) ||
+		(o.SupplyReviewed != "" && !o.validSupplyEvidence(o.SupplyReviewed, o.SupplyChecks)) {
+		return nil
+	}
+	for _, f := range o.Findings {
+		if _, known := sevOrder[f.Severity]; !known {
+			return nil
+		}
+	}
+	results := make(map[string]string, 4)
+	for _, mode := range []string{"all", "high", "all-strict", "high-strict"} {
+		results[mode], _ = gateResult(mode, o)
+	}
+	return results
+}
+
 // gateResult cannot approve or merge. A repository administrator chooses
 // whether to make this App's check required in GitHub branch protection.
 func gateResult(mode string, out Outcome) (string, string) {
