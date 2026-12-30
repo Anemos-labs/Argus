@@ -1,11 +1,11 @@
 /* Review comparison. Never reorder the original list or its feedback controls. */
 .delta-toolbar {display:flex;align-items:center;gap:12px;flex-wrap:wrap;min-width:0}
 .delta-toolbar>.muted {font-size:12.5px}
-.delta-toggle[aria-expanded="true"] {background:#192a41;border-color:#3d5d83;color:var(--blue)}
+.delta-toggle[aria-expanded="true"] {background:var(--tint-blue);border-color:color-mix(in srgb,var(--blue) 42%,var(--border));color:var(--blue)}
 .review-delta {
   margin:0 var(--pad) 16px;padding:16px;display:grid;grid-template-columns:minmax(0,1fr);
-  gap:11px;min-width:0;border:1px solid #34435a;border-radius:10px;
-  background:linear-gradient(115deg,#152030,#121822 65%);font-size:13px;
+  gap:11px;min-width:0;border:1px solid var(--border);border-radius:10px;
+  background:linear-gradient(115deg,var(--tint-blue),var(--rail) 65%);font-size:13px;
 }
 .review-delta .delta-header,.delta-revisions,.delta-error,.delta-pager,.delta-tag {
   display:flex;align-items:center;flex-wrap:wrap;min-width:0;gap:8px 12px;
@@ -26,10 +26,10 @@
 .delta-count:disabled {opacity:1;color:var(--muted)}
 .delta-count:disabled span {color:var(--faint)}
 .delta-count:hover:enabled {background:var(--hover);border-color:var(--muted)}
-.delta-count[aria-pressed="true"] {background:#23334b;border-color:var(--blue)}
+.delta-count[aria-pressed="true"] {background:var(--tint-blue);border-color:var(--blue)}
 .delta-count[aria-pressed="true"] span {color:var(--text);font-weight:630}
 .delta-status:empty {display:none}
-.delta-prior {min-width:0;border-top:1px solid #303c4e;padding-top:10px}
+.delta-prior {min-width:0;border-top:1px solid var(--border);padding-top:10px}
 .delta-prior summary {cursor:pointer;font-weight:600;color:var(--text);padding:4px 0}
 .delta-prior summary::marker {color:var(--blue)}
 .delta-prior p {color:var(--muted);font-size:12.5px;margin:5px 0}

@@ -8,6 +8,7 @@ import {settings} from './readiness.js';
 import {memory, codeMap} from './knowledge.js';
 import {operations} from './operations.js';
 import {sample} from './sample.js';
+import {themeControl, sidebarControl} from './appearance.js';
 
 const root = document.querySelector('#app');
 const pages = {
@@ -89,7 +90,7 @@ function syncPullStates() {
 
 
 
-const logo = () => h('div', 'brand', h('img', {src: './icon.svg', width: 29, height: 29, alt: ''}), 'Argus');
+const logo = () => h('div', 'brand', h('img', {src: './icon.svg', width: 31, height: 31, alt: ''}), h('span','','Argus'));
 const owner = repo => repo.split('/')[0];
 const organizations = projects => [...new Set(projects.map(project => owner(project.repo)))].sort();
 
@@ -188,11 +189,11 @@ function signIn(message = '') {
       h('span', '', 'Keep your token out of chat and URLs.')));
   const form = h('form', {method: 'post', class: 'signin-form'},
     h('h1', '', 'Sign in to Argus'),
-    h('p', '', 'Use your administrator token to open the dashboard.'),
+    h('p', '', 'Enter your administrator token or choose its file.'),
     h('div', 'token-entry',
       h('div', 'token-field',field('Console access token',input)),
       h('div','token-source',selectFile,file,fileState)),
-    error, submit, help, h('div', 'privacy', icon('lock', 15), 'Argus uses an HTTP-only session cookie.'));
+    error, submit, help, h('div', 'privacy', icon('lock', 15), 'Your browser reads the file locally. Only Sign in sends the token to this server.'));
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submit.disabled) return;
@@ -214,7 +215,11 @@ function signIn(message = '') {
     }
   });
   root.replaceChildren(h('main', 'signin', h('div', 'signin-box',
-    h('div', 'credentials', logo(), form))));
+    h('div','signin-art',logo(),
+      h('img',{src:'./illustration.svg',width:500,height:340,alt:''}),
+      h('div','signin-story',h('strong','','Pull request reviews'),
+        h('p','','Follow independent reviewers, check their evidence and decide what needs a closer look.'))),
+    h('div', 'credentials', h('div','signin-tools',logo(),themeControl()),form))));
   input.focus({preventScroll:true});
 }
 
@@ -394,40 +399,46 @@ function navigation(ctx, current) {
   const active = ctx.runs.filter(item => item.status === 'running' || item.status === 'queued').length;
   const attention = ctx.projects.some(project => project.memoryHealth?.verificationDue || project.memoryHealth?.expiringSoon ||
     project.memories?.some(m => m.status === 'stale' || m.status === 'expired'));
-  const link = id => h('a', {href:'#/' + id, 'aria-current':current === id ? 'page' : null,
-    onclick:() => drawer?.close()}, icon(id,16), pages[id][0],
+  const link = id => h('a', {href:'#/' + id, 'aria-current':current === id ? 'page' : null, title:pages[id][0],
+    onclick:() => drawer?.close()}, icon(id,18), h('span','nav-label',pages[id][0]),
     id === 'reviews' && active > 0 && h('span', 'count', active),
     id === 'memory' && attention && h('span', {class:'attention-dot', title:'Memory needs attention','aria-label':'Needs attention'}));
   return h('nav', {'aria-label':'Main',class:'main-nav'},
-    ['overview','reviews','projects','operations','map','memory','settings'].map(link));
+    h('span','nav-group','Workspace'),['overview','reviews','projects','operations'].map(link),
+    h('span','nav-group','Repository context'),['map','memory'].map(link),
+    h('span','nav-group','Administration'),link('settings'));
 }
 
 function header(ctx, current) {
   const search = button('Search', palette, 'search', 'search-trigger');
+  search.setAttribute('aria-keyshortcuts','Control+K Meta+K');
   search.append(h('kbd', '', /mac/i.test(navigator.platform) ? '⌘ K' : 'Ctrl K'));
   const refreshButton = iconButton('refresh', 'Refresh state', () => refresh(true));
   refreshButton.id = 'refresh';
-  const preview = () => ctx.demo ? button('Exit sample data', toggleDemo, 'close', 'quiet') :
-    button('Explore sample data', toggleDemo, 'eye', 'quiet');
+  const utility = (label,action,glyph) => h('button',{type:'button',class:'button quiet',onclick:action,title:label},icon(glyph),label);
+  const preview = () => ctx.demo ? utility('Exit sample data', toggleDemo, 'close') :
+    utility('Explore sample data', toggleDemo, 'eye');
   const firstRun = current === 'overview' && !ctx.projects.length && !ctx.runs.length && !ctx.demo;
   const mobile = () => {
     drawer = modal('Navigation', h('div','rail-content',
       organizationMenu(ctx), navigation(ctx,current),
-      h('div','rail-bottom',preview(),button('Sign out',logout,'logout','quiet'))), 'drawer');
+      h('div','rail-bottom',themeControl(),preview(),button('Sign out',logout,'logout','quiet'))), 'drawer');
   };
   return h('header', 'site-header',
+    h('div',{id:'sidebar',class:'sidebar'},
+      h('div','sidebar-brand',h('a',{href:'#/overview','aria-label':'Argus home'},logo())),
+      navigation(ctx,current),
+      h('div','rail-bottom',!firstRun && preview(),utility('Sign out',logout,'logout'))),
     h('div','topbar', iconButton('menu','Open navigation',mobile,'mobile-menu'),
-      h('a',{href:'#/overview','aria-label':'Argus home'},logo()),
-      h('div','desktop-scope',h('span', 'org-slash', '/'),organizationMenu(ctx)),
-      h('div','mobile-page',pages[current][0]),
+      h('a',{class:'mobile-brand',href:'#/overview','aria-label':'Argus home'},logo()),
+      h('div','desktop-scope',sidebarControl(),organizationMenu(ctx)),
+      ctx.scope ? h('button',{type:'button',class:'mobile-scope ellipsis',onclick:mobile,
+        'aria-label':'Open navigation for '+ctx.scope},ctx.scope) :
+        h('div','mobile-page',pages[current][0]),
       h('div', 'top-actions',
         !ctx.demo && h('div','sync', h('span','dot ' + (failure ? 'red' : 'green')),
           h('span', {id:'last-sync'},failure ? 'Disconnected' : 'Synced ' + fetched)),
-        !ctx.demo && refreshButton, search,
-        h('div','session-actions',
-          !firstRun && iconButton(ctx.demo ? 'close' : 'eye',ctx.demo ? 'Exit sample data' : 'Explore sample data',toggleDemo),
-          iconButton('logout','Sign out',logout)))),
-    h('div','tabs-bar',navigation(ctx,current)));
+        !ctx.demo && refreshButton, search, h('div','session-actions',themeControl()))));
 }
 
 function palette() {

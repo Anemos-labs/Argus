@@ -253,3 +253,64 @@ test('unavailable discussion checks block, cleared checks pass and older reports
   await heading(page,'Merge check').waitFor();
   assert.deepEqual(calls,[]);
 });
+
+test('navigation works collapsed, color follows the system when chosen and only display choices persist',async t=>{
+  const {page,calls}=await session(t,{state:history(run('review',13,1))});
+  const theme=page.getByRole('combobox',{name:'Color theme'});
+  const background=()=>page.evaluate(()=>getComputedStyle(document.body).backgroundColor);
+  const dark=await background();
+  await theme.selectOption('light');
+  const light=await background();
+  assert.notEqual(light,dark);
+  await theme.selectOption('system');
+  for (const [colorScheme,expected] of [['dark',dark],['light',light]]) {
+    await page.emulateMedia({colorScheme});
+    await page.waitForFunction(color=>getComputedStyle(document.body).backgroundColor===color,expected);
+  }
+  await theme.selectOption('light');
+  await role(page,'Collapse sidebar').click();
+  await link(page,'Projects').click();
+  await heading(page,'Projects').waitFor();
+  await page.reload();
+  await role(page,'Expand sidebar').click();
+  assert.equal(await theme.inputValue(),'light');
+  await page.evaluate(axe.source);
+  for (const target of ['overview','reviews','reviews/review','projects/p1','map','memory','settings']) {
+    await navigate(page,target);
+    for (const width of [320,1001,1360]) {
+      await page.setViewportSize({width,height:800});
+      assert.deepEqual(await auditLayout(page),[],target+' at '+width);
+    }
+  }
+  await page.setViewportSize({width:370,height:750});
+  await role(page,'Open navigation').click();
+  const drawer=page.getByRole('dialog');
+  await drawer.getByLabel('Color theme').selectOption('dark');
+  await role(drawer,'Sign out').click();
+  await heading(page,'Sign in to Argus').waitFor();
+  assert.deepEqual(await page.evaluate(()=>({...localStorage})),{'argus.theme':'dark','argus.sidebar':'open'});
+  assert.equal(await background(),dark);
+  assert.deepEqual(calls,[]);
+});
+
+test('when storage is unavailable the sidebar and theme work, and a phone still shows the selected organization',async t=>{
+  const state=fixture();
+  const org='Blue-moon-workspace-with-a-long-name';
+  state.projects[0].repo=org+'/demo';
+  const {page,calls}=await session(t,{state});
+  await page.addInitScript(()=>Object.defineProperty(window,'localStorage',{get(){throw new Error('Storage disabled');}}));
+  await page.reload();
+  await page.getByLabel('Color theme').selectOption('light');
+  await role(page,'Collapse sidebar').click();
+  await page.getByLabel('Organization').selectOption(org);
+  await role(page,'Expand sidebar').waitFor();
+  assert.equal(await page.getByLabel('Color theme').inputValue(),'light');
+  await page.setViewportSize({width:320,height:680});
+  const switcher=role(page,'Open navigation for '+org);
+  await switcher.waitFor();
+  assert.equal(await page.evaluate(()=>document.body.scrollWidth),320);
+  await switcher.click();
+  await page.getByRole('dialog').getByLabel('Organization').selectOption('');
+  await switcher.waitFor({state:'hidden'});
+  assert.deepEqual(calls,[]);
+});
