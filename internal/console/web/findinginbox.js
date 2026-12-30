@@ -129,7 +129,7 @@ function record(ctx,row) {
   const {project,run,index,finding,current,level}=row;
   const title=anchor(findingPath(run,index),finding.title || finding.category || 'Finding','inbox-title');
   const lifecycle=closed(run)?capitalize(run.pullState):!current?'Earlier':
-    ctx.system.pullStatus && run.pullState!=='open'?'PR status unknown':'';
+    run.pullState==='checking'?'Checking GitHub…':ctx.system.pullStatus && run.pullState!=='open'?'PR status unknown':'';
   return h('li','inbox-row',
     badge(capitalize(level),tones[level] || 'neutral'),
     h('div','inbox-body',

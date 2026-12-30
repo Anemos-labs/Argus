@@ -35,7 +35,7 @@ export const archived = run => closedPR(run) || (run.number > 0 && run.pullState
 export const latestSet = ctx => new Set(latestReviews(ctx).map(item=>item.run));
 export function pullLabel(run,latest) {
   if (!latest || !run.number) return null;
-  const label = {open:'PR open',closed:'PR closed',merged:'PR merged',outdated:'Outdated revision'};
+  const label = {open:'PR open',closed:'PR closed',merged:'PR merged',outdated:'Outdated revision',checking:'Checking GitHub…'};
   const earlier = !running(run) && !archived(run) && !latest.has(run);
   return h('span','pr-state',earlier && 'Earlier run · ',
     Object.hasOwn(label,run.pullState) ? label[run.pullState] : 'PR status unknown');

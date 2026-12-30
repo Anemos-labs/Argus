@@ -52,6 +52,40 @@ test('a failed status read preserves actionable runs and never makes a review de
   assert.equal(calls.filter(call=>call.method==='POST').length,0);
 });
 
+test('a slow GitHub read and an older clean result never create tasks in the queue',async t=>{
+  const state=statuses();
+  const base={...state.runs[0],status:'completed',gateConclusion:'success'};
+  state.runs=Array.from({length:53},(_,i)=>({...base,id:'pr'+i,number:i+13}));
+  state.runs[45].gateConclusion='failure';
+  let finish;
+  const {page,calls}=await session(t,{state,width:320,respond:()=>new Promise(resolve=>{finish=resolve;})});
+  const queue=page.getByRole('region',{name:'Review queue'});
+  await queue.getByText('Checking GitHub…').waitFor();
+  assert.equal(await queue.locator('a.triage-report').count(),0);
+  assert.doesNotMatch(await queue.innerText(),/unknown|No queue entries/);
+  finish({json:{pulls:state.runs.slice(1).map(({number,base,head,baseRef})=>({
+    number,base,head,baseRef,state:number===58?'open':'merged'
+  }))}});
+  await queue.getByText('Lyra/merchant #58').waitFor();
+  await queue.getByText(/GitHub status unavailable for 1 PR/).waitFor();
+  assert.equal(await queue.locator('a.triage-report').count(),1);
+  await navigate(page,'reviews');
+  await role(page,'Closed & merged').click();
+  await page.getByText('PR merged',{exact:true}).first().waitFor();
+  assert.equal(calls.length,1);
+});
+
+test('unknown status alone leaves one notice and a link to the saved reviews',async t=>{
+  const state=statuses();
+  for(const r of state.runs) Object.assign(r,{status:'completed',gateConclusion:'success'});
+  const {page}=await session(t,{state,respond:()=>({status:502,json:{error:'Unavailable'}})});
+  const queue=page.getByRole('region',{name:'Review queue'});
+  await queue.getByText(/GitHub status unavailable for 4 PRs/).waitFor();
+  assert.equal(await queue.locator('a.triage-report').count(),0);
+  assert.equal(await link(queue,'Review history').getAttribute('href'),'#/reviews?scope=all');
+  assert.doesNotMatch(await queue.innerText(),/No queue entries|No current PR/);
+});
+
 function openPull(number,changes={}) {
   return {number,head:'a'.repeat(40),base:'b'.repeat(40),baseRef:'main',draft:false,
     title:'Update delivery estimates',updatedAt:'2026-01-12T18:00:00Z',...changes};

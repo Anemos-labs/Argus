@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +18,54 @@ import (
 	"github.com/anemos-labs/argus/internal/review"
 )
 
+type statusConsole struct {
+	*githubConsole
+	edit      func(*github.PullState)
+	batches   int
+	failBatch int
+}
+
+func newStatusConsole(t *testing.T) *statusConsole {
+	t.Helper()
+	f := &statusConsole{githubConsole: newGitHubConsole(t)}
+	field := regexp.MustCompile(`pr([0-9]+):pullRequest\(number:([0-9]+)\)`)
+	f.remote.discussionGraph = func(w http.ResponseWriter, r *http.Request) {
+		f.batches++
+		var in struct {
+			Query     string
+			Variables map[string]string
+		}
+		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Variables["owner"] != "Atlas" || in.Variables["name"] != "Beacon" ||
+			!strings.HasPrefix(in.Query, "query ArgusPullStates(") || strings.Contains(in.Query, "title") || strings.Contains(in.Query, "body") {
+			t.Error("unexpected status query")
+			w.WriteHeader(400)
+			return
+		}
+		if f.failBatch == f.batches {
+			w.WriteHeader(502)
+			return
+		}
+		fields := map[string]any{"databaseId": 701, "nameWithOwner": "Atlas/Beacon", "isPrivate": true, "isDisabled": false, "isArchived": false}
+		matches := field.FindAllStringSubmatch(in.Query, -1)
+		if len(matches) == 0 || len(matches) > github.PullStateBatch {
+			t.Error("invalid status batch size", len(matches))
+		}
+		for _, parts := range matches {
+			n, err := strconv.Atoi(parts[2])
+			if err != nil || parts[1] != parts[2] {
+				t.Error("wrong PR number")
+			}
+			row := github.PullState{Number: n, State: "OPEN", Base: strings.Repeat("c", 40), Head: strings.Repeat("d", 40), BaseRef: "main"}
+			if f.edit != nil {
+				f.edit(&row)
+			}
+			fields["pr"+parts[1]] = row
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": fields}})
+	}
+	return f
+}
+
 const atlasPullStatus = atlasAPI + "pull-status"
 
 func statusReview(id string, n int) Run {
@@ -23,7 +74,7 @@ func statusReview(id string, n int) Run {
 		Outcome: review.Outcome{Status: "completed", Head: strings.Repeat("a", 40), Base: strings.Repeat("b", 40), BaseRef: "old"}}
 }
 
-func fetchStatus(t *testing.T, f *githubConsole) []pullStatusRow {
+func fetchStatus(t *testing.T, f *statusConsole) []pullStatusRow {
 	t.Helper()
 	raw := f.call(atlasPullStatus, nil, 200)
 	var got pullStatusResponse
@@ -36,7 +87,7 @@ func fetchStatus(t *testing.T, f *githubConsole) []pullStatusRow {
 }
 
 func TestPullStatusScopeAndHistoryBound(t *testing.T) {
-	f := newGitHubConsole(t)
+	f := newStatusConsole(t)
 	f.call(atlasPullStatus, nil, 404)
 	f.register(71, "Atlas/Beacon", 200)
 	f.register(72, "Hera/Beacon", 200)
@@ -65,7 +116,7 @@ func TestPullStatusScopeAndHistoryBound(t *testing.T) {
 	runs[1].ProjectID, runs[1].Repo = "72-801", "Hera/Beacon"
 	runs[2].Repo = "Atlas/Other"
 	runs[3].FinishedAt, runs[3].Status = nil, "running"
-	for n := 1; n <= 31; n++ {
+	for n := 1; n <= maxHistory; n++ {
 		runs = append(runs, statusReview(fmt.Sprintf("run-%d", n), n))
 	}
 	f.s.mu.Lock()
@@ -73,17 +124,14 @@ func TestPullStatusScopeAndHistoryBound(t *testing.T) {
 	f.s.mu.Unlock()
 	counts := map[int]int{}
 	f.remote.mu.Lock()
-	f.remote.editPR = func(pr *github.PullRequest) {
+	f.edit = func(pr *github.PullState) {
 		counts[pr.Number]++
-		if pr.Base.Repo.ID != 701 {
-			t.Error("cross-project status request")
-		}
 	}
 	f.remote.mu.Unlock()
 	for range 2 {
 		got := fetchStatus(t, f)
-		if len(got) != 30 {
-			t.Fatalf("got %d statuses", len(got))
+		if len(got) != maxHistory {
+			t.Fatalf("got %d statuses after filling the retained history", len(got))
 		}
 		for i, row := range got {
 			if row.Number != i+1 || row.State != "open" || row.Head != strings.Repeat("d", 40) ||
@@ -94,10 +142,10 @@ func TestPullStatusScopeAndHistoryBound(t *testing.T) {
 	}
 	f.remote.mu.Lock()
 	defer f.remote.mu.Unlock()
-	if len(counts) != 30 {
+	if len(counts) != maxHistory || f.batches != 8 {
 		t.Fatal("unretained or out-of-scope PR request")
 	}
-	for n := 1; n <= 30; n++ {
+	for n := 1; n <= maxHistory; n++ {
 		if counts[n] != 1 {
 			t.Fatal("repeated PR read inside the status TTL")
 		}
@@ -105,7 +153,7 @@ func TestPullStatusScopeAndHistoryBound(t *testing.T) {
 }
 
 func TestPullStatusMissingMetadataAndConsent(t *testing.T) {
-	f := newGitHubConsole(t)
+	f := newStatusConsole(t)
 	f.register(71, "Atlas/Beacon", 200)
 	f.s.mu.Lock()
 	for n := 1; n <= 10; n++ {
@@ -114,28 +162,27 @@ func TestPullStatusMissingMetadataAndConsent(t *testing.T) {
 	f.s.mu.Unlock()
 	var reads atomic.Int32
 	f.remote.mu.Lock()
-	f.remote.editPR = func(pr *github.PullRequest) {
+	f.edit = func(pr *github.PullState) {
 		reads.Add(1)
 		switch pr.Number {
-		case 2, 3:
-			merged := pr.Number == 2
-			pr.State, pr.Merged = "closed", &merged
+		case 2:
+			pr.State = "MERGED"
+		case 3:
+			pr.State = "CLOSED"
 		case 4:
-			pr.State = "closed" // No merged flag.
+			pr.State = ""
 		case 5:
-			merged := true
-			pr.Merged = &merged // Contradicts the open state.
+			pr.State = "UNKNOWN"
 		case 6:
-			pr.Base.Repo.ID++
+			pr.Number++
 		case 7:
-			pr.Head.SHA = "invalid"
+			pr.Head = "invalid"
 		case 8:
-			pr.Base.Repo.FullName = "Hera/Beacon"
+			pr.BaseRef = "bad..ref"
 		case 9:
-			pr.Base.SHA = strings.Repeat("e", 64)
+			pr.Base = strings.Repeat("e", 64)
 		case 10:
-			merged := false
-			pr.Merged = &merged
+			pr.State = "OPEN"
 		}
 	}
 	f.remote.mu.Unlock()
@@ -152,10 +199,17 @@ func TestPullStatusMissingMetadataAndConsent(t *testing.T) {
 	}
 	f.s.mu.Unlock()
 	f.remote.mu.Lock()
+	f.edit = func(pr *github.PullState) {
+		reads.Add(1)
+		pr.Head = strings.Repeat("f", 40)
+		pr.Base = strings.Repeat("e", 40)
+		pr.BaseRef = "release"
+	}
+	f.remote.mu.Unlock()
+	f.remote.mu.Lock()
 	f.remote.editPR = func(pr *github.PullRequest) {
 		reads.Add(1)
-		pr.Head.SHA = strings.Repeat("f", 40)
-		pr.Base.SHA = strings.Repeat("e", 40)
+		pr.Head.SHA, pr.Base.SHA = strings.Repeat("f", 40), strings.Repeat("e", 40)
 		pr.Base.Ref = "release"
 	}
 	f.remote.mu.Unlock()
@@ -187,7 +241,7 @@ func TestPullStatusMissingMetadataAndConsent(t *testing.T) {
 }
 
 func TestPullStatusCoalescesAndRechecksProject(t *testing.T) {
-	f := newGitHubConsole(t)
+	f := newStatusConsole(t)
 	f.register(71, "Atlas/Beacon", 200)
 	f.s.mu.Lock()
 	f.s.db.Runs = []Run{statusReview("first", 8)}
@@ -207,7 +261,7 @@ func TestPullStatusCoalescesAndRechecksProject(t *testing.T) {
 		defer unblock()
 		var reads atomic.Int32
 		f.remote.mu.Lock()
-		f.remote.editPR = func(pr *github.PullRequest) {
+		f.edit = func(pr *github.PullState) {
 			if reads.Add(1) == 1 {
 				close(started)
 			}
@@ -248,14 +302,14 @@ func TestPullStatusCoalescesAndRechecksProject(t *testing.T) {
 }
 
 func TestPullStatusUnavailableRepository(t *testing.T) {
-	f := newGitHubConsole(t)
+	f := newStatusConsole(t)
 	f.register(71, "Atlas/Beacon", 200)
 	f.s.mu.Lock()
 	f.s.db.Runs = []Run{statusReview("first", 3)}
 	f.s.mu.Unlock()
 	f.remote.mu.Lock()
 	f.remote.repos[0].Private = false
-	f.remote.editPR = func(*github.PullRequest) { t.Error("read PR before confirming repository identity") }
+	f.edit = func(*github.PullState) { t.Error("read PR before confirming repository identity") }
 	f.remote.mu.Unlock()
 	f.call(atlasPullStatus, nil, 502)
 	f.remote.mu.Lock()
@@ -265,13 +319,13 @@ func TestPullStatusUnavailableRepository(t *testing.T) {
 }
 
 func TestPullStatusPrunedDuringRead(t *testing.T) {
-	f := newGitHubConsole(t)
+	f := newStatusConsole(t)
 	f.register(71, "Atlas/Beacon", 200)
 	f.s.mu.Lock()
 	f.s.db.Runs = []Run{statusReview("leaving", 4)}
 	f.s.mu.Unlock()
 	f.remote.mu.Lock()
-	f.remote.editPR = func(pr *github.PullRequest) {
+	f.edit = func(pr *github.PullState) {
 		// A new review replaces this PR in the retained window before the
 		// request returns. Do not follow it with an unsolicited GitHub read.
 		if pr.Number != 4 {
@@ -286,9 +340,44 @@ func TestPullStatusPrunedDuringRead(t *testing.T) {
 		t.Fatal("returned a PR that was pruned during a read")
 	}
 	f.remote.mu.Lock()
-	f.remote.editPR = nil
+	f.edit = nil
 	f.remote.mu.Unlock()
 	if rows := fetchStatus(t, f); len(rows) != 1 || rows[0].Number != 5 {
 		t.Fatal("new retained PR unavailable on next request")
+	}
+}
+
+func TestPullStatusPartialRefreshRetainsConfirmedRows(t *testing.T) {
+	f := newStatusConsole(t)
+	f.register(71, "Atlas/Beacon", 200)
+	f.s.mu.Lock()
+	for n := 1; n <= 53; n++ {
+		f.s.db.Runs = append(f.s.db.Runs, statusReview(fmt.Sprint(n), n))
+	}
+	f.s.mu.Unlock()
+	f.remote.mu.Lock()
+	f.failBatch = 2
+	f.edit = func(pr *github.PullState) { pr.State = "MERGED" }
+	f.remote.mu.Unlock()
+	for range 2 {
+		rows := fetchStatus(t, f)
+		if len(rows) != github.PullStateBatch || rows[0].State != "merged" {
+			t.Fatal("lost verified rows or invented missing statuses", rows)
+		}
+	}
+	f.s.mu.Lock()
+	entry := f.s.pullStatuses.projects["71-701"]
+	for key, row := range entry.rows {
+		if row.row.Number == 0 {
+			row.expires = time.Time{}
+			entry.rows[key] = row
+		}
+	}
+	f.s.mu.Unlock()
+	rows := fetchStatus(t, f)
+	f.remote.mu.Lock()
+	defer f.remote.mu.Unlock()
+	if f.batches != 4 || len(rows) != 53 || rows[52].State != "merged" {
+		t.Fatalf("missing batches were not refreshed independently: %d batches, %d rows", f.batches, len(rows))
 	}
 }

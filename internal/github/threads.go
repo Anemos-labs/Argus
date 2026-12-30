@@ -169,13 +169,23 @@ func threadOpaque(s string) bool {
 // A successful HTTP response may still contain GraphQL errors with partial
 // data. Never propagate messages, paths, cursors or a partial state map.
 func (p *threadPage) decodePage(data []byte, status int, _ []string) error {
+	if err := decodeGraphPage(data, status, p); err != nil {
+		return err
+	}
+	if len(p.Errors) != 0 {
+		return errResponse
+	}
+	return nil
+}
+
+func decodeGraphPage(data []byte, status int, page any) error {
 	if len(data) > 256<<10 {
 		return errSize
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
-	if status != http.StatusOK || !utf8.Valid(data) || !threadJSON(d, 0) ||
-		json.Unmarshal(data, p) != nil || len(p.Errors) != 0 {
+	if status != http.StatusOK || !utf8.Valid(data) || !graphJSON(d, 0) ||
+		json.Unmarshal(data, page) != nil {
 		return errResponse
 	}
 	return nil
@@ -183,7 +193,7 @@ func (p *threadPage) decodePage(data []byte, status int, _ []string) error {
 
 // Check duplicate keys before struct decoding can merge conflicting states
 // or overwrite a GraphQL error. Bound collections before allocating slices.
-func threadJSON(d *json.Decoder, depth int) bool {
+func graphJSON(d *json.Decoder, depth int) bool {
 	if depth > 12 {
 		return false
 	}
@@ -198,14 +208,14 @@ func threadJSON(d *json.Decoder, depth int) bool {
 			t, err := d.Token()
 			k, ok := t.(string)
 			k = strings.ToLower(k)
-			if err != nil || !ok || len(keys) >= 32 || keys[k] || !threadJSON(d, depth+1) {
+			if err != nil || !ok || len(keys) >= 32 || keys[k] || !graphJSON(d, depth+1) {
 				return false
 			}
 			keys[k] = true
 		}
 	case json.Delim('['):
 		for i := 0; d.More(); i++ {
-			if i >= threadPageSize || !threadJSON(d, depth+1) {
+			if i >= threadPageSize || !graphJSON(d, depth+1) {
 				return false
 			}
 		}
