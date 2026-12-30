@@ -131,6 +131,7 @@ export function reviewOutcome(run,newer,sections,view) {
       run.discussionGate && discussionStatus(run.discussionGate).blocked && jump(sections.gate,'branch','Discussion requirements'),
       measured && jump(sections.omissions || sections.coverage || sections.details,'activity',
         fmt(c.verified)+' of '+fmt(c.paths)+' paths verified'+(sections.omissions?' · View gaps':'')),
+      jump(sections.sources,'file','Supporting context'),
       jump(sections.details,'clock','Run details and usage')),
     compareChecks(run,view));
 }

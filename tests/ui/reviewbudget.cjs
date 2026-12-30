@@ -23,6 +23,32 @@ function previousReview(state,changes={}) {
     team:8,gateConclusion:'success',...changes};
 }
 
+test('supporting context counts stay separate from path coverage and never infer use from a map',async t=>{
+  const state=fixture();
+  const coverage={paths:1,verified:1,parallel:true,started:1,planned:1,completed:1};
+  const sources={searchable:12000,changed:2,source:8,tests:3,docs:1,limited:true,clipped:true};
+  const run=previousReview(state,{coverage,findings:[],sources,map:{files:5400}});
+  state.runs=[run,{...run,id:'prior',sources:undefined},{...run,id:'none',sources:{searchable:0}},
+    {...run,id:'bad',sources:{searchable:42,docs:-7}}];
+  const {page}=await session(t,{state,width:320});
+  await navigate(page,'reviews/previous');
+  const context=page.getByRole('region',{name:'Supporting context'});
+  await role(page,'Supporting context').click();
+  assert.ok(await context.evaluate(el=>document.activeElement===el));
+  await context.getByText(/14 excerpts prepared/).waitFor();
+  assert.match(await context.innerText(),/12,000 searchable files/);
+  assert.match(await context.innerText(),/exceeded search limits.*selection fit/);
+  assert.deepEqual(await context.locator('dd').allTextContents(),['2','8','3','1']);
+  await page.getByRole('region',{name:'Review coverage'}).getByText('1 / 1').first().waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  for (const [id,expected] of [['prior',0],['none',1],['bad',0]]) {
+    await navigate(page,'reviews/'+id);
+    assert.equal(await context.count(),expected);
+    if (expected) await context.getByText(/no extra excerpts/).waitFor();
+  }
+});
+
 test('partial coverage explains persistent omissions on this report and before repeating the same commits',async t=>{
   const state=fixture();
   const coverage={paths:4,verified:3,started:1,planned:1,completed:1,excluded:1,

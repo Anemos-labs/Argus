@@ -426,6 +426,25 @@ function cancel(ctx, run) {
     () => ctx.change('runs/' + encodeURIComponent(run.id) + '/cancel', {}, 'Cancellation requested'), {danger:true});
 }
 
+// Only saved counts can describe the context prepared for this revision.
+// The map can include many more files and says nothing about provider input.
+function reviewSources({sources:s,number}) {
+  if (!number || !s || !validCount(s.searchable)) return null;
+  const groups=[['Edited code',s.changed],['Related code',s.source],['Tests',s.tests],['Documentation',s.docs]];
+  if (groups.some(([,n])=>n!==undefined && !validCount(n))) return null;
+  const total=groups.reduce((sum,[,n])=>sum+(n||0),0);
+  return h('section',{class:'review-result panel','aria-label':'Supporting context'},
+    h('div','result-heading',h('h2','','Supporting context'),
+      h('span','',fmt(s.searchable)+(s.searchable===1?' searchable file':' searchable files'))),
+    total>0 && h('dl',{'class':'result-numbers','aria-label':'Excerpts by source'},
+      groups.map(([label,n])=>h('div','',h('dt','',label),h('dd','',fmt(n||0))))),
+    h('p','result-reasons',total>0 ?
+      fmt(total)+(total===1?' excerpt prepared':' excerpts prepared')+' from the PR revision. Counts can repeat across passes. Only verified changes count toward coverage.' :
+      'Argus prepared no extra excerpts for this review.',
+      s.limited===true && ' Some files exceeded search limits.',
+      s.clipped===true && ' Only a selection fit alongside the changes.'));
+}
+
 function reviewProgressSummary(run) {
   const c=run.coverage;
   if (!c || running(run)) return null;
@@ -771,7 +790,7 @@ export function reviewDetail(ctx, id) {
         item('Trigger', run.reason || '—'), item('Started', date(run.startedAt)), item('Finished', date(run.finishedAt)),
         item('Duration', runDuration(run)), run.number > 0 && item('Review policy', (run.panel ? 'Independent panel' : capitalize(run.depth)) +
           (run.team>0 ? ' · '+fmt(run.team)+(run.coverage?.parallel ? ' concurrent slots' : ' worker limit') : '')))),
-      panel('Code context', run.map && anchor('map/' + encodeURIComponent('run:' + run.id), 'Explore map', 'text-link'),
+      panel('Revision and map', run.map && anchor('map/' + encodeURIComponent('run:' + run.id), 'Explore map', 'text-link'),
         h('dl', 'settings-list', run.baseRef && item('Base branch', h('bdi','',run.baseRef)),
           item('Base', hash(run.base || run.map?.base)), item('Head', hash(run.head || run.map?.head)),
           !active && run.coverage && !run.coverage.parallel && item('Paths verified',fmt(run.coverage.verified) + ' of ' + fmt(run.coverage.paths)),
@@ -826,6 +845,7 @@ export function reviewDetail(ctx, id) {
           'An unfinished review cannot establish that a pull request is clear.'));
   const concerns=!active && run.number>0 && unconfirmedLocations(run,url);
   const coverage=reviewProgressSummary(run);
+  const sources=reviewSources(run);
   const omissions=!active && coverageOmissions(run);
   const gate=run.number>0 && discussionRequirements(ctx,project,run,url);
   const delivery=run.number>0 && reportDelivery(ctx,run,discussions,filter.jump);
@@ -836,10 +856,10 @@ export function reviewDetail(ctx, id) {
     h('summary','', 'Review details, code context and usage'),details,usage);
   const outcome = !active && run.number>0 && reviewOutcome(run,newer,{
     findings:findingList, concerns, rules, safety, gate,
-    omissions,coverage:run.coverage?.parallel && coverage, details:disclosure || details
+    omissions,sources,coverage:run.coverage?.parallel && coverage, details:disclosure || details
   },ctx.view);
-  const sections = !outcome ? [coverage,omissions,gate,delivery,message,details,check,safety,rules,usage,findingList] :
-    [outcome,message,delivery,concerns,findingList,rules,gate,safety,check,coverage,omissions,disclosure || [details,usage]];
+  const sections = !outcome ? [coverage,omissions,gate,delivery,message,sources,details,check,safety,rules,usage,findingList] :
+    [outcome,message,delivery,concerns,findingList,rules,gate,safety,check,coverage,omissions,sources,disclosure || [details,usage]];
   return [
     back,
     heading(run.repo + ' ' + runName(run), h('span', 'inline', runBadge(run), pullLabel(run,latest), 'Requested ' + date(run.createdAt)),

@@ -1,4 +1,17 @@
-# Optional PR context
+# Finding supporting code for a review
+
+A live PR review uses the full set of changes since the Git merge base, including additions and removals across commits. Argus searches the proposed revision for related source, tests and documents. The service reads immutable Git objects and prepares whole lines around relevant locations. The isolated reviewer receives selected lines with file names and line ranges. [See the evidence limits](evidence.md).
+
+For example, changing a discount inside `CalculatePrice` can bring in a checkout call to that function, a test for a discounted basket and the contract for rounding. A caller can be hundreds of lines into a file that has no changes. Argus uses local identifier matches and dependency links. It can miss indirect calls and it can include unrelated matches.
+
+### Search limits
+
+- The searchable set belongs to one review. Argus checks regular, tracked source and document files at the selected commit. It skips symlinks, hidden files, generated paths, configured fixtures, withheld changes, unsupported formats and files rejected by [screening](../internal/briefing/filter.go). No additional checkout or model permission is needed.
+- Argus reads up to 20 MiB of tree metadata, 12,000 eligible files and 64 MiB of uncompressed content. Each candidate must fit in 512 KiB so Argus can check its complete contents before sharing even one line. If the tree listing exceeds the limit, only the mandatory change and any other eligible evidence remain.
+- Names near edits and removed lines guide the search. Related files, tests and documentation share the remaining space with surrounding code. Matches are ordered by local evidence, frequency and dependency hints. Source is untrusted. Excerpts cannot authorize findings outside the assigned changes.
+- **Supporting context** shows counts for the prepared input. Older runs without this measurement have no breakdown. The search data and excerpts stay out of the catalog, GitHub report and project memory.
+
+## Standalone measurement
 
 `internal/briefing` prepares a short, deterministic set of source excerpts from a pinned PR head. The experiment asks whether giving the reviewer a nearby contract and caller up front reduces repeated file lookups. The measurements below cover preparation and source selection only.
 

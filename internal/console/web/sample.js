@@ -27,7 +27,7 @@ export function sample() {
     private:true, enabled:true, automatic:i !== 1, gate:'high',
     feedbackSummary:{eligible:0,rated:0,helpful:0,incorrect:0,duplicate:0,followUp:0},
     rules:[{name:'Require service tests',when:'src/orders/service.go',require:'src/orders/*_test.go'}], depth:['standard','survey','deep','standard'][i],
-    team:i === 2 ? 12 : 8, budget:4, timeoutMinutes:90, memoryDays:30, mapAt:since(75 + i * 121), map,
+    team:8, budget:4, timeoutMinutes:90, memoryDays:30, mapAt:since(75 + i * 121), map,
     memories:i === 0 ? [memory('stale','Order totals are calculated before writing a receipt.',paths[7],'stale'),
       memory('note','Order state changes emit an audit event.',paths[0],'active'),policy] : i === 3 ? [] : [policy]
   }));
@@ -81,6 +81,7 @@ export function sample() {
       finishedAt:i < 2 ? null : since(minutes-8-i%12), head, base:map.base, feedback,
       depth:p.depth, team:p.team, findings, posted:findings.length,
       map:number ? snapshot(head,changed) : map,
+      sources:reviewed ? {searchable:8,changed:changed.length,source:3,tests:changed.length===1?1:0} : undefined,
       coverage:reviewed ? {paths:changed.length,verified:changed.length,planned:1,started:1,completed:1} : undefined,
       teams:reviewed ? [{model:'Example model',focus:'Code behavior',requested:p.team,responded:p.team,
         usable:p.team,nominated:findings.length,corroborated:findings.length,inputTokens:23211,outputTokens:4238}] : [],

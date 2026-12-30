@@ -929,7 +929,9 @@ export function editProject(ctx, project, startAt) {
     check,ctx.system.githubReports && reportSettings(project,ctx.system.githubThreads));
   const rules = section('file','Paths and context',
     ruleEditor(ctx,project),canSetFixtures(ctx.system) && fixtureEditor(project),
-    h('h4','','Repository context'),automation.map,
+    h('h4','','Repository context'),
+    h('small','','Every review searches the PR revision for related code, tests and documentation. Argus shares selected excerpts with the provider.'),
+    automation.map,
     h('div','stack',numberField('Memory life (days)', 'memoryDays', project.memoryDays, 1, 90),
       h('small','','1–90 days. Only eligible private PRs can use project memory.')));
   const identity=h('div','policy-project',icon('projects'),h('bdi','',project.repo),
