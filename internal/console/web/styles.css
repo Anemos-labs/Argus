@@ -195,6 +195,14 @@ body:has(dialog[open]) {overflow:hidden}
 .pull-dialog .dialog-content {gap:14px}
 .pull-dialog .dialog-actions {position:sticky;bottom:0;z-index:1;background:var(--panel);flex-wrap:wrap}
 .open-pulls {display:grid;gap:8px;grid-template-columns:minmax(0,1fr);min-width:0}
+.local-report {min-width:0;overflow-wrap:anywhere;font-size:13px;color:var(--soft);line-height:1.55}
+.local-report summary {cursor:pointer;width:fit-content;font-weight:600;padding-block:5px}
+.local-report summary:hover {color:var(--gold)}
+.local-report>.stack {padding:10px 0 3px;gap:7px}
+.local-report small {font-size:12px;color:var(--muted)}
+.local-report small:empty {display:none}
+.local-command {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px;background:var(--canvas);border:1px solid var(--rule);border-radius:9px}
+.local-command code {flex:1 1 215px;min-width:0;white-space:normal;user-select:all;color:var(--mint);font-size:12.5px}
 .pull-heading {display:flex;align-items:center;justify-content:space-between;gap:5px 12px;flex-wrap:wrap}
 .pull-heading h3 {font-size:14px}
 .pull-heading .button {margin-inline-start:auto}

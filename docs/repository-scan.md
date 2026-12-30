@@ -4,7 +4,9 @@ Use **Repository scan** before opening a PR. It looks across the saved default b
 
 Working in a local checkout? Run [`argus check`](local-check.md) to
 automatically trace the files you edited or `argus scan` to check the
-committed HEAD revision without connecting to the service.
+committed HEAD revision without connecting to the service. Use
+`argus scan --html scan.html` for an [offline report](local-check.md#open-an-offline-report)
+with searchable callers, dependencies and tests.
 
 ## Find tests for a change
 

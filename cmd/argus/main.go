@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/anemos-labs/argus/internal/localcheck"
@@ -33,8 +35,12 @@ Demo opens a loopback server and needs no repository.
 None of these commands requires a provider.
 
   --json                       Print the complete report as JSON (check, scan)
+  --html review.html           Save an offline report to a new file (check, scan)
   --fail-on-gaps               Exit 1 for incomplete review evidence (check only)
   --help                       Show this help
+
+Open the HTML file in your browser. Keep it private. The file contains
+project paths and Git IDs. Use --html - to write HTML to standard output.
 `
 
 func main() {
@@ -72,6 +78,14 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 	options := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	options.SetOutput(io.Discard)
 	asJSON := options.Bool("json", false, "")
+	var htmlFile string
+	options.Func("html", "", func(s string) error {
+		if htmlFile != "" || s == "" || (strings.HasPrefix(s, "-") && s != "-") {
+			return fmt.Errorf("expected one report filename")
+		}
+		htmlFile = s
+		return nil
+	})
 	var staged, unstaged, failGaps bool
 	var base, plan string
 	if args[0] == "check" {
@@ -87,7 +101,13 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		return 0
 	}
 	if err != nil || options.NArg() > 0 {
+		if slices.Contains(args, "--html") {
+			return fail("Check your options. Use --html with a new filename, such as --html review.html.")
+		}
 		return fail("Invalid options. Run argus --help for examples.")
+	}
+	if *asJSON && htmlFile != "" {
+		return fail("Choose one output format, --html or --json.")
 	}
 	req := localcheck.Request{Dir: dir, Scope: localcheck.Tracked}
 	var selected int
@@ -132,6 +152,19 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 	}
 	if *asJSON {
 		err = json.NewEncoder(out).Encode(report)
+	} else if htmlFile == "-" {
+		err = writeHTML(out, report)
+	} else if htmlFile != "" {
+		if !filepath.IsAbs(htmlFile) {
+			htmlFile = filepath.Join(dir, htmlFile)
+		}
+		if err := saveHTML(htmlFile, report); err != nil {
+			return fail(err.Error())
+		}
+		_, err = fmt.Fprintln(out, "Saved the offline report. Open the HTML file in your browser.")
+		if err == nil && failGaps && report.Gaps {
+			_, err = fmt.Fprintln(out, "Review evidence is incomplete. Check the gaps in the report.")
+		}
 	} else {
 		_, err = io.WriteString(out, render(report))
 	}

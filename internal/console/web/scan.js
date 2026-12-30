@@ -1,6 +1,7 @@
 import {h, icon, anchor, button, heading, panel, badge, empty, note, field, select, hash, relative, fmt, saveJSON} from './ui.js';
 import {connectButton, runControl, projectSelector} from './projects.js';
 import {sampleScan} from './sample.js';
+import {localReport} from './localreport.js';
 import {changePlan, fileOrder, planExport, sharedWithoutTest} from './scanplan.js';
 import {fileLink, historySuggestions, scanHistory} from './patterns.js';
 
@@ -23,7 +24,8 @@ export function repositoryScan(ctx,id) {
   const rebuild = updating ? anchor('reviews/'+encodeURIComponent(updating.id),'View map update','button','right') :
     runControl(ctx,project,true,map?.base?'':'primary');
   if (!map?.base || map.head) return [title,panel(null,null,empty('map',updating?'Building the default branch map':'Build a code map first',
-    'Argus needs a map of '+project.branch+' to check test links, circular imports and identical files. This uses no model credits.',rebuild,codeMap))];
+    'Argus needs a map of '+project.branch+' to check test links, circular imports and identical files. This uses no model credits.',rebuild,codeMap)),
+    !ctx.demo && localReport('scan')];
   if (!ctx.demo && !ctx.system.repositoryScan) return [title,note('This server does not support repository scans. Update Argus and reload the console.','amber')];
   const revision = h('div','scan-revision',
     h('div','inline',icon('scan'),h('strong','',project.branch),hash(map.base),project.mapAt && relative(project.mapAt),
@@ -107,7 +109,7 @@ function scanReport(project,report,demo,selection) {
   const rows=h('div','scan-rows');
   const pager=h('div','scan-pager');
   const suggestions=h('section',{class:'scan-hints','aria-label':'Related edits'});
-  const body=h('div','scan-body',intro,warning,cards,h('section',{class:'panel scan-results','aria-label':'Scan results'},
+  const body=h('div','scan-body',intro,warning,!demo && localReport('scan'),cards,h('section',{class:'panel scan-results','aria-label':'Scan results'},
     planBar,explanation,h('div','scan-tools',field('Find a file',search),filters),status,rows,pager,suggestions));
 
   function redraw() {

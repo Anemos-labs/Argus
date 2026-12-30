@@ -3,6 +3,7 @@ import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, fi
 import {feedbackSummary} from './feedback.js';
 import {projectDirectory,repositoryPicker} from './directory.js';
 import {pullPicker} from './pullpicker.js';
+import {localReport} from './localreport.js';
 import {previewReview, validFixturePaths} from './revision.js';
 import {setup, registrationButton} from './registration.js';
 import {managedProviders, providerAction} from './providers.js';
@@ -478,7 +479,8 @@ export function runDialog(ctx, project, map = false, number = null, previous = n
   const dialog = formDialog(map ? 'Build code map' : 'Run review', [
     h('div','stack',field('Project', choose),!map && publication),
     pulls?.section,
-    summary
+    summary,
+    !map && localReport()
   ], map ? 'Start indexing' : 'Preview revision', async data => {
     const selected = options.find(p => p.id === data.get('project'));
     if (!map) {
@@ -1040,7 +1042,8 @@ function projectDetail(ctx, p) {
     setting('Memories', fmt(p.memories?.length || 0))),
     h('div', 'panel-actions',
       (ctx.system.repositoryScan || ctx.demo) && button('Repository scan', () => goTo('scan'), 'scan'),
-      button('Code map', () => goTo('map'), 'map'), button('Memory', () => goTo('memory'), 'memory')));
+      button('Code map', () => goTo('map'), 'map'), button('Memory', () => goTo('memory'), 'memory')),
+    !ctx.demo && localReport());
   return [
     anchor('projects', 'Projects', 'back', 'left'),
     heading(p.repo, h('span', 'inline', icon('branch', 14), h('bdi','',p.branch || 'Default branch'),

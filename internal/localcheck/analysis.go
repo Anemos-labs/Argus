@@ -48,13 +48,20 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff, changeset, 
 	} else {
 		r.Map.PreviousPartial = before.Partial
 		r.Depth = 3
+		steps := map[string]int{}
 		for _, f := range diff.Files {
 			file, ok := now[f.Path]
+			var route []string
 			if f.Deleted {
 				file, ok = old[f.Path]
 				deleted[f.Path] = true
+			} else if ok && targets[f.Path] {
+				route = nearestTest(after.Files, file, r.Depth, steps)
 			}
-			r.Changes = append(r.Changes, Change{Path: f.Path, Deleted: f.Deleted, Test: file.Test, Mapped: ok})
+			r.Changes = append(r.Changes, Change{
+				Path: f.Path, Deleted: f.Deleted, Test: file.Test, Mapped: ok,
+				TestDistance: file.TestDistance, Consumers: file.Consumers, TestRoute: route,
+			})
 		}
 		for _, lost := range maps.LostImports {
 			// A missing map entry alone is insufficient to infer removal.
@@ -87,6 +94,37 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff, changeset, 
 			r.Checks = append(r.Checks, Check{"removed_test", f.Path, nil, "Check that the scenarios in this test still run after the change."})
 		}
 	}
+}
+
+// Follow the scan's shortest distances uphill to one current test. Require
+// a descending distance at every edge, including through import cycles.
+// Cache the first step for shared dependencies to avoid rescanning hubs.
+func nearestTest(files []codemap.ScanFile, f codemap.ScanFile, depth int, steps map[string]int) []string {
+	if f.Test || f.TestDistance < 1 || f.TestDistance > depth {
+		return nil
+	}
+	route := make([]string, f.TestDistance+1)
+	for !f.Test {
+		route[f.TestDistance] = f.Path
+		next, ok := steps[f.Path]
+		if !ok {
+			next = -1
+			for _, i := range f.Callers {
+				caller := files[i]
+				if caller.Test == (f.TestDistance == 1) && caller.TestDistance == f.TestDistance-1 {
+					next = i
+					break
+				}
+			}
+			steps[f.Path] = next
+		}
+		if next < 0 {
+			return nil
+		}
+		f = files[next]
+	}
+	route[0] = f.Path
+	return route
 }
 
 // Build a shortest route for each reachable consumer in each revision.

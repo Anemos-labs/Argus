@@ -28,6 +28,46 @@ in the working changes and stays outside the staged comparison. Files
 outside Git stay out of scope. A local branch or commit works in place of
 `origin/main`. Argus never fetches a missing or stale reference.
 
+## Open an offline report
+
+Run one of these commands in your project. Choose a new output filename.
+
+```sh
+argus check --html review.html
+argus check --staged --html staged.html
+argus scan --html scan.html
+argus check --plan /path/to/plan.json --html follow-up.html
+```
+
+Open the resulting file in a browser. It works offline, with no server or
+account. You can also copy a command from a project's **Check changes before
+opening a PR**, **Repository scan** or **Plan fixes** in the console.
+
+1. Start with **To check**. It can include related files outside your edits.
+   For example, deleting a module can leave an unchanged caller importing it.
+   Choose **All paths** to search across the whole change report.
+2. Select a path. Follow the links to tests, callers and dependencies.
+   Argus labels routes found in the previous revision. Use **Back** to
+   return to your file and filters. In a long list, filter callers or tests
+   by a piece of the path.
+3. In the file list, move with the arrow keys. Press **V** to toggle
+   **Viewed**. **Hide viewed** narrows the list. These marks reset on
+   reload and never update GitHub or confirm a fix.
+4. **Save checklist** downloads the paths in the current filter across all
+   pages, including their marks and checks. Clear filters first to include
+   everything.
+
+The report is a snapshot. Run the command again after editing. The CLI
+creates a new file with owner-only permissions on Unix and refuses to
+overwrite existing files. Use `--html -` for standard output. Choose either
+`--html` or `--json`. Both respect `check --fail-on-gaps`.
+
+**Keep exports private.** HTML, JSON and checklists can contain paths,
+relationships, Git IDs and review locations. They omit source text. Save
+them outside the checkout or remove them before staging unrelated files.
+Open only HTML you generated or trust. The interactive report runs embedded
+JavaScript. Without scripts you can still read the text summary.
+
 ## Try a file rename
 
 Suppose `src/total.ts` imports `./round.js` from a TypeScript source file.
@@ -162,7 +202,9 @@ Treat reports as project data. They include paths and Git IDs.
 | `review` | Inventory, pass estimates, up to 100 named omissions and any supply checks. Absent for a scan or empty comparison. |
 | `review.context` | Optional search count, limits and sampled passes. Each `excerpts` entry contains a kind, path and line range. Source text stays out of the report. |
 | `followUp` | For `--plan`, the reviewed commit and findings in plan order. The `current` line appears only for `unchanged` and `shifted`. Other states are `edited`, `line_removed`, `path_removed` and `unknown`. |
-| `changes`, `tests`, `callers`, `checks` | Paths, routes and local observations. A route marked `previous` comes from the earlier tree. |
+| `changes` | Edited paths. For mapped files, `consumers` counts direct callers outside tests. `testDistance` counts links to the nearest test. Absent values mean zero or no known link. Deleted paths use the earlier map. |
+| `changes[].testRoute` | One current route from a test to that edit within three links, when available. In plan mode, only selected targets qualify. A test may reach multiple edits. |
+| `tests`, `callers`, `checks` | Each test or caller appears once with one route. A route marked `previous` comes from the earlier tree. Checks identify paths that need attention. |
 | `map`, `files` | Map coverage and limits. A full scan includes eligible files. Each `callers` index in a file points to a zero-based position in that list. |
 | `patterns` | Optional counts for recent commits compared, broad commits skipped, frequently edited files and pairs. `shared` counts joint edits. `limited` marks a shortened selection. |
 

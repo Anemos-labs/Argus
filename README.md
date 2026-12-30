@@ -22,11 +22,14 @@ Run `go install ./cmd/argus` from this checkout. Then run any of these commands 
 | --- | --- |
 | See affected tests, callers and [nearby guidance](docs/local-check.md#preview-review-context) for tracked edits | `argus check` |
 | Check exactly what you staged | `argus check --staged` |
+| [Explore tests and callers offline](docs/local-check.md#open-an-offline-report) | `argus check --html review.html` |
 | Review committed changes since branching from main | `argus check --base main` |
 | [Recheck findings](docs/local-check.md#follow-up-on-review-findings) after a fix | `argus check --plan plan.json` |
 | Find import loops, copies, missing test links and [files often edited together](docs/repository-scan.md#find-files-that-change-together) | `argus scan` |
 
-The [local checks](docs/local-check.md) use Git and static analysis. They skip untracked files, run no tests and send nothing to a model. A test link tells you where to look. Keep running your test suite.
+Open the HTML report in a browser. Choose a new filename for each snapshot. Keep it private because it includes paths and Git IDs.
+
+[Local checks](docs/local-check.md) skip untracked files, run no tests and send nothing to a model. A test link tells you where to look. Keep running your test suite.
 
 ## Connect GitHub
 

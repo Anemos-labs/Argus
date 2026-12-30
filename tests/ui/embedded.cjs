@@ -5,7 +5,8 @@ const {test,before,after} = require('node:test');
 const {spawn, execFileSync} = require('node:child_process');
 const {randomBytes,generateKeyPairSync} = require('node:crypto');
 const {once} = require('node:events');
-const {mkdtempSync,rmSync,mkdirSync,writeFileSync} = require('node:fs');
+const {mkdtempSync,rmSync,mkdirSync,writeFileSync,readFileSync} = require('node:fs');
+const {pathToFileURL} = require('node:url');
 const {tmpdir} = require('node:os');
 const {join,resolve} = require('node:path');
 const {createInterface} = require('node:readline');
@@ -14,11 +15,13 @@ const engine = {chromium,firefox,webkit}[process.env.ARGUS_UI_BROWSER || 'chromi
 
 // Reuse one immutable binary and browser per suite. Each test still gets
 // a fresh server, admin token, state directory and isolated browser context.
-let browser, buildDir, bin;
+let browser, buildDir, bin, cli;
 before(async () => {
   buildDir = mkdtempSync(join(tmpdir(), 'argus-console-build-'));
   bin = join(buildDir,'reviewer');
   execFileSync('go', ['build','-o',bin,'./cmd/reviewer'], {cwd:resolve(__dirname,'../..')});
+  cli=join(buildDir,'argus');
+  execFileSync('go',['build','-o',cli,'./cmd/argus'],{cwd:resolve(__dirname,'../..')});
   browser = await engine.launch();
 });
 after(async () => {
@@ -278,8 +281,6 @@ test('the offline console keeps a private rating on its original finding and nev
 });
 
 test('argus demo opens a read-only workspace without any server API or repository',async t=>{
-  const cli=join(buildDir,'argus');
-  execFileSync('go',['build','-o',cli,'./cmd/argus'],{cwd:resolve(__dirname,'../..')});
   const page=await browser.newPage();
   page.setDefaultTimeout(10000);
   const dir=mkdtempSync(join(tmpdir(),'argus-demo-'));
@@ -322,4 +323,133 @@ test('argus demo opens a read-only workspace without any server API or repositor
   assert.equal(await has('Exit preview').count(),0);
   assert.equal(await page.locator('input[type=password]').count(),0);
   assert.deepEqual(problems,[]);
+});
+
+async function reportFixture(t) {
+  const dir=mkdtempSync(join(tmpdir(),'argus-report-'));
+  const page=await browser.newPage({offline:true,serviceWorkers:'block',acceptDownloads:true,viewport:{width:1180,height:780}});
+  page.setDefaultTimeout(6000);
+  const errors=[];
+  t.after(async()=>{
+    await page.close();
+    rmSync(dir,{recursive:true,force:true});
+    assert.deepEqual(errors,[]);
+  });
+  const env={
+    PATH:process.env.PATH,HOME:dir,TMPDIR:dir,LANG:'C',GIT_ATTR_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',
+    GIT_CONFIG_NOSYSTEM:'1',GIT_AUTHOR_NAME:'Example',GIT_AUTHOR_EMAIL:'dev@example.invalid',
+    GIT_COMMITTER_NAME:'Example',GIT_COMMITTER_EMAIL:'dev@example.invalid'
+  };
+  const git=(...args)=>execFileSync('git',args,{cwd:dir,env,encoding:'utf8'}).trim();
+  git('init','-q','--template=','-b','main');
+  const write=(name,text)=>writeFileSync(join(dir,name),text);
+  const url=pathToFileURL(join(dir,'report.html')).href;
+  page.on('request',req=>{ if (req.url()!==url && !req.url().startsWith('blob:')) errors.push('Unexpected request'); });
+  page.on('pageerror',err=>errors.push(err.message));
+  const open=async(...args)=>{
+    rmSync(join(dir,'report.html'),{force:true});
+    execFileSync(cli,[...args,'--html','report.html'],{cwd:dir,env,encoding:'utf8'});
+    const output=readFileSync(join(dir,'report.html'),'utf8');
+    assert.equal(output.includes('keep this sample out'),false);
+    await page.goto(url);
+    await page.locator('#report').waitFor();
+  };
+  write('price.ts','export const price = 4;\n');
+  write('cart.ts',"import {price} from './price';\nexport const line = price;\n");
+  write('cart.test.ts',"import {line} from './cart';\nconsole.log(line);\n");
+  write('AGENTS.md','# Guidelines\nkeep this sample out\n');
+  git('add','.');
+  git('commit','-qm','Example');
+  return {page,git,open,write,group:page.getByLabel('Show files'),details:page.getByRole('region',{name:'File details'}),
+    button:name=>page.getByRole('button',{name,exact:true})};
+}
+
+test('the offline HTML report links tests to edits, preserves navigation and downloads just the filtered checklist',async t=>{
+  const {page,git,open,write,button,group,details}=await reportFixture(t);
+  await open('check');
+  await page.getByText('No changes in this comparison.',{exact:true}).waitFor();
+  write('price.ts','export const price = 5;\n');
+  await open('check');
+  await details.getByRole('heading',{name:'price.ts',exact:true}).waitFor();
+  await details.getByText(/Nearest test is 2 links away/).waitFor();
+  await details.getByRole('button',{name:'cart.test.ts'}).click();
+  assert.equal(await group.inputValue(),'all');
+  await details.getByRole('heading',{name:'cart.test.ts',exact:true}).waitFor();
+  await button('Back to price.ts').click();
+  assert.equal(await group.inputValue(),'edited');
+  await group.selectOption('context');
+  await button('AGENTS.md').click();
+  await details.getByText(/Pass 1 · Guidance/).waitFor();
+  await group.selectOption('all');
+  const find=page.getByRole('searchbox');
+  await find.fill('CART.');
+  await find.press('Enter');
+  await page.keyboard.press('End');
+  const marked=await page.locator('#list [aria-current]').getAttribute('title');
+  await page.keyboard.press('v');
+  assert.ok(await details.getByRole('checkbox',{name:'Viewed'}).isChecked());
+  await find.fill(marked);
+  const download=page.waitForEvent('download');
+  await button('Save checklist').click();
+  const saved=await download;
+  assert.equal(saved.suggestedFilename(),'argus-checklist.txt');
+  const text=readFileSync(await saved.path(),'utf8');
+  assert.deepEqual(text.split('\n').filter(line=>line.startsWith('[')),['[x] '+marked]);
+  await page.getByLabel('Hide viewed').check();
+  assert.equal(await button('Save checklist').isDisabled(),true);
+  await button('Show all paths').click();
+  assert.equal(await page.locator('#list .file').count(),4);
+  await page.reload();
+  assert.equal(await page.locator('.mark.done').count(),0);
+  write('fix.json',JSON.stringify({format:'argus-plan-v1',repo:'team/demo',number:3,head:git('rev-parse','HEAD'),
+    findings:[{path:'price.ts',line:1,severity:'medium'}]}));
+  await open('check','--plan','fix.json');
+  await details.getByText('Line 1 · medium · Line edited').waitFor();
+  assert.equal(await group.inputValue(),'findings');
+  git('rm','-qf','price.ts');
+  write('opaque.bin',Buffer.from([0,1,2]));
+  git('add','opaque.bin');
+  await open('check','--staged');
+  await page.getByText(/related path.*outside your edits/).waitFor();
+  await details.getByText(/Binary or invalid text/).waitFor();
+  await group.selectOption('tests');
+  await details.getByText(/previous revision/i).first().waitFor();
+});
+
+test('repository HTML report supports file navigation, long paths and small screens without a local service',async t=>{
+  const {page,git,open,write,group,details,button}=await reportFixture(t);
+  const long='very-long-'.repeat(18)+'sample.ts';
+  write(long,'export const field = 1;\n');
+  for(let n=0;n<39;n++) write('fixture'+n+'.ts',"import {price} from './price';\nexport const flag = price + "+n+';\n');
+  git('add','.');
+  git('commit','-qm','More paths');
+  await open('scan');
+  assert.equal(await page.locator('#list .file').count(),30);
+  await button('Next').click();
+  assert.equal(await page.locator('#list .file').count(),13);
+  await page.keyboard.press('Home');
+  await details.getByRole('heading',{name:'price.ts',exact:true}).waitFor();
+  const callers=page.getByLabel('Filter direct callers');
+  await callers.fill('FIXTURE38');
+  await details.getByText('1 matching path').waitFor();
+  await details.getByRole('button',{name:'fixture38.ts'}).click();
+  await button('Back to price.ts').click();
+  assert.equal(await callers.inputValue(),'FIXTURE38');
+  await callers.fill('');
+  await details.getByRole('button',{name:'cart.ts',exact:true}).click();
+  await details.getByRole('heading',{name:'Dependencies · 1'}).waitFor();
+  await group.selectOption('tests');
+  await details.getByRole('heading',{name:'cart.test.ts',exact:true}).waitFor();
+  await group.selectOption('all');
+  await page.getByRole('searchbox',{name:'Filter paths'}).fill('very-long');
+  await details.getByRole('heading',{name:long,exact:true}).waitFor();
+  for (const [width,colorScheme] of [[1200,'light'],[740,'dark'],[360,'light'],[320,'dark']]) {
+    await page.setViewportSize({width,height:740});
+    await page.emulateMedia({colorScheme});
+    const wide=await page.evaluate(()=>[...document.querySelectorAll('body,#report,#list,#detail,button')].some(el=>el.scrollWidth>el.clientWidth+2));
+    assert.equal(wide,false,'Overflow at '+width);
+  }
+  await button(long).click();
+  await button('Return to files').click();
+  assert.equal(await page.evaluate(()=>document.activeElement.title),long);
 });

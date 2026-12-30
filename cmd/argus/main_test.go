@@ -11,6 +11,7 @@ import (
 
 	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/localcheck"
+	"github.com/anemos-labs/argus/internal/review"
 )
 
 func invoke(t *testing.T, dir string, want int, args ...string) string {
@@ -35,6 +36,8 @@ func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 	for _, args := range [][]string{
 		{"typo"}, {"scan", "--staged"}, {"check", "--staged", "--unstaged"}, {"check", "--base", "main", "--staged"},
 		{"check", "--base", ""}, {"scan", "--fail-on-gaps"}, {"check", "unexpected-path"}, {"check", "--unknown"}, {"check", "--json"},
+		{"check", "--html"}, {"check", "--html", "--staged"}, {"scan", "--html", "-", "--json"}, {"check", "--html="},
+		{"check", "--html", "one.html", "--html", "two.html"},
 		{"demo", "--json"}, {"demo", "--port", "9999"}, {"demo", "anything"},
 	} {
 		dir := t.TempDir()
@@ -77,6 +80,9 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	if out := invoke(t, dir, 0, "check"); !strings.Contains(out, "No changes") {
 		t.Fatal(out)
 	}
+	if out := invoke(t, dir, 0, "check", "--html", "-"); !strings.HasPrefix(out, "<!doctype html>") || !strings.Contains(out, "No changes") {
+		t.Fatal("expected an offline empty comparison")
+	}
 	rawPlan := `{"format":"argus-plan-v1","repo":"shop/example","number":1,"head":"` + git("rev-parse", "HEAD") + `","findings":[{"severity":"high","path":"price.ts","line":1}]}`
 	write("fix.json", rawPlan)
 	if out := invoke(t, dir, 0, "check", "--plan", "fix.json", "--fail-on-gaps"); !strings.Contains(out, "Same line") ||
@@ -89,6 +95,27 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 		t.Fatal(out)
 	}
 	write("price.ts", "export const amount = 4;\n")
+	target := filepath.Join(dir, "report.html")
+	if out := invoke(t, dir, 0, "check", "--html", "report.html"); !strings.Contains(out, "Saved") || strings.Contains(out, "<!doctype") {
+		t.Fatal("the CLI should confirm the file without echoing HTML")
+	}
+	doc, err := os.ReadFile(target)
+	if err != nil || !bytes.HasPrefix(doc, []byte("<!doctype html>")) || !bytes.Contains(doc, []byte("cart.test.ts")) ||
+		bytes.Contains(doc, []byte("export const")) || bytes.Contains(doc, []byte("Keep amounts")) || bytes.Contains(doc, []byte(dir)) {
+		t.Fatal("expected an offline report without project source or checkout paths")
+	}
+	if info, err := os.Stat(target); err != nil || info.Mode().Perm()&0077 != 0 {
+		t.Fatal("report permissions")
+	}
+	if out := invoke(t, dir, 2, "scan", "--html", target); !strings.Contains(out, "already exists") || strings.Contains(out, dir) {
+		t.Fatal("unsafe overwrite")
+	}
+	if after, err := os.ReadFile(target); err != nil || !bytes.Equal(doc, after) {
+		t.Fatal("existing file changed")
+	}
+	if out := invoke(t, dir, 2, "scan", "--html", "missing/name.html"); !strings.Contains(out, "writable") {
+		t.Fatal("missing directory")
+	}
 	var checked localcheck.Report
 	raw := invoke(t, dir, 0, "check", "--plan", filepath.Join(dir, "fix.json"), "--json")
 	if json.Unmarshal([]byte(raw), &checked) != nil || checked.FollowUp == nil || checked.FollowUp.Findings[0].Status != "edited" || strings.Contains(raw, "export const") {
@@ -114,6 +141,10 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 			}
 		}
 		raw := invoke(t, dir, 1, append(args, "--json", "--fail-on-gaps")...)
+		gaps := invoke(t, dir, 1, append(args, "--html", "-", "--fail-on-gaps")...)
+		if !strings.Contains(gaps, "Binary or invalid text.") || !strings.Contains(gaps, "image.bin") || strings.Contains(gaps, "opaque") {
+			t.Fatal("missing review gap or included binary content")
+		}
 		var result localcheck.Report
 		if !json.Valid([]byte(raw)) || json.Unmarshal([]byte(raw), &result) != nil || result.Version != 1 || len(result.Tests) != 1 ||
 			result.Review.Binary != 1 || !result.Gaps || strings.Contains(raw, "opaque") {
@@ -155,5 +186,33 @@ func TestHistoryTextDoesNotAddStaticTests(t *testing.T) {
 	}
 	if len(p.Tests) > 0 {
 		t.Fatal("static suggestions include historical test")
+	}
+}
+
+func TestReportSeparatesLiteralPathsAndExecutableAssets(t *testing.T) {
+	path := "src/@@script@@<a>&\"'.ts"
+	r := localcheck.Report{
+		Scope: localcheck.Staged, Review: &review.ChangePreview{Paths: 1}, Map: &localcheck.MapStats{},
+		Changes: []localcheck.Change{{Path: path}}, Checks: []localcheck.Check{{Path: path, Message: "Check the test."}},
+	}
+	var b bytes.Buffer
+	if err := writeHTML(&b, r); err != nil {
+		t.Fatal(err)
+	}
+	output := b.String()
+	_, data, ok := strings.Cut(output, `<script type="application/json" id="data">`)
+	data, _, _ = strings.Cut(data, "</script>")
+	var decoded struct{ Report localcheck.Report }
+	if !ok || strings.Contains(data, "<") || !strings.Contains(output, "@@script@@&lt;a&gt;&amp;") ||
+		json.Unmarshal([]byte(data), &decoded) != nil || len(decoded.Report.Changes) != 1 || decoded.Report.Changes[0].Path != path {
+		t.Fatal("literal path did not survive as data")
+	}
+	for _, tag := range []string{"script", "style"} {
+		_, embedded, found := strings.Cut(output, "<"+tag+">")
+		embedded, _, _ = strings.Cut(embedded, "</"+tag+">")
+		_, digest := inlineAsset(embedded)
+		if !found || !strings.Contains(output, tag+"-src 'sha256-"+digest+"'") || strings.Contains(embedded, path) {
+			t.Fatal("unbound asset", tag)
+		}
 	}
 }
