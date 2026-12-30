@@ -19,13 +19,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # Only the Go job populates this cache. Reuse compiled packages
-          # across runs, including the race build of the standard library.
+          # Keep the race build on its own key. Each other Go job hashes
+          # a second input so a smaller build cannot claim this cache.
           cache: true
           cache-dependency-path: go.mod
       - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
-      - run: go test -race -shuffle=on -count=1 ./...
+      # Start the longest packages first. Go de-duplicates overlaps with
+      # ./... and still runs every package, including newly added ones.
+      - run: go test -race -shuffle=on -count=1 -p 8 ./internal/review ./internal/console ./internal/bench ./...
   fixtures:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -36,7 +38,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
+          cache-dependency-path: |
+            go.mod
+            .github/workflows/ci.yml
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -64,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ['1/4', '2/4', '3/4', '4/4', embedded]
+        suite: ['1/5', '2/5', '3/5', '4/5', '5/5', embedded]
     defaults:
       run:
         working-directory: tests/ui
@@ -76,7 +81,10 @@ jobs:
         if: matrix.suite == 'embedded'
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
+          cache-dependency-path: |
+            go.mod
+            tests/ui/package-lock.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -92,6 +100,8 @@ jobs:
       - name: Run browser group
         env:
           SUITE: ${{ matrix.suite }}
+          ARGUS_SUITE_INDEX: ${{ strategy.job-index }}
+          ARGUS_SUITE_TOTAL: ${{ strategy.job-total }}
         run: node suites.mjs "$SUITE"
   browser:
     # Keep one stable check name. A failed dependency must never skip it.
