@@ -111,7 +111,7 @@ test('overview deletion confirms the exact run, retains errors and never changes
   assert.deepEqual(calls,[action(target.id)]);
   await role(dialog,'Delete run').click();
   await dialog.waitFor({state:'hidden'});
-  await heading(page,'Security overview').waitFor();
+  await heading(page,'Review overview').waitFor();
   assert.deepEqual(await ids(page),['unrelated']);
   assert.deepEqual(calls,[action(target.id),action(target.id)]);
 });
