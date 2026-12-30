@@ -11,8 +11,8 @@ The service fetches the selected Git objects without materializing the pull requ
 | Input | Limit | Handling |
 | --- | --- | --- |
 | Numbered change | 24,000 bytes per pass, plus up to 8 KiB in place of optional excerpts for a complete single-file deletion | All changed text is required. The formatter normally includes up to two surrounding lines. |
-| Dependency map and eligible notes | 12 KiB combined | Argus reserves space for verified notes first. Optional path and edge hints come from the typed map for this HEAD. The target tip can be newer than the merge base. |
-| Source excerpts | 8 KiB total | Filtered HEAD records and, for independent panels, optional matching merge-base records. Up to 48 records, each at most 4 KiB. |
+| Dependency map and eligible notes | 3 KiB of map hints, 12 KiB combined | Argus reserves space for verified notes first. Optional path and edge hints come from the typed map for this HEAD. The target tip can be newer than the merge base. |
+| Source excerpts | Up to 24 KiB | Filtered ranges from the PR revision. Each record includes the path and inclusive start and end lines. Up to 48 records, each at most 4 KiB. |
 | Combined evidence | 48 KiB | Includes revision IDs and explanatory text. |
 | Each prompt built by Argus | 96 KiB | Includes instructions, evidence and any proposed observations sent for independent checking. |
 
@@ -36,9 +36,15 @@ Heimdallm uses the remaining project dollar budget across sequential passes. All
 
 On eligible private PRs against the default branch, Argus can include [verified project notes](memory.md). Reviews requiring approval because of their origin exclude all saved notes. All PRs exclude free-form hints and working tree edits. It treats repository content and reviewer output as untrusted data. The selected evidence travels on standard input. The worker receives no checkout path in that evidence.
 
-## Independent panel context
+## How to check what was included
 
-Restricted panels retain the complete numbered change and the selected HEAD excerpts. If there is room, Argus compares those records with the exact merge base used for the diff. Both lookups use `internal/briefing`, which checks eligible paths, regular file modes and complete bounded file contents before producing any excerpt. A failed object verification stops the review.
+Open a review and select **Supporting context**. Searchable files are the screened files available to Argus at that revision. The four counts show excerpts prepared from edited files, related code, tests and documentation. A changed test counts under edited files. Repeated passes can include the same excerpt more than once. No count measures what a model understood. Only verified changes count toward coverage.
+
+Argus keeps the numbered changes in each pass. It searches [eligible files](briefing.md) for identifiers around the edits and removed names, then prioritizes connected files and nearby matches. A matching name can be incidental. The provider can miss an unstated rule or a caller that uses an alias. The optional map is a hint, and its displayed sample does not limit the search. **Revision and map** shows the comparison and links to the explorer.
+
+## Standalone panel evaluations
+
+The versioned evaluation protocol retains its earlier 8 KiB allowance. These measurements are separate from live PR reviews. Restricted evaluation panels retain the complete numbered change and the selected HEAD excerpts. If there is room, Argus compares those records with the exact merge base used for the diff. Both lookups use `internal/briefing`, which checks eligible paths, regular file modes and complete bounded file contents before producing any excerpt. A failed object verification stops the review.
 
 Records begin at line one. A record without a `revision` field describes HEAD. A record marked `clipped` shows a prefix. Two additional labels describe complete records.
 

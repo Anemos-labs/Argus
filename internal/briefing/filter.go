@@ -32,6 +32,12 @@ func documentation(name string) bool {
 var blockedName = regexp.MustCompile(`(?i)(?:^|[./_ -])(?:benchmarks?|fixtures?|testdata|datasets?|labels?|goldens?|oracles?|answers?(?:key)?|solutions?|expected(?:output)?|ground[_ -]?truth|grading|evaluations?|scorers?|judges?|transcripts?|sessions?|logs?|secrets?|creds?|credentials?|private|personal|passwords?|passwd|passphrases?|tokens?|api[_ -]?keys?|keys?|certs?|keystore|vault|chatgpt|sleipnir|vendor|node_modules|dist|build|generated|coverage|snapshots?|__pycache__)(?:$|[./_ -])`)
 
 func safePath(s string) bool {
+	return sourcePath(s, false)
+}
+
+// Live reviews also consider project documentation and interface source.
+// Standalone assessments retain their versioned file selection.
+func sourcePath(s string, live bool) bool {
 	if len(s) > maxPath || !fs.ValidPath(s) || strings.ContainsAny(s, "\\:*?[]") ||
 		strings.TrimSpace(s) != s || blockedName.MatchString(s) {
 		return false
@@ -54,6 +60,8 @@ func safePath(s string) bool {
 		return false
 	}
 	switch path.Ext(lower) {
+	case ".md", ".mdx", ".rst", ".adoc", ".css", ".scss", ".less", ".html", ".htm", ".astro", ".xml", ".clj", ".fs", ".r", ".jl", ".hs", ".kts", ".groovy", ".m", ".mm":
+		return live
 	case ".go", ".py", ".pyi", ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs",
 		".c", ".cc", ".cpp", ".h", ".hpp", ".rs", ".rb", ".java", ".kt", ".cs", ".php", ".swift",
 		".scala", ".dart", ".lua", ".ex", ".exs", ".sql", ".sh", ".vue", ".svelte", ".zig":

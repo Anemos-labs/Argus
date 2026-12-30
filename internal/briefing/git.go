@@ -22,6 +22,7 @@ const (
 )
 
 var errGit = errors.New("briefing: could not verify selected Git objects")
+var errLimit = errors.New("briefing: Git output exceeds limit")
 
 func objectID(s string) bool {
 	if len(s) != 40 && len(s) != 64 {
@@ -63,31 +64,45 @@ func (g repository) read(ctx context.Context, input string, limit int, args ...s
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if readErr != nil || len(data) > limit || waitErr != nil {
+	if len(data) > limit {
+		return nil, errLimit
+	}
+	if readErr != nil || waitErr != nil {
 		return nil, errGit
 	}
 	return data, nil
 }
 
-func load(ctx context.Context, req Request, files []file) error {
-	head := req.Head
-	root, err := filepath.Abs(req.Dir)
+func openRepository(ctx context.Context, dir, head string) (repository, error) {
+	if dir == "" || !objectID(head) {
+		return "", errGit
+	}
+	root, err := filepath.Abs(dir)
 	if err != nil {
-		return errGit
+		return "", errGit
 	}
 	gitDir := filepath.Join(root, ".git")
 	for _, p := range []string{root, gitDir, filepath.Join(gitDir, "objects")} {
 		if info, err := os.Lstat(p); err != nil || !info.IsDir() {
-			return errGit
+			return "", errGit
 		}
 	}
 	g := repository(gitDir)
 	info, err := g.read(ctx, head+"\n", 128, "cat-file", "--batch-check=%(objectname) %(objecttype)")
 	if err != nil {
-		return err
+		return "", err
 	}
 	if string(info) != head+" commit\n" {
-		return errGit
+		return "", errGit
+	}
+	return g, nil
+}
+
+func load(ctx context.Context, req Request, files []file) error {
+	head := req.Head
+	g, err := openRepository(ctx, req.Dir, head)
+	if err != nil {
+		return err
 	}
 
 	// Request literal names only. No recursive tree walk or globs. Git
@@ -143,16 +158,22 @@ func (g repository) contents(ctx context.Context, files []file, budget int) erro
 	secondary := min(maxRead/4, max(2*maxBlob, 6*budget))
 	left := [3]int{primary, secondary, secondary}
 	var selected []*file
-	var batch strings.Builder
-	total := 0
 	for i := range files {
 		f := &files[i]
 		if f.size < 1 || f.size > maxBlob || f.size > left[f.kind] {
 			continue
 		}
 		left[f.kind] -= f.size
-		total += f.size
 		selected = append(selected, f)
+	}
+	return g.blobs(ctx, selected)
+}
+
+func (g repository) blobs(ctx context.Context, selected []*file) error {
+	var batch strings.Builder
+	total := 0
+	for _, f := range selected {
+		total += f.size
 		batch.WriteString(f.id)
 		batch.WriteByte('\n')
 	}

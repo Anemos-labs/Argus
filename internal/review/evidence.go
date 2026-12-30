@@ -49,10 +49,6 @@ type workerInput struct {
 	src, parent, evidence string
 }
 
-type reviewContext struct {
-	notes string
-}
-
 // Repository visibility determines admission, posting and which project
 // notes may be used. It never grants the model access to the checkout.
 func (cfg Config) forReview(out *Outcome) Config {
@@ -153,12 +149,15 @@ func (cfg Config) buildEvidence(ctx context.Context, src, base, head string, d c
 	}
 	mapLimit := maxEvidenceMap - len(notes)
 	var mapped []string
+	var mapping *codemap.Report
 	if out != nil && out.Map != nil {
 		m := out.Map
 		if m.Head != head || (out.Base != "" && m.Base != out.Base) {
 			return "", ErrEvidenceData
 		}
-		if cfg.Balanced {
+		if cfg.live != nil {
+			mapping = m
+		} else if cfg.Balanced {
 			impact = bound(m.BalancedPrompt(mapLimit), mapLimit)
 		} else if cfg.nativeBatch() {
 			impact = assignmentMap(*m, d, mapLimit)
@@ -170,9 +169,28 @@ func (cfg Config) buildEvidence(ctx context.Context, src, base, head string, d c
 	guide := ""
 	if cfg.suppliedOnly() && cfg.Panel {
 		guide = panelEvidenceGuide
+		if cfg.live != nil {
+			guide = strings.Replace(guide, "as prefixes", "as partial line ranges", 1)
+		}
 	}
 	excerpts := "Optional surrounding lines and source excerpts omitted. Line numbers refer to the original revisions."
-	if !d.OmitExcerpts && !borrowsExcerptSpace {
+	var selection briefing.Selection
+	if cfg.live != nil && !d.OmitExcerpts && !borrowsExcerptSpace {
+		r := cfg.live
+		if err := r.open(ctx, src, head, cfg.FixturePaths, mapping); err != nil {
+			return "", err
+		}
+		var focus briefing.Focus
+		focus, impact = r.focus(d, mapping, min(3<<10, mapLimit))
+		// Reserve the complete change and its labels before optional text.
+		budget := maxEvidenceSource - len(d.Context) - len(guide) - len(notes) - len(impact) - 1400
+		var err error
+		selection, err = r.library.Related(ctx, focus, budget)
+		if err != nil {
+			return "", err
+		}
+		excerpts = "Optional HEAD excerpts. Start and end are inclusive line numbers. Check actual usage, tests and requirements. Only assigned changes count toward coverage.\n" + selection.Context
+	} else if !d.OmitExcerpts && !borrowsExcerptSpace {
 		changed := make([]string, 0, len(d.Files))
 		for _, file := range d.Files {
 			changed = append(changed, file.Path)
@@ -201,6 +219,10 @@ func (cfg Config) buildEvidence(ctx context.Context, src, base, head string, d c
 		"%s%s", base, head, d.Context, impact, notes, excerpts)
 	if len(source) > maxEvidenceSource || cfg.suppliedOnly() && cfg.Panel && !panelEvidenceFits(cfg, source) {
 		return "", ErrEvidenceDiff
+	}
+	if cfg.live != nil {
+		cfg.live.record(selection)
+		cfg.live.publish(out)
 	}
 	return source, nil
 }

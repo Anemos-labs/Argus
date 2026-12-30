@@ -79,6 +79,7 @@ type GitHubReport struct {
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
 // traces, command output and credentials never go into the job history.
 type Outcome struct {
+	Sources        *ReviewSources  `json:"sources,omitempty"`
 	DiscussionGate *DiscussionGate `json:"discussionGate,omitempty"`
 	GitHubReport   *GitHubReport   `json:"githubReport,omitempty"`
 	Coverage       *ReviewCoverage `json:"coverage,omitempty"`

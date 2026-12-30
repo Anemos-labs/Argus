@@ -439,6 +439,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
       h('div','revision-policy',
         allowed && h('div','',
           h('strong','inline',icon('engine',16),provider+' · '+fmt(project.timeoutMinutes)+' min limit'),
+          h('p','','Argus sends the changes and selected code, tests and documentation from this revision to the provider.'),
           paid && ctx.system.runtime === 'file-only' && h('p','',
             'A one-pass PR gets 8 reviewers and '+fmt(project.models.length)+(project.models.length===1?' final check.':' final checks.')+
             ' Larger changes share up to '+fmt(project.team)+' concurrent reviewers, at most 8 per file.'),
