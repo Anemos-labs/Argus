@@ -48,6 +48,7 @@ type localGitHub struct {
 	grants          map[string]localGrant
 	partial         bool
 	beforeList      func()
+	listLimit       bool
 	editPR          func(*github.PullRequest)
 	report          func(http.ResponseWriter, *http.Request)
 	discussionGraph func(http.ResponseWriter, *http.Request)
@@ -150,6 +151,11 @@ func (g *localGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if grant.inbox && grant.ID == repo.ID && strings.EqualFold(r.URL.Path, "/repos/"+repo.FullName+"/pulls") {
+			if g.listLimit {
+				w.Header().Set("Retry-After", "73")
+				http.Error(w, "private-fixture-rate-limit", http.StatusForbidden)
+				return
+			}
 			if g.beforeList != nil {
 				g.beforeList()
 			}
@@ -462,6 +468,28 @@ func consoleDelivery(action string, pr int, head string) map[string]any {
 }
 
 const atlasAPI = "/api/projects/71-701/"
+
+func TestConsoleGitHubInboxCooldown(t *testing.T) {
+	f := newGitHubConsole(t)
+	f.register(71, "Atlas/Beacon", 200)
+	f.remote.mu.Lock()
+	f.remote.listLimit = true
+	f.remote.mu.Unlock()
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "http://localhost:3700"+atlasAPI+"pulls", nil)
+	req.AddCookie(f.cookie)
+	req.Header.Set("X-Argus", "1")
+	w := httptest.NewRecorder()
+	f.api.ServeHTTP(w, req)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "73" ||
+		w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "private-fixture") {
+		t.Fatal("expected only a cooldown and a safe status message")
+	}
+	w = httptest.NewRecorder()
+	inboxUnavailable(w, fmt.Errorf("grant: %w", &github.Error{Status: 429, RetryAfter: time.Second + 1}), "unavailable")
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "2" {
+		t.Fatal("a wrapped cooldown must round up to whole seconds")
+	}
+}
 
 func TestConsoleGitHubInbox(t *testing.T) {
 	f := newGitHubConsole(t)

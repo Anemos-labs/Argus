@@ -89,7 +89,7 @@ function discussionRequirement(gate) {
 
 // Only fixed labels and counts enter the queue. Details such as filenames,
 // provider messages and review text belong in the individual report.
-function classify({run,requested,previous,unknown}) {
+export function reviewTasks({run,requested,previous,unknown}) {
   const reasons = [];
   const add = (key,label,tone,action) => reasons.push({key,label,tone,action});
   const active = run.status === 'running' || run.status === 'queued';
@@ -176,7 +176,7 @@ export function queueNavigation(ctx,id,latest) {
   const queue = ctx.navigationState?.queue;
   if (!queue?.visited.has(id)) return null;
   queue.id=id;
-  const items = ordered(latest.map(classify).filter(item=>item.reasons.length),queue.options);
+  const items = ordered(latest.map(reviewTasks).filter(item=>item.reasons.length),queue.options);
   const index = position(items,id);
   const step = (offset,label,glyph) => {
     const item = items[index+offset];
@@ -197,7 +197,7 @@ export function queueNavigation(ctx,id,latest) {
 export function safeguardsOverview(ctx,latest = latestReviews(ctx)) {
   const tracked = ctx.system?.pullStatus === true;
   if (!ctx.projects.length || (!latest.length && (!tracked || !ctx.runs.some(run => run.number > 0)))) return null;
-  const rows = latest.map(classify).filter(item => item.reasons.length);
+  const rows = latest.map(reviewTasks).filter(item => item.reasons.length);
   const section = h('section',{class:'panel triage','aria-labelledby':'triage-title'});
   const title = h('h2',{id:'triage-title'},'Review queue');
   const count = fmt(latest.length) + (latest.length === 1 ? ' PR' : ' PRs');

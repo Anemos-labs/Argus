@@ -1,8 +1,40 @@
 # Review an open GitHub pull request
 
 You can start a review from a private console without exposing a webhook port.
-Argus needs outbound access to GitHub, an installed App, an enabled project
-and an available reviewer.
+To browse PRs, Argus needs outbound access to GitHub, an installed App and
+an enabled project. To start a review, you also need an available reviewer.
+
+## Find PRs that need a review
+
+1. Choose **Open PRs** on Overview or Reviews. Argus reads GitHub for the
+   selected organization, one enabled project at a time. It starts with up
+   to five projects. Load the next batch or select a project to go directly
+   to its list. **Stop loading** keeps completed lists.
+2. Choose **Needs review** to see PRs with no saved result for the current
+   revision. A changed head, base or target branch puts the PR back here.
+   **Earlier report** opens the previous result. **No saved review** can
+   also mean that an old report expired or was removed.
+3. Select **Preview review** to check the current commits, provider and
+   publication settings. On public repositories, every revision requires
+   approval. Only **Start review** queues work. You stay on the list so you
+   can move on to the next PR.
+
+**Needs attention** shows saved issues such as failed checks, incomplete
+coverage, missing verification or open discussions. **In progress** shows
+PR jobs, even while Argus is resolving their commits. **Reviewed** means
+the saved result has no outstanding queue items. Other GitHub checks and
+branch rules may still prevent merging. **Drafts** has its own group.
+
+Search by title, project, PR link, number, commit or target branch. The
+filters and counts cover loaded results only. Argus reads up to 100 PRs per
+project, most recently updated first. A partial list can also mean PRs moved
+between pages. Use **Run review** with the PR number for a missing entry.
+
+The GitHub list is a snapshot. **Refresh list** starts over for the selected
+project or the first batch. The dashboard updates saved run progress
+separately. Retry a failed project to keep other results. If GitHub asks
+Argus to wait, loading stops and the console shows the delay. Browsing and
+filtering never call a model or post to GitHub.
 
 ## Connect projects across organizations
 
@@ -16,7 +48,8 @@ projects are registered.
 
 ## Current work and history
 
-For connected projects, **Overview** and **Reviews → Current** show current PR work. A separate read-only status request checks up to the 30 most recently reviewed PRs per enabled project. Open PR status is cached for 30 seconds, closed status for two minutes, and merged status for 15 minutes. A missing or unavailable result is labeled unknown. This lookup does not authorize work or change a check.
+**Overview → Review queue** and **Reviews → Current** start from saved runs.
+A separate read-only status request checks up to the 30 most recently reviewed PRs per enabled project. Open PR status is cached for 30 seconds, closed status for two minutes, and merged status for 15 minutes. A missing or unavailable result is labeled unknown. This lookup does not authorize work or change a check.
 
 The queue drops merged and closed PRs and results for superseded commits. A current review without findings can still link to earlier open discussions. **All history** keeps the original run and its feedback. **Closed & merged** narrows the list to those PRs. Historical activity totals still include retained runs.
 
@@ -125,6 +158,8 @@ The authenticated admin endpoint `GET /api/projects/{id}/pulls` returns a
 transient response with `Cache-Control: no-store`. It verifies the saved
 repository ID and full name before listing, even for an empty project, and
 checks the base repository on each PR. The webhook listener has no inbox route.
+When GitHub requests a cooldown, Argus returns HTTP 429 with the remaining
+delay in whole seconds in `Retry-After`. GitHub's response body stays private.
 
 ```json
 {
