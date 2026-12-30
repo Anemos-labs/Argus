@@ -241,10 +241,10 @@ test('the queue counts current PRs and keeps earlier discussions only while a cu
   ];
   const {page,calls} = await session(t,{state});
   const panel=queue(page);
-  await panel.getByText('3 of 3 PRs').waitFor();
-  assert.deepEqual(await ids(page),['current','older','unknown','missing']);
-  assert.equal(await panel.getByText('PR status unknown',{exact:true}).count(),2);
-  await panel.getByText(/could not confirm the PR status/).waitFor();
+  await panel.getByText('1 of 3 PRs').waitFor();
+  assert.deepEqual(await ids(page),['current','older']);
+  assert.equal(await panel.getByText('PR status unknown',{exact:true}).count(),0);
+  await panel.getByText(/GitHub status unavailable for 2 PRs/).waitFor();
   await panel.getByText('Earlier discussions').waitFor();
   await link(panel,'1 PR needs a merge check or safeguard review').waitFor();
   for (const [key,n] of Object.entries({supply:0,rules:0,checks:1,high:0,discussions:1})) {

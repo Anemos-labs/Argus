@@ -49,7 +49,17 @@ projects are registered.
 ## Current work and history
 
 **Overview → Review queue** and **Reviews → Current** start from saved runs.
-A separate read-only status request checks up to the 30 most recently reviewed PRs per enabled project. Open PR status is cached for 30 seconds, closed status for two minutes, and merged status for 15 minutes. A missing or unavailable result is labeled unknown. This lookup does not authorize work or change a check.
+A read-only request checks every distinct PR in the enabled project's
+[retained reviews](data-lifecycle.md#retention). Argus asks GitHub for up to
+25 PRs at a time. It requests only status, revision and repository identity
+fields. It keeps open results for 30 seconds, closed results for two minutes
+and merged results for 15 minutes. A new review refreshes its own PR.
+
+**Checking GitHub** means the first lookup is still running. If GitHub
+cannot confirm some PRs, the queue shows one notice. Saved issues stay
+visible with a **PR status unknown** label. A missing status alone adds
+no task. See **All history** for every saved result. These lookups never
+start a review or change a check.
 
 The queue drops merged and closed PRs and results for superseded commits. A current review without findings can still link to earlier open discussions. **All history** keeps the original run and its feedback. **Closed & merged** narrows the list to those PRs. Historical activity totals still include retained runs.
 

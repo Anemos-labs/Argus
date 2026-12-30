@@ -40,7 +40,7 @@ function pullState(run) {
   const pr=item?.repo===run.repo && item.pulls?.get(run.number);
   const stale=pr?.state==='open' && ((run.head && run.head!==pr.head) ||
     (run.base && run.base!==pr.base) || (run.baseRef && run.baseRef!==pr.baseRef));
-  return {...run,pullState:stale?'outdated':pr?.state||'unknown'};
+  return {...run,pullState:stale?'outdated':pr?.state || (item?.checking?'checking':'unknown')};
 }
 
 function syncPullStates() {
@@ -49,28 +49,40 @@ function syncPullStates() {
   if (current!=='overview' && current!=='reviews') return;
   const requested=new Map();
   for(const run of snapshot.runs){
-    if(run.number && !run.pullState && !requested.has(run.projectId)) requested.set(run.projectId,run.id);
+    if(!run.number || run.pullState) continue;
+    if(!requested.has(run.projectId)) requested.set(run.projectId,new Map());
+    const targets=requested.get(run.projectId);
+    if(!targets.has(run.number)) targets.set(run.number,run.id);
   }
   for(const id of pullViews.keys()) if(!requested.has(id)) pullViews.delete(id);
   for(const p of snapshot.projects) {
-    const newest=requested.get(p.id);
-    if(!newest || !p.enabled || (scope && owner(p.repo)!==scope)) continue;
+    if(!p.enabled) { pullViews.delete(p.id); continue; }
+    const targets=requested.get(p.id);
+    if(!targets || (scope && owner(p.repo)!==scope)) continue;
     const prior=pullViews.get(p.id);
     const revision=p.policyRevision;
-    const same=prior && prior.repo===p.repo && prior.revision===revision && prior.newest===newest;
+    const project=prior && prior.repo===p.repo && prior.revision===revision;
+    const same=project && prior.targets.size===targets.size &&
+      [...targets].every(([n,id])=>prior.targets.get(n)===id);
     if(same && (prior.pending || Date.now()<prior.refreshAt)) continue;
-    const record={repo:p.repo,revision,newest,pending:true,pulls:same?prior.pulls:undefined};
+    // A new attempt invalidates only its own PR. Keep other rows stable
+    // while refreshing. Never inherit an earlier attempt's observation.
+    const pulls=new Map();
+    if(project) for(const [n,row] of prior.pulls) {
+      if(targets.has(n) && prior.targets.get(n)===targets.get(n)) pulls.set(n,row);
+    }
+    const record={repo:p.repo,revision,targets,pending:true,checking:!same,pulls};
     pullViews.set(p.id,record);
     const epoch=sessionEpoch;
     request('projects/'+encodeURIComponent(p.id)+'/pull-status').then(data=>{
       if(!Array.isArray(data?.pulls)) return [];
-      return data.pulls.filter(pr=>Number.isSafeInteger(pr?.number) && pr.number>0 &&
+      return data.pulls.filter(pr=>targets.has(pr?.number) && Number.isSafeInteger(pr?.number) && pr.number>0 &&
         ['open','merged','closed'].includes(pr.state) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(pr.head) &&
         /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(pr.base) && typeof pr.baseRef==='string');
     }).catch(()=>[]).then(rows=>{
       if(epoch!==sessionEpoch || pullViews.get(p.id)!==record) return;
       const key=JSON.stringify(rows);
-      record.pending=false;
+      record.pending=record.checking=false;
       record.refreshAt=Date.now()+20000;
       record.pulls=new Map(rows.map(row=>[row.number,row]));
       record.key=key;
@@ -507,13 +519,13 @@ function missingPage(name) {
 }
 
 function render(navigated = false) {
+  syncPullStates();
   const ctx = context();
   if (!ctx) return;
   const [fragment, query] = location.hash.split('?');
   const [, requested, id] = fragment.split('/');
   const current = Object.hasOwn(pages, requested) ? requested : 'overview';
   if (requested && current !== requested) history.replaceState(null, '', '#/overview');
-  syncPullStates();
   pending = false;
   if (requested === 'reviews' && !id && view.focus === undefined) {
     Object.assign(view,reviewFilters(query));

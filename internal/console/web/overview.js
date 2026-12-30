@@ -203,7 +203,8 @@ function interruptedReview(ctx,runs) {
     h('div','interruption-identity',
       h('div','inline',icon('warning',15),failed ? 'Latest review failed' : finishedWithGaps(latest) ? 'All passes finished · Partial coverage' : 'Latest review incomplete',
         relative(latest.finishedAt || latest.createdAt),
-        ctx.system.pullStatus === true && latest.pullState!=='open' && badge('PR status unknown','neutral',false)),
+        ctx.system.pullStatus === true && latest.pullState!=='open' &&
+          badge(latest.pullState==='checking'?'Checking GitHub…':'PR status unknown','neutral',false)),
       h('h2','',h('bdi','',latest.repo),' #'+latest.number)),
     (verified || requested>0) && h('dl','interruption-counts',
       verified && fact('Paths verified',fmt(coverage.verified)+' of '+fmt(coverage.paths)),
