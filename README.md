@@ -26,6 +26,7 @@ Run `go install ./cmd/argus` from this checkout. Then run any of these commands 
 | See [which tests reached edited code](docs/test-coverage.md#which-tests-reached-my-edits) and which lines the suite missed | `argus check --coverage coverage.json` |
 | Explore tests, callers and [edits reviewers may see together](docs/local-check.md#see-which-edits-reviewers-read-together) offline | `argus check --html review.html` |
 | Review committed changes since branching from main | `argus check --base main` |
+| [Check a specific PR](docs/local-check.md#check-the-commits-from-a-pr) without changing branches | In **Open PRs**, choose **Check locally** and copy the command |
 | [Recheck findings](docs/local-check.md#follow-up-on-review-findings) after a fix | `argus check --plan plan.json` |
 | Explore import loops, copies, test paths and [files often edited together](docs/repository-scan.md#find-files-that-change-together) | `argus scan --html scan.html` |
 | Decide [where to add tests first](docs/local-check.md#find-where-to-add-tests) across the repository | `argus scan --tests` |

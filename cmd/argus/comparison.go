@@ -61,7 +61,7 @@ func branchChecks(b *strings.Builder, r localcheck.Report) []localcheck.Check {
 		b.WriteString("  Run the relevant tests to verify coverage.\n")
 	}
 	if r.Coverage != nil {
-		b.WriteString("  Imported measurements apply only to HEAD.\n")
+		b.WriteString("  Imported measurements apply only to the selected commit.\n")
 	}
 	return append(fresh, changed...)
 }

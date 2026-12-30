@@ -28,6 +28,17 @@ func invoke(t *testing.T, dir string, want int, args ...string) string {
 }
 
 func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
+	sha := strings.Repeat("d", 40)
+	for _, args := range [][]string{
+		{"check", "--head", sha}, {"check", "--head", sha, "--staged"}, {"check", "--head", sha, "--unstaged"},
+		{"check", "--plan", "private-example", "--head", sha}, {"scan", "--head", "--tests"},
+		{"scan", "--head", sha, "--head", sha}, {"scan", "--head=private-example"}, {"check", "--base", "main", "--head"},
+	} {
+		out := invoke(t, t.TempDir(), 2, args...)
+		if !strings.Contains(out, "--head") || strings.Contains(out, sha) || strings.Contains(out, "private-example") {
+			t.Fatal("expected private guidance for an invalid --head option")
+		}
+	}
 	for _, args := range [][]string{nil, {"--help"}, {"check", "-h"}, {"scan", "--help"}, {"demo", "--help"}} {
 		if out := invoke(t, t.TempDir(), 0, args...); !strings.Contains(out, "argus check --staged") {
 			t.Fatal("missing help")
@@ -240,7 +251,7 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 			t.Fatal("expected", phrase, focus)
 		}
 	}
-	for _, phrase := range []string{"Branch scan · ", "1 newly seen", "Newly seen ·", "2 files lost a route", "cart.test.ts → cart.ts → price.ts", "only to HEAD"} {
+	for _, phrase := range []string{"Branch scan · ", "1 newly seen", "Newly seen ·", "2 files lost a route", "cart.test.ts → cart.ts → price.ts", "only to the selected commit"} {
 		if !strings.Contains(output, phrase) {
 			t.Fatal("expected", phrase, output)
 		}
@@ -259,6 +270,18 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	}
 	git("restore", "--source=HEAD^", "--staged", "--worktree", "cart.test.ts", "price.ts")
 	git("commit", "-qm", "Restore tests")
+	// Inspect a pair from the previous PR without changing this checkout.
+	tip, base := git("rev-parse", "HEAD^"), git("rev-parse", "HEAD~2")
+	for _, verb := range []string{"check", "scan"} {
+		var selected localcheck.Report
+		raw := invoke(t, dir, 0, verb, "--base", base, "--head", tip, "--json")
+		if json.Unmarshal([]byte(raw), &selected) != nil || selected.BaseCommit != base || selected.Head != tip || selected.MergeBase != base {
+			t.Fatal("lost selected commits in", verb)
+		}
+		if text := invoke(t, dir, 0, verb, "--base", base, "--head="+tip, "--tests"); !strings.Contains(text, base[:8]+" → "+tip[:8]) {
+			t.Fatal("test plan does not identify the selected commits")
+		}
+	}
 	rechecked := invoke(t, dir, 0, "scan", "--base", "HEAD^")
 	if !strings.Contains(rechecked, "Current route  ·  cart.test.ts → cart.ts → price.ts") ||
 		!strings.Contains(rechecked, "Earlier only  ·  Import loop  ·  cart.ts, price.ts") {

@@ -281,6 +281,9 @@ func renderText(r localcheck.Report, testsOnly bool) string {
 	if r.Review != nil {
 		fmt.Fprintf(&b, "  ·  %s\n", count(r.Review.Paths, "path"))
 	}
+	if r.BaseCommit != "" && r.BaseCommit != r.MergeBase {
+		fmt.Fprintf(&b, "\nBase tip %.8s · changes since common ancestor %.8s\n", r.BaseCommit, r.MergeBase)
+	}
 	if r.Filtered > 0 {
 		fmt.Fprintf(&b, "\nGit filters apply to %s. Argus kept staged versions. Stage intended edits and use --staged.\n", count(r.Filtered, "path"))
 	}

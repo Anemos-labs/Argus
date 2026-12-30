@@ -66,7 +66,7 @@ function comparisonOverview(parent,r,model) {
     element('p','','Argus matches checks by type and file paths, including unambiguous exact moves. One check can involve several files.'));
   parent.append(element('summary','',element('strong','','Maintenance checks'),element('span','',summary)),body);
   if (retired.length) {
-    body.append(element('h3','','Earlier only'),element('p','','These checks have no matching members at HEAD. Files may have moved or left the map. Verify fixes separately.'));
+    body.append(element('h3','','Earlier only'),element('p','','These checks have no matching members at the selected commit. Files may have moved or left the map. Verify fixes separately.'));
     list(body,retired,previousMembers);
   }
   if (moves.size) {

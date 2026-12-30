@@ -21,6 +21,7 @@ import {measuredTokens, reportedCost, dollars, observedCost} from './usage.js';
 import {attemptsButton} from './prusage.js';
 import {fixPlan} from './fixplan.js';
 import {reviewSources} from './reviewcontext.js';
+import {localComparison} from './localreport.js';
 import {state, running, elapsed, runDuration, runName, needsAttention, closedPR, archived, latestSet,
   pullLabel, canDelete, deleteRun, runBadge, reviewTable} from './reviewtable.js';
 
@@ -587,6 +588,8 @@ export function reviewDetail(ctx, id, query) {
   // assignments across passes, never an estimate from today’s project.
   const assignments=!active && run.teams?.length && run.teams.every(team=>validCount(team?.requested)) ?
     run.teams.reduce((sum,team)=>sum+team.requested,0) : null;
+  const showLocal=run.status==='partial' || run.status==='failed';
+  const local=!ctx.demo && !active && run.number>0 && localComparison(run,true);
   const details=h('div', 'split',
       panel('Run details', null, h('dl', 'settings-list',
         item('Trigger', triggerNames.get(run.reason) || run.reason || '—'),
@@ -606,7 +609,8 @@ export function reviewDetail(ctx, id, query) {
           item(run.number ? 'Base files' : 'Indexed files', fmt(run.map?.files)),
           run.map?.pr_index && item(run.map.pr_index.overlay ? 'Base with PR changes' : 'PR head index',
             fmt(run.map.pr_index.files)+' files · '+fmt(run.map.pr_index.edges)+' links'),
-          run.number > 0 && item('Changed files', fmt(run.map?.changed)), run.number > 0 && item('Impacted files', fmt(run.map?.impacted)))));
+          run.number > 0 && item('Changed files', fmt(run.map?.changed)), run.number > 0 && item('Impacted files', fmt(run.map?.impacted))),
+          !showLocal && local));
   const check=run.gateConclusion && panel('Merge check', badge(capitalize(run.gateConclusion.replaceAll('_', ' ')),
       run.gateConclusion === 'success' ? 'green' : run.gateConclusion === 'failure' ? 'red' : 'amber'),
       h('p', 'panel-copy', run.gateConclusion==='neutral' ?
@@ -675,7 +679,7 @@ export function reviewDetail(ctx, id, query) {
   },ctx.view);
   const stages=!active && stageBreakdown(ctx,run);
   const sections = !outcome ? [coverage,omissions,gate,delivery,message,stages,sources,details,check,safety,rules,usage,findingList] :
-    [outcome,stages,message,delivery,concerns,findingList,rules,gate,safety,check,coverage,omissions,sources,disclosure || [details,usage]];
+    [outcome,showLocal && local,stages,message,delivery,concerns,findingList,rules,gate,safety,check,coverage,omissions,sources,disclosure || [details,usage]];
   return [
     back,
     heading(run.repo + ' ' + runName(run), h('span', 'inline', runBadge(run), pullLabel(run,latest), 'Requested ' + date(run.createdAt)),

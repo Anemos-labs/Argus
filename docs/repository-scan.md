@@ -8,7 +8,9 @@ committed HEAD revision without connecting to the service. Use
 `argus scan --html scan.html` for an [offline report](local-check.md#open-an-offline-report)
 with searchable callers, dependencies and tests.
 Add [`--coverage cover.out`](test-coverage.md) to the local command to
-include measurements from a test run at HEAD.
+include measurements from a test run at HEAD. To inspect a different
+commit, [select it with `--head`](local-check.md#check-the-commits-from-a-pr)
+and use measurements from that commit.
 
 To [compare a branch with its starting point](local-check.md#compare-scans-across-a-branch),
 use `argus scan --base main --html branch.html`. This can reveal a lost

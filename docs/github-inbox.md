@@ -36,6 +36,11 @@ separately. Retry a failed project to keep other results. If GitHub asks
 Argus to wait, loading stops and the console shows the delay. Browsing and
 filtering never call a model or post to GitHub.
 
+For an unreviewed PR, **Check locally** gives you a command to
+[inspect the listed commits](local-check.md#check-the-commits-from-a-pr)
+without switching branches. It works even when the provider is offline.
+Use **Refresh list** first if you want the latest commits.
+
 ## Why hasn’t a review started?
 
 Find the PR in **Open PRs**. If you need a review now, choose **Preview

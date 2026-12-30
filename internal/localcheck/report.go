@@ -14,12 +14,13 @@ import (
 	"github.com/anemos-labs/argus/internal/testcoverage"
 )
 
-// Report is a stable, source-free local result. Head and MergeBase identify
+// Report is a stable, source-free local result. Head, BaseCommit and MergeBase identify
 // real commits. BeforeTree and AfterTree can be ephemeral Git tree IDs.
 type Report struct {
 	Version        int                     `json:"version"`
 	Scope          Scope                   `json:"scope"`
 	Head           string                  `json:"head,omitempty"`
+	BaseCommit     string                  `json:"baseCommit,omitempty"`
 	MergeBase      string                  `json:"mergeBase,omitempty"`
 	BeforeTree     string                  `json:"beforeTree"`
 	AfterTree      string                  `json:"afterTree"`
@@ -91,6 +92,9 @@ type Check struct {
 var safeRef = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_./~^-]{0,254}$`)
 
 func (req Request) validate() error {
+	if req.Head != "" && (!objectID(req.Head) || req.Scope != Base && req.Scope != Scan) {
+		return errHead
+	}
 	if req.Scope == FollowUp || req.Plan != nil {
 		if req.Scope != FollowUp || req.Ref != "" || !req.Plan.Valid() {
 			return errPlan
@@ -145,6 +149,7 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 		Filtered: s.filtered, Gaps: s.filtered > 0,
 		Changes: []Change{}, Tests: []Impact{}, Callers: []Impact{}, Checks: []Check{}}
 	if req.Ref != "" {
+		r.BaseCommit = s.baseCommit
 		r.MergeBase = s.base
 	}
 	empty := req.Scope != Scan && req.Scope != FollowUp && s.before == s.after
@@ -196,7 +201,7 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 		if e == nil {
 			historyMaps := maps
 			if req.Scope == Scan {
-				// A scan always samples committed HEAD. A comparison must
+				// A scan always samples the selected commit. A comparison must
 				// not drop files created since the common ancestor.
 				historyMaps.Before = maps.After
 			}
