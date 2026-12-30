@@ -736,19 +736,41 @@ const gates = [
   ['all','Any confirmed finding']
 ];
 
+const thresholdOf = gate => (gate || 'off').replace(/-strict$/,'');
+const strictGate = gate => gate === 'high-strict' || gate === 'all-strict';
+function gateLabel(gate) {
+  const choice = gates.find(([id]) => id === thresholdOf(gate));
+  return (choice?.[1] || 'Unknown') + (strictGate(gate) ? ' · Strict' : '');
+}
+function readGate(data) {
+  const gate = data.get('gate');
+  if (!gates.some(([id]) => id === gate)) throw new Error('Choose a GitHub merge check.');
+  return gate !== 'off' && data.has('strictGate') ? gate + '-strict' : gate;
+}
+
 function mergeCheck(project) {
   const effect = h('p',{class:'policy-help',role:'status',id:'gate-effect'});
-  const threshold = select('GitHub merge check', gates, project.gate || 'off', null,
+  const threshold = select('GitHub merge check', gates, thresholdOf(project.gate), null,
     {name:'gate','aria-describedby':'gate-effect gate-setup'});
+  const strict = checkbox('strictGate','Also block on unconfirmed concerns',
+    'Strict mode requires a new review if a concern reaches the selected severity. Resolving GitHub threads alone cannot clear it.',
+    strictGate(project.gate));
+  const toggle = strict.querySelector('input');
   const explain = () => {
-    effect.textContent = threshold.value==='high' ? 'Critical and high findings fail the check.' :
-      threshold.value==='all' ? 'Any confirmed finding fails the check.' : 'Off sends no check to GitHub. If the branch requires Argus, merges will wait for a result.';
+    strict.hidden = toggle.disabled = threshold.value === 'off';
+    const thresholdText = threshold.value==='high' ? 'Critical and high findings fail the check once confirmed.' :
+      'Any confirmed finding fails the check.';
+    effect.textContent = strict.hidden ? 'Off sends no check to GitHub. If the branch requires Argus, merges will wait for a result.' :
+      thresholdText + (toggle.checked ? ' Unconfirmed concerns at this severity also require action.' :
+        ' Unconfirmed concerns are advisory. They stay visible in Argus.');
   };
   threshold.addEventListener('change',explain);
+  toggle.addEventListener('change',explain);
   explain();
   return h('section',{class:'automation-fields','aria-label':'Merge policy'},
     field('GitHub merge check',threshold),
-    h('div','stack',effect,
+    effect,strict,
+    h('div','stack',
       h('p',{class:'policy-help',id:'gate-setup'},
         'An enabled check sends a status separately from PR comments. To block merges, grant the App ',
         h('strong','','Checks write'),' permission and require ',h('strong','','Argus / review'),
@@ -756,7 +778,7 @@ function mergeCheck(project) {
     h('details','',
       h('summary','','What else can stop the check from passing?'),
       h('div','mode-detail',
-        h('p','','Both thresholds require a complete review, passing project rules and any required dependency or build verification. Unconfirmed concerns at the selected severity also need attention.'),
+        h('p','','Both thresholds require a complete review, passing project rules and any required dependency or build verification.'),
         h('p','','Every Argus discussion, including those on earlier revisions, needs a maintainer reply explaining the decision. Start with ',
           h('code','','Fixed:'),', ',h('code','','Intentional:'),', ',h('code','','False positive:'),' or ',h('code','','Not applicable:'),
           ' and give at least three meaningful words. Mark the discussion resolved and run the review again.'))));
@@ -1039,7 +1061,7 @@ function editProject(ctx, project) {
     enabled: data.has('enabled'), ...readMode(ctx,project,data), ...readAutomation(ctx,project,data), depth: data.get('depth'),
     team: readWorkers(data), budget: Number(data.get('budget')),
     timeoutMinutes: Number(data.get('timeoutMinutes')), memoryDays: Number(data.get('memoryDays')),
-    gate: data.get('gate'), rules: readRules(data), models:readModels(ctx,project,data),
+    gate: readGate(data), rules: readRules(data), models:readModels(ctx,project,data),
     ...readFixturePaths(ctx,project,data),
     ...(data.has('panel') || project.panel ? {panel:data.has('panel')} : {}),
     ...(ctx.system.githubReports && (data.has('githubReports') || project.githubReports)
@@ -1118,7 +1140,7 @@ function projectDetail(ctx, p) {
             ctx.system.githubThreads ? 'Summary and inline discussions' : 'GitHub report'),
           canSetFixtures(ctx.system) && p.fixturePaths?.length > 0 &&
             setting('Fixture exclusions', fmt(p.fixturePaths.length)+(p.fixturePaths.length===1?' pattern':' patterns')),
-          setting('Merge check', gates.find(([id]) => id === p.gate)?.[1] || 'Off'))),
+          setting('Merge check', gateLabel(p.gate)))),
       panel('Project context', null, mapStatus(ctx,p), h('dl', 'settings-list',
         setting('Last PR review', recent ? anchor('reviews/' + encodeURIComponent(recent.id), '#' + recent.number, 'text-link') : 'No reviews'),
         setting('Code map', p.mapAt ? relative(p.mapAt) : 'Not built'), setting('Indexed commit', hash(p.map?.base)),
@@ -1158,7 +1180,7 @@ export function projects(ctx, id) {
         h('div', 'stack', anchor(projectPath(p), p.repo, 'row-link'), h('small', 'inline', icon('branch', 13), p.branch)),
         ready(p.enabled, 'Enabled', 'Paused'), modeCell(ctx,p),
         h('div', 'stack', capitalize(p.depth), h('small', '', p.team + ' workers · ' + (p.models?.length ? 'Heimdallm' : 'Astra')),
-          h('small','','Merge check · '+(p.gate==='high'?'Critical and high':p.gate==='all'?'Any confirmed finding':'Off'))),
+          h('small','','Merge check · '+gateLabel(p.gate))),
         h('div','stack',p.mapAt ? relative(p.mapAt) : muted('Not built'),mapStatus(ctx,p,true)), fmt(p.memories?.length || 0),
         ctx.demo ? anchor(projectPath(p), 'Details', 'text-link') :
           button('Edit', () => editProject(ctx, p), 'settings', 'small')

@@ -35,6 +35,16 @@ func verifyDiscussions(ctx context.Context, client *github.Client, repo string, 
 	return &DiscussionGate{DiscussionStatus: status}
 }
 
+// ValidGate accepts the saved project modes. Strict modes require a human
+// check for unconfirmed concerns at the selected severity as well.
+func ValidGate(mode string) bool {
+	switch mode {
+	case "off", "high", "all", "high-strict", "all-strict":
+		return true
+	}
+	return false
+}
+
 // gateResult cannot approve or merge. A repository administrator chooses
 // whether to make this App's check required in GitHub branch protection.
 func gateResult(mode string, out Outcome) (string, string) {
@@ -44,7 +54,7 @@ func gateResult(mode string, out Outcome) (string, string) {
 	if out.Status != "completed" {
 		return "action_required", "Review incomplete. Retry the current revision before merging."
 	}
-	if mode != "high" && mode != "all" {
+	if mode == "off" || !ValidGate(mode) {
 		return "action_required", "Check the required review policy."
 	}
 	if len(out.PolicyFailures) > 0 {
@@ -53,16 +63,18 @@ func gateResult(mode string, out Outcome) (string, string) {
 	if out.supplyPending() {
 		return "action_required", "Independent verification of dependency or build inputs is required in Argus for this revision."
 	}
+	anySeverity := mode == "all" || mode == "all-strict"
 	for _, f := range out.Findings {
-		if mode == "all" || f.Severity == "critical" || f.Severity == "high" {
+		if anySeverity || f.Severity == "critical" || f.Severity == "high" {
 			if out.Restricted {
 				return "failure", "The review threshold was reached. Check the private results in Argus."
 			}
 			return "failure", "A corroborated finding met the selected threshold. See the pull request review."
 		}
 	}
-	if out.UnresolvedHigh > 0 || (mode == "all" && out.Unresolved > 0) {
-		return "action_required", "A reviewer concern at the selected threshold lacks independent agreement. Check the change before merging."
+	strict := mode == "high-strict" || mode == "all-strict"
+	if strict && (out.UnresolvedHigh > 0 || (anySeverity && out.Unresolved > 0)) {
+		return "action_required", "Strict mode blocks this check on an unconfirmed concern. Resolving GitHub threads cannot clear it. Inspect the revision in Argus and run the review again."
 	}
 	if g := out.DiscussionGate; g != nil {
 		if g.Unavailable || g.Open < 0 || g.MissingReasons < 0 || g.Open > g.Total || g.MissingReasons > g.Total {
@@ -72,5 +84,8 @@ func gateResult(mode string, out Outcome) (string, string) {
 			return "action_required", fmt.Sprintf("Argus threads across all revisions. %d open, %d missing a reason. A maintainer must reply with Fixed, Intentional, False positive or Not applicable followed by a colon and an explanation. Resolve each thread and rerun the review.", g.Open, g.MissingReasons)
 		}
 	}
-	return "success", "Required checks completed. No corroborated finding met the selected threshold."
+	if !strict {
+		return "success", "Required checks passed. No confirmed finding met the threshold. Unconfirmed concerns are advisory."
+	}
+	return "success", "Required checks passed. No confirmed finding or unconfirmed concern met the strict threshold."
 }

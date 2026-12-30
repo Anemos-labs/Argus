@@ -83,8 +83,11 @@ func TestPublicationProofRestrictedConclusions(t *testing.T) {
 		{"confirmed before unresolved", "high", "completed", "high", false, false, true, true, "failure"},
 		{"critical", "high", "completed", "critical", false, false, false, false, "failure"},
 		{"explicit lower threshold", "all", "completed", "low", false, false, false, false, "failure"},
-		{"unresolved at threshold", "high", "completed", "medium", false, false, true, true, "action_required"},
-		{"unresolved any", "all", "completed", "", false, false, true, false, "action_required"},
+		{"unconfirmed high is advisory", "high", "completed", "medium", false, false, true, true, "success"},
+		{"unconfirmed any is advisory", "all", "completed", "", false, false, true, false, "success"},
+		{"strict high", "high-strict", "completed", "medium", false, false, true, true, "action_required"},
+		{"strict any", "all-strict", "completed", "", false, false, true, false, "action_required"},
+		{"strict pending before confirmed", "all-strict", "completed", "critical", false, true, true, true, "action_required"},
 		{"below threshold", "high", "completed", "medium", false, false, true, false, "success"},
 		{"clear", "all", "completed", "", false, false, false, false, "success"},
 	} {
