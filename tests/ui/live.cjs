@@ -1,6 +1,6 @@
 // Browser snapshots only. All requests are intercepted by the shared harness.
 const assert = require('node:assert/strict');
-const {test} = require('node:test');
+const {suite,test} = require('node:test');
 const axe = require('axe-core');
 const {fixture,session,role,link,heading,navigate,auditLayout} = require('./browser.cjs');
 
@@ -27,6 +27,7 @@ const running = (p, overrides={}) => ({
 const queued = (p,overrides={}) => running(p,{id:'waiting',status:'queued',number:14,
   startedAt:null,live:null,coverage:null,...overrides});
 
+suite('Live reviews',{concurrency:2},()=>{
 test('active snapshots distinguish worker replies, turns, verified paths and usage across passes',async t=>{
   const state=fixture();
   const run=running(state.projects[0],{workers:8,inputTokens:18232,outputTokens:724});
@@ -742,4 +743,5 @@ test('stage times use the live clock without calling an unfinished review faster
   await page.clock.setFixedTime(new Date(now+40000));
   await comparison.getByText(/Prior 37s · 13s longer.*Reviewing changes \(\+13s\)/).waitFor();
   assert.deepEqual(calls,[]);
+});
 });

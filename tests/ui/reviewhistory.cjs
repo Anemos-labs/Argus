@@ -1,6 +1,6 @@
 // Synthetic local history only. The browser intercepts every request.
 const assert = require('node:assert/strict');
-const {test} = require('node:test');
+const {suite,test} = require('node:test');
 const axe = require('axe-core');
 const {fixture,session,role,link,heading,navigate,auditLayout} = require('./browser.cjs');
 
@@ -25,6 +25,7 @@ const remove = locator => locator.getByRole('button',{name:/^Delete run for /});
 const confirmation = page => page.getByRole('dialog',{name:'Delete run?',exact:true});
 const action = id => ({method:'POST',target:'/api/projects/p1/runs/'+encodeURIComponent(id)+'/delete',data:{confirm:id}});
 
+suite('Review history',{concurrency:2},()=>{
 test('history search matches exact PR references, distinguishes saved evidence and reaches older matches',async t=>{
   const state=history(
     run('current',12,1,{gateConclusion:'success',unresolved:10,unconfirmed:[{path:'ui/checkout.js',line:82}]}),
@@ -1077,4 +1078,5 @@ test('findings inbox retains active mobile choices and recovers if a result is d
   await role(page,'Clear filters').click();
   await link(page,'Wrong label on mobile').waitFor();
   assert.deepEqual(calls,[action('current')]);
+});
 });
