@@ -17,6 +17,30 @@ type Revisions struct {
 	ImportLimit   bool
 	// Moves maps current paths to unique byte-identical former paths.
 	Moves map[string]string
+	// Keep the sorted resolver output in memory for selected local test
+	// paths. Neither a full edge list nor the old revision is published.
+	current []Link
+}
+
+// RouteKinds explains each step on a selected route in the current tree.
+// Resolver output is sorted by source and then target. A missing step
+// invalidates the explanation, including when only an older route exists.
+func (r *Revisions) RouteKinds(paths []string) []string {
+	if len(paths) < 2 {
+		return nil
+	}
+	steps := make([]string, len(paths)-1)
+	for i := range steps {
+		want := Link{From: paths[i], To: paths[i+1]}
+		j, ok := slices.BinarySearchFunc(r.current, want, func(a, b Link) int {
+			return cmp.Or(strings.Compare(a.From, b.From), strings.Compare(a.To, b.To))
+		})
+		if !ok || !directLink(r.current[j]) {
+			return nil
+		}
+		steps[i] = r.current[j].Kind
+	}
+	return steps
 }
 
 // LostImport identifies a local import or resource still present in the same
@@ -48,13 +72,13 @@ func ScanRevisions(ctx context.Context, dir, base, head string) (Revisions, erro
 		return Revisions{}, err
 	}
 	if base == head {
-		return Revisions{Before: first, After: first}, nil
+		return Revisions{Before: first, After: first, current: old.resolved.links}, nil
 	}
 	now, second, err := g.localScan(ctx, head, old)
 	if err != nil {
 		return Revisions{}, err
 	}
-	out := Revisions{Before: first, After: second}
+	out := Revisions{Before: first, After: second, current: now.resolved.links}
 	out.After.ReviewLinks = reviewLinks(head, now.resolved, now.Files, nil)
 	out.Moves = exactMoves(old, now, first.Files, second.Files)
 	out.lostImports(ctx, old, now)

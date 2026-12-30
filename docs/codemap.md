@@ -84,7 +84,7 @@ Use [the map retrieval experiment](map-proof.md) for cache performance and [the 
 | Source | Local relationships |
 | --- | --- |
 | Go | Package names, imports, aliases, initializers, method calls, fields, function results and [embedded files](https://pkg.go.dev/embed) |
-| TypeScript and JavaScript | Relative imports, re-exports, literal dynamic imports and CommonJS requires, index files, nested package entry points, and local `baseUrl` and `paths` rules in the nearest compiler configuration |
+| TypeScript and JavaScript | Relative imports, re-exports, literal dynamic imports, CommonJS requires, [Node.js script launches](#nodejs-script-launches), index files, nested package entry points, and local `baseUrl` and `paths` rules in the nearest compiler configuration |
 | HTML | Local scripts, linked stylesheets, relative imports in inline modules and stylesheet imports in style blocks |
 | CSS | Local [`@import` rules](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@import) before style declarations, including quoted and `url()` forms |
 | [Vue](https://vuejs.org/api/sfc-spec.html) and [Svelte](https://svelte.dev/docs/svelte/svelte-files) | Script imports and CSS imports in single-file components, plus explicit relative Vue `src` paths for script, style and template blocks |
@@ -149,6 +149,21 @@ These are static navigation hints. They can miss generated code, build-tag choic
 | Search | 320-byte query, 24 matching paths, 64 incoming and 64 outgoing links |
 
 Symlinks and submodules are never traversed. The indexer skips source under `.git`, `.sleipnir`, `.venv`, `__pycache__`, `node_modules` and `vendor`. Unsafe or overlong names are omitted. A hard Git metadata limit returns an error instead of using a stale tree. Other coverage limits set the report flags.
+
+### Node.js script launches
+
+Some tests start a program in a separate process. In the [code map](#trace-a-path-in-the-current-baseline), **launches** means Argus found a call to start that exact local script. You can follow it to the modules the script imports. A launch can suggest a test without creating an import loop or a missing-import warning.
+
+```js
+const { spawnSync } = require('node:child_process')
+const result = spawnSync(process.execPath, ['suites.mjs', '--list'], { cwd: __dirname })
+```
+
+Here `suites.mjs` is next to the calling file. Without `cwd`, [Node uses the process working directory](https://nodejs.org/api/child_process.html#child_processspawncommand-args-options). Argus skips that relative path because the directory can change between runs.
+
+- Argus recognizes direct imports from `child_process` and `worker_threads`, including `node:` names, simple aliases and CommonJS bindings. It follows `spawn`, `spawnSync`, `execFile` and `execFileSync` with `process.execPath`, plus `fork` and [`new Worker`](https://nodejs.org/api/worker_threads.html#new-workerfilename-options).
+- A script needs a known location. Examples include a literal with `cwd: __dirname` or `cwd: import.meta.dirname`, a path joined to either directory, or `new URL('./worker.mjs', import.meta.url)` for a worker or fork. The file and extension must match exactly. Argus skips shell commands, flags before the script, computed arguments and ambiguous bindings.
+- During a review, an existing test link can help center a short excerpt on the launch. The saved map keeps a relative filename and byte position for that call. It does not save the argument list or environment. Argus never starts the script.
 
 ## Storage and isolation
 

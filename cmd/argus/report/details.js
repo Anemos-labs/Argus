@@ -94,13 +94,14 @@ function details(parent,f,model,data,visit,selection) {
     return button(p,()=>visit(model.files.get(p)),'text path-link');
   }
   function route(paths,separator='→',render=path) {
-    const line=element('div','route');
+    const steps=Array.isArray(separator)?separator:null;
+    const line=element('div',steps?'route test-steps':'route');
     if (paths.length>10) {
       list(line,paths,render);
       return line;
     }
-    for (const p of paths) {
-      if (line.childNodes.length) line.append(element('span','edge',separator));
+    for (const [i,p] of paths.entries()) {
+      if (i) line.append(element('span','edge',steps?steps[i-1]:separator));
       line.append(render(p));
     }
     return line;
@@ -142,7 +143,8 @@ function details(parent,f,model,data,visit,selection) {
   function links(title,items) {
     pathList(title,items,item=>{
       if (!item.route) return path(item.path);
-      return element('div','',route(item.route),item.previous?
+      const steps=item.route===f.firstRoute?r.testPlan?.steps?.[f.path]:undefined;
+      return element('div','',route(item.route,steps),item.previous?
         element('small','','Previous revision. Check whether this route still exists.'):
         f.firstRoute?.[0]===item.path?element('small','pick-label','Suggested test '+model.files.get(item.path).pick.rank):null);
     });
@@ -160,12 +162,12 @@ function details(parent,f,model,data,visit,selection) {
   parent.append(element('p','kicker',roles.join('  ·  ')),element('h2','',f.path));
   const src=f.source;
   if (src && (model.scan || src.mapped)) {
-    const facts=[amount(src.consumers||0,'non-test caller')];
+    const facts=src.test && !src.consumers?[]:[amount(src.consumers||0,'non-test caller')];
     if (model.scan) facts.push(amount(src.dependencies,'dependency','dependencies'));
     if (f.testRank && f.edits) facts.push(amount(f.edits,'recent edit'));
     if (!src.test) facts.push(f.viaEmbed?'Go embed only':src.testDistance===1?'Direct test link':src.testDistance?
       'Nearest test is '+amount(src.testDistance,'link')+' away':'No static test link');
-    parent.append(element('p','',(src.deleted?'Before removal · ':'')+facts.join('  ·  ')));
+    if (facts.length) parent.append(element('p','',(src.deleted?'Before removal · ':'')+facts.join('  ·  ')));
   } else if (src && !f.testGap) {
     parent.append(element('p','','Outside the static map. Check callers and tests manually.'));
   }
@@ -194,7 +196,6 @@ function details(parent,f,model,data,visit,selection) {
   const observed=item=>element('div','line-item',path(item.path),element('small','',hitSummary(item.hit)));
   if (f.recordedTests) pathList('Tests that reached this code',f.recordedTests,observed);
   if (f.reached) pathList(model.scan?'Files reached':'Edited files reached',f.reached,observed);
-  passDetails(f,model,block,visit,selection);
   if (f.checks.length) {
     const section=block('What to check');
     list(section,f.checks,c=>{
@@ -220,6 +221,7 @@ function details(parent,f,model,data,visit,selection) {
   }
   if (f.viaEmbed && !f.testRank) parent.append(element('p','',embedAdvice));
   links(model.scan?'Direct tests':f.recordedTests || f.viaEmbed?'Static test links':'Tests to try',f.tests);
+  passDetails(f,model,block,visit,selection);
   links(model.scan?'Direct callers':'Callers to inspect',f.callers);
   pathList('Dependencies',f.dependencies,path);
 
@@ -237,7 +239,8 @@ function details(parent,f,model,data,visit,selection) {
   // An excerpt is a candidate for the group, not a dependency claim.
   const others=f.passes?.flatMap(p=>p.outside.map(c=>({...c,pass:p.n}))) || [];
   if (f.context.length || others.length) {
-    const section=block('Review input preview',element('p','','The live review may use different lines.'));
+    const section=block('Review input preview',element('p','',f.passes?.length && f.context.length?
+      'Reviewers may also read this file when checking other edits.':'The live review may use different lines.'));
     function preview(c,jump) {
       const label='Pass '+c.pass+' · '+(sampleKinds[c.kind]||'Excerpt');
       const reason=data.previewReasons[c.reason];
@@ -268,5 +271,5 @@ function details(parent,f,model,data,visit,selection) {
   }
   parent.append(element('p','detail-help',model.scan?
     'Test paths follow static links. Direct caller counts exclude tests.':
-    'Routes follow up to three static links. A test link cannot establish coverage.'));
+    'Argus follows up to three links. Run the tests to check what they cover.'));
 }

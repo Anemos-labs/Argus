@@ -19,7 +19,7 @@ import (
 const (
 	cacheVersion = 9
 	// Read older maps until the next verified build, then refresh facts.
-	parserRevision = 2
+	parserRevision = 3
 	maxCacheBytes  = 40 << 20
 )
 

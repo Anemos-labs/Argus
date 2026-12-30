@@ -66,6 +66,14 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff, changeset, 
 	}
 	r.TestPlan = planTests(after.Files, targets, deleted, r.Depth, maxTestChoices)
 	routes := r.TestPlan.byTarget()
+	for target, route := range routes {
+		if steps := maps.RouteKinds(route); len(steps) != 0 {
+			if r.TestPlan.Steps == nil {
+				r.TestPlan.Steps = make(map[string][]string, len(routes))
+			}
+			r.TestPlan.Steps[target] = steps
+		}
+	}
 	for i, f := range r.Changes {
 		r.Changes[i].TestRoute = routes[f.Path]
 	}

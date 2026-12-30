@@ -138,6 +138,12 @@ func (r *reviewContext) focus(d changes.Diff, m *codemap.Report, limit int) (bri
 		paths = append(paths, f.Path)
 	}
 	q.TestRoutes = r.links.Routes(r.head, paths, r.library.Contains)
+	q.LaunchOffset = func(from, to string) (int, bool) {
+		if !r.library.Contains(from) || !r.library.Contains(to) {
+			return 0, false
+		}
+		return r.links.LaunchOffset(r.head, from, to)
+	}
 	q.Links = func(from, to string) bool {
 		return r.links.Links(r.head, from, to) && r.library.Contains(from) && r.library.Contains(to)
 	}

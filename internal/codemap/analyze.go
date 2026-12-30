@@ -300,7 +300,7 @@ func sameBindings(a, b *file) bool {
 	return a == b || a != nil && b != nil && a.Name == b.Name && a.BaseURL == b.BaseURL && a.Test == b.Test &&
 		a.CustomItems == b.CustomItems && slices.Equal(a.Local, b.Local) && slices.Equal(a.Embeds, b.Embeds) &&
 		slices.Equal(a.Imports, b.Imports) && slices.Equal(a.Defs, b.Defs) && slices.Equal(a.Uses, b.Uses) &&
-		slices.Equal(a.GoTypes, b.GoTypes)
+		slices.Equal(a.GoTypes, b.GoTypes) && slices.Equal(a.Launches, b.Launches)
 }
 
 type indexed struct {
@@ -316,7 +316,7 @@ func (g git) index(ctx context.Context, t tree, prior *snapshot, progress *activ
 	prev := make(map[string]*file)
 	if prior != nil {
 		for p, f := range prior.Files {
-			prev[f.OID+parserKind(p)] = f
+			prev[f.OID+parserKey(p)] = f
 		}
 	}
 	slices.SortFunc(t.files, func(a, b entry) int { return strings.Compare(a.path, b.path) })
@@ -347,7 +347,7 @@ func (g git) index(ctx context.Context, t tree, prior *snapshot, progress *activ
 	var ids []string
 	sizes := make(map[string]int64)
 	for _, e := range candidates {
-		if f := prev[e.oid+parserKind(e.path)]; f != nil {
+		if f := prev[e.oid+parserKey(e.path)]; f != nil {
 			sizes[e.oid] = int64(f.Size)
 		} else if _, ok := sizes[e.oid]; !ok {
 			sizes[e.oid] = -1
@@ -372,7 +372,7 @@ func (g git) index(ctx context.Context, t tree, prior *snapshot, progress *activ
 		}
 		total += n
 		selected = append(selected, e)
-		if prev[e.oid+parserKind(e.path)] == nil {
+		if prev[e.oid+parserKey(e.path)] == nil {
 			ids = append(ids, e.oid)
 		}
 	}
@@ -408,7 +408,7 @@ func (g git) index(ctx context.Context, t tree, prior *snapshot, progress *activ
 	consumeReused := func() {
 		for len(selected) != 0 {
 			e := selected[0]
-			f := prev[e.oid+parserKind(e.path)]
+			f := prev[e.oid+parserKey(e.path)]
 			if f == nil {
 				return
 			}

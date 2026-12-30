@@ -86,7 +86,7 @@ func useOffset(data []byte, name string) (int, int) {
 // reaching several edits, then shorter paths, then the normal text score.
 // Give a second test priority only when it reaches a different edit
 // and wouldn't displace a likely call to a changed function.
-func (p testLinks) prioritize(group map[string][]candidate) {
+func (p testLinks) prioritize(group map[string][]candidate, launch func(string, string) (int, bool)) {
 	tests := group["test"]
 	var covered []string
 	for slot := range 2 {
@@ -118,7 +118,7 @@ func (p testLinks) prioritize(group map[string][]candidate) {
 		}
 		promote(tests, best)
 		if covered == nil {
-			traceTest(group, chosen.route)
+			traceTest(group, chosen.route, launch)
 		}
 		covered = chosen.edits
 		tests = tests[1:]
@@ -139,10 +139,10 @@ func routeCandidate(group map[string][]candidate, name string) ([]candidate, int
 
 // Center one chain of excerpts on the uses of the intermediate
 // declarations. Keep the text match when a name cannot be followed.
-func traceTest(group map[string][]candidate, route []string) {
+func traceTest(group map[string][]candidate, route []string, launch func(string, string) (int, bool)) {
 	var symbol string
 	next := 0
-	for _, name := range slices.Backward(route) {
+	for i, name := range slices.Backward(route) {
 		list, j := routeCandidate(group, name)
 		if j < 0 {
 			return
@@ -152,9 +152,20 @@ func traceTest(group map[string][]candidate, route []string) {
 			symbol = declarationNear(c.f.data, c.offset)
 			continue
 		}
-		pos, _ := useOffset(c.f.data, symbol)
+		// A child process starts by filename and may have no common
+		// symbols with its caller. Show the launch and nearby assertion.
+		pos := -1
+		if launch != nil && i+1 < len(route) {
+			if off, ok := launch(name, route[i+1]); ok && off >= 0 && off < len(c.f.data) {
+				pos = off
+			}
+		}
 		if pos < 0 {
-			return
+			pos, _ = useOffset(c.f.data, symbol)
+		}
+		if pos < 0 {
+			symbol = ""
+			continue
 		}
 		c.offset = pos
 		symbol = declarationNear(c.f.data, pos)
