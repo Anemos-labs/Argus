@@ -1,7 +1,7 @@
 import {h, svg, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table,
   muted, hash, capitalize, date, relative, fmt, duration, formDialog, modal} from './ui.js';
 import {runControl, runDialog, reviewerAvailable, modelList, reviewNotice} from './projects.js';
-import {findingActions} from './feedback.js';
+import {findingActions, followUpFindings} from './feedback.js';
 import {findingFilters, findingLevel, severity} from './findings.js';
 import {discussionStatus, reviewOutcome} from './outcome.js';
 import {reviewDelta} from './reviewdelta.js';
@@ -46,7 +46,7 @@ export const reportedCost = run => run.models?.length && run.costUsd>0 && Number
 // Only known filter choices belong in the fragment. Search text can include
 // private paths or findings and stays in the current view.
 const filters = {
-  scope:[['','Current'],['all','All history'],['closed','Closed & merged']],
+  scope:[['','Current'],['all','All history'],['closed','Closed & merged'],['followups','Follow-ups']],
   type:[['','All runs'],['review','PR reviews'],['map','Code maps']],
   days:[['','All dates'],...reviewRanges],
   status:[['','All statuses'],['active','Running or queued'],['finished','All passes finished'],
@@ -142,9 +142,9 @@ function runBadge(run) {
   return state(run.status);
 }
 
-function runState(run) {
+function runState(run,earlier) {
   const check = checkLabel(run);
-  if (archived(run) && !running(run)) {
+  if ((archived(run) || earlier) && !running(run)) {
     return h('div','run-state',runBadge(run),check && h('small','muted',check));
   }
   if (check && needsAttention(run) && run.status==='completed') {
@@ -154,21 +154,29 @@ function runState(run) {
     run.gateConclusion === 'success' ? 'green' : 'muted', check));
 }
 
-function findingCount(run) {
+function findingCount(run,marked) {
   if (!run.number || running(run)) return muted('—');
+  if (marked?.length) {
+    const highest=findingLevel(marked[0]);
+    return h('div','run-evidence',badge(capitalize(highest),tone[highest],false),
+      h('small','',fmt(marked.length)+(marked.length===1?' follow-up':' follow-ups')));
+  }
   const saved=run.findings || [];
   const worst=severity.find(key=>saved.some(f=>findingLevel(f)===key));
   const extra=run.unsavedFindings>0;
   const known=Array.isArray(run.findings) && (run.status==='completed' || saved.length || extra);
   const text=fmt(saved.length)+(extra?' saved':run.unresolved>0?' confirmed':'');
   const total=worst ? badge(text+' · '+capitalize(worst),tone[worst],false) : muted(known?text:'—');
-  if (!extra && !run.unresolved) return total;
+  const followUps=followUpFindings(run).length;
+  if (!extra && !run.unresolved && !followUps) return total;
   return h('div','run-evidence',total,extra && h('small','',fmt(run.unsavedFindings)+' more'),
-    run.unresolved>0 && h('small','',fmt(run.unresolved)+' unconfirmed'));
+    run.unresolved>0 && h('small','',fmt(run.unresolved)+' unconfirmed'),
+    followUps>0 && h('small','inline',icon('lock',12),fmt(followUps)+(followUps===1?' follow-up':' follow-ups')));
 }
 
-export function reviewTable(runs,ctx,latest = ctx?.system.pullStatus === true ? latestSet(ctx) : null) {
+export function reviewTable(runs,ctx,latest = ctx?.system.pullStatus === true ? latestSet(ctx) : null,followUps) {
   const rows = runs.map(run => {
+    const marked=followUps?.get(run);
     const label = run.repo + ' ' + runName(run);
     const link = anchor(runPath(run),label,'row-link');
     const view = h('a',{class:'icon-button',href:'#/'+runPath(run),'aria-label':'View '+label},h('span','','View'),icon('right'));
@@ -177,15 +185,16 @@ export function reviewTable(runs,ctx,latest = ctx?.system.pullStatus === true ? 
       h('div', 'run-label', h('span', 'mini-icon', icon(run.number ? 'reviews' : 'map')),
         h('div', 'stack',
           link,
+          marked && h('small','marked-finding',marked[0].title),
           h('small', 'inline', run.number ? (run.panel ? 'Panel' : capitalize(run.depth)) : 'Index',
             run.head && h('span', 'inline', icon('commit', 13), hash(run.head)),pullLabel(run,latest)))),
-      runState(run),
-      findingCount(run),
+      runState(run,latest && run.number>0 && !latest.has(run)),
+      findingCount(run,marked),
       runDuration(run), relative(run.createdAt),
       canDelete(ctx,run) ? h('div','run-actions',deleteButton(ctx,run),view) : view
     ];
   });
-  return table(['Run', 'Status', 'Findings', 'Duration', 'Requested', ''], rows, 'runs-table');
+  return table(['Run', 'Status', followUps?'Follow-ups':'Findings', 'Duration', 'Requested', ''], rows, 'runs-table');
 }
 
 // A concern is a location, never a confirmed finding or a discussion.
@@ -233,12 +242,14 @@ function findingEvidence(finding) {
     models.map(name => h('code', '', name)));
 }
 
-function searchText(run) {
-  return [run.repo,runName(run),run.head,run.base,
-    ...(run.findings || []).map(f=>[f.title,f.path,f.category].join(' ')),
+function searchText(run,marked) {
+  const terms=[run.repo,runName(run),run.head,run.base,
+    ...(marked || run.findings || []).map(f=>[f.title,f.path,f.category].join(' '))];
+  if (!marked) terms.push(
     ...(run.unconfirmed || []).map(item=>item.path+':'+item.line),
     ...(run.policyFailures || []).map(f=>[f.name,f.path].join(' ')),
-    ...(run.supplyChain || []).map(f=>[f.name,f.path].join(' '))].join(' ').toLowerCase();
+    ...(run.supplyChain || []).map(f=>[f.name,f.path].join(' ')));
+  return terms.join(' ').toLowerCase();
 }
 
 // Hash-prefixed numbers and GitHub references identify exactly one PR number.
@@ -248,18 +259,25 @@ function searchRuns(term,cache) {
   const tests=term.split(/\s+/).map(word=>{
     const ref=pullReference(word);
     if (ref && (ref.repo || word.startsWith('#'))) return run=>ref.number===run.number && matchesRepo(ref,run);
-    return run=>{
-      if (!cache.has(run)) cache.set(run,searchText(run));
-      return cache.get(run).includes(word);
+    return (run,marked)=>{
+      const key=marked || run;
+      if (!cache.has(key)) cache.set(key,searchText(run,marked));
+      return cache.get(key).includes(word);
     };
   });
-  return run=>tests.every(test=>test(run));
+  return (run,marked)=>tests.every(test=>test(run,marked));
 }
 
 export function reviews(ctx) {
   const view = ctx.view;
   const historyEnabled = ctx.system.pullStatus === true;
-  if (!historyEnabled) view.scope='';
+  if (!historyEnabled && view.scope!=='followups') view.scope='';
+  const followUps=new Map();
+  for (const run of ctx.runs) {
+    const marked=followUpFindings(run);
+    if (marked.length) followUps.set(run,marked.sort((a,b)=>severity.indexOf(findingLevel(a))-severity.indexOf(findingLevel(b))));
+  }
+  const showFollowUps=followUps.size>0 || view.scope==='followups';
   const latest = latestSet(ctx);
   const hint='Search by repository, #number, PR link, commit, finding or file.';
   const search = h('input', {type:'search', placeholder:'PR, commit or file', 'aria-label':'Search runs',
@@ -273,12 +291,16 @@ export function reviews(ctx) {
     filter();
   }
   const control = (key,label) => select(label,filters[key],view[key],event=>choose(key,event.target.value));
-  const scopes = historyEnabled && h('div',{class:'review-scopes',role:'group','aria-label':'Review history'},
-    filters.scope.map(([value,label])=>h('button',{type:'button',value,onclick:()=>choose('scope',value)},
-      label,h('span',{class:'scope-count','aria-hidden':'true'}))));
+  const scopeOptions=filters.scope.filter(([key])=>key==='followups'?showFollowUps:!key || historyEnabled);
+  const scopes = scopeOptions.length>1 && h('div',{class:'review-scopes',role:'group','aria-label':'Review history'},
+    scopeOptions.map(([value,label])=>h('button',{type:'button',value,onclick:()=>choose('scope',value)},
+      value==='followups' && icon('lock',13),!value && !historyEnabled?'All runs':label,
+      h('span',{class:'scope-count','aria-hidden':'true'}))));
   const clear = button('Clear filters',()=>{
-    history.replaceState(null,'','#/reviews');
-    ctx.update({...reviewFilters(),query:'',index:0});
+    const reset=reviewFilters();
+    if (view.scope==='followups') reset.scope=view.scope;
+    history.replaceState(null,'','#/'+reviewsPath(reset));
+    ctx.update({...reset,query:'',index:0});
     document.querySelector('.review-filters input')?.focus({preventScroll:true});
   },'close','small quiet');
   const controls = {days:control('days','Date range'),type:control('type','Run type'),
@@ -307,9 +329,9 @@ export function reviews(ctx) {
       remove.setAttribute('aria-label','Remove '+label);
       return remove;
     }));
-    clear.hidden=!view.query && !view.scope && !keys.length;
+    clear.hidden=!view.query && (!view.scope || view.scope==='followups') && !keys.length;
   }
-  function matches(run) {
+  function matches(run,findings=run.findings) {
     switch (view.focus) {
       case 'attention': return failed.has(run);
       case 'passed': return run.gateConclusion==='success';
@@ -317,7 +339,7 @@ export function reviews(ctx) {
       case 'action': return run.gateConclusion==='action_required';
       case 'rules': return run.policyFailures?.length > 0 || pendingSupply(run);
       case 'supply': return failed.has(run) && pendingSupply(run);
-      case 'critical': return run.findings?.some(f => ['high','critical'].includes(f.severity));
+      case 'critical': return findings?.some(f => ['high','critical'].includes(f.severity));
       case 'findings': return run.findings?.length > 0 || run.unsavedFindings>0;
       case 'unconfirmed': return run.unresolved>0;
       case 'usage': return measuredTokens(run) || reportedCost(run);
@@ -340,15 +362,19 @@ export function reviews(ctx) {
     const inHistory=items.length;
     if (scopes) {
       // Even an earlier or closed revision may still have a job to cancel.
-      const subsets = {'':items.filter(run=>!run.number || running(run) || latest.has(run)),
-        all:items,closed:items.filter(closedPR)};
+      const subsets = {'':historyEnabled?items.filter(run=>!run.number || running(run) || latest.has(run)):items,
+        all:items,closed:items.filter(closedPR),followups:items.filter(run=>{
+          const marked=followUps.get(run);
+          return marked && matches(run,marked) && searched(run,marked);
+        })};
       for (const tab of scopes.children) {
         tab.setAttribute('aria-pressed',String(tab.value===view.scope));
         tab.lastChild.textContent=fmt(subsets[tab.value].length);
       }
       items=subsets[view.scope];
     }
-    const scopeDescription=!historyEnabled ? 'Pull request reviews and code map builds.' :
+    const scopeDescription=view.scope==='followups' ? 'Private to Argus administrators. Open a review to see marked findings, including those on older revisions.' :
+      !historyEnabled ? 'Pull request reviews and code map builds.' :
       view.scope==='closed' ? 'PRs marked closed or merged on GitHub.' :
       view.scope==='all' ? 'Includes older revisions and closed PRs.' :
       'Latest reviews for open PRs and PRs with unknown status, plus active jobs and code maps.';
@@ -363,7 +389,10 @@ export function reviews(ctx) {
     view.index = Math.min(Math.max(0, Math.ceil(items.length / size) - 1), page);
     const start = view.index * size;
     if (!items.length) {
-      list.replaceChildren(scopes && inHistory ?
+      list.replaceChildren(view.scope==='followups' && !followUps.size ?
+        empty('reviews','No follow-ups','Choose Rate finding → Follow-up in a report to return to it here.',
+          button(historyEnabled?'View all history':'View all runs',()=>choose('scope',historyEnabled?'all':''),'clock','small')) :
+        historyEnabled && inHistory && view.scope!=='followups' ?
         empty('reviews',clear.hidden?'No current runs':'No matching runs here',
           fmt(inHistory)+(inHistory===1?' run matches':' runs match')+' in All history.',
           button('View all history',()=>choose('scope','all'),'clock','small')) :
@@ -375,7 +404,8 @@ export function reviews(ctx) {
     const next = button('Next', () => filter(view.index + 1), 'right', 'small');
     previous.disabled = !start;
     next.disabled = start + size >= items.length;
-    list.replaceChildren(reviewTable(items.slice(start, start + size),ctx,historyEnabled && latest), h('div', 'pager',
+    list.replaceChildren(reviewTable(items.slice(start, start + size),ctx,historyEnabled && latest,
+      view.scope==='followups'?followUps:null), h('div', 'pager',
       muted(items.length>size ? (start + 1) + '–' + Math.min(start+size, items.length) + ' of ' : '',
         fmt(items.length),items.length===1 ? ' run' : ' runs'),
       items.length > size && actions(previous, next)));
@@ -698,7 +728,8 @@ export function reviewDetail(ctx, id) {
   const listOrigin = ctx.navigationState?.list;
   const origin = queue ? ctx.navigationState.queue.origin : listOrigin?.id===id ? listOrigin.path :
     latest && run?.number && !latest.has(run) && !running(run) ? 'reviews?scope=all' : 'reviews';
-  const back = queue || anchor(origin,'All runs','back','left');
+  const fromFollowUps=listOrigin?.id===id && reviewFilters(origin.split('?')[1]).scope==='followups';
+  const back = queue || anchor(origin,fromFollowUps?'Follow-ups':'All runs','back','left');
   if (!run) return [back, empty('search', 'Run unavailable', 'Check the selected organization and refresh the review list.')];
   const project = ctx.projects.find(p => p.id === run.projectId);
   const canRerun = !closedPR(run) && !ctx.demo && ctx.system.github && !ctx.system.offline && project?.enabled && (!run.number || reviewerAvailable(ctx.system,project));
@@ -722,6 +753,10 @@ export function reviewDetail(ctx, id) {
       h('li','discussion-row',state(findingLevel(f)),
         h('div','stack',title,location,comparison?.markers[index],findingEvidence(f)),thread,feedback) :
       h('li','',state(findingLevel(f)),h('div','stack',title,location,comparison?.markers[index],findingEvidence(f),feedback));
+  }
+  if (fromFollowUps) {
+    const saved=ctx.view.findingFilters ||= {rating:'follow_up'};
+    if (saved.rating==='follow_up' && !followUpFindings(run).length) saved.rating='';
   }
   const filter=findingFilters(ctx,run,findings,discussions,comparison);
   const priorUsage = run.workers > 0 || run.inputTokens > 0 || run.outputTokens > 0 || run.costUsd > 0;

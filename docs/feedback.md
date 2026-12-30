@@ -18,6 +18,15 @@ GitHub. **Sync discussions** reads reply counts and thread status without
 changing the local rating. Marking a finding **Incorrect** has no effect on its
 GitHub discussion.
 
+## Return to a finding
+
+1. Choose **Rate finding → Follow-up → Save feedback**. This rating is shared with the other Argus administrators.
+2. In **Reviews**, choose **Follow-ups**. The tab appears when a retained finding in the selected organization has that rating. Its count is the number of matching reviews. Older revisions and closed PRs stay available while Argus retains those runs.
+3. Search by PR, repository, commit, marked title or file. The list shows the highest severity marked finding in each review. The check still describes the whole revision.
+4. Open a review to see the marked findings. **Clear finding filters** restores all saved findings. Use **Edit feedback** to change or clear a rating when you finish. The link above the report returns to **Follow-ups**.
+
+For a read-only example, open **Explore sample data → Reviews → Follow-ups**.
+
 ## Interpreting the project totals
 
 The project's **Finding feedback** panel summarizes the retained sample. Each finding in each eligible run counts separately, even if a later run repeats the same issue. The panel shows how many eligible findings received a rating, then breaks those ratings down by outcome.
