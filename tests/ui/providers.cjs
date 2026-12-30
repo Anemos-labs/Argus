@@ -339,7 +339,7 @@ test('session expiry discards a typed key, and a delayed failure cannot affect t
   const signIn=async()=>{
     await page.getByLabel('Console access token').fill('synthetic-token');
     await role(page,'Sign in').click();
-    await heading(page,'Security overview').waitFor();
+    await heading(page,'Review overview').waitFor();
     await navigate(page,'settings');
   };
   await signIn();

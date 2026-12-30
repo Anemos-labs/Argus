@@ -289,7 +289,7 @@ test('empty installs, code maps and unrelated projects make no claims about PRs'
   state.runs = [run('map',0,1,{status:'failed'}),run('other',24,3,{projectId:'removed',gateConclusion:'failure'}),
     run('wrongRepo',42,2,{repo:'Lyra/renamed',findings:[critical]})];
   await role(page,'Refresh state').click();
-  await heading(page,'Security overview').waitFor();
+  await heading(page,'Review overview').waitFor();
   assert.equal(await queue(page).count(),0);
   state.runs.push(run('done',25,6,{findings:[],gateConclusion:''}));
   await role(page,'Refresh state').click();

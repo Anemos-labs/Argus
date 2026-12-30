@@ -41,6 +41,15 @@ export function providerHelp(ctx, provider = '', editing = false) {
   return h('span','',message,' ',link,editing && '. Leaving discards unsaved edits.');
 }
 
+// A paused project can also have a missing provider. If no projects are
+// enabled, explain both requirements. Otherwise consider only usable choices.
+function reviewTargets(ctx,project) {
+  const projects = project ? [project] : ctx.projects;
+  const enabled = projects.filter(p => p.enabled);
+  const choices = enabled.length ? enabled : projects;
+  return {paused:!enabled.length,choices,available:choices.some(p=>reviewerAvailable(ctx.system,p))};
+}
+
 export function reviewNotice(ctx, project) {
   if (ctx.demo || !ctx.projects.length) return null;
   const s = ctx.system;
@@ -48,9 +57,9 @@ export function reviewNotice(ctx, project) {
     anchor('settings','View service status','text-link')],'amber');
   if (!s.github) return note([s.setupLocked ? 'GitHub access is managed externally. ' : 'A GitHub App is required. ',
     anchor('settings','View GitHub settings','text-link')],'amber');
-  const active = (project ? [project] : ctx.projects).filter(p => p.enabled);
-  if (s.modelPause?.paused || !active.length || active.some(p => reviewerAvailable(s,p))) return null;
-  const providers = new Set(active.map(p => p.models?.length ? 'heimdallm' : 'astra'));
+  const {choices,available} = reviewTargets(ctx,project);
+  if (s.modelPause?.paused || available) return null;
+  const providers = new Set(choices.map(p => p.models?.length ? 'heimdallm' : 'astra'));
   return note(providerHelp(ctx,providers.size === 1 ? [...providers][0] : ''),'amber');
 }
 
@@ -271,12 +280,11 @@ function blocked(ctx, action, project) {
   if (ctx.system.offline) return 'This deployment is offline. GitHub actions are unavailable.';
   if (!ctx.system.github) return ctx.system.setupLocked ? 'GitHub access is managed externally. See Settings.' :
     'Connect a GitHub App in Settings first.';
-  if (action === 'review' && !(project ? reviewerAvailable(ctx.system, project) :
-      ctx.projects.some(p => p.enabled && reviewerAvailable(ctx.system, p)))) {
-    return 'The configured provider is unavailable. Check the service status in Settings.';
-  }
-  if (project && !project.enabled) return 'Enable this project in its review settings first.';
-  return '';
+  const {paused,available} = reviewTargets(ctx,project);
+  const reasons = [];
+  if (paused) reasons.push(project ? 'Enable this project in its review settings first.' : 'Enable a project in Projects first.');
+  if (action === 'review' && !available) reasons.push('The configured provider is unavailable. Check Settings.');
+  return reasons.join(' ');
 }
 
 function guarded(label, glyph, run, reason, cls = 'primary') {
@@ -410,8 +418,7 @@ function installOrganization(ctx) {
 export function runControl(ctx, project, map = false, cls = 'primary') {
   if (!ctx.projects.length) return connectButton(ctx, cls);
   if (ctx.demo) return null;
-  const disabled = blocked(ctx, map ? 'map' : 'review', project) ||
-    (!ctx.projects.some(p => p.enabled) ? 'Enable a project in Projects first.' : '');
+  const disabled = blocked(ctx, map ? 'map' : 'review', project);
   return guarded(map ? 'Build code map' : 'Run review', map ? 'map' : 'play',
     () => runDialog(ctx, project, map), disabled, cls);
 }

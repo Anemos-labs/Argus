@@ -270,7 +270,7 @@ test('an organization switch, a closed session and a late 401 cannot restore or 
   async function signIn() {
     await page.getByLabel('Console access token').fill('synthetic-token');
     await role(page,'Sign in').click();
-    await heading(page,'Security overview').waitFor();
+    await heading(page,'Review overview').waitFor();
   }
   await start();
   await page.getByLabel('Organization').selectOption('Atlas');
@@ -289,7 +289,7 @@ test('an organization switch, a closed session and a late 401 cannot restore or 
   await heading(page,'Sign in to Argus').waitFor();
   await signIn();
   await finish(page,late401,{status:401,json:{error:'Earlier session expired'}});
-  assert.equal(await heading(page,'Security overview').count(),1);
+  assert.equal(await heading(page,'Review overview').count(),1);
   await navigate(page,'reviews/current');
   expire();
   await compare(page).click();

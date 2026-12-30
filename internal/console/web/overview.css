@@ -1,6 +1,14 @@
-/* The first run contains only real setup actions. Live metrics appear once a
-   project is present. Keep both states in the same dashboard frame. */
+/* Keep setup and the first review in the same frame as the queue. */
 .onboarding,.work-queue {display:grid;grid-template-columns:minmax(0,1.72fr) minmax(365px,1fr);gap:var(--gap)}
+.first-review {container-type:inline-size;display:flex;align-items:center;overflow:hidden;align-self:start;background:radial-gradient(ellipse at right center,color-mix(in srgb,var(--gold) 5%,var(--panel)),var(--panel) 70%)}
+.first-review svg:not(.icon) {width:32%;flex:none;color:var(--gold)}
+.first-copy {padding:clamp(20px,5cqi,38px)}
+.first-copy h2 {font-size:clamp(18px,3.4cqi,24px)}
+.first-copy p {margin-block:8px 20px;max-width:48ch;line-height:1.6;color:var(--muted)}
+@container (max-width:480px) {
+  .first-review svg:not(.icon) {display:none}
+  .first-copy p {font-size:13px;margin-block:6px 14px}
+}
 .onboarding {align-items:start}
 .setup-progress,.delivery-count {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .setup-progress {padding:17px var(--pad);justify-content:space-between;border-bottom:1px solid var(--border)}
@@ -15,9 +23,9 @@
 .step-body {padding-block:23px}
 .steps li+li .step-body {border-top:1px solid var(--rule)}
 .step-index {position:relative;display:grid;place-content:center;width:26px;height:26px;margin-top:21px;border-radius:50%;background:var(--raised);border:1px solid var(--border);color:var(--soft);font:550 12px var(--mono)}
-.steps li:not(:last-child)::before {content:'';position:absolute;top:50px;bottom:-17px;left:12px;border-left:1px dashed #44474f}
-.steps li:first-child .step-index,.steps li.done+li:not(.done) .step-index {border-color:#846737;color:var(--gold);background:var(--gold-bg)}
-.steps li.done .step-index {color:var(--mint);border-color:#285347;background:#172f2b}
+.steps li:not(:last-child)::before {content:'';position:absolute;top:50px;bottom:-17px;left:12px;border-left:1px dashed var(--border)}
+.steps li:first-child .step-index,.steps li.done+li:not(.done) .step-index {border-color:color-mix(in srgb,var(--gold) 80%,var(--border));color:var(--gold);background:var(--gold-bg)}
+.steps li.done .step-index {color:var(--mint);border-color:color-mix(in srgb,var(--mint) 35%,var(--border));background:color-mix(in srgb,var(--mint) 9%,var(--panel))}
 .step-body h2 {font-size:16px;letter-spacing:-.018em;color:var(--text);font-weight:680}
 .step-body p {margin-top:6px;color:var(--muted);font-size:13px;line-height:1.55;max-width:64ch}
 .step-body .actions {margin-top:14px;gap:8px}
@@ -145,7 +153,7 @@
 
 /* The same snapshot powers the fleet overview and the individual run. */
 /* Avoid layout containment above the map's fixed expanded view. */
-.live-board {border-color:#374354}
+.live-board {border-color:var(--border)}
 .live-board>.panel-top {min-height:48px;padding-block:12px;flex-wrap:wrap;gap:7px 14px}
 .live-board>.panel-top .inline {gap:9px}
 .live-board>.panel-top .icon {color:var(--blue)}
@@ -241,3 +249,4 @@
   .pool-status {gap:6px;flex-wrap:wrap}
   .pool-status progress {flex:1 0 100%;order:3}
 }
+.first-copy .disabled-control .explanation {top:auto;bottom:calc(100% + 6px);left:0;right:auto}
