@@ -1,10 +1,12 @@
 import {h,svg,icon,duration,fmt,anchor} from './ui.js';
 import {stageNames,stageReference,stageData} from './stagehistory.js';
 
-const explanations={
-  access:'Argus checks project access and whether this job can start.',
-  fetch:'Argus checks access to the repository, then fetches and verifies the Git revisions.',
-  map:'Argus maps dependencies to find related files and tests.',
+export const explanations={
+  access:'Argus checks whether the job can start.',
+  github:'Argus checks repository access and the selected revision with GitHub.',
+  checkout:'Git fetches and verifies the requested commits in a temporary workspace.',
+  fetch:'Older runs counted GitHub setup and fetching commits together.',
+  map:'Argus follows dependencies to find related files and tests.',
   inventory:'Argus checks the full change list and the project’s requirements before review.',
   search:'Context selection includes looking up related code requested by reviewers. Search replies do not count as reviews.',
   review:'The review stage includes waiting for replies across all passes. Argus checks the evidence before verifying a file.',

@@ -10,6 +10,12 @@ If the project enables [discussion context](briefing.md#resolved-discussions), t
 
 The service fetches the selected Git objects without materializing the pull request tree. It checks the repository against the requested HEAD and reads the comparison from immutable Git objects at the merge base and HEAD. It prepares these inputs in memory before starting the reviewer.
 
+PR reviews fetch the history reachable from the default branch, base and
+PR head. The disposable checkout skips [reflogs](https://git-scm.com/docs/git-reflog)
+for its own temporary references. This avoids looking up a local committer
+identity while updating those references. The commit history, the project's
+[earlier code setting](briefing.md) and your own Git configuration stay unchanged.
+
 | Input | Limit | Handling |
 | --- | --- | --- |
 | Numbered change | 24,000 bytes per pass, plus up to 8 KiB in place of optional excerpts for a complete single-file deletion | All changed text is required. The formatter normally includes up to two surrounding lines. |

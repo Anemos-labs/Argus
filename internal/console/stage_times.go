@@ -16,7 +16,9 @@ type stageTime struct {
 
 func knownStage(name string) bool {
 	switch name {
-	case "access", "fetch", "map", "inventory", "search", "review", "synthesis", "verify", "publish", "finalize":
+	case "access", "github", "checkout", "map", "inventory", "search", "review", "synthesis", "verify", "publish", "finalize":
+		return true
+	case "fetch": // Older runs combined GitHub setup with the Git checkout.
 		return true
 	}
 	return false

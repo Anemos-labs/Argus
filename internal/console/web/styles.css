@@ -289,6 +289,7 @@ body:has(dialog[open]) {overflow:hidden}
   .catalog-actions .button {padding-inline:7px;font-size:12px}
   .catalog-actions .icon {display:none}
 }
+#stage-notice {position:fixed;top:0;left:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #notices {position:fixed;display:grid;justify-items:center;bottom:26px;left:15px;right:15px;pointer-events:none;z-index:40}
 .toast {display:flex;align-items:center;gap:10px;background:var(--raised);border:1px solid var(--control);color:var(--text);font-weight:540;padding:12px 16px;border-radius:10px;box-shadow:var(--shadow)}
 .toast .icon {color:var(--mint)}

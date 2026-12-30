@@ -7,15 +7,22 @@ import (
 	"time"
 )
 
-// Each running check owns one reporter. Read the latest stage periodically
-// so fast passes and many parallel assignments never create a burst of
-// writes. Store no outcomes, credentials, paths or requests in stage events.
+// Each check owns one reporter. Only sustained stage changes reach GitHub.
+// Store no outcomes, credentials, paths or requests in stage events.
 func (rn *Runner) withCheckProgress(ctx context.Context, send func(context.Context, string) error) (func(string), func()) {
 	const initial = "fetch" // Already set when the check was created.
-	var latest atomic.Value
-	latest.Store(initial)
+	const interval = 5 * time.Second
+	type visit struct {
+		name  string
+		since time.Time
+	}
+	var latest atomic.Pointer[visit]
+	start := time.Now()
+	latest.Store(&visit{initial, start})
 	observe := func(name string) {
-		latest.Store(name)
+		if latest.Load().name != name {
+			latest.Store(&visit{name, time.Now()})
+		}
 		rn.stage(name)
 	}
 
@@ -25,15 +32,17 @@ func (rn *Runner) withCheckProgress(ctx context.Context, send func(context.Conte
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
 		previous := initial
-		delay := 15 * time.Second
+		next := start.Add(interval)
 		for sent := 0; sent < 4; {
 			select {
 			case <-ctx.Done():
 				return
 			case <-stop:
 				return
-			case <-time.After(delay):
+			case <-tick.C:
 			}
 			select {
 			case <-stop:
@@ -47,18 +56,31 @@ func (rn *Runner) withCheckProgress(ctx context.Context, send func(context.Conte
 			if ctx.Err() != nil {
 				return
 			}
-			stage := latest.Load().(string)
-			if stage == previous {
+			stage := latest.Load()
+			now := time.Now()
+			if stage.name == previous || now.Before(next) {
+				continue
+			}
+			// Leave room for review and synthesis even when mapping and
+			// planning are slow. Ignore short transitions between passes.
+			minAge := 2 * time.Second
+			if stage.name != "review" && stage.name != "synthesis" {
+				if sent >= 2 {
+					continue
+				}
+				minAge = 6 * time.Second
+			}
+			if now.Sub(stage.since) < minAge {
 				continue
 			}
 			request, cancel := context.WithTimeout(ctx, 2*time.Second)
-			err := send(request, stage)
+			err := send(request, stage.name)
 			cancel()
 			if err != nil {
 				return // Keep remaining requests for publication and finalization.
 			}
-			previous = stage
-			delay = min(2*delay, time.Minute)
+			previous = stage.name
+			next = time.Now().Add(interval)
 			sent++
 		}
 	}()

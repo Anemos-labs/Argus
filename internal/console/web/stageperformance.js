@@ -52,7 +52,8 @@ export function stagePerformance(runs,projects,view) {
   const scale=Math.max(1,...rows.map(r=>Math.max(r.median,r.p95)));
   const content=h('div',{id:'stage-distribution',hidden:!view.stagesOpen},
     h('p','ops-stage-help','Select a stage to see its slowest reviews. Timings include all rounds of recorded, completed PR reviews. ',
-      'P95 is the time by which 95% finished. For fewer than 20 reviews, it’s the longest time.'),
+      'P95 is the time by which 95% finished. For fewer than 20 reviews, it’s the longest time.',
+      rows.some(row=>row.stage==='fetch') && ' Older reviews keep one combined time for GitHub setup and fetching commits.'),
     h('table',{class:'ops-table ops-stages','aria-label':'Completed review stages'},
       h('thead','',h('tr','',
         h('th',{scope:'col'},'Stage'),h('th',{scope:'col'},'Reviews'),

@@ -20,7 +20,20 @@ var objectID = regexp.MustCompile("^[0-9a-f]{40}$")
 // No user config, credential helper, hook, submodule or filter runs here.
 // A repository can supply arbitrary stderr. Never put it in a log or PR.
 func git(ctx context.Context, dir, token string, args ...string) (string, error) {
-	options := []string{"-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "core.symlinks=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "http.followRedirects=false", "-c", "fetch.fsckObjects=true", "-c", "gc.auto=0"}
+	options := []string{
+		"-c", "core.hooksPath=" + os.DevNull,
+		"-c", "core.fsmonitor=false",
+		"-c", "core.symlinks=false",
+		"-c", "protocol.allow=never",
+		"-c", "protocol.https.allow=always",
+		"-c", "http.followRedirects=false",
+		"-c", "fetch.fsckObjects=true",
+		"-c", "gc.auto=0",
+		// No one reuses this job's local ref updates. Logging them can
+		// block on hostname lookup twice to build a committer identity
+		// (fetch and HEAD). The commit graph is unaffected.
+		"-c", "core.logAllRefUpdates=false",
+	}
 	cmd := exec.CommandContext(ctx, "git", append(options, args...)...)
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_NO_REPLACE_OBJECTS=1", "GIT_ATTR_NOSYSTEM=1"}

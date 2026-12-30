@@ -98,6 +98,14 @@ func TestRestrictedObjectsOnlyCheckout(t *testing.T) {
 	if err != nil || head != h.head {
 		t.Fatal("the selected HEAD is unavailable", err)
 	}
+	if shallow, err := git(t.Context(), src, "", "rev-parse", "--is-shallow-repository"); err != nil || shallow != "false" {
+		t.Fatal("PR checkout lost history", err)
+	}
+	for _, ref := range []string{"HEAD", "refs/remotes/argus/pr", "refs/remotes/argus/base", "refs/remotes/argus/trusted"} {
+		if _, err := os.Stat(filepath.Join(src, ".git", "logs", ref)); !os.IsNotExist(err) {
+			t.Fatalf("unnecessary reflog for %s: %v", ref, err)
+		}
+	}
 	d, err := changes.Read(t.Context(), src, fork, head)
 	if err != nil || d.Partial || d.Truncated || !strings.Contains(d.Context, "+2|    return items > 2") {
 		t.Fatal("the object comparison omitted the changed behavior", err)
