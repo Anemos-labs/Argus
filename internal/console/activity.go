@@ -66,7 +66,7 @@ type runActivity struct {
 func newRunActivity(ctx context.Context, cfg review.Config, pr bool, start time.Time) *runActivity {
 	// History retains the original project limit. Display only the
 	// effective live roster for this dispatch.
-	cfg.Team = cfg.PRWorkerLimit()
+	roster := cfg.PRWorkerLimit()
 	deadline := start.Add(cfg.Timeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d.UTC()
@@ -77,7 +77,7 @@ func newRunActivity(ctx context.Context, cfg review.Config, pr bool, start time.
 	case !pr:
 		// Index-only jobs never start model sessions.
 	case cfg.Panel:
-		for i := range cfg.Team {
+		for i := range roster {
 			groups = append(groups, liveGroup{Label: fmt.Sprintf("Reviewer %d", i+1), Expected: 1})
 		}
 		// The coordinator is an additional process, not a reviewer vote.
@@ -86,14 +86,14 @@ func newRunActivity(ctx context.Context, cfg review.Config, pr bool, start time.
 		for i, model := range cfg.Models {
 			expected := 0
 			if !parallel {
-				expected = harness.GroupSize(cfg.Team, len(cfg.Models), i)
+				expected = harness.GroupSize(roster, len(cfg.Models), i)
 			}
 			groups = append(groups, liveGroup{Label: model, Expected: expected})
 		}
 	default:
-		groups = append(groups, liveGroup{Label: "Astra 6.3", Expected: cfg.Team})
+		groups = append(groups, liveGroup{Label: "Astra 6.3", Expected: roster})
 	}
-	return &runActivity{team: cfg.Team, parallel: parallel, view: liveActivity{Stage: "access", Since: start, Deadline: deadline, Groups: groups}}
+	return &runActivity{team: roster, parallel: parallel, view: liveActivity{Stage: "access", Since: start, Deadline: deadline, Groups: groups}}
 }
 
 func (a *runActivity) stage(stage string) {
