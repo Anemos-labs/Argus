@@ -225,3 +225,85 @@ func TestPreviewCapsSampleAndSkipsWithheldContent(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalHistorySuggestsARealTestWithNoSharedSymbols(t *testing.T) {
+	r := newRepo(t)
+	r.write("README.md", "Sample shop")
+	r.save()
+	const source = "src/checkout.ts"
+	const browser = "tests/ui/purchase.cjs"
+	for i := range 5 {
+		r.write(source, fmt.Sprintf("export function CalculateOutstandingBill(){return %d}\n", i))
+		if i != 4 {
+			r.write(browser, fmt.Sprintf("const {test}=require('node:test');test('order',()=>visit('/buy/%d'))\n", i))
+		}
+		r.save()
+	}
+	anchor := r.cmd("rev-parse", "HEAD")
+	r.write(source, "export function CalculateOutstandingBill(){return 6}\n")
+	assertPattern := func(p Report) {
+		t.Helper()
+		if len(p.Tests) != 0 || p.Gaps || p.Map.Tests != 1 || p.Map.Links != 0 || p.Patterns == nil ||
+			len(p.Patterns.Together) != 1 || p.Patterns.Compared != 5 {
+			t.Fatalf("scope %s: %+v", p.Scope, p.Patterns)
+		}
+		got := p.Patterns.Together[0]
+		if got.Shared != 4 || got.File.Path != source || got.File.Edits != 5 || !got.Other.Test || got.Other.Path != browser {
+			t.Fatal(got)
+		}
+		if p.Scope != Scan {
+			if p.Review.Context == nil || len(p.Review.Context.Passes) != 1 {
+				t.Fatal("missing local context")
+			}
+			for _, s := range p.Review.Context.Passes[0].Excerpts {
+				if s.Kind == "test" && s.Path == browser {
+					return
+				}
+			}
+			t.Fatal("current browser test did not make the context preview")
+		}
+	}
+	assertPattern(r.report(Scan))
+	assertPattern(r.report(Tracked))
+	assertPattern(r.report(Unstaged))
+	r.cmd("add", source)
+	assertPattern(r.report(Staged))
+	r.save()
+	report, err := Run(t.Context(), Request{Dir: r.dir, Scope: Base, Ref: anchor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPattern(report)
+	plan := samplePlan(anchor)
+	plan.Findings[0].Path, plan.Findings[0].Line = source, 1
+	report, err = Run(t.Context(), Request{Dir: r.dir, Scope: FollowUp, Plan: plan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPattern(report)
+}
+
+func TestPartialCheckoutOnlyCountsVisibleCommits(t *testing.T) {
+	r := newRepo(t)
+	var commits []string
+	for i := range 7 {
+		r.write("a.js", fmt.Sprintf("const n=%d", i))
+		r.write("b.js", fmt.Sprintf("const k=%d", i))
+		r.save()
+		commits = append(commits, r.cmd("rev-parse", "HEAD"))
+	}
+	if p := r.report(Scan).Patterns; p == nil || p.Compared != 6 {
+		t.Fatal("complete history", p)
+	}
+	// Keep every Git object but give the checkout a shallow boundary.
+	if err := os.WriteFile(filepath.Join(r.dir, ".git", "shallow"), []byte(commits[4]+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if p := r.report(Scan).Patterns; p == nil || p.Compared != 2 || len(p.Together) != 0 || len(p.Often) != 0 {
+		t.Fatal("shallow history", p)
+	}
+	req := Request{Dir: r.dir, Scope: FollowUp, Plan: samplePlan(commits[2])}
+	if _, err := Run(t.Context(), req); !errors.Is(err, errPlanBase) {
+		t.Fatal("plan followed an invisible ancestor", err)
+	}
+}

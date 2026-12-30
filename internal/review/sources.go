@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"slices"
 
 	"github.com/anemos-labs/argus/internal/briefing"
 	"github.com/anemos-labs/argus/internal/changes"
@@ -25,6 +26,7 @@ type ReviewSources struct {
 	Tests                 int    `json:"tests,omitempty"`
 	Docs                  int    `json:"docs,omitempty"`
 	Guidance              int    `json:"guidance,omitempty"`
+	Together              int    `json:"together,omitempty"`
 	Clipped               bool   `json:"clipped,omitempty"`
 	SearchPlans           int    `json:"searchPlans,omitempty"`
 	SearchIssue           string `json:"searchIssue,omitempty"`
@@ -85,6 +87,11 @@ func (r *reviewContext) open(ctx context.Context, src, head string, fixtures []s
 	if m != nil {
 		priority = append(priority, m.TestPaths...)
 		priority = append(priority, m.ImpactedPaths...)
+		if m.Patterns != nil {
+			for _, pair := range m.Patterns.Together {
+				priority = append(priority, pair.Other.Path)
+			}
+		}
 	}
 	lib, err := briefing.OpenLibrary(ctx, src, head, priority, func(name string) bool {
 		return r.excluded[name] || IsFixturePath(fixtures, name)
@@ -106,12 +113,24 @@ func (r *reviewContext) focus(d changes.Diff, m *codemap.Report, limit int) (bri
 	if m == nil {
 		return q, ""
 	}
-	q.Tests = m.TestPaths
+	q.Tests = slices.Clone(m.TestPaths)
 	assigned := make(map[string]bool, len(d.Files))
 	for _, f := range d.Files {
 		assigned[f.Path] = true
 	}
 	filtered := *m
+	filtered.Patterns = nil
+	if m.Patterns != nil {
+		for _, pair := range m.Patterns.Together {
+			p := pair.Other.Path
+			if assigned[pair.File.Path] && !assigned[p] && r.library.Contains(p) {
+				q.Together = append(q.Together, p)
+				if pair.Other.Test {
+					q.Tests = append(q.Tests, p)
+				}
+			}
+		}
+	}
 	filtered.Links = nil
 	for _, link := range m.Links {
 		name := ""
@@ -129,9 +148,12 @@ func (r *reviewContext) focus(d changes.Diff, m *codemap.Report, limit int) (bri
 	return q, assignmentMap(filtered, d, limit)
 }
 
-func (r *reviewContext) record(s briefing.Selection) {
+func (r *reviewContext) record(s briefing.Selection, recurring []string) {
 	r.counts.Clipped = r.counts.Clipped || s.Limited
 	for _, span := range s.Spans {
+		if (span.Kind == "source" || span.Kind == "test") && slices.Contains(recurring, span.Path) {
+			r.counts.Together++
+		}
 		switch span.Kind {
 		case "earlier":
 			r.counts.Earlier++

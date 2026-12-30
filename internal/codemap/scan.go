@@ -13,19 +13,20 @@ import (
 // This keeps a large fan-in cheap to transmit. Never expose Git blob IDs,
 // symbols, source text or excluded paths to the caller.
 type ScanReport struct {
-	Base       string      `json:"base"`
-	Indexed    int         `json:"indexed"`
-	Excluded   int         `json:"excluded"`
-	Skipped    int         `json:"skipped"`
-	Partial    bool        `json:"partial"`
-	Unresolved int         `json:"unresolved"`
-	Tentative  int         `json:"tentative"`
-	ParseGaps  int         `json:"parseGaps"`
-	Links      int         `json:"links"`
-	Tests      int         `json:"tests"`
-	Files      []ScanFile  `json:"files"`
-	Cycles     []ScanCycle `json:"cycles"`
-	Copies     [][]int     `json:"copies"`
+	Base       string          `json:"base"`
+	Indexed    int             `json:"indexed"`
+	Excluded   int             `json:"excluded"`
+	Skipped    int             `json:"skipped"`
+	Partial    bool            `json:"partial"`
+	Unresolved int             `json:"unresolved"`
+	Tentative  int             `json:"tentative"`
+	ParseGaps  int             `json:"parseGaps"`
+	Links      int             `json:"links"`
+	Tests      int             `json:"tests"`
+	Files      []ScanFile      `json:"files"`
+	Cycles     []ScanCycle     `json:"cycles"`
+	Copies     [][]int         `json:"copies"`
+	Patterns   *ChangePatterns `json:"patterns,omitempty"`
 }
 
 // Consumers counts direct dependents other than tests. TestDistance is the
@@ -102,6 +103,13 @@ func scanSnapshot(ctx context.Context, base *snapshot, exclude func(string) bool
 		}
 	}
 	out.Tests = len(tests)
+	out.Patterns = base.Recent.selectPatterns(g.paths, func(p string) (bool, bool) {
+		i, ok := index[p]
+		if !ok {
+			return false, false
+		}
+		return out.Files[i].Test, true
+	}, nil, nil)
 	for _, group := range copies {
 		if len(group) > 1 {
 			out.Copies = append(out.Copies, group)

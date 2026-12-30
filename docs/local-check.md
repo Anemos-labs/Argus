@@ -130,6 +130,11 @@ Missing optional context leaves the review gap exit code unchanged.
   exact copies of at least 256 bytes, removed tests and changes to test reach.
   A surviving subset of an old cycle or copy group stays out of this list.
   Review dynamic loading, aliases and moves manually.
+- **Change history** suggests [files often edited together](repository-scan.md#find-files-that-change-together).
+  For example, `tests/ui/purchase.cjs` may change alongside `src/checkout.ts`
+  even if neither imports the other. Local edits use history up to HEAD.
+  Branch comparisons stop at the merge base. A fix plan uses the reviewed
+  commit. Only eligible paths still present in both scans can be suggested.
 - **Repository scan** reports existing loops, copies and shared files with
   at least three direct callers outside tests and no test within three
   links. See [map coverage](codemap.md#coverage-and-limits). Use
@@ -159,10 +164,12 @@ Treat reports as project data. They include paths and Git IDs.
 | `followUp` | For `--plan`, the reviewed commit and findings in plan order. The `current` line appears only for `unchanged` and `shifted`. Other states are `edited`, `line_removed`, `path_removed` and `unknown`. |
 | `changes`, `tests`, `callers`, `checks` | Paths, routes and local observations. A route marked `previous` comes from the earlier tree. |
 | `map`, `files` | Map coverage and limits. A full scan includes eligible files. Each `callers` index in a file points to a zero-based position in that list. |
+| `patterns` | Optional counts for recent commits compared, broad commits skipped, frequently edited files and pairs. `shared` counts joint edits. `limited` marks a shortened selection. |
 
 The default exit code is 0 for a report. With `check --fail-on-gaps`, code 1
-means an incomplete inventory, binary or withheld work, or filtered working
-paths. Suggestions and human verification reminders remain advisory here.
+means an incomplete inventory, binary or withheld work, a filtered working
+path or an unverifiable line in a fix plan. History hints, test suggestions
+and human verification reminders stay advisory.
 Code 2 means invalid arguments or a failed command.
 
 ## Local data and limits

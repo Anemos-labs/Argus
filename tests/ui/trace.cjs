@@ -510,3 +510,63 @@ test('repository scan limits large result windows, keeps long paths readable and
   assert.deepEqual(await auditLayout(page),[]);
   assert.equal(calls.length,1);
 });
+
+function patternScan() {
+  const r=scanData();
+  const entry=(id,edits)=>({path:r.files[id].path,edits,test:r.files[id].test});
+  const page=entry(7,6),test=entry(6,7),orders=entry(3,5);
+  return {...r,patterns:{compared:18,broad:2,often:[test,page,orders],together:[
+    {file:page,other:test,shared:5},{file:page,other:orders,shared:4}]}};
+}
+
+test('change history adds a file to the plan without inventing an import or counting a test twice',async t=>{
+  const {page,calls}=await session(t,{state:scanState(),respond:()=>({json:patternScan()})});
+  await navigate(page,'scan/p1');
+  await role(page,'Often edited').click();
+  const frequent=page.locator('.scan-history');
+  assert.equal(await frequent.count(),3);
+  assert.match(await frequent.first().innerText(),/7 edits/);
+  await page.getByRole('region',{name:'Scan results'}).getByText(/Compared 18 recent commits. Skipped 2/).waitFor();
+  await page.getByRole('searchbox').fill('CHECKout');
+  assert.equal(await frequent.count(),1);
+  await selectScan(page,'web/checkout.ts').press('Space');
+  await role(page,'Change plan').click();
+  const hints=page.getByRole('region',{name:'Related edits'});
+  await hints.waitFor();
+  assert.equal(await page.locator('.scan-affected').count(),0);
+  assert.match(await hints.innerText(),/Changed in 5 of 6 edits/);
+  const plan=await downloadJSON(page,'Download plan');
+  assert.deepEqual(plan.candidateTests,[]);
+  assert.deepEqual(plan.dependentFiles,[]);
+  assert.deepEqual(plan.historySuggestions,[
+    {path:'tests/order.test.ts',selected:'web/checkout.ts',test:true,shared:5,edits:6},
+    {path:'lib/orders.ts',selected:'web/checkout.ts',test:false,shared:4,edits:6}]);
+  await page.getByLabel('Show',{exact:true}).selectOption('tests');
+  assert.equal(await hints.locator('button').count(),1);
+  await page.getByLabel('Show',{exact:true}).selectOption('all');
+  await page.evaluate(axe.source);
+  for (const width of [320,900,1360]) {
+    await page.setViewportSize({width,height:800});
+    assert.deepEqual(await auditLayout(page),[]);
+  }
+  await role(page,'Add to plan lib/orders.ts').press('Enter');
+  assert.ok(await role(page,'Remove lib/orders.ts').evaluate(e=>e===document.activeElement));
+  await hints.waitFor({state:'hidden'});
+  const updated=await downloadJSON(page,'Download plan');
+  assert.equal(updated.historySuggestions,undefined);
+  assert.deepEqual(updated.candidateTests,[['tests/order.test.ts','lib/orders.ts']]);
+  assert.equal(calls.length,1);
+});
+
+test('change history rejects stale file metadata without losing the saved graph',async t=>{
+  const report=patternScan();
+  report.patterns.together[0].other={path:'unlisted.ts',edits:7};
+  const {page}=await session(t,{state:scanState(),respond:()=>({json:report})});
+  await navigate(page,'scan/p1');
+  await role(page,'All files').waitFor();
+  assert.equal(await role(page,'Often edited').count(),0);
+  await selectScan(page,'web/checkout.ts').click();
+  await role(page,'View plan').click();
+  assert.equal(await page.getByText(/unlisted.ts/).count(),0);
+  assert.equal((await downloadJSON(page,'Download plan')).historySuggestions,undefined);
+});

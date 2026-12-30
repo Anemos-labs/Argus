@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/localcheck"
 )
 
@@ -136,5 +137,23 @@ func TestTextLimitsKeepFullCounts(t *testing.T) {
 	text := render(p)
 	if strings.Count(text, "Check this.") != 8 || !strings.Contains(text, "+ 2 more in --json") || !strings.Contains(text, "mapping was incomplete") || !strings.Contains(text, "… +1") {
 		t.Fatal(text)
+	}
+}
+
+func TestHistoryTextDoesNotAddStaticTests(t *testing.T) {
+	f := codemap.EditedPath{Path: "cart.ts", Edits: 6}
+	o := codemap.EditedPath{Path: "tests/order.cjs", Test: true, Edits: 5}
+	p := localcheck.Report{Scope: localcheck.Scan, Head: strings.Repeat("a", 40), Map: &localcheck.MapStats{Files: 2, Tests: 1},
+		Patterns: &codemap.ChangePatterns{Compared: 10, Broad: 2, Often: []codemap.EditedPath{f, o},
+			Together: []codemap.EditedPair{{File: f, Other: o, Shared: 4}}}}
+	text := render(p)
+	for _, part := range []string{"10 recent commits compared", "2 broad changes skipped", "Frequently edited",
+		"Consider running tests/order.cjs", "4 of 6 edits to cart.ts", "0 links"} {
+		if !strings.Contains(text, part) {
+			t.Fatal(text)
+		}
+	}
+	if len(p.Tests) > 0 {
+		t.Fatal("static suggestions include historical test")
 	}
 }

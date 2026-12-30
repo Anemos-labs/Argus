@@ -11,11 +11,12 @@ func candidateTest(p string, f *file) bool {
 	if f == nil {
 		return false
 	}
-	if f.Test {
+	kind := parserKind(p)
+	if f.Test && kind != "JavaScript" && kind != "TypeScript" {
 		return true
 	}
 	name := path.Base(p)
-	switch parserKind(p) {
+	switch kind {
 	case "Go":
 		return strings.HasSuffix(name, "_test.go")
 	case "Python":
@@ -25,7 +26,15 @@ func candidateTest(p string, f *file) bool {
 		if strings.HasSuffix(stem, ".d") {
 			return false
 		}
-		return strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec") || strings.Contains("/"+p, "/__tests__/")
+		if strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec") || strings.Contains("/"+p, "/__tests__/") {
+			return true
+		}
+		// Projects can pass explicit names to a runner. A generic helper
+		// under tests/ or a tool that imports a runner is weak evidence on
+		// its own, so require both a test location and a runner import.
+		dir := "/" + path.Dir(p) + "/"
+		return f.Test && (strings.Contains(dir, "/test/") || strings.Contains(dir, "/tests/") || strings.Contains(dir, "/e2e/") ||
+			stem == "test" || strings.HasPrefix(stem, "test-") || strings.HasSuffix(stem, "-test") || strings.HasSuffix(stem, "_test"))
 	case "Java":
 		if strings.Contains("/"+p, "/src/main/") {
 			return false

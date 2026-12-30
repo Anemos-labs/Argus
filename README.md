@@ -24,7 +24,7 @@ Run `go install ./cmd/argus` from this checkout. Then run any of these commands 
 | Check exactly what you staged | `argus check --staged` |
 | Review committed changes since branching from main | `argus check --base main` |
 | [Recheck findings](docs/local-check.md#follow-up-on-review-findings) after a fix | `argus check --plan plan.json` |
-| Find import loops, identical files and missing test links across HEAD | `argus scan` |
+| Find import loops, copies, missing test links and [files often edited together](docs/repository-scan.md#find-files-that-change-together) | `argus scan` |
 
 The [local checks](docs/local-check.md) use Git and static analysis. They skip untracked files, run no tests and send nothing to a model. A test link tells you where to look. Keep running your test suite.
 

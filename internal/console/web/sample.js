@@ -13,7 +13,9 @@ export function sample() {
   };
   function snapshot(head,changed) {
     const impacted=[paths[1],paths[3],paths[5]].filter(path=>!changed.includes(path));
-    return {...map,head,head_parsed:changed.length,changed:changed.length,impacted:impacted.length,
+    const patterns=changed.length===1 ? {compared:36,broad:1,together:[{
+      file:{path:changed[0],edits:10},other:{path:paths[5],test:true,edits:11},shared:7}]} : undefined;
+    return {...map,head,patterns,head_parsed:changed.length,changed:changed.length,impacted:impacted.length,
       changed_paths:changed,test_paths:[paths[5]],impacted_paths:impacted};
   }
   const memory = (id,text,path,status,org = false) => ({
@@ -92,7 +94,7 @@ export function sample() {
       finishedAt:i < 2 ? null : since(minutes-8-i%12), head, base:map.base, feedback,
       depth:p.depth, team:p.team, findings, posted:findings.length,
       map:number ? snapshot(head,changed) : map,
-      sources:reviewed ? {searchable:8,changed:changed.length,source:3,tests:changed.length===1?1:0} : undefined,
+      sources:reviewed ? {searchable:8,changed:changed.length,source:3,tests:changed.length===1?1:0,together:changed.length===1?1:0} : undefined,
       coverage:reviewed ? {paths:changed.length,verified:changed.length,planned:1,started:1,completed:1} : undefined,
       teams:reviewed ? [{model:'Example model',focus:'Code behavior',requested:p.team,responded:p.team,
         usable:p.team,nominated:findings.length,corroborated:findings.length,inputTokens:23211,outputTokens:4238}] : [],
@@ -134,5 +136,9 @@ export function sampleScan(base) {
   ].map(([path,dependencies,callers,testDistance],i)=>({
     path,dependencies,callers,testDistance,consumers:callers.filter(id=>id!==5).length,test:i===5,bytes:1200+i*101
   }));
-  return {base,files,indexed:9,excluded:1,links:9,tests:1,skipped:0,unresolved:0,partial:false,cycles:[],copies:[]};
+  const path=(id,edits)=>({path:files[id].path,edits,test:files[id].test});
+  const tests=path(5,11),service=path(4,10),pricing=path(3,10),receipt=path(7,6);
+  const patterns={compared:36,broad:1,often:[tests,service,pricing,receipt],together:[
+    {file:pricing,other:tests,shared:7},{file:service,other:tests,shared:7},{file:pricing,other:receipt,shared:5}]};
+  return {base,files,indexed:9,excluded:1,links:9,tests:1,skipped:0,unresolved:0,partial:false,cycles:[],copies:[],patterns};
 }

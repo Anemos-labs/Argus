@@ -17,6 +17,7 @@ type Focus struct {
 	Changed   []string // admitted edits across all passes, including this assignment
 	Neighbors []string
 	Tests     []string
+	Together  []string // current paths often edited with an assigned file
 }
 
 func category(name string, test bool) string {
@@ -119,12 +120,17 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 			}
 		}
 		neighbor := slices.Contains(focus.Neighbors, f.name)
-		if !neighbor && best < 180 {
+		recurring := slices.Contains(focus.Together, f.name)
+		if !neighbor && !recurring && best < 180 {
 			continue
 		}
 		score += best
 		if neighbor {
 			score += 160
+		} else if recurring {
+			// Give a current test or caller with no matching symbols a
+			// chance after stronger matches and direct dependencies.
+			score += 80
 		}
 		k := category(f.name, slices.Contains(focus.Tests, f.name))
 		group[k] = append(group[k], candidate{location{f: f, offset: offset, kind: k}, score})

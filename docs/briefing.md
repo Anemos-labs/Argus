@@ -11,6 +11,22 @@ For example, changing a discount inside `CalculatePrice` can bring in a checkout
 - Names near edits and removed lines guide the search. Related files, tests and documentation share the remaining space with surrounding code. Matches are ordered by local evidence, frequency and dependency hints. Source is untrusted. Excerpts cannot authorize findings outside the assigned changes.
 - **Supporting context** shows counts for the prepared input. Older runs without this measurement have no breakdown. The search data and excerpts stay out of the catalog, GitHub report and project memory.
 
+### Files often edited together
+
+When the PR starts at the tip of its target branch, Argus can use
+[recent edit counts](repository-scan.md#find-files-that-change-together)
+to rank current files. For example, a browser test may exercise a checkout
+page without importing the page or mentioning a single function name.
+Repeated edits together can bring that test into the same review pass.
+
+Direct links get a stronger boost. The usual path, content and size checks
+still apply. The provider receives selected lines from the current revision.
+This ranking never sends an old file, commit message or edit count.
+The separate [earlier versions](#earlier-versions) setting controls older code.
+**Supporting context** counts matching excerpts within the existing source
+and test totals. Expanding **Often changed together** shows the candidate
+pairs, including ones that may have missed the excerpt budget.
+
 ## Project guidance
 
 For a change to `shop/cart/price.ts`, put the expected rounding behavior in
