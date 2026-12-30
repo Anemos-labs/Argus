@@ -305,6 +305,8 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 	if len(passes) == 0 {
 		return nil, nil
 	}
+	cfg.live.scope(diff, passes)
+	defer cfg.live.publish(out)
 	limit := len(passes)
 	if len(cfg.Models) == 0 {
 		limit = 1
@@ -353,6 +355,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 		part := *out
 		part.Teams = nil
 		rep, stats, err := run(ctx, cfg, src, dir, base, out.Head, "", &part, &passes[i])
+		cfg.live.publish(out)
 		out.InputTokens += stats.InputTokens
 		out.OutputTokens += stats.OutputTokens
 		out.Workers += stats.Workers

@@ -1,0 +1,134 @@
+package review
+
+import (
+	"context"
+
+	"github.com/anemos-labs/argus/internal/briefing"
+	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/codemap"
+)
+
+// ReviewSources measures what Argus assembled. Only aggregate counts are
+// retained. An excerpt is neither proof of model attention nor coverage.
+type ReviewSources struct {
+	Searchable int  `json:"searchable"`
+	Limited    bool `json:"limited,omitempty"`
+	Changed    int  `json:"changed,omitempty"`
+	Source     int  `json:"source,omitempty"`
+	Tests      int  `json:"tests,omitempty"`
+	Docs       int  `json:"docs,omitempty"`
+	Clipped    bool `json:"clipped,omitempty"`
+}
+
+type reviewContext struct {
+	notes    string
+	priority []string
+	excluded map[string]bool
+	library  *briefing.Library
+	head     string
+	counts   ReviewSources
+}
+
+func (r *reviewContext) scope(diff changes.Diff, passes []changes.Diff) {
+	// Start with every changed path excluded. Only fully admitted changes
+	// may supply optional source, even for an entirely different pass.
+	r.excluded = make(map[string]bool, len(diff.Files))
+	for _, f := range diff.Files {
+		r.excluded[f.Path] = true
+	}
+	for _, d := range passes {
+		if !d.OmitExcerpts && len(d.Context) <= maxEvidenceDiff {
+			for _, f := range d.Files {
+				delete(r.excluded, f.Path)
+				r.priority = append(r.priority, f.Path)
+			}
+		}
+	}
+}
+
+func (r *reviewContext) open(ctx context.Context, src, head string, fixtures []string, m *codemap.Report) error {
+	if r.library != nil {
+		if head != r.head {
+			return ErrEvidenceData
+		}
+		return ctx.Err()
+	}
+	priority := r.priority
+	if m != nil {
+		priority = append(priority, m.TestPaths...)
+		priority = append(priority, m.ImpactedPaths...)
+	}
+	lib, err := briefing.OpenLibrary(ctx, src, head, priority, func(name string) bool {
+		if r.excluded[name] {
+			return true
+		}
+		for _, pattern := range fixtures {
+			if matchesFixture(pattern, name) {
+				return true
+			}
+		}
+		return false
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return ErrEvidenceData
+	}
+	r.library, r.head = lib, head
+	r.counts.Searchable = lib.Len()
+	r.counts.Limited = lib.Limited()
+	return nil
+}
+
+func (r *reviewContext) focus(d changes.Diff, m *codemap.Report, limit int) (briefing.Focus, string) {
+	q := briefing.Focus{Patch: d}
+	if m == nil {
+		return q, ""
+	}
+	q.Tests = m.TestPaths
+	assigned := make(map[string]bool, len(d.Files))
+	for _, f := range d.Files {
+		assigned[f.Path] = true
+	}
+	filtered := *m
+	filtered.Links = nil
+	for _, link := range m.Links {
+		name := ""
+		if assigned[link.From] {
+			name = link.To
+		} else if assigned[link.To] {
+			name = link.From
+		}
+		if name == "" || !r.library.Contains(name) {
+			continue
+		}
+		q.Neighbors = append(q.Neighbors, name)
+		filtered.Links = append(filtered.Links, link)
+	}
+	return q, assignmentMap(filtered, d, limit)
+}
+
+func (r *reviewContext) record(s briefing.Selection) {
+	r.counts.Clipped = r.counts.Clipped || s.Limited
+	for _, span := range s.Spans {
+		switch span.Kind {
+		case "changed":
+			r.counts.Changed++
+		case "source":
+			r.counts.Source++
+		case "test":
+			r.counts.Tests++
+		case "docs":
+			r.counts.Docs++
+		}
+	}
+}
+
+// Publish a fresh value so an in-flight console snapshot remains immutable.
+func (r *reviewContext) publish(out *Outcome) {
+	if r.library != nil && out != nil {
+		counts := r.counts
+		out.Sources = &counts
+	}
+}
