@@ -39,8 +39,8 @@ test('current PRs keep active jobs and maps, history keeps older results without
   assert.equal(await role(page,'Current').getAttribute('aria-pressed'),'true');
   assert.deepEqual(await ids(page),['latest','unconfirmed','other','queued','map','active','failed']);
   await row(page,'unconfirmed').getByText('PR status unknown').waitFor();
-  for (const id of ['queued','active','map']) assert.equal(await row(page,id).locator('td').nth(2).innerText(),'—');
-  for (const id of ['latest','failed']) assert.equal(await row(page,id).locator('td').nth(2).innerText(),'0');
+  for (const id of ['queued','active','map','failed']) assert.equal(await row(page,id).locator('td').nth(2).innerText(),'—');
+  assert.equal(await row(page,'latest').locator('td').nth(2).innerText(),'0');
   for (const id of ['queued','active']) assert.equal(await remove(row(page,id)).count(),0);
   await role(page,'All history').click();
   assert.equal(new URL(page.url()).hash,'#/reviews?scope=all');
@@ -390,4 +390,38 @@ test('clearing the last rating removes its filter and preserves a separate searc
   assert.equal(await visible.count(),2);
   assert.equal(calls.length,1);
   assert.equal(calls[0].data.index,1);
+});
+
+test('the report separates execution from the check, and jumps to the evidence for this revision', async t => {
+  const state=outcomeHistory();
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'reviews/review');
+  const summary=page.getByRole('region',{name:'Review outcome'});
+  await heading(summary,'Merge check failed').waitFor();
+  assert.equal(await page.locator('.heading .badge.green').count(),0);
+  assert.ok(await page.locator('#saved-findings').evaluate(el=>el.getBoundingClientRect().top<innerHeight));
+  await role(summary,'1 unmet rule').click();
+  assert.equal(await page.evaluate(()=>document.activeElement.querySelector('h2').textContent),'Safeguard failures');
+  assert.equal(new URL(page.url()).hash,'#/reviews/review');
+  await navigate(page,'reviews/old');
+  await heading(summary,'Earlier review').waitFor();
+  await link(summary,'View latest review').click();
+  await heading(summary,'Merge check failed').waitFor();
+  assert.deepEqual(calls,[]);
+});
+
+test('a failed review without findings is not counted as a clean result and local list search survives return',async t=>{
+  const state=outcomeHistory();
+  Object.assign(state.runs[0],{status:'failed',findings:[],policyFailures:[],gateConclusion:'',feedback:[]});
+  const {page}=await session(t,{state});
+  await navigate(page,'reviews');
+  await page.getByLabel('Search runs').fill('merchant');
+  const row=page.locator('tbody tr').first();
+  assert.equal(await row.locator('td').nth(2).innerText(),'—');
+  await row.locator('a.row-link').click();
+  await heading(page,'Review failed').waitFor();
+  await link(page,'All runs').click();
+  assert.equal(await page.getByLabel('Search runs').inputValue(),'merchant');
+  assert.equal(await page.evaluate(()=>document.activeElement.hash),'#/reviews/review');
+  assert.equal(page.url().includes('merchant'),false);
 });

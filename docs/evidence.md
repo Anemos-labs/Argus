@@ -30,7 +30,7 @@ The HEAD map cannot show an implementation that the PR deletes. A batch can ther
 
 If a single deleted file receives invalid responses and no report, a batch may retry that path once. This uses the same evidence, budget, deadline and voting rules. An explicit abstention or a retained report cannot trigger this retry. The dashboard distinguishes deletion retries from split batches and counts the resulting verified pass once.
 
-The local **Review teams** section can show locations for unconfirmed concerns. It records up to 100 validated file and line references, severity and confirmation counts, without saving the proposed text or code. These locations are excluded from the GitHub report.
+Open **Unconfirmed locations** in a local review to inspect up to 100 validated file and line references, their severity and confirmation counts. Links point to the reviewed revision. Argus omits the proposed text and code and keeps these locations out of the GitHub report. Older reviews may show only a count.
 
 Heimdallm uses the remaining project dollar budget across sequential passes. All passes share the original job deadline. Each Astra pass uses subscription quota. A single pass is the default. In **Confirm review**, set **Maximum review passes** and refresh the preview to approve additional Astra passes for that revision. The automatic Astra workflow retains a single pass. A fresh run starts from the beginning.
 

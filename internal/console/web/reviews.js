@@ -1,11 +1,12 @@
 import {h, svg, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table,
   muted, hash, capitalize, date, relative, fmt, duration, formDialog, modal} from './ui.js';
 import {runControl, runDialog, reviewerAvailable, modelList, reviewNotice} from './projects.js';
-import {findingFilters, findingLevel, severity} from './findings.js';
 import {findingActions} from './feedback.js';
+import {findingFilters, findingLevel, severity} from './findings.js';
+import {discussionStatus, reviewOutcome} from './outcome.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
-import {reviewSafety, pendingSupply, finishedWithGaps, coverageOmissions} from './revision.js';
+import {reviewSafety, replacementReport, pendingSupply, finishedWithGaps, coverageOmissions} from './revision.js';
 import {latestReviews, queueNavigation} from './triage.js';
 import {replacementPasses, runProgress} from './live.js';
 
@@ -133,7 +134,10 @@ function rememberList(ctx,run,links) {
 }
 
 function runBadge(run) {
-  return finishedWithGaps(run) ? badge('Partial coverage','amber') : state(run.status);
+  // Completion only describes execution. Reserve green for a passing check.
+  if (finishedWithGaps(run)) return badge('Partial coverage','amber');
+  if (run.number>0 && run.status==='completed') return badge('Completed','neutral');
+  return state(run.status);
 }
 
 function runState(run) {
@@ -141,6 +145,9 @@ function runState(run) {
   const label = {success:'Check passed', failure:'Check failed', action_required:'Action required', cancelled:'Check canceled'};
   const check = pendingSupply(run) ? 'Supply verification' : label[run.gateConclusion] ||
     (run.policyFailures?.length ? 'Safeguard failed' : '');
+  if (check && needsAttention(run) && run.status==='completed') {
+    return h('div','run-state',badge(check,run.gateConclusion==='failure'?'red':'amber'),muted('Completed'));
+  }
   return h('div', 'run-state', runBadge(run), check && h('small', needsAttention(run) ? 'red' :
     run.gateConclusion === 'success' ? 'green' : 'muted', check));
 }
@@ -161,7 +168,8 @@ export function reviewTable(runs,ctx,latest = ctx?.system.pullStatus === true ? 
             run.head && h('span', 'inline', icon('commit', 13), hash(run.head)),pullLabel(run,latest)))),
       runState(run),
       !run.number || running(run) ? muted('—') :
-        worst ? badge(fmt(findings.length) + ' · ' + capitalize(worst),tone[worst],false) : muted('0'),
+        worst ? badge(fmt(findings.length) + ' · ' + capitalize(worst),tone[worst],false) :
+          muted(run.status==='completed' ? '0' : '—'),
       runDuration(run), relative(run.createdAt),
       canDelete(ctx,run) ? h('div','run-actions',deleteButton(ctx,run),view) : view
     ];
@@ -169,16 +177,33 @@ export function reviewTable(runs,ctx,latest = ctx?.system.pullStatus === true ? 
   return table(['Run', 'Status', 'Findings', 'Duration', 'Requested', ''], rows, 'runs-table');
 }
 
+// A concern is a location, never a confirmed finding or a discussion.
+// Its file and line refer to the exact head checked by this run.
+function unconfirmedLocations(run,url) {
+  if (!(run.unresolved>0)) return null;
+  const rows=run.unconfirmed || [];
+  function location({path,line}) {
+    const text=h('code','',path+':'+line);
+    if (!url || !/^[a-f0-9]{40}([a-f0-9]{24})?$/i.test(run.head) || typeof path!=='string' ||
+        !Number.isSafeInteger(line) || line<1 || path.split('/').some(part=>!part || part==='.' || part==='..')) return text;
+    const encoded=path.split('/').map(encodeURIComponent).join('/');
+    return h('a',{class:'text-link',target:'_blank',rel:'noopener noreferrer',
+      href:'https://github.com/'+run.repo+'/blob/'+run.head+'/'+encoded+'#L'+line},text,icon('external',13));
+  }
+  return h('details',{class:'panel discussion-details unconfirmed',open:run.gateConclusion==='action_required' && !pendingSupply(run)},
+    h('summary','',rows.length?'Unconfirmed locations · '+fmt(rows.length)+' shown':'Unconfirmed concerns · '+fmt(run.unresolved)),
+    h('p','panel-copy','Reviewers lacked independent agreement. These are separate from GitHub discussions. ',
+      rows.length ? 'Check the cited lines in the reviewed revision.' : 'No locations were retained. Check the full diff for this revision.',
+      rows.length>0 && rows.length<run.unresolved && ' Some locations were omitted.'),
+    rows.length>0 && h('ul',{class:'revision-categories','aria-label':'Unconfirmed locations'},
+      rows.map(item=>h('li','',location(item),
+        h('span','',capitalize(item.severity)+' · '+fmt(item.confirms)+(item.confirms===1?' confirmation':' confirmations'))))));
+}
+
 function teams(run) {
   const rows = run.teams || [];
   if (!rows.length) return null;
-  return panel('Review teams', run.unresolved > 0 ? badge(fmt(run.unresolved) + ' unresolved','amber') : null,
-    run.unconfirmed?.length > 0 && h('details','discussion-details',
-      h('summary','','Unconfirmed locations · '+fmt(run.unconfirmed.length)+' shown'),
-      h('p','panel-copy','These concerns lack independent agreement. Check the cited lines in the reviewed revision.'),
-      h('ul',{class:'revision-categories','aria-label':'Unconfirmed locations'},
-        run.unconfirmed.map(item=>h('li','',h('code','',item.path+':'+item.line),
-          h('span','',capitalize(item.severity)+' · '+fmt(item.confirms)+(item.confirms===1?' confirmation':' confirmations')))))),
+  return panel('Review teams', run.unresolved > 0 ? badge(fmt(run.unresolved) + ' unconfirmed','amber') : null,
     table(['Model and focus','Requested','Responded','Usable','Nominated','Corroborated','Input tokens','Response tokens','Cost'],
       rows.map(team => [
         h('div', 'stack', h('code','',team.model), h('small','',team.focus)),
@@ -349,9 +374,7 @@ function discussionRequirements(run,url) {
   const gate=run.discussionGate;
   if (!gate) return null;
   const {total,open,missingReasons}=gate;
-  const unavailable=gate.unavailable || ![total,open,missingReasons].every(validCount) ||
-    open>total || missingReasons>total;
-  const blocked=unavailable || open>0 || missingReasons>0;
+  const {unavailable,blocked}=discussionStatus(gate);
   return h('section',{class:'panel stack','aria-label':'PR discussion requirements'},
     h('div','inline',h('h2','','PR discussion requirements'),badge(blocked?'Blocked':'Passed',blocked?'red':'green')),
     h('p','panel-copy',unavailable ?
@@ -632,11 +655,11 @@ export function reviewDetail(ctx, id) {
   const usageCount = n => active && !n ? '—' : fmt(n);
   const item = (name, value) => h('div', 'setting', h('dt', '', name), h('dd', '', value));
   const message=run.message && !(active && run.coverage?.parallel) && note(run.message, run.status === 'failed' ? 'red' : run.status === 'partial' ? 'amber' : 'blue');
-  const details=[
-    h('div', 'split',
+  const details=h('div', 'split',
       panel('Run details', null, h('dl', 'settings-list',
         item('Trigger', run.reason || '—'), item('Started', date(run.startedAt)), item('Finished', date(run.finishedAt)),
-        item('Duration', runDuration(run)), run.number > 0 && item('Review policy', (run.panel ? 'Independent panel' : capitalize(run.depth)) + ' · ' + run.team + ' agents'))),
+        item('Duration', runDuration(run)), run.number > 0 && item('Review policy', (run.panel ? 'Independent panel' : capitalize(run.depth)) +
+          (run.team>0 ? ' · ' + fmt(run.team) + ' workers' : '')))),
       panel('Code context', run.map && anchor('map/' + encodeURIComponent('run:' + run.id), 'Explore map', 'text-link'),
         h('dl', 'settings-list', run.baseRef && item('Base branch', h('bdi','',run.baseRef)),
           item('Base', hash(run.base || run.map?.base)), item('Head', hash(run.head || run.map?.head)),
@@ -645,17 +668,15 @@ export function reviewDetail(ctx, id) {
           item(run.number ? 'Base files' : 'Indexed files', fmt(run.map?.files)),
           run.map?.pr_index && item(run.map.pr_index.overlay ? 'Base with PR changes' : 'PR head index',
             fmt(run.map.pr_index.files)+' files · '+fmt(run.map.pr_index.edges)+' links'),
-          run.number > 0 && item('Changed files', fmt(run.map?.changed)), run.number > 0 && item('Impacted files', fmt(run.map?.impacted))))),
-  ];
-  const safeguards=[
-    run.gateConclusion && panel('Merge check', badge(capitalize(run.gateConclusion.replaceAll('_', ' ')),
+          run.number > 0 && item('Changed files', fmt(run.map?.changed)), run.number > 0 && item('Impacted files', fmt(run.map?.impacted)))));
+  const check=run.gateConclusion && panel('Merge check', badge(capitalize(run.gateConclusion.replaceAll('_', ' ')),
       run.gateConclusion === 'success' ? 'green' : run.gateConclusion === 'failure' ? 'red' : 'amber'),
-      h('p', 'panel-copy', 'GitHub enforces this result only when Argus / review is required by branch rules.')),
-    run.number > 0 && reviewSafety(ctx,run),
-    run.policyFailures?.length > 0 && panel('Safeguard failures', badge(fmt(run.policyFailures.length),'red'),
+      h('p', 'panel-copy', 'GitHub enforces this result only when Argus / review is required by branch rules.'));
+  const replacement=replacementReport(ctx.runs,run);
+  const safety=run.number > 0 && reviewSafety(ctx,run,replacement);
+  const rules=run.policyFailures?.length > 0 && panel('Safeguard failures', badge(fmt(run.policyFailures.length),'red'),
       h('ul', 'findings', run.policyFailures.map(rule => h('li','', icon('warning'),
-        h('div', 'stack', h('strong','', rule.name), h('code','',rule.path), h('p','',rule.reason)))))),
-  ];
+        h('div', 'stack', h('strong','', rule.name), h('code','',rule.path), h('p','',rule.reason))))));
   const usage=[
     run.number > 0 && h('div', 'split',
       panel('Sleipnir usage', active && muted(priorUsage ? 'Earlier passes' : 'Pending'), h('dl', 'settings-list',
@@ -686,15 +707,25 @@ export function reviewDetail(ctx, id) {
         filter.empty
       ] :
         waiting ? h('p','panel-copy','Awaiting review results.') :
-        empty('shield', 'No findings recorded', run.status === 'completed' ? 'This run returned no findings.' :
+        empty('shield', 'No findings recorded', run.unresolved>0 ? 'Check the unconfirmed concerns separately.' :
+          run.status === 'completed' ? 'This run returned no findings.' :
           'An unfinished review cannot establish that a pull request is clear.'));
-  // When discussions are live, make the work list reachable without
-  // paging through worker statistics. Keep the merge decision visible.
-  const sections=discussions.entries.size ? [
-    h('details','panel discussion-details',
-      h('summary','', 'Review details, code context and usage'),message,details,usage),
-    safeguards,findingList
-  ] : [message,details,safeguards,usage,findingList];
+  const concerns=!active && run.number>0 && unconfirmedLocations(run,url);
+  const coverage=reviewProgressSummary(run);
+  const omissions=!active && coverageOmissions(run);
+  const gate=run.number>0 && discussionRequirements(run,url);
+  const delivery=run.number>0 && reportDelivery(ctx,run,discussions,filter.jump);
+  const newer = !active && run.number>0 && !closedPR(run) &&
+    (current.find(({run:item})=>item.id!==run.id && item.repo===run.repo &&
+      item.projectId===run.projectId && item.number===run.number)?.run || replacement);
+  const disclosure = discussions.entries.size>0 && h('details','panel discussion-details',
+    h('summary','', 'Review details, code context and usage'),details,usage);
+  const outcome = !active && run.number>0 && reviewOutcome(run,newer,{
+    findings:findingList, concerns, rules, safety, gate,
+    coverage:omissions || (run.coverage?.parallel && coverage), details:disclosure || details
+  });
+  const sections = !outcome ? [coverage,omissions,gate,delivery,message,details,check,safety,rules,usage,findingList] :
+    [outcome,message,delivery,concerns,findingList,rules,gate,safety,check,coverage,omissions,disclosure || [details,usage]];
   return [
     back,
     heading(run.repo + ' ' + runName(run), h('span', 'inline', runBadge(run), pullLabel(run,latest), 'Requested ' + date(run.createdAt)),
@@ -705,10 +736,6 @@ export function reviewDetail(ctx, id) {
       !running(run) && canRerun && button(run.number ? 'Run again' : 'Rebuild map',
         () => runDialog(ctx, project, !run.number, run.number, {head:run.head,base:run.base,baseRef:run.baseRef}), 'refresh', 'primary')),
     runProgress(ctx,run),
-    reviewProgressSummary(run),
-    !active && coverageOmissions(run),
-    run.number>0 && discussionRequirements(run,url),
-    run.number>0 && reportDelivery(ctx,run,discussions,filter.jump),
     sections
   ];
 }

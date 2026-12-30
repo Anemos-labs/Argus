@@ -2,6 +2,7 @@ package console
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
 )
 
@@ -24,6 +25,10 @@ func TestBatchDiagnosticHistory(t *testing.T) {
 		db.finish(status, result, "")
 	}
 	dir := t.TempDir()
+	// Match the service's state directory even under a group-writable umask.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.save(dir); err != nil {
 		t.Fatal(err)
 	}
