@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"path"
 	"slices"
 	"strings"
 )
@@ -71,6 +72,20 @@ func (g git) localScan(ctx context.Context, rev string, old *snapshot) (*snapsho
 	}
 	snap := &snapshot{Base: rev, Files: index.files, Skipped: index.skipped, resolved: graph}
 	report, err := scanSnapshot(ctx, snap, nil)
+	r := resolver{files: index.files}
+	for i := range report.Files {
+		f := &report.Files[i]
+		f.SourceLines = index.files[f.Path].lines
+		if path.Ext(f.Path) != ".go" {
+			continue
+		}
+		mod := r.ancestor(f.Path, "go.mod")
+		if mod != "" && index.files[mod].Name != "" {
+			// Go profiles use the import path relative to the nearest module.
+			dir, _ := path.Split(mod)
+			f.GoFile = path.Join(index.files[mod].Name, strings.TrimPrefix(f.Path, dir))
+		}
+	}
 	return snap, report, err
 }
 

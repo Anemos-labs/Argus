@@ -25,10 +25,11 @@ const (
 )
 
 type Request struct {
-	Dir   string
-	Scope Scope
-	Ref   string
-	Plan  *review.FixPlan
+	Dir      string
+	Scope    Scope
+	Ref      string
+	Plan     *review.FixPlan
+	Coverage []string
 }
 
 type snapshot struct {

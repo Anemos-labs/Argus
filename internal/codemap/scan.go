@@ -33,6 +33,9 @@ type ScanReport struct {
 // shortest number of static links from any test. Zero means a test itself or
 // no known link. Neither reachability nor its absence establishes coverage.
 type ScanFile struct {
+	// Only populated in memory by ScanRevisions for local coverage.
+	SourceLines  int    `json:"-"`
+	GoFile       string `json:"-"`
 	Path         string `json:"path"`
 	Bytes        int    `json:"bytes"`
 	Test         bool   `json:"test,omitempty"`

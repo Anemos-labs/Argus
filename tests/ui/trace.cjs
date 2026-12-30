@@ -352,6 +352,7 @@ test('repository scan plans a change across shared callers and a loop without po
   await role(page,'All files').waitFor();
   await page.getByText('Scan a local checkout').click();
   await page.getByText('argus scan --html scan.html',{exact:true}).waitFor();
+  await page.getByText('--coverage coverage.xml',{exact:true}).waitFor();
   assert.deepEqual(calls,[{target:'/api/projects/p1/map/scan',method:'POST',data:{base,policyRevision:'policy-one'}}]);
   assert.equal(await role(page,'Change plan').isDisabled(),true);
   assert.equal((await scanPaths(page))[0],'lib/money.ts');

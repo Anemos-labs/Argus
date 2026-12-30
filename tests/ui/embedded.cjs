@@ -458,3 +458,48 @@ test('repository HTML report supports file navigation, long paths and small scre
   await button('Return to files').click();
   assert.equal(await page.evaluate(()=>document.activeElement.title),long);
 });
+
+test('offline coverage separates execution, missing data and static links across the report and checklist',async t=>{
+  const {page,git,open,write,button,group,details}=await reportFixture(t);
+  write('price.ts','export const price = 8;\nexport const fee = 2;\n');
+  write('cart.ts',"import {price} from './price';\nexport const line = price+2;\n");
+  write('runner.go','package task\nfunc f() int {return 1}\n');
+  git('add','runner.go');
+  write('stats.info','TN:keep this sample out\nSF:price.ts\nDA:1,1\nDA:2,0\nend_of_record\nSF:other/unlisted.ts\nDA:2,4\nend_of_record');
+  write('blocks.out','mode: atomic\nrunner.go:2.14,2.24 1 0\n');
+  await open('check','--coverage','stats.info','--coverage','blocks.out');
+  const coverage=page.getByRole('region',{name:'Test coverage'});
+  await coverage.getByText('Recorded lines in edits').waitFor();
+  await coverage.getByText('Go blocks touching edits').waitFor();
+  await coverage.getByText(/1 unmatched/).waitFor();
+  assert.doesNotMatch(await coverage.textContent(),/0 ambiguous|past the end/);
+  await button('Files with misses · 2').press('Enter');
+  assert.equal(await group.inputValue(),'missed');
+  assert.equal(await page.locator('#list .file').count(),2);
+  await details.getByRole('heading',{name:'Imported coverage'}).waitFor();
+  assert.deepEqual(await details.locator('.coverage-ranges code').allTextContents(),['2','1']);
+  await details.getByRole('button',{name:'cart.test.ts'}).click();
+  await button('Back to price.ts').click();
+  assert.equal(await group.inputValue(),'missed');
+  await button('runner.go, Missed').click();
+  await details.getByText('2.14–2.24',{exact:true}).waitFor();
+  const download=page.waitForEvent('download');
+  await button('Save checklist').click();
+  const text=readFileSync(await (await download).path(),'utf8');
+  assert.match(text,/1 hit · 1 missed at 2/);
+  assert.match(text,/0 hit · 1 missed at 2\.14–2\.24/);
+  assert.doesNotMatch(text,/cart\.ts\n|unlisted|sample out/);
+  for (const width of [1100,865,700,360,320]) {
+    await page.setViewportSize({width,height:740});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  }
+  await button('Without data · 1').click();
+  assert.equal(await group.inputValue(),'unmeasured');
+  await details.getByText(/No report matched this file/).waitFor();
+  await open('scan','--coverage','stats.info');
+  await coverage.getByText(/1 file with locations past the end/).waitFor();
+  assert.equal(await button('Files with misses · 2').count(),0);
+  await button('Without data · 2').click();
+  await page.locator('#list .file').filter({hasText:'price.ts'}).click();
+  await details.getByText(/past the end of this file/).waitFor();
+});
