@@ -60,20 +60,29 @@ of the guidance excerpts within **Documentation** when any were prepared.
 
 When a reviewer raises the same question again, a maintainer's explanation can help. For example, a developer might reply `Intentional: Equal scores use the newest entry first.` A later reviewer can check whether the tie breaker still works when two timestamps match.
 
-To share this context, open **Review settings → Paths and context → Use resolved discussions on the same PR**. Save once for the project. The setting starts off. It applies to future reviews, including automatic runs and approved public PRs. Refreshing a project after its visibility changes resets it. Confirm that the configured provider may receive the replies before enabling it.
+Open the project and choose **Edit context → Resolved discussions**. Save once for future reviews, including automatic runs and approved public PRs. Refreshing a project after its visibility changes resets the choice to **Off**.
 
-1. Argus checks the installed App's own resolved inline threads on this PR. A thread needs a single [qualifying decision](review-trust.md#replying-to-a-finding) from an owner, member or collaborator. An open thread or conflicting decisions cannot supply context.
-2. A reply has to fit on one line in 420 bytes. Argus skips mentions, code fences, web links with a scheme, nonprinting characters and text flagged by source or credential filters. A reply can still satisfy the merge check when it cannot serve as context.
-3. Argus prefers discussions anchored to changed lines, then current references on the same path. It can use up to two replies per file and 24 per review. For outdated threads it drops the line number and marks the reference as outdated. Each pass gets only replies for its assigned, screened files. The limit is one fifth of the optional excerpt allowance or 2 KiB, whichever is smaller.
-4. The provider can receive the path, line when available, previous Argus title when recognized, and maintainer reply. Argus asks reviewers to check the explanation against the code. A past dismissal cannot waive a check or suppress a finding by rule.
+| Setting | What the provider can receive |
+|---|---|
+| **Off** (default) | No discussion replies. The merge check still checks outstanding conversations. |
+| **This PR only** | An earlier Argus title when available and a short maintainer explanation on the assigned file. Changed lines come first. Outdated threads lose their line number and carry a warning. |
+| **This PR and merged PRs** | The same context, plus explanations about lines this PR replaces. These may predate the setting. A reply goes only to reviewers assigned the replacement. |
 
-**Supporting context** reports how many distinct replies Argus included. An incomplete GitHub read or an eight-second timeout leaves the review without those hints. A detected revision or authorization change stops the review. The final discussion check reads GitHub separately.
+**What counts as a match?** Suppose a merged PR had a finding on line 42 of `scores.ts`. The current PR must replace the exact code at that path and line in its merge base. New lines above the replacement in the current PR are fine. A rename, a deletion alone or a line that had already moved will miss.
 
-Argus keeps counts for the report. It does not build a database of replies or send the author identity, full thread, [local ratings](feedback.md) or another PR's discussions through this feature. Filters can miss personal information and models can repeat supplied text. Keep details that cannot go to a provider out of eligible replies. For a lasting convention, write a [project note](memory.md) with evidence.
+1. Argus looks for complete retained reviews of the same project, target branch and approval class. It compares local finding anchors before asking GitHub about at most three earlier PRs.
+2. GitHub must confirm that the earlier PR merged at the reviewed head. The original thread must still match the commit, line and title and be resolved and current. Conflicting explanations on the same matched line are skipped.
+3. Both modes require a resolved inline thread from the installed App and one [qualifying decision](review-trust.md#replying-to-a-finding) by an owner, member or collaborator. Argus skips multi-line replies, replies over 420 bytes, mentions, links, code fences and text rejected by its filters. A reply can satisfy the merge check even if it cannot serve as context.
+
+Current PR replies get the first share of two replies per file and 24 per review. Each pass spends at most one fifth of its optional excerpt budget or 2 KiB, whichever is smaller. Both lookups share eight seconds. A failed older lookup drops older replies and keeps verified current ones. A detected revision or authorization change stops the review. **Supporting context** shows the earlier PR count separately from replies included.
+
+**Privacy.** The provider can see the path, line when available, title and reply. Filters can miss personal details and models can repeat text. Argus stores counts and status, leaving the replies on GitHub. It excludes author metadata, full threads, [private ratings](feedback.md) and historical source from this lookup. [Earlier versions](#earlier-versions) has its own switch.
+
+An explanation never waives a check. Argus asks the reviewers to verify it against the code and checks outstanding discussions on the current PR separately. For a lasting convention, [write a project note](memory.md).
 
 ## Earlier versions
 
-By default, the provider sees the PR comparison and selected supporting context from the proposed revision. For a project where earlier code can help explain a change, open **Review settings → Paths and context** and enable **Include earlier versions of changed files**. This is a saved project setting. It applies to manual and automatic PR reviews. Changing repository visibility resets it.
+By default, the provider sees the PR comparison and selected supporting context from the proposed revision. For a project where earlier code can help explain a change, open **Edit context** and enable **Include earlier versions of changed files**. This is a saved project setting. It applies to manual and automatic PR reviews. Changing repository visibility resets it.
 
 **Earlier versions can include code you removed.** Enable this only if your provider may receive that material. The setting never shares commit messages, author metadata or branch names as history. It does not authorize the reviewer to browse Git.
 

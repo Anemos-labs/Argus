@@ -34,7 +34,7 @@ func ReadReviewAt(ctx context.Context, dir, base, head string, positions []Posit
 		t.points[pos.Path] = append(t.points[pos.Path], i)
 		t.results[i].Status = "unknown"
 	}
-	d, err := read(ctx, dir, base, head, true, &t)
+	d, err := read(ctx, dir, base, head, readOptions{pieces: true, tracker: &t})
 	if err != nil {
 		return Diff{}, nil, err
 	}

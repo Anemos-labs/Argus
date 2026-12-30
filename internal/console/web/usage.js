@@ -86,7 +86,8 @@ function sameSettings(run,project,preview) {
   const same=(a,b)=>flag(a) && flag(b) && Boolean(a)===Boolean(b);
   return positive(project.team) && run.team===project.team && present(project.depth) && run.depth===project.depth &&
     same(run.panel,project.panel) && same(run.restricted,preview.restricted || !preview.private) &&
-    same(run.earlierCode,preview.earlierCode) && same(run.discussionContext,preview.discussionContext);
+    same(run.earlierCode,preview.earlierCode) && same(run.discussionContext,preview.discussionContext) &&
+    same(run.mergedDiscussions,preview.mergedDiscussions);
 }
 
 // Keep one qualifying observation per other PR so a repeatedly retried PR

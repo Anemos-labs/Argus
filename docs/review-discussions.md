@@ -24,7 +24,7 @@ If the author instead pushes a fix, GitHub may label the old line outdated. A re
 
 Open **File history** next to a confirmed finding to see [earlier reviews of the path](finding-history.md#see-earlier-findings-on-a-file), including ratings and linked discussions. This view is local.
 
-Enable [resolved discussion context](briefing.md#resolved-discussions) in project settings if your provider may read short maintainer explanations on the same PR. Put the decision and reason in a single plain-text reply. Keep links and longer supporting material in separate replies. Argus checks the current revision independently.
+Open **Edit context → [Resolved discussions](briefing.md#resolved-discussions)** to let the provider see short maintainer explanations. Choose **This PR only** for later pushes or **This PR and merged PRs** to include matching edits from earlier PRs. Put the decision and reason in a single plain-text reply. Keep links and longer supporting material in separate replies. Argus checks the current revision independently.
 
 ## Keeping test examples out of product feedback
 
@@ -68,7 +68,8 @@ Resolution can be reversed. An outdated discussion can remain open. A reply does
 
 | Observed behavior | Decision for Argus |
 |---|---|
-| [A Copilot user describes explaining the same suggestion repeatedly](https://github.com/orgs/community/discussions/190751). [Qodo](https://docs.qodo.ai/core-concepts/pr-history) considers earlier discussions and outcomes. | Let reviewers check a resolved explanation against new edits on the same PR. Show earlier ratings and conversations across PRs locally. |
+| [A Copilot user describes explaining the same suggestion repeatedly](https://github.com/orgs/community/discussions/190751). [Qodo](https://docs.qodo.ai/core-concepts/pr-history) considers earlier discussions and outcomes. | Check explanations on the current PR first. Offer a saved option to include a resolved explanation when a new edit replaces the exact line from a merged PR. Keep ratings local. |
+| [Bugbot](https://cursor.com/blog/bugbot-learning) learns rules from feedback. [GitHub](https://docs.github.com/en/rest/pulls/comments) exposes the original commit and line on a review comment. | Check the original line before reusing an explanation. A single dismissal never becomes a standing rule. |
 | [CodeRabbit walkthroughs](https://docs.coderabbit.ai/pr-reviews/walkthroughs) give an overview separate from inline review. [Review profiles](https://docs.coderabbit.ai/configuration/quickstart) control which findings go inline. | Keep the index compact. Give each selected finding a separate conversation. Never turn a file link into a substitute for a discussion. |
 | [CodeRabbit chat](https://docs.coderabbit.ai/guide/chat) distinguishes questions, acknowledgments and conversations directed at someone else. [Learnings](https://docs.coderabbit.ai/knowledge-base/learnings) make team preferences reusable. | Ship native human replies independently of model chat. Public replies cannot trigger a model, change policy or teach another project. |
 | [GitHub Copilot](https://docs.github.com/en/copilot/how-tos/copilot-on-github/use-copilot-agents/copilot-code-review) can repeat findings after re-review. [Greptile](https://www.greptile.com/changelog) supports follow-up in context. | Preserve a single thread for a matching observation. A rerun should not create new notifications for the same finding. |

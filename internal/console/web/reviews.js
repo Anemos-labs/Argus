@@ -422,6 +422,19 @@ function searchSummary({searchPlans:plans,searchUnavailable:failed=0,searchIssue
     skipped>0 && ' Argus skipped '+fmt(skipped)+(skipped===1?' unsupported request.':' unsupported requests.'));
 }
 
+function earlierDiscussions(s) {
+  if (s.mergedEnabled!==true || s.discussionEnabled!==true || s.discussionUnavailable) return null;
+  const {priorPRsChecked:checked=0,mergedDecisions:used=0}=s;
+  if (!validCount(checked) || !validCount(used) || (!checked && used)) return null;
+  return h('p','result-reasons',s.mergedUnavailable ?
+    'Argus couldn’t verify older discussions. No replies from merged PRs were included.' :
+    !checked ? 'No earlier PRs were checked for matching lines.' :
+    'Argus checked '+fmt(checked)+(checked===1?' earlier PR':' earlier PRs')+' for matching lines. '+
+      (used ? fmt(used)+(used===1?' reply from a merged PR was included.':' replies from merged PRs were included.') :
+        'No replies from merged PRs were included.'),
+    s.priorPRLimit===true && ' The earlier PR search reached its limit.');
+}
+
 // Only saved counts can describe the context prepared for this revision.
 // The map can include many more files and says nothing about provider input.
 function reviewSources(run) {
@@ -456,8 +469,9 @@ function reviewSources(run) {
       h('p','result-reasons',s.discussionUnavailable===true ?
         'Argus couldn’t check previous discussions. The review continued without them.' :
         s.decisions>0 ? 'Argus included '+fmt(s.decisions)+(s.decisions===1?' maintainer reply':' maintainer replies')+' from resolved discussions on this PR.' :
-        'Discussion context was on. No replies were included.',
+        s.mergedEnabled===true ? 'No replies from this PR were included.' : 'Discussion context was on. No replies were included.',
         s.discussionLimited===true && ' Some replies exceeded the context limit.'),
+    earlierDiscussions(s),
     searchSummary(s));
 }
 

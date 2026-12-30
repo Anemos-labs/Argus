@@ -37,6 +37,7 @@ type permit struct {
 type revisionPreview struct {
 	Size              *revisionSize `json:"size,omitempty"`
 	DiscussionContext bool          `json:"discussionContext,omitempty"`
+	MergedDiscussions bool          `json:"mergedDiscussions,omitempty"`
 	EarlierCode       bool          `json:"earlierCode,omitempty"`
 	// The dialog can predate the preview. Return the permit's settings
 	// revision so it can detect a change to the displayed provider or budget.
@@ -320,7 +321,8 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := revisionPreview{Size: previewSize(pr), PolicyRevision: project.PolicyRevision, EarlierCode: project.EarlierCode,
-		DiscussionContext: project.DiscussionContext, Number: req.number, Passes: req.passes,
+		DiscussionContext: project.DiscussionContext, MergedDiscussions: project.MergedDiscussions,
+		Number: req.number, Passes: req.passes,
 		Head: pr.Head.SHA, Base: pr.Base.SHA, BaseRef: pr.Base.Ref,
 		Restricted: restricted, GitHubReports: restricted && project.GitHubReports, GitHubThreads: restricted && project.GitHubReports, Private: meta.Private, Draft: pr.Draft, Allowed: !restricted || a.fileOnly}
 	if restricted && a.fileOnly {

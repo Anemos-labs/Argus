@@ -93,13 +93,27 @@ const (
 
 // Read compares two full commit IDs. Supply the PR fork point as base.
 func Read(ctx context.Context, dir, base, head string) (Diff, error) {
-	return read(ctx, dir, base, head, false, nil)
+	return read(ctx, dir, base, head, readOptions{})
 }
 
 // ReadReview also retains one independent prompt for each supported change.
 // A clipped aggregate preview does not reduce the coverage of these pieces.
 func ReadReview(ctx context.Context, dir, base, head string) (Diff, error) {
-	return read(ctx, dir, base, head, true, nil)
+	return ReadReviewEdits(ctx, dir, base, head, nil)
+}
+
+// ReadReviewEdits also visits lines replaced on the same path, using the
+// exact base coordinates and the inclusive HEAD range of the edit. The
+// observer can compare a saved anchor without retaining another copy of the
+// file. Discard all matches if the read fails or the inventory is incomplete.
+func ReadReviewEdits(ctx context.Context, dir, base, head string, replaced func(Position, string, [2]int)) (Diff, error) {
+	return read(ctx, dir, base, head, readOptions{pieces: true, replaced: replaced})
+}
+
+type readOptions struct {
+	pieces   bool
+	tracker  *lineTracker
+	replaced func(Position, string, [2]int)
 }
 
 // JoinPieces combines a caller-sized batch without clipping its prompts.
@@ -128,7 +142,8 @@ func JoinPieces(pieces []Diff) Diff {
 	return d
 }
 
-func read(ctx context.Context, dir, base, head string, pieces bool, tracker *lineTracker) (Diff, error) {
+func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, error) {
+	pieces, tracker := opts.pieces, opts.tracker
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	base, head = strings.ToLower(base), strings.ToLower(head)
@@ -234,11 +249,21 @@ func read(ctx context.Context, dir, base, head string, pieces bool, tracker *lin
 		if tracker != nil && !f.Gitlink {
 			tracker.changed(c.path, f.Deleted, len(oldLines), hunks)
 		}
+		hidden := hiddenEndings(a, b, oldLines, newLines, hunks)
 		quotes := make(map[int]string)
 		for _, h := range hunks {
 			start, end := h.new+1, h.new+h.added
 			if h.added > 0 {
 				f.Evidence = !c.moved
+				if opts.replaced != nil && !hidden && !f.Gitlink && !c.moved {
+					for n := h.old; n < h.old+h.removed; n++ {
+						line := oldLines[n]
+						if n+1 < len(oldLines) || a[len(a)-1] == '\n' {
+							line = strings.TrimSuffix(line, "\r")
+						}
+						opts.replaced(Position{Path: c.path, Line: n + 1}, line, [2]int{start, end})
+					}
+				}
 			} else if len(newLines) > 0 {
 				start = min(start, len(newLines))
 				end = start
@@ -257,7 +282,6 @@ func read(ctx context.Context, dir, base, head string, pieces bool, tracker *lin
 		}
 		d.quotes[c.path] = quotes
 		header := p.String()
-		hidden := hiddenEndings(a, b, oldLines, newLines, hunks)
 		if hidden {
 			p.truncated = true
 		}

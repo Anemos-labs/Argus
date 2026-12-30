@@ -36,6 +36,7 @@ const (
 type Policy struct {
 	EarlierCode       bool          `json:"earlierCode,omitempty"`
 	DiscussionContext bool          `json:"discussionContext,omitempty"`
+	MergedDiscussions bool          `json:"mergedDiscussions,omitempty"`
 	FixturePaths      []string      `json:"fixturePaths,omitempty"`
 	GitHubReports     bool          `json:"githubReports,omitempty"`
 	Gate              string        `json:"gate"`
@@ -69,6 +70,9 @@ func validReviewProfile(team int, depth string, models []string, panel bool) boo
 }
 
 func (p Policy) valid() bool {
+	if p.MergedDiscussions && !p.DiscussionContext {
+		return false
+	}
 	if p.Polling && !p.Automatic || p.DailyLimit < 0 || p.DailyLimit > reviewlimit.Max {
 		return false
 	}
@@ -100,6 +104,7 @@ func projectID(installation, id int64) string { return fmt.Sprintf("%d-%d", inst
 type Run struct {
 	EarlierCode       bool              `json:"earlierCode,omitempty"`
 	DiscussionContext bool              `json:"discussionContext,omitempty"`
+	MergedDiscussions bool              `json:"mergedDiscussions,omitempty"`
 	Feedback          []FindingFeedback `json:"feedback,omitempty"`
 	Models            []string          `json:"models"`
 	Panel             bool              `json:"panel,omitempty"`

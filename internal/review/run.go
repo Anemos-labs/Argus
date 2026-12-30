@@ -27,6 +27,7 @@ type Config struct {
 	// versioned input protocol and never inherit project notes.
 	live          *reviewContext
 	readDecisions func(context.Context, string, int) ([]github.ReviewDecision, error)
+	readMerged    func(context.Context, map[string]bool) (mergedResult, error)
 	// Experimental evaluation profiles. Only the trusted benchmark planner
 	// selects them. Repository settings and webhook data cannot enable them.
 	Calibrated, Balanced                       bool
@@ -34,6 +35,7 @@ type Config struct {
 	FileOnly                                   bool
 	EarlierCode                                bool
 	DiscussionContext                          bool
+	MergedDiscussions                          bool
 	FixturePaths                               []string
 	GitHubReports, ReportPrivate               bool
 	RelatedPaths                               []string
@@ -158,6 +160,9 @@ type Runner struct {
 	// PolicyCurrent rechecks the snapshot used for this job, without holding
 	// a service lock while checking out data or contacting providers.
 	PolicyCurrent func() bool
+	// PriorReviews supplies only local anchors. GitHub must separately
+	// confirm the merge, exact revision and current state of the thread.
+	PriorReviews func(baseRef string, restricted bool) []PriorReview
 }
 
 func (rn *Runner) stage(name string) {
@@ -401,7 +406,16 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	}
 	rn.stage("inventory")
 	progress("Preparing changed files and checking project requirements.")
-	diff, err := changes.ReadReview(ctx, src, mergeBase, out.Head)
+	var history *editHistory
+	var observe func(changes.Position, string, [2]int)
+	if rn.Cfg.DiscussionContext && rn.Cfg.MergedDiscussions && rn.PriorReviews != nil &&
+		repo.Private == rn.Cfg.ReportPrivate && rn.PolicyCurrent != nil && rn.PolicyCurrent() {
+		history = editIndex(j, &out, rn.PriorReviews(out.BaseRef, out.Restricted))
+		if len(history.at) > 0 {
+			observe = history.replaced
+		}
+	}
+	diff, err := changes.ReadReviewEdits(ctx, src, mergeBase, out.Head, observe)
 	if err != nil {
 		return finish("partial", "Git could not read the selected revisions. No model work started.")
 	}
@@ -419,24 +433,37 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		// A push can move thread coordinates while REST and GraphQL are
 		// being reconciled. Never attach a newer PR's replies to an old
 		// approval. A failed optional read supplies no context.
+		verify := func(ctx context.Context) error {
+			now, err := readPR(ctx, j.Repo, j.Number)
+			if err != nil {
+				return err
+			}
+			project, err := metadata.Repository(ctx, j.Repo)
+			if err != nil {
+				return err
+			}
+			if !sameRevision(pr, now) || project.ID != repo.ID || project.Private != repo.Private ||
+				project.DefaultBranch != repo.DefaultBranch || !admitted(j, now, project, rn.Cfg.FileOnly) ||
+				!rn.PolicyCurrent() {
+				return errDiscussionRevision
+			}
+			return nil
+		}
 		run.Cfg.readDecisions = func(ctx context.Context, name string, number int) ([]github.ReviewDecision, error) {
 			rows, err := metadata.ReviewDecisions(ctx, name, number)
 			if err != nil || len(rows) == 0 {
 				return nil, err
 			}
-			now, err := readPR(ctx, name, number)
-			if err != nil {
-				return nil, err
+			return rows, verify(ctx)
+		}
+		if history != nil && diff.InventoryComplete {
+			run.Cfg.readMerged = func(ctx context.Context, allowed map[string]bool) (mergedResult, error) {
+				result, err := history.lookup(ctx, metadata, repo, allowed)
+				if err == nil && len(result.replies) > 0 {
+					err = verify(ctx)
+				}
+				return result, err
 			}
-			project, err := metadata.Repository(ctx, name)
-			if err != nil {
-				return nil, err
-			}
-			if !sameRevision(pr, now) || project.ID != repo.ID || project.Private != repo.Private ||
-				project.DefaultBranch != repo.DefaultBranch || !admitted(j, now, project, rn.Cfg.FileOnly) {
-				return nil, errDiscussionRevision
-			}
-			return rows, nil
 		}
 	}
 	report, err = run.reviewPasses(ctx, src, dir, mergeBase, j, diff, &out, progress, assessInput)

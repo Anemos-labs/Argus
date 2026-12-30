@@ -291,9 +291,16 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 	if cfg.live != nil {
 		cfg.live.record(selection, recurring)
 		for _, id := range decisionIDs {
+			if cfg.live.included[id] {
+				continue
+			}
 			cfg.live.included[id] = true
+			if _, older := cfg.live.merged[id]; older {
+				cfg.live.counts.MergedDecisions++
+			} else {
+				cfg.live.counts.Decisions++
+			}
 		}
-		cfg.live.counts.Decisions = len(cfg.live.included)
 		cfg.live.publish(out)
 	}
 	return source, nil

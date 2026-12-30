@@ -16,6 +16,11 @@ type ReviewSources struct {
 	Decisions             int    `json:"decisions,omitempty"`
 	DiscussionUnavailable bool   `json:"discussionUnavailable,omitempty"`
 	DiscussionLimited     bool   `json:"discussionLimited,omitempty"`
+	MergedEnabled         bool   `json:"mergedEnabled,omitempty"`
+	PriorPRsChecked       int    `json:"priorPRsChecked,omitempty"`
+	PriorPRLimit          bool   `json:"priorPRLimit,omitempty"`
+	MergedDecisions       int    `json:"mergedDecisions,omitempty"`
+	MergedUnavailable     bool   `json:"mergedUnavailable,omitempty"`
 	EarlierEnabled        bool   `json:"earlierEnabled,omitempty"`
 	Earlier               int    `json:"earlier,omitempty"`
 	EarlierLimited        bool   `json:"earlierLimited,omitempty"`
@@ -49,6 +54,7 @@ func (s *ReviewSources) searchFailure(issue string, n int) {
 type reviewContext struct {
 	decisions []decisionHint
 	included  map[int64]bool
+	merged    map[int64][2]int
 	earlier   *briefing.Earlier
 	base      string
 	notes     string

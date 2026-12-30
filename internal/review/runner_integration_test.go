@@ -228,6 +228,8 @@ cat <<'EVENTS'
 	return bin
 }
 
+const pipelineReply = "Intentional: The earlier minimum included two items."
+
 type pipelineAPI struct {
 	t                   *testing.T
 	h                   pipelineHistory
@@ -272,7 +274,7 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	if pipelinePrivate(string(b)) || strings.Contains(string(b), pipelineNote) {
+	if pipelinePrivate(string(b)) || strings.Contains(string(b), pipelineNote) || strings.Contains(string(b), pipelineReply) {
 		a.t.Error("private context reached a GitHub request body")
 	}
 	auth := r.Header.Get("Authorization")
@@ -308,11 +310,17 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	oldThread := strings.HasPrefix(a.tc.change, "old-thread-")
 	answered := a.tc.change == "old-thread-answered"
+	history := a.tc.change == "merged-context"
 	if r.Method == "POST" && r.URL.Path == "/graphql" {
 		if auth != "Bearer "+pipelineToken+"inbox" || !strings.Contains(string(b), "ArgusReviewThreads") {
 			a.t.Error("unexpected thread query or grant")
 			w.WriteHeader(403)
 			return
+		}
+		number := a.tc.number
+		var query struct{ Variables struct{ Number int } }
+		if history && json.Unmarshal(b, &query) == nil && query.Variables.Number == 4 {
+			number, oldThread, answered = 4, true, true
 		}
 		nodes := []any{}
 		if oldThread || len(a.reviews) > 0 {
@@ -321,13 +329,13 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				count++
 			}
 			nodes = append(nodes, map[string]any{
-				"id": "thread", "isResolved": oldThread, "isOutdated": oldThread,
+				"id": "thread", "isResolved": oldThread, "isOutdated": oldThread && number != 4,
 				"comments": map[string]any{"totalCount": count, "nodes": []any{map[string]any{"fullDatabaseId": 101, "replyTo": nil}}},
 			})
 		}
 		respond(map[string]any{"data": map[string]any{"repository": map[string]any{
 			"id": "repo", "nameWithOwner": pipelineRepo, "pullRequest": map[string]any{
-				"id": "pr", "number": a.tc.number, "reviewThreads": map[string]any{
+				"id": "pr", "number": number, "reviewThreads": map[string]any{
 					"totalCount": len(nodes), "nodes": nodes, "pageInfo": map[string]bool{"hasNextPage": false},
 				},
 			},
@@ -348,6 +356,17 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		want = "checks"
 	case suffix == "/branches/main" || a.tc.number == 0:
 		want = "contents"
+	case history && r.Method == "GET" && suffix == "/pulls/4":
+		want = "inbox"
+	case history && r.Method == "GET" && suffix == "/pulls/4/comments" && auth == "Bearer "+pipelineToken+"inbox":
+		respond([]any{
+			map[string]any{"id": 101, "user": map[string]string{"type": "Bot"}, "performed_via_github_app": map[string]int{"id": 3},
+				"body": "Medium · **Behavior**\n\n**Boundary change**\n\nEarlier review", "path": "quota.py", "line": 2, "side": "RIGHT",
+				"original_line": 2, "original_commit_id": a.h.fork},
+			map[string]any{"id": 102, "in_reply_to_id": 101, "user": map[string]any{"id": 13, "login": "maintainer", "type": "User"},
+				"author_association": "MEMBER", "body": pipelineReply},
+		})
+		return
 	case r.Method == "GET" && suffix == pr+"/comments" && auth == "Bearer "+pipelineToken+"inbox":
 		if a.tc.change == "discussions-unavailable" {
 			w.WriteHeader(403)
@@ -384,6 +403,13 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			sha = a.h.fork
 		}
 		respond(map[string]any{"name": "main", "commit": map[string]string{"sha": sha}})
+	case "GET /pulls/4":
+		merged := true
+		p := github.PullRequest{State: "closed", Number: 4, Merged: &merged, User: github.User{ID: 13, Type: "User", Login: "maintainer"}, AuthorAssociation: "MEMBER"}
+		p.Base.Ref, p.Base.SHA, p.Head.SHA = "main", strings.Repeat("a", 40), a.h.fork
+		p.Base.Repo.ID, p.Base.Repo.FullName, p.Base.Repo.Private = 41, pipelineRepo, true
+		p.Head.Repo = p.Base.Repo
+		respond(p)
 	case "GET " + pr:
 		a.prs++
 		p := github.PullRequest{State: "open", Number: a.tc.number, User: github.User{ID: 13, Type: "User", Login: "maintainer"}, AuthorAssociation: "MEMBER"}
@@ -499,6 +525,20 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 	app.HTTP = server.Client()
 	var logs bytes.Buffer
 	runner := Runner{Cfg: cfg, App: app, Memory: s, Log: slog.New(slog.NewJSONHandler(&logs, nil))}
+	if tc.change == "merged-context" || tc.change == "current-context" {
+		runner.Cfg.ReportPrivate, runner.Cfg.DiscussionContext = true, true
+		runner.Cfg.MergedDiscussions = tc.change == "merged-context"
+		runner.PriorReviews = func(branch string, restricted bool) []PriorReview {
+			if tc.change != "merged-context" || branch != "main" || restricted {
+				t.Fatal("unexpected prior review lookup")
+			}
+			prior := Outcome{Base: strings.Repeat("a", 40), Head: a.h.fork, BaseRef: branch}
+			f := Finding{Category: "correctness", Title: "Boundary change", Anchor: &Cite{File: "quota.py", Line: 2, Quote: "    return items >= 2"}}
+			prior.recordSummaries(webhook.Job{Repo: pipelineRepo, Number: 4, Installation: 9, RepositoryID: 41}, []Finding{f}, 0)
+			return []PriorReview{{Number: 4, Head: prior.Head, Base: prior.Base, BaseRef: branch,
+				Anchors: []PriorAnchor{{Path: "quota.py", Line: 2, Category: f.Category, Title: f.Title, Key: prior.Findings[0].AnchorKey}}}}
+		}
+	}
 	runner.PolicyCurrent = func() bool { return tc.change != "late-policy" }
 	runner.Progress = func(snapshot Outcome) {
 		if snapshot.Memory.Context != "" || len(snapshot.Findings) != 0 {
@@ -540,7 +580,8 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 		t.Error("checkout or isolated profile survived the job")
 	}
 	public, err := json.Marshal(out)
-	if err != nil || pipelinePrivate(string(public)) || strings.Contains(string(public), pipelineNote) || pipelinePrivate(logs.String()) {
+	if err != nil || pipelinePrivate(string(public)) || strings.Contains(string(public), pipelineNote) || pipelinePrivate(logs.String()) ||
+		strings.Contains(string(public), pipelineReply) || strings.Contains(logs.String(), pipelineReply) {
 		t.Error("private material leaked into job history or logs")
 	}
 	if fetches, err := os.ReadFile(filepath.Join(dir, "fetches")); err != nil || string(fetches) != "checked\n" {
@@ -553,6 +594,13 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 			t.Fatal("fake reviewer never received the review input")
 		}
 		text := string(body)
+		if strings.Contains(text, pipelineReply) != (tc.change == "merged-context") {
+			t.Error("wrong discussion context in reviewer input")
+		}
+		if tc.change == "merged-context" && (out.Sources == nil || out.Sources.PriorPRsChecked != 1 || out.Sources.MergedDecisions != 1 ||
+			out.Sources.Decisions != 0 || !strings.Contains(text, "\"mergedBaseLine\":2")) {
+			t.Error("the earlier discussion was not bound to the edited base line", out.Sources)
+		}
 		line := "+2|    return items > 2"
 		if tc.number == 9 {
 			line = "+2|    return 2 <= items"
@@ -676,6 +724,8 @@ func TestRunnerLocalPipeline(t *testing.T) {
 	for _, tc := range []pipelineCase{
 		{"default-map", "high", 0, "", "completed", "", false},
 		{"verified", "high", 7, "", "completed", "action_required", true},
+		{"same-pr-only", "high", 7, "current-context", "completed", "action_required", true},
+		{"merged-pr-context", "high", 7, "merged-context", "completed", "action_required", true},
 		{"closed-without-reply", "all", 9, "old-thread-unanswered", "completed", "action_required", false},
 		{"closed-with-reply", "all", 9, "old-thread-answered", "completed", "success", false},
 		{"thread-access-failed", "all", 9, "discussions-unavailable", "completed", "action_required", false},

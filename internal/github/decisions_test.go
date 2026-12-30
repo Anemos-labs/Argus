@@ -22,6 +22,9 @@ func TestReviewDecisionsBindOnlyOneResolvedMaintainerReply(t *testing.T) {
 		root, reply := decisionRoot(i), resolutionReply(i+10, i, explanation)
 		replies := 1
 		switch i {
+		case 1:
+			root["original_commit_id"], root["original_line"] = strings.Repeat("a", 40), 22
+			reply["original_commit_id"], reply["original_line"] = strings.Repeat("b", 40), 31
 		case 2:
 			root["body"] = "High · **Behavior**\n\n**Old amount**\n\nold claim"
 		case 4:
@@ -43,7 +46,7 @@ func TestReviewDecisionsBindOnlyOneResolvedMaintainerReply(t *testing.T) {
 	}
 	f.load(resolutionListing(t, rows...), nodes...)
 	got, err := c.ReviewDecisions(t.Context(), "team/project", 7)
-	if err != nil || len(got) != 2 || got[0] != (ReviewDecision{Root: 1, Path: "src/pricing.ts", Line: 24, Title: "Incorrect rounding", Reply: explanation}) ||
+	if err != nil || len(got) != 2 || got[0] != (ReviewDecision{Root: 1, Path: "src/pricing.ts", Line: 24, OriginalCommit: strings.Repeat("a", 40), OriginalLine: 22, Title: "Incorrect rounding", Reply: explanation}) ||
 		got[1] != (ReviewDecision{Root: 2, Path: "src/pricing.ts", Outdated: true, Title: "Old amount", Reply: explanation}) {
 		t.Fatal(got, err)
 	}

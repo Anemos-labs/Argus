@@ -27,21 +27,24 @@ test('approval explains the saved history policy without adding a per-review cho
   const state=fixture();
   state.projects[0].earlierCode=true;
   state.projects[0].discussionContext=true;
+  state.projects[0].mergedDiscussions=true;
   const {page,calls}=await session(t,{state,width:375,respond:call=>{
-    if (call.target===preview) return {json:revision(31,{earlierCode:true,discussionContext:true})};
+    if (call.target===preview) return {json:revision(31,{earlierCode:true,discussionContext:true,mergedDiscussions:true})};
   }});
   const dialog=await confirmReview(page);
   await dialog.getByText(/Source history is on.*deleted code/).waitFor();
-  await dialog.getByText(/Discussion context is on.*short maintainer replies/).waitFor();
+  await dialog.getByText(/Discussion context is on.*short maintainer replies.*matching lines in merged PRs/).waitFor();
   assert.equal(await dialog.getByRole('checkbox').count(),1);
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
   assert.deepEqual(posts(calls),[[preview,{number:31}]]);
 });
 
-test('discussion context cannot change between opening and confirming a review',async t=>{
-  const {page,calls}=await session(t,{state:fixture(),respond:call=>{
-    if (call.target===preview) return {json:revision(31,{discussionContext:true})};
+for (const on of [false,true]) test('discussion context cannot expand after opening the picker, starting '+(on?'on this PR':'off'),async t=>{
+  const state=fixture();
+  state.projects[0].discussionContext=on;
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if (call.target===preview) return {json:revision(31,{discussionContext:true,mergedDiscussions:on})};
   }});
   await role(page,'Run review').click();
   await page.getByLabel('Pull request number').fill('31');
@@ -49,6 +52,33 @@ test('discussion context cannot change between opening and confirming a review',
   await page.getByText(/Project settings changed/).first().waitFor();
   assert.equal(await page.getByRole('dialog',{name:'Confirm review'}).count(),0);
   assert.deepEqual(posts(calls),[[preview,{number:31}]]);
+});
+
+test('merged discussion counts distinguish no match, a successful lookup and a failed read',async t=>{
+  const state=fixture();
+  state.runs=[
+    ['valid',{priorPRsChecked:3,mergedDecisions:1,priorPRLimit:true}],
+    ['none',{}],
+    ['unstable',{priorPRsChecked:1,mergedUnavailable:true}],
+    ['bad',{priorPRsChecked:-1,mergedDecisions:7}],
+    ['ineligible',{priorPRsChecked:1,mergedDecisions:7,discussionUnavailable:true}]
+  ].map(([id,values])=>previousReview(state,{id,findings:[],sources:{
+    searchable:10,discussionEnabled:true,mergedEnabled:true,...values
+  }}));
+  const {page,calls}=await session(t,{state,width:320});
+  const context=page.getByRole('region',{name:'Supporting context'});
+  await navigate(page,'reviews/valid');
+  assert.match(await context.innerText(),/No replies from this PR were included/);
+  assert.match(await context.innerText(),/checked 3 earlier PRs.*1 reply from a merged PR was included.*reached its limit/);
+  await navigate(page,'reviews/none');
+  await context.getByText(/No earlier PRs were checked/).waitFor();
+  await navigate(page,'reviews/unstable');
+  await context.getByText(/couldn’t verify older discussions/).waitFor();
+  for (const id of ['bad','ineligible']){
+    await navigate(page,'reviews/'+id);
+    assert.doesNotMatch(await context.innerText(),/7 replies|merged PR/);
+  }
+  assert.equal(calls.length,0);
 });
 
 test('supporting context counts stay separate from path coverage and never infer use from a map',async t=>{
@@ -419,7 +449,7 @@ test('approval shows GitHub size, audience and matched recent evidence before sp
   const {state,past}=usageState();
   const invalid=[
     {repo:'Atlas/client'},{projectId:'p2'},{models:[]},{models:['heimdallm/lyra/slot-3']},
-    {team:8},{depth:'deep'},{panel:true},{discussionContext:true},{earlierCode:true},{restricted:true},
+    {team:8},{depth:'deep'},{panel:true},{discussionContext:true},{mergedDiscussions:true},{earlierCode:true},{restricted:true},
     {status:'partial'},{status:'failed'},{base:'broken'},{head:'0'.repeat(40)},{finishedAt:null},
     {coverage:{paths:1,verified:0,started:1}},{coverage:{paths:2,verified:2,started:1}},
     {number:31,head:'d'.repeat(40)},{number:0},{startedAt:null}

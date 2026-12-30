@@ -71,6 +71,7 @@ func CompareFindings(runs []Run, currentID string) FindingDelta {
 		}
 		if r.Team != current.Team || r.Depth != current.Depth || r.Panel != current.Panel ||
 			r.EarlierCode != current.EarlierCode || r.DiscussionContext != current.DiscussionContext ||
+			r.MergedDiscussions != current.MergedDiscussions ||
 			!slices.Equal(r.Models, current.Models) {
 			d.State = "profile_changed"
 			return d

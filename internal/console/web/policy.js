@@ -98,7 +98,9 @@ function describe(system,project,p,example) {
     !result.held && h('ol','preview-steps',
       step('engine',capitalize(p.depth)+' · '+readers+' · '+fmt(Number(p.timeoutMinutes))+' min',spending),
       p.earlierCode && step('file','Source history on','The provider may receive older code, including deleted lines.'),
-      p.discussionContext && step('reviews','Discussion context on','The provider may receive short explanations from resolved Argus threads on this PR.'),
+      p.discussionContext && step('reviews','Discussion context on',p.mergedDiscussions ?
+        'The provider may receive explanations from this PR and matching edits in merged PRs.' :
+        'The provider may receive short explanations from resolved Argus threads on this PR.'),
       step(restricted && !p.githubReports ? 'lock':'reviews',restricted && !p.githubReports ? 'No automatic PR comments':'GitHub comments',share),
       step('shield',p.gate==='off'?'Merge check off':p.strict?'Strict merge check':'Merge check on',check+
         (p.gate==='off'?'':concerns+' Coverage, rules and discussion requirements still apply.'))),
@@ -106,6 +108,15 @@ function describe(system,project,p,example) {
       'Assumes a trusted contributor in the same private, non-fork repository.',
       ' Actual requests still require GitHub verification.')
   ];
+}
+
+export function readDiscussionScope(data,project={}) {
+  const scope=data.get('discussionScope');
+  const current=scope==='current' || scope==='merged';
+  return {
+    ...(current || project.discussionContext ? {discussionContext:current} : {}),
+    ...(scope==='merged' || project.mergedDiscussions ? {mergedDiscussions:scope==='merged'} : {})
+  };
 }
 
 function values(form) {
@@ -117,7 +128,7 @@ function values(form) {
     dailyLimit:data.get('dailyLimit'),external,valid,depth:data.get('depth'),team:data.get('team'),
     invalidRoster:external && !validRoster(data.getAll('model').map(value=>value.trim())),
     timeoutMinutes:data.get('timeoutMinutes'),budget:data.get('budget'),gate:data.get('gate'),strict:data.has('strictGate'),
-    githubReports:data.has('githubReports'),earlierCode:data.has('earlierCode'),discussionContext:data.has('discussionContext')
+    githubReports:data.has('githubReports'),earlierCode:data.has('earlierCode'),...readDiscussionScope(data)
   };
 }
 
@@ -186,17 +197,19 @@ export function sectionNavigation(dialog,sections,preview,startAt) {
   function jump(target,focus) {
     // At the rule limit the Add button is disabled. Focus the first rule
     // instead, including after a rule has been added or removed in this form.
-    const control=focus?.disabled ? target.querySelector('input:enabled, select:enabled, textarea:enabled') : focus;
+    const control=focus?.type==='radio' ? target.querySelector('input[type=radio]:checked:enabled') :
+      focus?.disabled ? target.querySelector('input:enabled, select:enabled, textarea:enabled') : focus;
     control?.focus({preventScroll:true});
     target.scrollIntoView({block:'start'});
+    highlight();
   }
   for (const [label,section,target] of sections) nav.append(button(label,()=>jump(section,target),null,'small quiet'));
-  nav.append(button('Preview',()=>{
+  const previewJump=button('Preview',()=>{
     preview.open=true;
     jump(preview,preview.querySelector('select,summary'));
-  },'eye','small quiet preview-jump'));
+  },'eye','small quiet preview-jump');
   const status=h('span',{class:'policy-edits',role:'status'});
-  const title=h('div','policy-title',header.querySelector('h2'),status);
+  const title=h('div','policy-title',header.querySelector('h2'),status,previewJump);
   header.prepend(title,nav);
   const initial=sections.map(([,section])=>sectionValues(section));
   function markEdits() {
@@ -219,13 +232,20 @@ export function sectionNavigation(dialog,sections,preview,startAt) {
     for (let i=1;i<sections.length;i++) {
       if (sections[i][1].getBoundingClientRect().top<=edge) current=i;
     }
-    if (dialog.scrollTop>0 && dialog.scrollHeight-dialog.clientHeight-dialog.scrollTop<2) current=sections.length-1;
+    if (dialog.scrollTop>0 && dialog.scrollHeight-dialog.clientHeight-dialog.scrollTop<2) {
+      // Short sections can share the end of the scroll area. Keep the
+      // shortcut the user chose active while its controls are in view.
+      const focused=sections.findIndex(([,section])=>section.contains(document.activeElement));
+      current=focused>=0 && document.activeElement.getBoundingClientRect().top>=header.getBoundingClientRect().bottom ?
+        focused : sections.length-1;
+    }
     for (const [i,el] of [...nav.children].entries()) {
       if (i===current) el.setAttribute('aria-current','location');
       else el.removeAttribute('aria-current');
     }
   }
   dialog.addEventListener('scroll',highlight,{passive:true});
+  dialog.addEventListener('focusin',highlight);
   highlight();
   const destination=sections.find(([label])=>label===startAt);
   if (destination) jump(destination[1],destination[2]);

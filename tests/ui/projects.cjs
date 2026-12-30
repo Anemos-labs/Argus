@@ -201,8 +201,10 @@ async function setup(t,project={},system={}) {
 
 test('discussion context is a project choice independent of earlier code and GitHub posting',async t=>{
   const {page,edit,dialog,calls}=await setup(t,{}, {discussionContext:true});
-  const history=dialog.getByRole('checkbox',{name:/Use resolved discussions on the same PR/});
+  const options=dialog.getByRole('group',{name:'Resolved discussions'});
+  const history=options.getByRole('radio',{name:'This PR only'});
   await edit();
+  assert.equal(await options.getByRole('radio').count(),2);
   assert.equal(await history.isChecked(),false);
   await history.check();
   await dialog.getByText('Discussion context on',{exact:true}).waitFor();
@@ -212,9 +214,46 @@ test('discussion context is a project choice independent of earlier code and Git
   await page.getByText('Same PR and file').waitFor();
   await edit();
   assert.equal(await history.isChecked(),true);
-  await history.uncheck();
+  await options.getByRole('radio',{name:'Off'}).check();
   await submit(page,'Save settings');
   assert.deepEqual(calls,[saved({discussionContext:true}),saved({discussionContext:false})]);
+});
+
+test('merged discussions have a separate saved scope with clear disclosure and an explicit return to same PR only',async t=>{
+  const {page,edit,dialog,calls}=await setup(t,{private:false},{discussionContext:true,mergedDiscussions:true});
+  const options=dialog.getByRole('group',{name:'Resolved discussions'});
+  const choice=name=>options.getByRole('radio',{name,exact:true});
+  await role(page,'Edit context').click();
+  assert.ok(await choice('Off').evaluate(el=>el===document.activeElement));
+  assert.ok(await choice('Off').isChecked());
+  await choice('This PR and merged PRs').check();
+  await dialog.getByText(/matching edits in merged PRs/).waitFor();
+  await page.evaluate(axe.source);
+  for (const width of [1360,940,860,711,375,320]) {
+    await page.setViewportSize({width,height:830});
+    await role(dialog,'Rules').click();
+    await role(dialog,'Context').click();
+    assert.ok(await choice('This PR and merged PRs').evaluate(el=>el===document.activeElement));
+    assert.equal(await role(dialog,'Context').getAttribute('aria-current'),'location');
+    const nav=dialog.locator('.policy-sections');
+    assert.deepEqual(await nav.locator('[data-edited]').allTextContents(),['Context']);
+    assert.equal(await nav.evaluate(el=>new Set([...el.children].map(b=>b.offsetTop)).size),1);
+    assert.deepEqual(await auditLayout(page),[],String(width));
+  }
+  assert.equal(calls.length,0);
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved({discussionContext:true,mergedDiscussions:true})]);
+  await page.getByText('This PR and merged PRs',{exact:true}).waitFor();
+  await edit();
+  assert.ok(await choice('This PR and merged PRs').isChecked());
+  await choice('This PR only').check();
+  await submit(page,'Save settings');
+  assert.deepEqual(calls[1],saved({discussionContext:true,mergedDiscussions:false}));
+  await edit();
+  assert.ok(await choice('This PR only').isChecked());
+  await choice('Off').check();
+  await submit(page,'Save settings');
+  assert.deepEqual(calls[2],saved({discussionContext:false}));
 });
 
 test('source history is a saved choice and discloses deleted code before enabling it',async t=>{

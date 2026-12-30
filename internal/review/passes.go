@@ -313,7 +313,11 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 	cfg.live.scope(diff, passes)
 	if cfg.DiscussionContext && j.Number > 0 {
 		if progress != nil {
-			progress("Checking resolved Argus discussions on this pull request.")
+			if cfg.MergedDiscussions {
+				progress("Checking resolved discussions on this PR and matching lines from merged PRs.")
+			} else {
+				progress("Checking resolved Argus discussions on this pull request.")
+			}
 		}
 		if err := cfg.live.loadDecisions(ctx, cfg, j, diff); err != nil {
 			c.Stop = "The pull request or its authorization changed."
@@ -330,6 +334,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 		}
 	}
 	cfg.readDecisions = nil
+	cfg.readMerged = nil
 	defer cfg.live.publish(out)
 	limit := len(passes)
 	if len(cfg.Models) == 0 {

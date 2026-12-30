@@ -299,7 +299,11 @@ func quorum(depth string) int {
 // HEAD quote rules. An unchanged row is valid only when Git anchored it.
 func findingQuote(d changes.Diff, path string, line int) (string, bool) {
 	q, ok := d.Quote(path, line)
-	return q, ok && len(q) <= 2048 && strings.TrimSpace(q) != ""
+	return q, ok && usableFindingLine(q)
+}
+
+func usableFindingLine(q string) bool {
+	return len(q) <= 2048 && strings.TrimSpace(q) != ""
 }
 
 func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]string) (*Report, error) {

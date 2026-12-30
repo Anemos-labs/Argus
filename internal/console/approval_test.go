@@ -179,25 +179,37 @@ func TestDiscussionContextRequiresCurrentApprovalAndVisibility(t *testing.T) {
 	f.register(71, "Atlas/Beacon", 200)
 	start := f.state().project(t, "71-701")
 	first := f.preview(atlasAPI, 31)
-	if start.DiscussionContext || first.DiscussionContext {
+	if start.DiscussionContext || first.DiscussionContext || start.MergedDiscussions || first.MergedDiscussions {
 		t.Fatal("discussion sharing on by default")
 	}
 	edit := settingsEdit(start)
+	edit.MergedDiscussions = true
+	f.call(atlasSettings, edit, 400)
+	edit.MergedDiscussions = false
 	edit.DiscussionContext = true
 	f.call(atlasSettings, edit, 200)
 	f.call(atlasAPI+"run", approvedRun(first), 409)
 	current := f.state().project(t, "71-701")
 	preview := f.preview(atlasAPI, 31)
-	if !preview.DiscussionContext || preview.EarlierCode || preview.PolicyRevision != current.PolicyRevision || preview.PolicyRevision == first.PolicyRevision {
+	if !preview.DiscussionContext || preview.MergedDiscussions || preview.EarlierCode || preview.PolicyRevision != current.PolicyRevision || preview.PolicyRevision == first.PolicyRevision {
 		t.Fatal("missing project choice")
+	}
+	edit = settingsEdit(current)
+	edit.MergedDiscussions = true
+	f.call(atlasSettings, edit, 200)
+	f.call(atlasAPI+"run", approvedRun(preview), 409)
+	current = f.state().project(t, "71-701")
+	preview = f.preview(atlasAPI, 31)
+	if !preview.MergedDiscussions || !preview.DiscussionContext {
+		t.Fatal("preview lost permission scope")
 	}
 	f.call(atlasAPI+"run", approvedRun(preview), 200)
 	work := f.next()
-	if !work.cfg.DiscussionContext || work.cfg.EarlierCode || !f.s.currentPolicy(current.Project, work.job.ID) || f.s.currentPolicy(start.Project, work.job.ID) {
+	if !work.cfg.DiscussionContext || !work.cfg.MergedDiscussions || work.cfg.EarlierCode || !f.s.currentPolicy(current.Project, work.job.ID) || f.s.currentPolicy(start.Project, work.job.ID) {
 		t.Fatal("wrong policy on dispatch")
 	}
 	work.result <- review.Outcome{Status: "completed"}
-	if !f.idle().Runs[0].DiscussionContext {
+	if run := f.idle().Runs[0]; !run.DiscussionContext || !run.MergedDiscussions {
 		t.Fatal("missing discussion setting in the saved review")
 	}
 	f.remote.mu.Lock()
@@ -205,7 +217,7 @@ func TestDiscussionContextRequiresCurrentApprovalAndVisibility(t *testing.T) {
 	f.remote.mu.Unlock()
 	f.call(atlasAPI+"preview", map[string]int{"number": 31}, 409)
 	f.register(71, "Atlas/Beacon", 200)
-	if f.state().project(t, "71-701").DiscussionContext {
+	if p := f.state().project(t, "71-701"); p.DiscussionContext || p.MergedDiscussions {
 		t.Fatal("discussion sharing survived a visibility change")
 	}
 }
