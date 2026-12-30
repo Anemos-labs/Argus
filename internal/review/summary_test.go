@@ -165,8 +165,79 @@ func TestConcernLocationIsBoundToGitAndLocalOnly(t *testing.T) {
 	if len(o.Unconfirmed) != 1 || o.Unconfirmed[0] != (ConcernLocation{Path: "widget.js", Line: 1, Severity: "medium", Confirms: 1}) {
 		t.Fatal("unverified location stored or lost")
 	}
+	o.Unconfirmed[0].Evidence = &ConcernEvidence{Required: 3, Opposite: 1, Kind: "policy"}
+	o.CheckDecision = &CheckDecision{Mode: "high", Reason: "passed"}
 	after, _, _, err := GitHubReportBody("o/r", 3, o, "summary")
 	if err != nil || before != after {
 		t.Fatal("local concern metadata changed public output")
+	}
+}
+
+func TestConcernEvidenceCountsOneResponsePerWorker(t *testing.T) {
+	h, d, _ := evidenceHistory(t)
+	a := observation{Path: "quota.py", Line: 2, Severity: "high", Category: "private-kind",
+		Title: "Quota boundary", Claim: "The quota check rejects equal orders.", Fix: "Private advice."}
+	reversed, other, differentFile, differentLine := a, a, a, a
+	reversed.Claim = "The quota check accepts equal orders."
+	other.Title, other.Claim = "Empty account", "A new account starts empty."
+	differentFile.Path, differentLine.Line = "dates.go", 3
+	answers := map[string]string{
+		"main": testNominations(t, a),
+		"r1":   testNominations(t, other, reversed, a, a),
+		"r2":   testNominations(t, other, reversed, reversed),
+		"r3":   testNominations(t, other, other),
+		"r4":   testNominations(t, differentLine, differentFile),
+		"r5":   testNominations(t),
+	}
+	for _, depth := range []string{"standard", "deep"} {
+		report, err := assemble(Config{Team: 5, Depth: depth}, h.fork, h.head, d, answers)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var combined Report
+		combined.appendPass(report)
+		var out Outcome
+		for _, f := range combined.Unproven() {
+			out.recordConcern(d, f)
+		}
+		required := 2
+		if depth == "deep" {
+			required = 3
+		}
+		if len(out.Unconfirmed) != 1 || out.Unconfirmed[0].Confirms != 1 || out.Unconfirmed[0].Evidence == nil ||
+			*out.Unconfirmed[0].Evidence != (ConcernEvidence{Required: required, Opposite: 1, Different: 1}) {
+			t.Fatalf("wrong %s evidence: %+v", depth, out.Unconfirmed)
+		}
+		body, err := json.Marshal(out.Unconfirmed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range []string{a.Category, a.Title, a.Claim, a.Fix, reversed.Claim, other.Title, other.Claim, "return items", "r1"} {
+			if strings.Contains(string(body), text) {
+				t.Fatal("saved an unconfirmed suggestion, code or reviewer ID")
+			}
+		}
+	}
+}
+
+func TestConcernCapDoesNotHideLateStrictBlocker(t *testing.T) {
+	d, _, _, _ := optionalContextDiff(t, "old();\n", "newCall();\n")
+	low := Finding{Status: "unproven", Severity: "low", Confirms: 1,
+		Anchor: &Cite{File: "widget.js", Line: 1, Quote: "newCall();"}}
+	var report Report
+	for range MaxFindingSummaries {
+		report.Findings = append(report.Findings, low)
+	}
+	high, withheld, critical := low, low, low
+	high.Severity, withheld.Severity, critical.Severity = "high", "high", "critical"
+	withheld.Anchor = &Cite{File: "widget.js", Line: 1, Quote: "unverified();"}
+	report.Findings = append(report.Findings, high, withheld, critical)
+	report.Counts.Unproven = len(report.Findings)
+	out := Outcome{Status: "completed"}
+	out.recordConcerns(d, &report)
+	if len(out.Unconfirmed) != MaxFindingSummaries || out.Unconfirmed[0].Severity != "critical" ||
+		out.Unconfirmed[1].Severity != "high" || out.Unconfirmed[2].Severity != "low" ||
+		report.Findings[0].Severity != "low" || out.UnresolvedHigh != 3 || out.Unresolved != len(report.Findings) {
+		t.Fatal("lost a blocker, retained a bad quote or changed the original report or counts")
 	}
 }

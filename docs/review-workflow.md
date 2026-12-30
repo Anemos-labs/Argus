@@ -25,7 +25,7 @@ Before starting, check the time limit, provider and GitHub audience. Heimdallm s
 ## Reading a report
 
 1. In **Overview**, choose a project in **Review queue**. Pick a category or sort by time. Counts overlap because one PR can have both an unmet rule and a high severity finding. The activity date range below the queue only affects historical metrics.
-2. Select a PR. Read the result above the findings and follow the links to the evidence. A failed run with no saved findings leaves the findings count unknown. A passing check covers one revision. GitHub branch rules determine whether that check blocks a merge.
+2. Select a PR. **Finding rule** shows which issues could block the check. Start with the first shortcut under a failed check. For a strict check, open [unconfirmed locations](evidence.md#large-changes) to see how many reviewers agreed. A passing result covers one revision. GitHub branch rules determine whether that check blocks a merge.
 3. For multiple findings, combine search with a severity and, where available, a private rating or GitHub discussion status. **Compare revisions** adds a separate filter for changes since the prior report. **Clear finding filters** resets all of them. A missing finding or a resolved conversation alone cannot establish that the underlying issue is fixed.
 4. Use **Next PR** or **Previous PR** to move within that queue. If a PR leaves the queue during a refresh, return to **Review queue** to see the remaining matches. The console keeps these choices in memory for this visit. Selecting a different organization starts a new view.
 
@@ -39,10 +39,14 @@ Open **Dependency map** to follow callers and dependencies. Drag to orbit, scrol
 
 ## Plan fixes
 
-In a completed review, open **Findings → Plan fixes**. Search or filter the
-list first to narrow it to one file, severity or set of discussions. The
-dialog includes only visible findings with usable locations. Unconfirmed
-concerns stay separate.
+When only some findings blocked a check, choose **Show 1 blocking finding**
+or the matching count in your report. This clears earlier filters and shows
+the confirmed findings that met the saved rule. **Clear finding filters**
+brings back the full list.
+
+Open **Findings → Plan fixes**. You can also search or filter the list by
+file, severity or discussion. The plan includes only visible findings with
+usable locations. Unconfirmed concerns stay separate.
 
 Argus leaves resolved and outdated discussions unchecked, along with findings
 you marked incorrect or duplicate. When the report shows an earlier revision
@@ -123,6 +127,7 @@ These references describe other products and individual experiences. They sugges
 - [GitHub Copilot's review API](https://docs.github.com/en/rest/pulls/copilot-code-review) distinguishes active and completed reviews. A [report about repeat Bugbot runs](https://forum.cursor.com/t/bugbot-triggers-multiple-times-despite-once-per-pr-configuration/162801) illustrates how a changed base can surprise someone expecting a single review. Argus shows the exact revision match and the cost of starting again before approval.
 - [Qodo's PR triage](https://docs.qodo.ai/governance/pr-triage) uses priority and next actions. [GitHub dashboard feedback](https://github.com/orgs/community/discussions/197297) values time filters and flags the cost of dropping familiar context. Argus keeps the repository, PR number, revision and reason together in a compact row.
 - [GitLab’s merge request homepage](https://docs.gitlab.com/user/project/merge_requests/homepage/) groups work by the action needed. [GitHub users asked to distinguish outstanding comments from resolved ones](https://github.com/orgs/community/discussions/191182). Argus shows what the check required alongside the latest status of the linked threads.
+- [CodeRabbit groups blockers separately from advice](https://docs.coderabbit.ai/explain/findings). A [study of developer replies](https://arxiv.org/abs/2607.03316) found that false positives and redundant suggestions were common reasons to reject comments. Argus links to the blocking findings and shows agreement counts for unconfirmed concerns without publishing their text.
 - [CodeRabbit's status check](https://docs.coderabbit.ai/pr-reviews/status-check) distinguishes whether the reviewer finished from what it found. Argus shows the check conclusion and links to the rule, coverage or findings that need attention.
 - [GitHub documents which files Copilot excludes](https://docs.github.com/en/copilot/reference/review-excluded-files). [A reviewer asked why some files were missing](https://github.com/orgs/community/discussions/152385), and [a Bugbot user saw the same files skipped twice](https://forum.cursor.com/t/local-review-bugbot-always-skips-the-same-files-on-a-large-diff/174649). Argus shows [coverage guidance](review-trust.md#reading-the-result) before repeating a review with known gaps.
 - [GitHub rule insights](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository) and [a SonarQube request to compare past scans](https://community.sonarsource.com/t/new-quality-gate-over-old-scans/26584) informed **Compare merge rules**. Argus separates the check GitHub received from examples using [the same evidence](review-trust.md#reading-the-result).

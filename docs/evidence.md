@@ -48,7 +48,11 @@ The HEAD map cannot show an implementation that the PR deletes. A batch can ther
 
 If a single deleted file receives invalid responses and no report, a batch may retry that path once. This uses the same evidence, budget, deadline and voting rules. An explicit abstention or a retained report cannot trigger this retry. The dashboard distinguishes deletion retries from split batches and counts the resulting verified pass once.
 
-Open **Unconfirmed locations** in a local review to inspect up to 100 validated file and line references, their severity and confirmation counts. Links point to the reviewed revision. Argus omits the proposed text and code and keeps these locations out of the GitHub report. Older reviews may show only a count.
+Open **Unconfirmed locations** in a report to inspect up to 100 checked lines at the reviewed commit. The list starts with the highest severity. For example, **1 of 3 required confirmations** means one independent reviewer matched the proposed issue. A deep review needs three matches. Survey and standard reviews need two.
+
+Each reviewer counts once per concern in that pass. Argus matches issues on the same line using shared terms. If no match was found, Argus counts an explicit reversal separately from other descriptions on that line. This wording check can miss paraphrases. A reviewer who said nothing about the line contributes to neither count.
+
+The local record can include the path, line, severity, counts and whether the concern involved code behavior or a written rule. Argus discards the proposed text and code from this record. It keeps these locations out of the GitHub report. Older reviews may show only a count.
 
 Heimdallm uses the remaining project dollar budget across sequential passes. All passes share the original job deadline. Each Astra pass uses subscription quota. A single pass is the default. In **Confirm review**, set **Maximum review passes** and refresh the preview to approve additional Astra passes for that revision. The automatic Astra workflow retains a single pass. A fresh run starts from the beginning.
 

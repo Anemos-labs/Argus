@@ -8,19 +8,21 @@ import (
 
 // A reason selects both the GitHub conclusion and a fixed, public title.
 // Keep this set independent of local review text, paths and model output.
-type CheckReason uint8
+// These codes are stored in completed reviews. Keep them stable even if
+// the wording of a GitHub title changes.
+type CheckReason string
 
 const (
-	CheckPassed CheckReason = iota + 1
-	CheckCanceled
-	CheckIncomplete
-	CheckInterrupted
-	CheckPolicy
-	CheckRules
-	CheckFinding
-	CheckStrict
-	CheckDiscussionAccess
-	CheckDiscussions
+	CheckPassed           CheckReason = "passed"
+	CheckCanceled         CheckReason = "canceled"
+	CheckIncomplete       CheckReason = "incomplete"
+	CheckInterrupted      CheckReason = "interrupted"
+	CheckPolicy           CheckReason = "policy"
+	CheckRules            CheckReason = "rules"
+	CheckFinding          CheckReason = "finding"
+	CheckStrict           CheckReason = "strict"
+	CheckDiscussionAccess CheckReason = "discussion_access"
+	CheckDiscussions      CheckReason = "discussions"
 )
 
 var checkResult = map[CheckReason]struct{ conclusion, title string }{

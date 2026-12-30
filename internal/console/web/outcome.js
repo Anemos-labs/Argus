@@ -1,5 +1,5 @@
 import {h, icon, anchor, fmt} from './ui.js';
-import {oldBuildCheck,coverageCaution} from './revision.js';
+import {oldBuildCheck,coverageCaution,recordedCheck} from './revision.js';
 
 // These are the PR-wide counts captured by the merge check. The per-finding
 // discussion sync describes a different scope and can be more recent.
@@ -39,7 +39,32 @@ export function replyShortfall(run) {
     (usable<replies ? ' This run didn’t save individual rejection reasons.' : '');
 }
 
-function verdict(run,newer,urgent,sections) {
+function decisionAdvice(run,check) {
+  const {reason,strict}=check;
+  const gate=run.discussionGate;
+  const next=gate?.open && gate.missingReasons ? 'Add the missing replies and resolve open threads.' :
+    gate?.missingReasons ? 'Explain why you resolved each flagged thread on GitHub.' :
+    'Resolve the open Argus threads on GitHub.';
+  const also=gate && discussionStatus(gate).blocked ? ' Discussions also need attention.' : '';
+  const advisory=run.unresolved>0 && !strict ? ' Unconfirmed concerns didn’t block this check.' : '';
+  switch (reason) {
+    case 'rules': return 'A project rule failed. Check the required file changes.'+also;
+    case 'finding': return 'A confirmed finding blocked this check. Review the flagged code, then rerun after any fixes.'+also;
+    case 'strict': {
+      const n=check.mode==='high-strict'?run.unresolvedHigh:run.unresolved;
+      return 'Strict mode blocked this check on '+(Number.isSafeInteger(n) && n>0 ? count(n,'unconfirmed concern') :
+        'unconfirmed concerns')+'. Inspect the lines and rerun.'+also;
+    }
+    case 'discussion_access': return 'Argus couldn’t check all discussions. Check GitHub access and report delivery, then rerun.'+advisory;
+    case 'discussions': return next+' Then rerun the review.'+advisory;
+    case 'passed':
+      if (run.unresolved>0 && !strict) return 'No confirmed finding met the rule. Unconfirmed concerns were advisory for this check.';
+      if (run.unresolved>0 || run.findings?.length || run.unsavedFindings) return 'The reported issues fell below the selected severity.';
+      return 'Argus found no blockers in this revision. Other GitHub checks may still apply.';
+  }
+}
+
+function verdict(run,newer,urgent,sections,check) {
   if (['merged','closed'].includes(run.pullState)) return ['Archived report',
     'This pull request is '+run.pullState+'. The report describes the revision reviewed at the time.','neutral'];
   if (newer || run.pullState==='outdated') return ['Earlier review',
@@ -60,6 +85,11 @@ function verdict(run,newer,urgent,sections) {
   const failed = run.gateConclusion==='failure';
   const blocked = failed || run.gateConclusion==='action_required';
   const rules = run.policyFailures?.length;
+  if (check) {
+    const next=decisionAdvice(run,check);
+    if (blocked) return [failed?'Merge check failed':'Merge check needs action',next,failed?'red':'amber'];
+    return ['Merge check passed',next,run.unresolved || run.findings?.length || run.unsavedFindings?'blue':'green'];
+  }
   const next = rules ? 'Check '+(rules===1?'the unmet path rule':'the unmet path rules')+' against the changed files.' :
     gate?.unavailable ? 'Check GitHub access and rerun the review to verify discussion status.' :
     gate?.blocked ? 'Check the required replies and resolutions across all revisions.' :
@@ -103,13 +133,14 @@ const simulated=new Map([
 
 // A comparison is available only when the service retained enough evidence.
 // The historical verdict always comes from the stored GitHub conclusion.
-function compareChecks(run,view) {
+function compareChecks(run,view,check) {
   const values=run.checkComparison;
   if (!values || !simulated.has(run.gateConclusion) || run.status!=='completed' ||
       !['all','high','all-strict','high-strict'].every(k=>simulated.has(values[k]))) return null;
   const cell=mode=>{
     const [text,tone]=simulated.get(values[mode]);
-    return h('td','',h('span',{class:'badge '+tone},text));
+    const used=check?.mode===mode && values[mode]===run.gateConclusion;
+    return h('td',used?'rule-used':'',h('span',{class:'badge '+tone},text),used && h('small','','Used here'));
   };
   const row=(label,mode)=>h('tr','',h('th',{scope:'row'},label),cell(mode),cell(mode+'-strict'));
   const canPass=values.all==='success' || values.high==='success';
@@ -136,7 +167,8 @@ function compareChecks(run,view) {
 export function reviewOutcome(run,newer,sections,view) {
   const findings = run.findings || [];
   const urgent = findings.filter(item => ['high','critical'].includes(item.severity)).length;
-  const [title,instruction,tone] = verdict(run,newer,urgent,sections);
+  const check=recordedCheck(run);
+  const [title,instruction,tone] = verdict(run,newer,urgent,sections,check);
   const glyph = tone==='green' ? 'check' : ['blue','neutral'].includes(tone) ? 'info' : 'warning';
   const c = run.coverage;
   const measured = c?.paths>0 && Number.isSafeInteger(c.paths) && Number.isSafeInteger(c.verified) &&
@@ -144,24 +176,34 @@ export function reviewOutcome(run,newer,sections,view) {
   const rules = run.policyFailures?.length;
   const knownEmpty=run.status==='completed' && Array.isArray(run.findings) &&
     !findings.length && !run.unsavedFindings;
+  // The first shortcut should lead to the reason GitHub received, even
+  // when the review also turned up other issues.
+  const jumps={
+    rules:rules>0 && jump(sections.rules,'shield',count(rules,'unmet rule')),
+    blocking:sections.blocking,
+    finding:findings.length>0 && jump(sections.findings,'reviews',count(findings.length,'saved finding')+(urgent?' · '+fmt(urgent)+' high or critical':'')),
+    empty:knownEmpty && run.unresolved>0 && jump(sections.findings,'reviews','0 confirmed findings'),
+    strict:jump(sections.concerns,'warning',count(run.unresolved,'unconfirmed concern')),
+    discussions:run.discussionGate && discussionStatus(run.discussionGate).blocked && jump(sections.gate,'branch','Discussion requirements')
+  };
+  const key=check?.reason==='discussion_access'?'discussions':check?.reason;
+  const primary=key==='finding' && jumps.blocking ? jumps.blocking : jumps[key];
+  if (primary && !newer && !['outdated','merged','closed'].includes(run.pullState)) primary.classList.add('check-cause');
   return h('section',{class:'outcome panel '+tone,'aria-label':'Review outcome'},
     h('div','outcome-heading',h('span','outcome-icon',icon(glyph,20)),
-      h('div','stack',h('h2','',title),
+      h('div','stack',h('div','outcome-title',h('h2','',title),
+        check && h('small','outcome-rule','Finding rule · ',h('strong','',check.rule))),
         sections.shortfall && h('p','',sections.shortfall),
         h('p','',instruction),sections.timing),
       newer && anchor('reviews/'+encodeURIComponent(newer.id),'View latest review','button small','reviews')),
     h('div','outcome-jumps',
-      findings.length>0 && jump(sections.findings,'reviews',count(findings.length,'saved finding')+(urgent?' · '+fmt(urgent)+' high or critical':'')),
-      knownEmpty && run.unresolved>0 && jump(sections.findings,'reviews','0 confirmed findings'),
-      jump(sections.concerns,'warning',count(run.unresolved,'unconfirmed concern')),
-      rules>0 && jump(sections.rules,'shield',count(rules,'unmet rule')),
+      primary,Object.values(jumps).filter(btn=>btn!==primary),
       run.supplyChain?.length>0 && jump(sections.safety,'branch','Dependencies and builds'),
-      run.discussionGate && discussionStatus(run.discussionGate).blocked && jump(sections.gate,'branch','Discussion requirements'),
       run.status!=='completed' && run.gateConclusion==='action_required' && jump(sections.check,'branch','GitHub · Action required'),
       measured && jump(sections.omissions || sections.coverage || sections.details,'activity',
         (c.paths===1 ? c.verified===1?'1 file verified':'1 file unverified' : fmt(c.verified)+' of '+fmt(c.paths)+' paths verified')+
         (sections.omissions?' · View gaps':'')),
       jump(sections.sources,'file',sections.sourceLabel),
       jump(sections.details,'clock','Run details and usage')),
-    compareChecks(run,view));
+    compareChecks(run,view,check));
 }

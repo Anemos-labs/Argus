@@ -1,4 +1,5 @@
-import {h, button, select, fmt, capitalize, reportURL} from './ui.js';
+import {recordedCheck} from './revision.js';
+import {h, icon, button, select, fmt, capitalize, reportURL} from './ui.js';
 
 export const severity = ['critical','high','medium','low','other'];
 export const findingLevel = finding => severity.includes(finding.severity) ? finding.severity : 'other';
@@ -37,6 +38,13 @@ export function findingFilters(ctx, run, findings, discussions, comparison, plan
   const levels = severity.map(key => [key,capitalize(key),findings.filter(item => findingLevel(item.finding)===key).length]);
   const options = items => items.filter(([, ,count]) => count > 0)
     .map(([value,label,count]) => [value,label+' · '+fmt(count)]);
+  const check=recordedCheck(run);
+  // The list contains only confirmed findings. Offer a shortcut when a
+  // subset met the rule, preserving original indices for plans and ratings.
+  const blocks=check && ['finding','rules'].includes(check.reason) ?
+    findings.filter(item=>check.includes(item.finding.severity)).length : 0;
+  const subset=blocks>0 && blocks<findings.length;
+  if (subset) levels.unshift(['blocking','Blocking findings',blocks]);
   const level = select('Finding severity',[['','All severities'], ...options(levels)],saved.level,apply,attrs);
   const ratings = new Map((run.feedback || []).map(entry => [entry.index,entry.outcome]));
   // Removing the last rating also removes the selector. A hidden filter
@@ -51,13 +59,18 @@ export function findingFilters(ctx, run, findings, discussions, comparison, plan
     {id:'discussion-state',...attrs});
   const hint = h('small','finding-hint');
   const count = h('small',{role:'status','aria-atomic':'true'});
-  const clear = button('Clear finding filters',() => {
-    search.value = level.value = rating.value = '';
+  function showOnly(value,focus) {
+    search.value = rating.value = '';
+    level.value = value;
     selector.value = 'all';
     comparison?.reset();
     apply();
-    (findings.length > 1 ? search : selector).focus();
-  },'close','quiet small');
+    focus.focus({preventScroll:true});
+    (control.closest('section') || control).scrollIntoView({block:'start'});
+  }
+  const clear=button('Clear finding filters',()=>showOnly('',findings.length>1?search:selector),'close','quiet small');
+  const blocking=subset && h('button',{type:'button',...attrs,onclick:()=>showOnly('blocking',level)},
+    icon('warning',15),'Show '+fmt(blocks)+(blocks===1?' blocking finding':' blocking findings'),icon('down',13));
   const empty = h('p','panel-copy');
   const control = h('div',{class:'finding-filters',role:'group','aria-label':'Filter saved findings'},
     findings.length > 1 && [search,level,showRating && rating],
@@ -76,8 +89,9 @@ export function findingFilters(ctx, run, findings, discussions, comparison, plan
         (discussion==='resolved' && !thread.resolved) || (discussion==='outdated' && !thread.outdated));
       const text = [finding.title,finding.path,finding.category,finding.line].join(' ').toLowerCase();
       const skipComparison = comparison?.markers[index]?.classList.contains('delta-filtered');
-      row.hidden = Boolean(skipThread || skipComparison ||
-        (level.value && findingLevel(finding)!==level.value) ||
+      const skipLevel=level.value==='blocking' ? !check.includes(finding.severity) :
+        level.value && findingLevel(finding)!==level.value;
+      row.hidden = Boolean(skipThread || skipComparison || skipLevel ||
         (rating.value && (ratings.get(index)||'unrated')!==rating.value) || !terms.every(term => text.includes(term)));
       if (!row.hidden) visible++;
     }
@@ -99,5 +113,5 @@ export function findingFilters(ctx, run, findings, discussions, comparison, plan
     selector.focus({preventScroll:true});
     control.scrollIntoView({block:'start'});
   },'down','small');
-  return {control,jump,empty};
+  return {control,jump,empty,blocking};
 }

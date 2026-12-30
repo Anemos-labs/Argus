@@ -1,5 +1,5 @@
 import {h, icon, iconButton, anchor, badge, select, relative} from './ui.js';
-import {oldBuildCheck, finishedWithGaps} from './revision.js';
+import {oldBuildCheck, finishedWithGaps, recordedCheck} from './revision.js';
 import {discussionStatus} from './outcome.js';
 
 const baseFilters = [
@@ -97,7 +97,8 @@ export function reviewTasks({run,requested,previous,unknown}) {
   if (rules) add('rules',fmt(rules) + (rules === 1 ? ' unmet rule' : ' unmet rules'),'orange',
     'Inspect the project rules and the changes they require.');
   const safeguard=reasons[0]?.action;
-  if (run.gateConclusion === 'failure') add('checks','Check failed','red',safeguard ||
+  const check=recordedCheck(run);
+  if (run.gateConclusion === 'failure') add('checks',check?.reason==='finding'?check.label:'Check failed','red',safeguard ||
     (run.findings?.length ? 'Check the confirmed findings against this commit.' :
       'Review the failed check and confirm the branch rules.'));
   const requirement=discussionRequirement(run.discussionGate);
@@ -106,7 +107,13 @@ export function reviewTasks({run,requested,previous,unknown}) {
     let action=safeguard || requirement?.action;
     if (run.status==='partial') action='Check coverage before retrying this revision.';
     else if (run.status==='failed') action='Check the run error before retrying.';
-    else if (!action && oldBuildCheck(run)) {
+    else if (check?.reason==='strict') {
+      label=check.label;
+      action='Inspect the unconfirmed concerns and rerun the review.';
+    } else if (check?.reason==='discussions' || check?.reason==='discussion_access') {
+      label=check.reason==='discussion_access'?'Action required':check.label;
+      action=requirement?.action || 'Check the Argus discussions and rerun the review.';
+    } else if (!action && oldBuildCheck(run)) {
       label='Earlier check';
       action='Run the review again. Argus now checks dependency and build files automatically.';
     }
@@ -155,7 +162,7 @@ function statusMessage(latest) {
 }
 
 function reportLink({run,reasons,priority},filter,remember,previous=false) {
-  const focus = filter === 'all' && priority === 0 ? 'high' : filter;
+  const focus = filter === 'all' && priority === 0 && !recordedCheck(run) ? 'high' : filter;
   const next = reasons.find(r => r.key === 'active') || reasons.find(r => r.key === focus) || reasons[0];
   const sha = typeof run.head === 'string' && /^[0-9a-f]{7,64}$/i.test(run.head) && run.head.slice(0,8);
   const link = anchor('reviews/' + encodeURIComponent(run.id),[

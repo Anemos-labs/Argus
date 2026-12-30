@@ -204,6 +204,9 @@ func (tc pipelineCase) cli(t *testing.T, dir string) string {
 			id = "main"
 		}
 		text := string(answer)
+		if i > 0 && i < 8 && strings.HasSuffix(tc.change, "minority") {
+			text = `{"checked":["quota.py"],"findings":[]}`
+		}
 		if i == 0 && tc.change == "malformed" {
 			text = `{"checked":["quota.py"],"findings":null}`
 		}
@@ -548,7 +551,7 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 	var stages []string
 	runner.Stage = func(stage string) { stages = append(stages, stage) }
 	runner.Progress = func(snapshot Outcome) {
-		if snapshot.Memory.Context != "" || len(snapshot.Findings) != 0 {
+		if snapshot.Memory.Context != "" || len(snapshot.Findings) != 0 || snapshot.CheckDecision != nil || len(snapshot.Unconfirmed) != 0 {
 			t.Error("progress included note text or unverified findings")
 		}
 		if tc.change == "revoke-note" && strings.HasPrefix(snapshot.Message, "Rechecking") {
@@ -680,6 +683,22 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 		}
 	}
 	if tc.gate != "off" && tc.number != 0 && out.Status == "completed" {
+		want := github.CheckDiscussions
+		switch {
+		case tc.number == 8:
+			want = github.CheckRules
+		case tc.conclusion == "failure":
+			want = github.CheckFinding
+		case tc.conclusion == "success":
+			want = github.CheckPassed
+		case tc.change == "discussions-unavailable":
+			want = github.CheckDiscussionAccess
+		case tc.gate == "all-strict":
+			want = github.CheckStrict
+		}
+		if out.CheckDecision == nil || out.CheckDecision.Mode != tc.gate || out.CheckDecision.Reason != want || want.Conclusion() != a.finished {
+			t.Fatalf("lost the check decision, got %+v for %s / %s", out.CheckDecision, tc.gate, want)
+		}
 		gate := out.DiscussionGate
 		if gate == nil || gate.Unavailable != (tc.change == "discussions-unavailable") {
 			t.Fatal("unexpected discussion visibility")
@@ -689,6 +708,15 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 		}
 		if strings.HasPrefix(tc.change, "old-thread-") && (gate.Total != 1 || gate.Open != 0 || (gate.MissingReasons == 0) != (tc.change == "old-thread-answered")) {
 			t.Fatal("did not check the reason for an outdated thread")
+		}
+	} else if out.CheckDecision != nil {
+		t.Fatal("saved a decision without a completed review and delivered check")
+	}
+	if strings.HasSuffix(tc.change, "minority") {
+		if out.Unresolved != 1 || len(out.Unconfirmed) != 1 || out.Unconfirmed[0].Confirms != 1 ||
+			out.Unconfirmed[0].Evidence == nil || *out.Unconfirmed[0].Evidence != (ConcernEvidence{Required: 2, Kind: "correctness"}) ||
+			len(out.Findings) != 0 || strings.Contains(string(public), pipelineTitle) {
+			t.Fatal("expected one local-only concern without its text")
 		}
 	}
 	if tc.publish {
@@ -742,6 +770,9 @@ func TestRunnerLocalPipeline(t *testing.T) {
 		{"closed-without-reply", "all", 9, "old-thread-unanswered", "completed", "action_required", false},
 		{"closed-with-reply", "all", 9, "old-thread-answered", "completed", "success", false},
 		{"thread-access-failed", "all", 9, "discussions-unavailable", "completed", "action_required", false},
+		{"one-vote-advisory", "all", 7, "minority", "completed", "success", false},
+		{"one-vote-thread-blocks", "all", 7, "old-thread-minority", "completed", "action_required", false},
+		{"one-vote-strict-first", "all-strict", 7, "old-thread-minority", "completed", "action_required", false},
 		{"stricter-project", "all", 7, "", "completed", "failure", true},
 		{"policy-needs-new-tests", "high", 8, "", "completed", "failure", true},
 		{"actual-test-change", "all", 9, "", "completed", "success", false},

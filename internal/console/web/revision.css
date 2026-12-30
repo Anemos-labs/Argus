@@ -132,6 +132,9 @@
 .outcome-heading h2 {font-size:18px;color:var(--text)}
 .outcome-heading p {font-size:13.5px}
 .outcome-timing {font-variant-numeric:tabular-nums;color:var(--muted);text-wrap:balance}
+.outcome-title {display:flex;align-items:baseline;gap:3px 15px;flex-wrap:wrap}
+.outcome-rule {font-size:12.5px;color:var(--muted)}
+.outcome-rule strong {font-weight:600;color:var(--soft)}
 .outcome-heading .button {margin-left:auto}
 .outcome-icon {
   flex:none;display:grid;place-items:center;width:38px;height:38px;
@@ -146,6 +149,8 @@
   border-radius:6px;color:var(--soft);font-size:12.5px;font-weight:550
 }
 .outcome-jumps .icon {color:var(--muted)}
+.outcome-jumps .check-cause {background:var(--raised);color:var(--text);font-weight:650}
+.outcome-jumps .check-cause .icon:first-child {color:var(--gold)}
 .outcome-jumps button:is(:hover,:focus-visible) {color:var(--gold);background:var(--raised)}
 .check-comparison {border-top:1px solid var(--rule);color:var(--soft);font-size:13px}
 .check-comparison summary {padding:11px var(--pad);font-weight:600;cursor:pointer}
@@ -158,6 +163,11 @@
 .comparison-grid :is(td,th) {padding:9px 5px;text-align:center}
 .comparison-grid th:first-child {text-align:left}
 .comparison-grid th[scope=row] {color:var(--soft)}
+.comparison-grid .rule-used {background:var(--raised);box-shadow:inset 0 0 0 1px var(--gold);border-radius:6px}
+.comparison-grid .rule-used small {display:block;margin-top:3px;font-size:12px;color:var(--soft)}
+.original-message {padding:0 var(--pad) var(--pad);font-size:13px;color:var(--soft)}
+.original-message summary {cursor:pointer}
+.original-message p {margin-top:6px;overflow-wrap:anywhere}
 .comparison-grid .badge {max-width:100%;white-space:normal;justify-content:center}
 @media(max-width:1080px) {
   .comparison-grid {grid-template-columns:minmax(0,1fr)}
@@ -175,11 +185,17 @@
   .outcome-jumps {gap:1px 4px}
   .outcome-jumps button {min-height:40px}
 }
-.unconfirmed .revision-categories li {grid-template-columns:minmax(0,1fr) auto}
+.unconfirmed[open] :is(.revision-categories,.panel-copy) {padding:0}
+.unconfirmed .revision-categories li {grid-template-columns:minmax(0,1fr) minmax(0,auto)}
+.unconfirmed .revision-categories .stack {align-items:flex-start;font-size:13px}
+.unconfirmed .revision-categories small {color:var(--muted);font-size:12.5px}
+.unconfirmed .revision-categories li>:last-child {min-width:0;align-items:flex-end}
+.unconfirmed .revision-categories .inline {gap:5px}
 .unconfirmed .text-link {min-width:0;white-space:normal}
 .unconfirmed .text-link code {color:inherit;overflow-wrap:anywhere}
 @media (max-width:640px) {
   .unconfirmed .revision-categories li {grid-template-columns:minmax(0,1fr)}
+  .unconfirmed .revision-categories li>:last-child {align-items:flex-start}
 }
 
 .file-history {width:650px}

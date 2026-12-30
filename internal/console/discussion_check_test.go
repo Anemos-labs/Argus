@@ -30,8 +30,21 @@ func TestDiscussionChecklistReadOnly(t *testing.T) {
 	f.manual(atlasAPI, 4)
 	job := f.next()
 	gate := &review.DiscussionGate{DiscussionStatus: github.DiscussionStatus{Total: 1, Open: 1, MissingReasons: 1}}
-	job.result <- review.Outcome{Status: "completed", Head: job.job.Head, DiscussionGate: gate, GateConclusion: "action_required"}
+	decision := &review.CheckDecision{Mode: "all", Reason: github.CheckDiscussions}
+	evidence := &review.ConcernEvidence{Required: 3, Different: 1, Opposite: 2, Kind: "policy"}
+	job.result <- review.Outcome{Status: "completed", Head: job.job.Head, DiscussionGate: gate,
+		GateConclusion: "action_required", CheckDecision: decision, Unresolved: 1,
+		Unconfirmed: []review.ConcernLocation{{Path: "quota.py", Line: 2, Severity: "medium", Confirms: 1, Evidence: evidence}}}
 	run := f.idle().Runs[0]
+	disk, err := load(f.s.cfg.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := disk.run(run.ID)
+	if saved == nil || saved.CheckDecision == nil || *saved.CheckDecision != *decision ||
+		len(saved.Unconfirmed) != 1 || saved.Unconfirmed[0].Evidence == nil || *saved.Unconfirmed[0].Evidence != *evidence {
+		t.Fatal("lost check decision or agreement counts on reload")
+	}
 	path := "/api/runs/" + run.ID + "/discussions/check"
 	empty := struct{}{}
 	const origin = "http://localhost:3700"
@@ -67,7 +80,7 @@ func TestDiscussionChecklistReadOnly(t *testing.T) {
 	graph(88, false)
 	f.call(path, empty, 502)
 	original := f.state().Runs[0]
-	if original.GateConclusion != "action_required" || original.DiscussionGate == nil || *original.DiscussionGate != *gate || original.GitHubReport != nil {
+	if original.CheckDecision == nil || *original.CheckDecision != *decision || original.GateConclusion != "action_required" || original.DiscussionGate == nil || *original.DiscussionGate != *gate || original.GitHubReport != nil {
 		t.Fatal("a fresh read replaced historical evidence")
 	}
 	graph(71, true)

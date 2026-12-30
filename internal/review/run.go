@@ -86,6 +86,7 @@ type GitHubReport struct {
 // traces, command output and credentials never go into the job history.
 type Outcome struct {
 	Sources        *ReviewSources  `json:"sources,omitempty"`
+	CheckDecision  *CheckDecision  `json:"checkDecision,omitempty"`
 	DiscussionGate *DiscussionGate `json:"discussionGate,omitempty"`
 	GitHubReport   *GitHubReport   `json:"githubReport,omitempty"`
 	Coverage       *ReviewCoverage `json:"coverage,omitempty"`
@@ -219,6 +220,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		}
 		out.GateConclusion = reason.Conclusion()
 		if notice := policyNotice(rn.Cfg.Gate); out.Status == "completed" && notice != "" {
+			out.CheckDecision = &CheckDecision{Mode: rn.Cfg.Gate, Reason: reason}
 			out.Message = strings.TrimSpace(notice + " " + out.Message)
 		}
 	}()
@@ -528,13 +530,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	// Progress callbacks may still retain a previous outcome with the same
 	// slice. Copy before filling the model contribution counters.
 	out.Teams = append([]TeamEvidence(nil), out.Teams...)
-	out.Unresolved = report.Counts.Unproven
-	for _, f := range report.Unproven() {
-		out.recordConcern(diff, f)
-		if f.Severity == "high" || f.Severity == "critical" {
-			out.UnresolvedHigh++
-		}
-	}
+	out.recordConcerns(diff, report)
 	out.recordSummaries(j, items, withheld)
 	if !complete(report) {
 		out.SummaryComplete = false

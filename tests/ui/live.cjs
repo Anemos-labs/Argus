@@ -612,6 +612,124 @@ test('comparing thresholds keeps the historical check and uses only supplied exa
   assert.deepEqual(calls,[]);
 });
 
+function checkedRun(state,mode,reason,gateConclusion,extra={}) {
+  return running(state.projects[0],{status:'completed',finishedAt:at(-2),live:null,coverage:null,
+    head:'a'.repeat(40),base:'b'.repeat(40),baseRef:'main',checkDecision:{mode,reason},gateConclusion,
+    discussionGate:{total:1,open:1,missingReasons:0},...extra});
+}
+
+test('the saved finding rule opens just the blockers and their fix plan even with a pending thread',async t=>{
+  const state=fixture();
+  state.projects[0].gate='all-strict';
+  const findings=['low','critical','medium','high'].map((severity,i)=>({
+    severity,path:'src/file-'+i+'.js',line:23,title:'Issue '+i,category:'correctness',confirms:3}));
+  state.runs=[checkedRun(state,'high','finding','failure',{findings,
+    message:'Review complete. Report published on GitHub.',checkComparison:{
+      all:'failure',high:'failure','all-strict':'failure','high-strict':'failure'}})];
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/active');
+  const summary=region(page,'Review outcome');
+  assert.match(await summary.innerText(),/Confirmed high or critical findings/);
+  assert.match(await summary.innerText(),/A confirmed finding blocked this check.*Discussions also/);
+  await summary.getByText('Compare merge rules').click();
+  const cells=summary.getByRole('cell');
+  assert.deepEqual(await cells.allTextContents(),['Fail','Fail','FailUsed here','Fail']);
+  const level=page.getByLabel('Finding severity');
+  await level.selectOption('low');
+  await page.getByLabel('Search findings').fill('Issue 0');
+  const jump=role(summary,'Show 2 blocking findings');
+  await jump.press('Enter');
+  assert.equal(await level.evaluate(n=>n===document.activeElement),true);
+  assert.equal(await level.inputValue(),'blocking');
+  assert.equal(await page.getByLabel('Search findings').inputValue(),'');
+  const visible=page.locator('#saved-findings>li:visible');
+  assert.deepEqual(await visible.locator('strong').allTextContents(),['Issue 1','Issue 3']);
+  await role(page,'Plan fixes').click();
+  const plan=page.getByRole('group',{name:'Findings in this plan'});
+  assert.equal(await plan.getByRole('checkbox').count(),2);
+  assert.doesNotMatch(await plan.innerText(),/Issue [02]/);
+  await page.keyboard.press('Escape');
+  await role(page,'Clear finding filters').click();
+  assert.equal(await visible.count(),4);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.deepEqual(calls,[]);
+});
+
+test('the saved strict decision distinguishes same-line reports, matches and advisory severities',async t=>{
+  const state=fixture();
+  state.projects[0].gate='off';
+  const extra={unresolved:5,unresolvedHigh:2,unconfirmed:[
+    {path:'src/'+('long-').repeat(25)+'item.js',line:20,severity:'medium',confirms:0,evidence:{required:3,different:1,kind:'policy'}},
+    {path:'src/b.js',line:12,severity:'high',confirms:2,evidence:{required:3,kind:'correctness'}},
+    {path:'src/a.js',line:19,severity:'critical',confirms:1,evidence:{required:3,different:2,opposite:1,kind:'unexpected-value'}}]};
+  state.runs=[checkedRun(state,'high-strict','strict','action_required',extra)];
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'reviews/active');
+  const summary=region(page,'Review outcome');
+  await summary.getByText(/Strict mode blocked this check on 2 unconfirmed concerns/).waitFor();
+  assert.match(await summary.getByRole('button').first().innerText(),/5 unconfirmed concerns/);
+  const list=page.getByRole('list',{name:'Unconfirmed locations'});
+  const rows=list.getByRole('listitem');
+  assert.match(await rows.first().innerText(),/src\/a.js:19/);
+  await list.getByText('1 of 3 required confirmations').waitFor();
+  assert.match(await rows.first().innerText(),/1 other review described the opposite result.*2 other reviews/);
+  assert.doesNotMatch(await list.innerText(),/unexpected-value/);
+  await rows.nth(1).getByText('Blocking',{exact:true}).waitFor();
+  await rows.last().getByText('Advisory',{exact:true}).waitFor();
+  assert.equal(await rows.first().getByRole('link').getAttribute('href'),
+    'https://github.com/Lyra/merchant/blob/'+'a'.repeat(40)+'/src/a.js#L19');
+  await page.evaluate(axe.source);
+  for (const width of [320,690,1360]) {
+    await page.setViewportSize({width,height:800});
+    assert.deepEqual(await auditLayout(page),[]);
+  }
+  assert.equal(await role(page,'Rate finding').count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('advisory concerns stay closed for discussion checks, missing access and archived decisions',async t=>{
+  const state=fixture();
+  state.projects[0].gate='all-strict';
+  const extra={unresolved:10,unconfirmed:[{path:'a.js',line:19,severity:'high',confirms:1,evidence:{required:2}}]};
+  const job=checkedRun(state,'all','discussions','action_required',extra);
+  state.runs=[job,{...job,id:'access',number:14,discussionGate:{unavailable:true},
+    checkDecision:{mode:'all',reason:'discussion_access'}},
+    {...job,id:'archive',number:15,pullState:'merged',checkDecision:{mode:'all-strict',reason:'strict'}},
+    {...job,id:'bad',number:16,checkDecision:{mode:'all',reason:'passed'}},
+    {...job,id:'old',number:17,checkDecision:null},
+    {...job,id:'passed',number:18,gateConclusion:'success',checkDecision:{mode:'all',reason:'passed'},
+      discussionGate:{total:1,open:0,missingReasons:0}}];
+  const {page,calls}=await session(t,{state});
+  const summary=region(page,'Review outcome');
+  const list=page.getByRole('list',{name:'Unconfirmed locations'});
+  for(const id of ['active','access','archive','bad','old','passed']) {
+    await navigate(page,'reviews/'+id);
+    await summary.waitFor();
+    const text=await summary.innerText();
+    if (id==='bad' || id==='old') {
+      assert.doesNotMatch(text,/Finding rule|Strict mode/);
+      continue;
+    }
+    assert.equal(await list.isVisible(),false);
+    if (id==='archive') {
+      assert.match(text,/Archived report/);
+      assert.equal(await summary.locator('.check-cause').count(),0);
+      continue;
+    }
+    assert.match(text,/Any confirmed finding/);
+    if (id==='passed') assert.match(text,/advisory for this check/);
+    else {
+      assert.match(text,/Unconfirmed concerns didn’t block/);
+      assert.match(text,id==='access'?/Check GitHub access/:/Resolve the open Argus threads/);
+      assert.match(await summary.getByRole('button').first().innerText(),/Discussion requirements/);
+    }
+    await role(summary,'10 unconfirmed concerns').click();
+    await list.waitFor();
+  }
+  assert.deepEqual(calls,[]);
+});
+
 test('stage times sum repeated rounds and keep the keyboard selection through finalization',async t=>{
   const state=fixture(), now=Date.now(), iso=ms=>new Date(now+ms).toISOString();
   const run=running(state.projects[0],{createdAt:iso(-106000),startedAt:iso(-91000),providerTurns:22,

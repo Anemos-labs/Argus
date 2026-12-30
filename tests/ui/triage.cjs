@@ -454,3 +454,31 @@ test('project and category filters follow the operator across reports and return
   assert.equal(await selector.count(),0);
   assert.deepEqual(calls,[]);
 });
+
+test('the queue names the recorded blocker before secondary discussions and keeps details local',async t=>{
+  const state=fixture();
+  const options={discussionGate:{total:1,open:1,missingReasons:0},unresolved:2,unconfirmed:[{path:raw}],
+    gateConclusion:'action_required'};
+  state.runs=[
+    run('confirmed',41,1,{...options,gateConclusion:'failure',findings:[critical],checkDecision:{mode:'high',reason:'finding'}}),
+    run('strict',42,2,{...options,checkDecision:{mode:'all-strict',reason:'strict'}}),
+    run('discussion',43,3,{...options,checkDecision:{mode:'all',reason:'discussions'}}),
+    run('unavailable',44,4,{...options,discussionGate:{unavailable:true},checkDecision:{mode:'all',reason:'discussion_access'}})
+  ];
+  const {page,calls}=await session(t,{state,width:320});
+  const panel=queue(page);
+  await reports(page).first().waitFor();
+  assert.deepEqual(await ids(page),['confirmed','strict','discussion','unavailable']);
+  assert.match(await reports(page).nth(0).innerText(),/Finding blocked check/);
+  assert.match(await reports(page).nth(0).innerText(),/Check the confirmed findings/);
+  assert.match(await reports(page).nth(1).innerText(),/Inspect the unconfirmed concerns/);
+  assert.match(await reports(page).nth(2).innerText(),/Resolve open threads/);
+  assert.match(await reports(page).nth(3).innerText(),/Check GitHub access/);
+  assert.equal(await panel.getByText('Threads unverified',{exact:true}).count(),1);
+  assert.doesNotMatch(await panel.innerHTML(),new RegExp(raw));
+  await filter(page,'discussions').click();
+  assert.match(await reports(page).nth(1).innerText(),/Resolve open threads/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.deepEqual(calls,[]);
+});

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/anemos-labs/argus/internal/changes"
@@ -17,10 +18,39 @@ const MaxFindingSummaries = 100
 // ConcernLocation is local diagnostic metadata only. Never publish a
 // minority nomination as a finding or store its generated claim or code.
 type ConcernLocation struct {
-	Path     string `json:"path"`
-	Line     int    `json:"line"`
-	Severity string `json:"severity"`
-	Confirms int    `json:"confirms"`
+	Path     string           `json:"path"`
+	Line     int              `json:"line"`
+	Severity string           `json:"severity"`
+	Confirms int              `json:"confirms"`
+	Evidence *ConcernEvidence `json:"evidence,omitempty"`
+}
+
+// ConcernEvidence counts independent responses in the same pass. Different
+// and Opposite exclude matches and each other. Silence is never a rejection.
+type ConcernEvidence struct {
+	Required  int    `json:"required"`
+	Different int    `json:"different,omitempty"`
+	Opposite  int    `json:"opposite,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+}
+
+func (out *Outcome) recordConcerns(d changes.Diff, report *Report) {
+	out.Unresolved = report.Counts.Unproven
+	items := report.Unproven()
+	// A late pass can contain the only high concern on a strict check.
+	// Prioritize its location before clipping, but count all severities
+	// for the check, including concerns whose location has to be withheld.
+	if len(items) > MaxFindingSummaries {
+		sort.SliceStable(items, func(i, j int) bool {
+			return sevOrder[items[i].Severity] < sevOrder[items[j].Severity]
+		})
+	}
+	for _, f := range items {
+		out.recordConcern(d, f)
+		if f.Severity == "high" || f.Severity == "critical" {
+			out.UnresolvedHigh++
+		}
+	}
 }
 
 func (out *Outcome) recordConcern(d changes.Diff, f Finding) {
@@ -34,7 +64,9 @@ func (out *Outcome) recordConcern(d changes.Diff, f Finding) {
 	if q, ok := findingQuote(d, at.File, at.Line); !ok || q != at.Quote || sensitive.MatchString(q) {
 		return
 	}
-	out.Unconfirmed = append(out.Unconfirmed, ConcernLocation{Path: at.File, Line: at.Line, Severity: f.Severity, Confirms: f.Confirms})
+	out.Unconfirmed = append(out.Unconfirmed, ConcernLocation{
+		Path: at.File, Line: at.Line, Severity: f.Severity, Confirms: f.Confirms, Evidence: f.evidence,
+	})
 }
 
 // recordSummaries receives the actionable findings after the revision checks.

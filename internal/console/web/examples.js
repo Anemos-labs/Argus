@@ -6,9 +6,9 @@ const cases = [
   {
     id:'merge', glyph:'reviews', question:'What blocks this PR?', path:'reviews/run-2',
     context:'checkout #830', title:'A retry can record an order twice',
-    text:'Three findings were confirmed. The high-severity one fails this check. A separate rule requires a test change.',
+    text:'A required test change is missing. One of the three findings also blocks the check.',
     action:'Inspect the failed check',
-    hint:'Filter the findings to High and check service.go at line 22. The “Require service tests” rule still applies even after the bug is fixed.',
+    hint:'Choose “Show 1 blocking finding” to see the retry bug on line 22. Add a test for it to meet the project rule.',
     picture:()=>h('div','example-check',
       h('span','',icon('warning',16),'1 high'),h('span','',icon('file',16),'Missing test change'),
       h('strong','',icon('close',16),'Check failed'))
