@@ -154,24 +154,31 @@ export function toast(message) {
 
 // A native dialog traps focus and restores it when closed. A dialog submitting
 // a mutation can only close after the server acknowledges or rejects the write.
-export function modal(title, content, cls = '') {
-  const close = () => { if (!dialog.hasAttribute('aria-busy')) dialog.close(); };
+export function modal(title, content, cls = '', dismiss = null) {
+  const close = () => {
+    if (dialog.hasAttribute('aria-busy')) return;
+    if (dismiss) dismiss(dialog);
+    else dialog.close();
+  };
   const dialog = h('dialog', {class: cls, 'aria-label': title,
     onclose: () => dialog.remove(),
-    oncancel: event => { if (dialog.hasAttribute('aria-busy')) event.preventDefault(); }},
+    oncancel: event => {
+      if (dismiss || dialog.hasAttribute('aria-busy')) event.preventDefault();
+      if (dismiss) close();
+    }},
     h('div', 'dialog-heading', h('h2', '', title), iconButton('close', 'Close dialog', close)), content);
   document.body.append(dialog);
   dialog.showModal();
   return dialog;
 }
 
-export function formDialog(title, contents, submit, run, {danger = false, cls = ''} = {}) {
-  const cancel = button('Cancel', () => dialog.close());
+export function formDialog(title, contents, submit, run, {danger = false, cls = '', dismiss = null} = {}) {
+  const cancel = button('Cancel', () => dismiss ? dismiss(dialog) : dialog.close());
   const confirm = h('button', {class: 'button ' + (danger ? 'danger' : 'primary'), type: 'submit'}, submit);
   const error = h('div', {role: 'alert', class: 'form-error', hidden: true});
   const form = h('form', {method: 'post', class: 'dialog-form'}, h('div', 'dialog-content', contents, error),
     h('div', 'dialog-actions', cancel, confirm));
-  const dialog = modal(title, form, cls);
+  const dialog = modal(title, form, cls, dismiss);
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (confirm.disabled) return;

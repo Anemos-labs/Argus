@@ -832,6 +832,7 @@ test('catalog failures leave model entry available, enforce team limits and skip
   await lastID.fill('heimdallm/lyra/manual');
   assert.equal(await browse.isDisabled(),true);
   await role(policy,'Cancel').click();
+  await role(page,'Discard changes').click();
   state.system.offline = true;
   await page.reload();
   await role(page,'Edit settings').click();
@@ -992,6 +993,8 @@ test('narrow project settings and modal forms keep long identifiers usable', asy
   await dialog.getByLabel('Review provider').selectOption('heimdallm');
   await audit('Models');
   await role(dialog,'Cancel').click();
+  await audit('Discard changes');
+  await role(page,'Discard changes').click();
   await role(page,'Remove project').click();
   await audit('Removal');
   await role(dialog,'Cancel').click();

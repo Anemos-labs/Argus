@@ -1,4 +1,4 @@
-import {h, icon, button, badge, select, fmt, capitalize} from './ui.js';
+import {h, icon, button, badge, select, fmt, capitalize, modal} from './ui.js';
 import {automaticUsage, savedLimit} from './automation.js';
 
 export const reviewModes = {manual:'Manual', polling:'Check GitHub automatically', signed:'Signed webhooks'};
@@ -152,6 +152,26 @@ export function policyPreview(ctx,project,form) {
   return panel;
 }
 
+// Compare only successful controls in each section. Sample paths, the policy
+// scenario and the template selector are unnamed and never part of a save.
+function sectionValues(section) {
+  return JSON.stringify([...section.querySelectorAll('[name]:enabled')]
+    .filter(el=>!['checkbox','radio'].includes(el.type) || el.checked)
+    .map(el=>[el.name,el.value]));
+}
+
+export function dismissPolicy(dialog) {
+  const changed=[...dialog.querySelectorAll('.policy-sections [data-edited]')].map(el=>el.textContent);
+  if (!changed.length) return dialog.close();
+  const keep=button('Keep editing',()=>prompt.close());
+  const discard=button('Discard changes',()=>{ prompt.close(); dialog.close(); },null,'danger');
+  const prompt=modal('Discard changes?',[
+    h('div','dialog-content',h('p','','You have unsaved changes in ',h('strong','',changed.join(', ')),'.')),
+    h('div','dialog-actions',keep,discard)
+  ],'policy-discard');
+  keep.focus();
+}
+
 export function sectionNavigation(dialog,sections,preview,startAt) {
   const nav=h('div',{class:'policy-sections',role:'group','aria-label':'Settings sections'});
   const header=dialog.querySelector('.dialog-heading');
@@ -164,7 +184,24 @@ export function sectionNavigation(dialog,sections,preview,startAt) {
     preview.open=true;
     jump(preview,preview.querySelector('select,summary'));
   },'eye','small quiet preview-jump'));
-  header.querySelector('h2').after(nav);
+  const status=h('span',{class:'policy-edits',role:'status'});
+  const title=h('div','policy-title',header.querySelector('h2'),status);
+  header.prepend(title,nav);
+  const initial=sections.map(([,section])=>sectionValues(section));
+  function markEdits() {
+    let dirty=false;
+    sections.forEach(([,section],i)=>{
+      const edited=sectionValues(section)!==initial[i];
+      const el=nav.children[i];
+      el.toggleAttribute('data-edited',edited);
+      if (edited) el.setAttribute('aria-description','Unsaved changes');
+      else el.removeAttribute('aria-description');
+      dirty ||= edited;
+    });
+    const label=dirty?'Unsaved':'';
+    if (status.textContent!==label) status.textContent=label;
+  }
+  for (const event of ['input','change','policychange']) dialog.addEventListener(event,markEdits);
   function highlight() {
     const edge=header.getBoundingClientRect().bottom+30;
     let current=0;

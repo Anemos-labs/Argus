@@ -21,6 +21,12 @@
 .policy-dialog {width:1060px;scroll-padding-block:82px 94px}
 .policy-dialog>.dialog-heading,.policy-dialog .dialog-actions {position:sticky;z-index:2;background:var(--panel)}
 .policy-dialog>.dialog-heading {top:0;gap:8px}
+.policy-title {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.policy-edits {font-size:12px;font-weight:550;color:var(--gold)}
+.policy-sections .button[data-edited] {position:relative}
+.policy-sections .button[data-edited]::after {content:'';position:absolute;top:1px;right:0;width:6px;height:6px;border-radius:50%;background:var(--gold)}
+.policy-discard {width:420px}
+.policy-discard .dialog-actions {flex-wrap:wrap}
 .policy-dialog .dialog-actions {bottom:0}
 .policy-dialog .dialog-content {padding:0;gap:0}
 .policy-dialog .form-error {padding:16px 22px;border-top:1px solid var(--border);background:var(--tint-red)}

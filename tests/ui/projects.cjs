@@ -49,6 +49,13 @@ async function setup(t,project={},system={}) {
   return {...context,dialog,edit,watch:page.getByRole('region',{name:'Outbound PR checks'})};
 }
 
+async function discardPolicy(page) {
+  const editor=page.getByRole('dialog',{name:'Review settings'});
+  await role(editor,'Cancel').click();
+  await role(page,'Discard changes').click();
+  await editor.waitFor({state:'hidden'});
+}
+
 async function poll(page) {
   const response = page.waitForResponse(res=>res.url().endsWith('/api/state'));
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -788,7 +795,7 @@ test('ineligible map checks and public commands stay off, including when GitHub 
   await poll(page);
   await role(dialog,'Save settings').click();
   await dialog.getByRole('alert').filter({hasText:/Daily map checks require/}).waitFor();
-  await submit(page,'Cancel');
+  await discardPolicy(page);
   for (const [privateRepo,github,offline] of [[true,false,false],[true,true,true],[false,true,false]]) {
     Object.assign(state.system,{github,offline});
     state.projects[0].private = privateRepo;
@@ -836,7 +843,7 @@ test('outbound mode is an explicit keyboard choice with baseline, publication an
   await dialog.getByText('Saved check status').waitFor();
   await option(dialog,manual).check();
   assert.equal(await save.getAttribute('aria-describedby'),null);
-  await submit(page,'Cancel');
+  await discardPolicy(page);
   assert.equal(calls.length,1);
 });
 
@@ -913,12 +920,12 @@ test('a background deployment change cannot enable a stale mode from an open edi
   await role(dialog,'Save settings').click();
   await dialog.getByRole('alert').filter({hasText:/mode is unavailable/}).waitFor();
   assert.deepEqual(calls,[]);
-  await submit(page,'Cancel');
+  await discardPolicy(page);
   await edit();
   assert.equal(await option(dialog,automatic).isDisabled(),true);
   await option(dialog,signed).check();
   await dialog.getByText(/handler is inactive/).waitFor();
-  await submit(page,'Cancel');
+  await discardPolicy(page);
 });
 
 test('an existing watch preserves provider and worker settings when the project is paused', async t => {
@@ -1028,7 +1035,7 @@ test('a background policy change keeps the original edit revision and requires r
   await dialog.getByRole('alert').filter({hasText:/settings changed.*refresh.*before saving/i}).waitFor();
   assert.equal(await commands(dialog).isChecked(),true);
   assert.deepEqual(calls,[saved({allowCommands:true,policyRevision:before})]);
-  await submit(page,'Cancel');
+  await discardPolicy(page);
   await role(page,'Edit settings').click();
   assert.equal(await dialog.getByLabel(/Enable project/).isChecked(),false);
   await submit(page,'Save settings');
@@ -1234,7 +1241,7 @@ test('watch settings, status and table fit a small phone and preserve keyboard a
     return rect.top > 0 && rect.bottom < window.innerHeight &&
       el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
   }),true);
-  await submit(page,'Cancel');
+  await discardPolicy(page);
   await navigate(page,'projects');
   await audit('list');
   assert.deepEqual(calls,[]);
@@ -1265,8 +1272,42 @@ test('project summaries open the matching section and keep the chosen example ac
   assert.deepEqual(calls,[]);
 });
 
+test('edited sections track unsaved inputs and protect against accidental dismissal', async t=>{
+  const {page,dialog,edit,calls}=await setup(t,{}, {rulePreview:true});
+  await edit();
+  const edits=dialog.locator('.policy-sections [data-edited]');
+  const prompt=page.getByRole('dialog',{name:'Discard changes?'});
+  await dialog.getByLabel('Example pull request').selectOption('draft');
+  await dialog.getByLabel('Rule template').selectOption('docs');
+  assert.equal(await edits.count(),0);
+  await role(dialog,'Add rule').click();
+  await mergeCheck(dialog).selectOption('all');
+  assert.deepEqual(await edits.allTextContents(),['GitHub','Rules']);
+  await dialog.getByText('Unsaved',{exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await prompt.getByText('GitHub, Rules',{exact:true}).waitFor();
+  assert.equal(await role(prompt,'Keep editing').evaluate(el=>document.activeElement===el),true);
+  await page.keyboard.press('Escape');
+  await prompt.waitFor({state:'hidden'});
+  assert.equal(await dialog.getByLabel('Rule name').inputValue(),'Document API changes');
+  await role(dialog,'Close dialog').click();
+  await role(prompt,'Keep editing').click();
+  await role(dialog,'Remove').click();
+  await mergeCheck(dialog).selectOption('off');
+  assert.equal(await edits.count(),0);
+  await submit(page,'Cancel');
+  await edit();
+  await page.setViewportSize({width:320,height:640});
+  await dialog.getByLabel('Workers per review').fill('16');
+  assert.deepEqual(await edits.allTextContents(),['Models']);
+  await discardPolicy(page);
+  await edit();
+  assert.equal(await dialog.getByLabel('Workers per review').inputValue(),'8');
+  assert.deepEqual(calls,[]);
+});
+
 test('policy preview explains triggers, approval and publication separately without a request', async t=>{
-  const {dialog,edit,calls}=await setup(t,{}, {webhook:true,githubReports:true,githubThreads:true});
+  const {page,dialog,edit,calls}=await setup(t,{}, {webhook:true,githubReports:true,githubThreads:true});
   await edit();
   const preview=dialog.locator('.policy-preview');
   const scenario=preview.getByLabel('Example pull request');
@@ -1295,7 +1336,7 @@ test('policy preview explains triggers, approval and publication separately with
   await preview.getByText(/Unconfirmed concerns at that threshold also block/).waitFor();
   await dialog.getByLabel(/Enable project/).uncheck();
   await preview.getByText('Project paused').waitFor();
-  await role(dialog,'Cancel').click();
+  await discardPolicy(page);
   assert.deepEqual(calls,[]);
 });
 
@@ -1339,7 +1380,7 @@ test('the public project preview is restricted, responsive and capability-aware'
     await page.setViewportSize({width,height});
     assert.deepEqual(await auditLayout(page),[]);
   }
-  await submit(page,'Cancel');
+  await discardPolicy(page);
   state.system.runtime='docker';
   await poll(page);
   await edit();

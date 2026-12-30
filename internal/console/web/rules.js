@@ -50,13 +50,15 @@ function ruleTest(ctx) {
   function invalidate() {
     version++;
     output.replaceChildren();
-    test.disabled=false;
+    test.removeAttribute('aria-disabled');
   }
   function lines(input) { return input.value.split(/\r?\n/).filter(value=>value.trim()); }
   async function check() {
+    if (test.hasAttribute('aria-disabled')) return;
     const request=++version;
     const form=element.closest('form');
-    test.disabled=true;
+    // A simultaneous settings save owns the native disabled state.
+    test.setAttribute('aria-disabled','true');
     output.textContent='Checking sample paths…';
     const current=()=>request===version && element.isConnected;
     try {
@@ -73,7 +75,7 @@ function ruleTest(ctx) {
     } catch (err) {
       if (current()) output.replaceChildren(h('p','red',err.message));
     } finally {
-      if (current()) test.disabled=false;
+      if (current()) test.removeAttribute('aria-disabled');
     }
   }
   return {element,invalidate};

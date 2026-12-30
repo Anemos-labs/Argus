@@ -6,7 +6,7 @@ import {setup, registrationButton} from './registration.js';
 import {managedProviders, providerAction} from './providers.js';
 import {automationFields, readAutomation, automaticUsage, automaticQuotaLabel, commandStatus, startUsage, mapStatus} from './automation.js';
 import {ruleEditor, readRules} from './rules.js';
-import {depthGuide, policyPreview, reviewModes, savedMode, sectionNavigation, validModelID, validRoster,
+import {depthGuide, dismissPolicy, policyPreview, reviewModes, savedMode, sectionNavigation, validModelID, validRoster,
   thresholdOf, strictGate} from './policy.js';
 
 export {setup};
@@ -1027,7 +1027,7 @@ function editProject(ctx, project, startAt) {
     // Keep the revision from when the editor opened. The server checks it
     // atomically and returns refresh guidance on a conflicting save.
     ...(project.policyRevision != null ? {policyRevision:project.policyRevision} : {})
-  }, 'Review settings saved'), {cls:'policy-dialog'});
+  }, 'Review settings saved'), {cls:'policy-dialog',dismiss:dismissPolicy});
   dialog.querySelector('.dialog-actions').prepend(warning);
   const save = dialog.querySelector('button[type=submit]');
   function describeSave() {
@@ -1088,8 +1088,7 @@ function projectDetail(ctx, p) {
     setting('Code map', p.mapAt ? relative(p.mapAt) : 'Not built'),
     p.mapAt && setting('Indexed commit', hash(p.map?.base)),
     p.mapAt && setting('Files indexed', fmt(p.map?.files)),
-    setting('Memories', fmt(p.memories?.length || 0)),
-    setting('Memory lifetime', p.memoryDays + ' days')),
+    setting('Memories', fmt(p.memories?.length || 0))),
     h('div', 'panel-actions', button('Code map', () => goTo('map'), 'map'), button('Memory', () => goTo('memory'), 'memory')));
   return [
     anchor('projects', 'Projects', 'back', 'left'),
@@ -1113,14 +1112,18 @@ function projectDetail(ctx, p) {
         group('GitHub','shield','GitHub and checks','Edit GitHub settings',
           ctx.system.githubReports && setting('Restricted reviews', !p.githubReports ? 'Local findings' :
             ctx.system.githubThreads ? 'Summary and inline discussions' : 'GitHub report'),
-          setting('Merge check', gateLabel(p.gate)))),
+          setting('Merge check', gateLabel(p.gate))),
+        group('Rules','file','Paths and context','Edit rules',
+          setting('Path rules',p.rules?.length ? fmt(p.rules.length) : 'None'),
+          canSetFixtures(ctx.system) && p.fixturePaths?.length > 0 &&
+            setting('Fixture exclusions',fmt(p.fixturePaths.length)+(p.fixturePaths.length===1?' pattern':' patterns')),
+          setting('Daily map checks',p.mapRefresh?'On':'Off'),
+          setting('Memory lifetime',p.memoryDays+' days'))),
       h('div','project-insight',preview,context)),
-    panel('Path safeguards', h('div','inline',muted(fmt(p.rules?.length || 0)),edit('Rules','Edit rules')),
-      canSetFixtures(ctx.system) && p.fixturePaths?.length > 0 && h('dl','settings-list',
-        setting('Fixture exclusions', fmt(p.fixturePaths.length)+(p.fixturePaths.length===1?' pattern':' patterns'))),
-      p.rules?.length ? table(['Name', 'When this changes', 'Requirement'], p.rules.map(rule => [
+    p.rules?.length > 0 && panel('Path safeguards', muted(fmt(p.rules.length)),
+      table(['Name', 'When this changes', 'Requirement'], p.rules.map(rule => [
         rule.name, h('code', '', rule.when), rule.require ? h('code', '', rule.require) : 'Manual review'
-      ])) : h('p', 'panel-copy', 'No path rules yet. Add a rule to require a matching change or flag a path for manual review.')),
+      ]))),
     feedbackSummary(p,runs),
     panel('GitHub installation', null, h('dl', 'settings-list',
       setting('Installation ID', String(p.installation)), setting('Repository ID', String(p.repositoryId))),
