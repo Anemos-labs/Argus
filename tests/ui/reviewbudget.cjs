@@ -781,3 +781,101 @@ test('gaps with missing labels or unknown diagnostics never invent a source link
   assert.doesNotMatch(await page.content(),/private error|outside\b.*unverified/);
   assert.deepEqual(posts(calls),[]);
 });
+
+function testLoss(state,changes={}) {
+  return previousReview(state,{id:'routes',head:'7'.repeat(40),base:'4'.repeat(40),findings:[],
+    checkDecision:{mode:'all',reason:'passed'},coverage:{paths:2,verified:2,planned:1,completed:1,started:1},
+    lostTests:{base:'3'.repeat(40),files:2,outside:1,examples:[
+      {path:'lib/price #1.ts',outside:true,route:['checks/cart.test.ts','cart.ts','lib/price #1.ts']},
+      {path:'checkout.ts',route:['old/test.ts','cart.ts']}
+    ]},...changes});
+}
+
+test('lost test links separate PR files from earlier paths on a phone',async t=>{
+  const state=fixture();
+  const current=testLoss(state);
+  state.runs=[current];
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/routes');
+  const result=page.getByRole('region',{name:'Review outcome'});
+  const card=result.locator('.lost-tests');
+  const summary=card.locator(':scope > summary');
+  await summary.press('Enter');
+  assert.match(await summary.innerText(),/Lost test links.*2 files · 1 outside the diff/s);
+  assert.match(await result.innerText(),/Merge check passed/);
+  assert.doesNotMatch(await card.innerText(),/not tested|uncovered|coverage dropped|blocking/i);
+  const prefix='https://github.com/'+current.repo+'/blob/';
+  const base=prefix+current.lostTests.base+'/';
+  const head=prefix+current.head+'/';
+  assert.deepEqual(await card.getByRole('link').evaluateAll(links=>links.map(a=>a.href)),
+    [head+'lib/price%20%231.ts',base+'checks/cart.test.ts',base+'cart.ts',base+'lib/price%20%231.ts',
+      head+'checkout.ts',base+'old/test.ts',base+'cart.ts']);
+  assert.equal(await card.getByRole('link',{name:'old/test.ts before this PR'}).count(),1);
+  assert.equal(await role(card,'Copy scan command').count(),0);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.deepEqual(calls,[]);
+});
+
+test('lost test links offer the exact full scan on a limited sample',async t=>{
+  const state=fixture();
+  const current=testLoss(state,{status:'partial',gateConclusion:'neutral'});
+  current.lostTests.files=18;
+  current.lostTests.examples[0].route[0]='test/'+'very-long-name'.repeat(14)+'.test.ts';
+  state.runs=[current];
+  const {page,calls}=await session(t,{state,width:320});
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}));
+  await navigate(page,'reviews/routes');
+  const card=page.locator('.lost-tests');
+  await card.locator(':scope > summary').click();
+  await card.getByText('Showing 2 of 18 files.').waitFor();
+  await role(card,'Copy scan command').click();
+  const expected='argus scan --base '+current.lostTests.base+' --head '+current.head+' --html test-links-77777777.html';
+  assert.equal(await card.locator('.command-source code').innerText(),expected);
+  assert.equal(await page.evaluate(()=>window.getSelection().toString()),expected);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.deepEqual(calls,[]);
+});
+
+test('lost test links reject malformed counts and unsafe or mismatched routes',async t=>{
+  const state=fixture();
+  const {lostTests,head}=testLoss(state);
+  const [one]=lostTests.examples;
+  state.runs=[{base:head},{base:'main'},{base:'3'.repeat(64)},{base:'0'.repeat(40)},
+    {files:0},{files:1},{outside:3},{outside:0},{files:0.1},{examples:[null]},
+    {examples:[one,one]},{examples:[{...one,path:'../up'}]},{examples:[{...one,route:['test.ts']}]},
+    {examples:[{...one,route:['x.ts','../source.ts']}]},{examples:[{...one,route:['x.ts','x.ts']}]}]
+    .map((bad,i)=>testLoss(state,{id:'bad'+i,number:i+1,lostTests:{...lostTests,...bad}}));
+  const ok=testLoss(state,{id:'totals',lostTests:{...lostTests,examples:undefined}});
+  state.runs.push(ok);
+  const {page,calls}=await session(t,{state});
+  for (const run of state.runs) {
+    await navigate(page,'reviews/'+run.id);
+    await page.getByRole('heading',{name:run.repo+' #'+run.number,exact:true}).waitFor();
+    assert.equal(await page.locator('.lost-tests').count(),run===ok?1:0,run.id);
+  }
+  assert.deepEqual(calls,[]);
+});
+
+test('the sample follow-up shows a lost test path without requesting or publishing anything',async t=>{
+  const {page,calls}=await session(t,{state:fixture(),width:350});
+  await role(page,'Open navigation').click();
+  await role(page,'Explore sample data').click();
+  await page.locator('.banner.sample').waitFor();
+  await page.getByText('What changed after a push?',{exact:true}).click();
+  await page.getByRole('link',{name:'Compare the two reviews'}).click();
+  const result=page.getByRole('region',{name:'Review outcome'});
+  await result.locator('.lost-tests > summary').press('Space');
+  const route=result.locator('.lost-tests');
+  assert.deepEqual(await route.locator('code').allTextContents(),[
+    'src/orders/pricing.go','src/orders/service_test.go','src/orders/service.go','src/orders/pricing.go'
+  ]);
+  await result.locator('.review-update > summary').click();
+  assert.equal(await result.locator('.review-update li').innerText(),'src/orders/service.go');
+  assert.equal(await result.locator('.review-comparison a[href^="http"],.review-comparison button').count(),0);
+  await result.getByRole('link',{name:'Previous report'}).click();
+  await page.waitForURL(/#\/reviews\/run-40$/);
+  await page.locator('.lost-tests').waitFor({state:'detached'});
+  assert.deepEqual(calls,[]);
+});

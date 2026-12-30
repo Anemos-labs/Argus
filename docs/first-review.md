@@ -33,6 +33,14 @@ Choose **What should I test?** from the guide, or choose **Trace the test path**
 
 Change **Search depth** to one link. The test disappears because the service sits between the two files. Try two links to bring it back. Use [local checks](local-check.md) to do this for your work before a PR exists.
 
+### What changed after a push?
+
+Choose **Compare the two reviews**. In orbit-api #824, expand **Since
+the previous review**. The latest push touched `service.go`. Now open
+[**Lost test links**](review-workflow.md#lost-test-links). The test
+used to reach `pricing.go` through that service. Check whether another
+test exercises pricing before concluding that coverage dropped.
+
 ### Why is it still running?
 
 Choose **Why is it still running?** or open **See reviewer progress** on Overview. In orbit-api #832, six reviewers have replied and two are active. Argus still has to verify their answers. The example is frozen. A live review updates while you watch.

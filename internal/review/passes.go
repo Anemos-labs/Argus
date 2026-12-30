@@ -344,7 +344,11 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 		return nil, nil
 	}
 	cfg.live.updated = rn.reviewUpdate(ctx, src, base, j, out, diff, passes)
+	if diff.InventoryComplete {
+		cfg.live.losses = cfg.live.links.LostTests(base, out.Head)
+	}
 	cfg.live.scope(diff, passes)
+	out.LostTests = cfg.live.losses
 	if cfg.DiscussionContext && j.Number > 0 {
 		if progress != nil {
 			if cfg.MergedDiscussions {

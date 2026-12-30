@@ -972,3 +972,27 @@ test('offline report separates packaging links from browser test execution',asyn
   await details.getByRole('heading',{name:'assets_test.go'}).waitFor();
   await details.getByText('Go embed only',{exact:true}).waitFor();
 });
+
+test('offline checks show lost test links outside the diff without mixing old and current names',async t=>{
+  const {page,git,open,button,group,details}=await reportFixture(t);
+  git('rm','cart.test.ts');
+  git('mv','price.ts','sale.ts');
+  await open('check','--staged');
+  await page.setViewportSize({width:320,height:740});
+  await button('View lost test links').click();
+  assert.equal(await group.inputValue(),'lost');
+  assert.equal(await page.locator('#list .file').count(),2);
+  assert.match(await page.locator('#test-plan').innerText(),/2 files lost a test link \(1 outside the diff\)/);
+  await page.getByLabel('Filter paths').fill('sale');
+  const prior=details.locator('section').filter({hasText:'Before this change'});
+  await prior.waitFor();
+  assert.deepEqual(await prior.locator('.route code').allTextContents(),['cart.test.ts','cart.ts','price.ts']);
+  assert.equal(await prior.locator('.route button').count(),0);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await details.getByLabel('Viewed').check();
+  const download=page.waitForEvent('download');
+  await button('Save checklist').click();
+  const text=readFileSync(await (await download).path(),'utf8');
+  assert.match(text,/\[x\] sale\.ts\n +A static test link disappeared/);
+  assert.doesNotMatch(text,/cart\.test\.ts|price\.ts|export const/);
+});

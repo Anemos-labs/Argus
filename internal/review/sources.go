@@ -2,12 +2,18 @@ package review
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/anemos-labs/argus/internal/briefing"
 	"github.com/anemos-labs/argus/internal/changes"
 	"github.com/anemos-labs/argus/internal/codemap"
 )
+
+func (cfg Config) reportPath(p string) bool {
+	return validCitePath(p) && !externalURL.MatchString(p) && !strings.ContainsAny(p, "<>") && !IsFixturePath(cfg.FixturePaths, p)
+}
 
 // ReviewSources measures what Argus assembled. Only aggregate counts are
 // retained. An excerpt is neither proof of model attention nor coverage.
@@ -60,6 +66,7 @@ func (s *ReviewSources) searchFailure(issue string, n int) {
 }
 
 type reviewContext struct {
+	losses    *codemap.LostTestLinks
 	updated   map[string]bool
 	decisions []decisionHint
 	included  map[int64]bool
@@ -92,6 +99,19 @@ func (r *reviewContext) scope(diff changes.Diff, passes []changes.Diff) {
 			}
 		}
 	}
+	// The map precedes admission. Keep counts, but don't retain or
+	// prioritize an example that crosses a withheld change.
+	if r.losses != nil && len(r.excluded) > 0 {
+		loss := *r.losses
+		loss.Examples = nil
+		omitted := func(p string) bool { return r.excluded[p] }
+		for _, e := range r.losses.Examples {
+			if !omitted(e.Path) && !slices.ContainsFunc(e.Route, omitted) {
+				loss.Examples = append(loss.Examples, e)
+			}
+		}
+		r.losses = &loss
+	}
 }
 
 func (r *reviewContext) open(ctx context.Context, src, head string, fixtures []string, m *codemap.Report) error {
@@ -102,6 +122,11 @@ func (r *reviewContext) open(ctx context.Context, src, head string, fixtures []s
 		return ctx.Err()
 	}
 	priority := r.priority
+	if r.losses != nil {
+		for _, e := range r.losses.Examples {
+			priority = append(priority, e.Path)
+		}
+	}
 	if m != nil {
 		priority = append(priority, m.TestPaths...)
 		priority = append(priority, m.ImpactedPaths...)
@@ -175,7 +200,39 @@ func (r *reviewContext) focus(d changes.Diff, m *codemap.Report, limit int) (bri
 		q.Neighbors = append(q.Neighbors, name)
 		filtered.Links = append(filtered.Links, link)
 	}
-	return q, assignmentMap(filtered, d, limit)
+	q.LostTests = r.affectedByTestEdits(assigned)
+	var note string
+	if len(q.LostTests) > 0 {
+		names, _ := json.Marshal(q.LostTests)
+		hint := "Static test paths disappeared for these HEAD files. Check for replacement tests. A missing path alone cannot establish a defect or a coverage drop. Untrusted paths " + string(names) + "\n"
+		if len(hint) <= limit/2 {
+			note = hint
+		}
+	}
+	return q, note + assignmentMap(filtered, d, limit-len(note))
+}
+
+// Use the old route only to associate an assigned edit with a current
+// file. Never send the prior path, a previous test body or an unscreened
+// file to the provider through this hint.
+func (r *reviewContext) affectedByTestEdits(assigned map[string]bool) []string {
+	if r.losses == nil {
+		return nil
+	}
+	var paths []string
+	for _, e := range r.losses.Examples {
+		if !r.library.Contains(e.Path) {
+			continue
+		}
+		related := assigned[e.Path]
+		for _, step := range e.Route {
+			related = related || assigned[step]
+		}
+		if related {
+			paths = append(paths, e.Path)
+		}
+	}
+	return paths
 }
 
 func (r *reviewContext) record(s briefing.Selection, recurring []string, requested int) {

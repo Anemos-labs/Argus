@@ -602,6 +602,7 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 
 func withholdUnverifiedResults(o *review.Outcome) {
 	o.SinceReview = nil
+	o.LostTests = nil
 	o.CheckDecision = nil
 	o.DiscussionGate = nil
 	o.Findings = nil

@@ -17,6 +17,7 @@ type Focus struct {
 	Patch        changes.Diff
 	Changed      []string // admitted edits across all passes, including this assignment
 	Neighbors    []string
+	LostTests    []string // current files where an assigned edit may affect a test path
 	Tests        []string
 	Links        func(string, string) bool        // direct code reference in the proposed revision
 	LaunchOffset func(string, string) (int, bool) // anchor within an already selected script launcher
@@ -182,15 +183,16 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 			}
 		}
 		neighbor := slices.Contains(focus.Neighbors, f.name)
+		lost := slices.Contains(focus.LostTests, f.name)
 		recurring := slices.Contains(focus.Together, f.name)
 		match := links.tests[f.name]
-		if calls == 0 && !neighbor && !recurring && match == nil && !links.via[f.name] && best < 180 {
+		if calls == 0 && !neighbor && !lost && !recurring && match == nil && !links.via[f.name] && best < 180 {
 			continue
 		}
 		score += best
 		if neighbor || match != nil && len(match.route) == 2 {
 			score += 160
-		} else if match != nil || links.via[f.name] {
+		} else if lost || match != nil || links.via[f.name] {
 			score += 120
 		} else if recurring {
 			// Give a current test or caller with no matching symbols a

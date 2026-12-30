@@ -75,13 +75,21 @@ function testOverview(parent,r,choose) {
     return;
   }
   const plan=r.testPlan;
-  if (!plan) return;
+  const loss=r.review?.lostTests;
+  if (!plan && !loss) return;
+  if (!plan) {
+    parent.append(element('div','plan-copy',element('h2','','Lost test links'),
+      element('p','',amount(loss.files,'file')+' lost a path from a test. Actual coverage may be unchanged.')),
+      element('div','plan-actions',viewTests('lost','View lost test links',choose)));
+    parent.hidden=false;
+    return;
+  }
   const first=plan.first.length, other=plan.unlinked.length;
   const linked=plan.first.reduce((n,p)=>n+p.routes.length,0);
   // A single obvious test or a change entirely outside the map needs
   // no extra panel. The file picker still includes every group.
-  if (!other && r.tests.length===1 && linked===1 && !plan.limited && !plan.viaEmbed?.length ||
-      !r.tests.length && plan.unlinked.every(g=>g.reason==='outside_map')) return;
+  if (!loss && (!other && r.tests.length===1 && linked===1 && !plan.limited && !plan.viaEmbed?.length ||
+      !r.tests.length && plan.unlinked.every(g=>g.reason==='outside_map'))) return;
   const title=!first?'No static test path within '+amount(r.depth,'link'):
     r.coverage?.testReports || plan.viaEmbed?.length?'Static test suggestions · '+first+' of '+r.tests.length:
     first===r.tests.length?amount(first,'test')+' to try':'Start with '+first+' of '+amount(r.tests.length,'test');
@@ -93,6 +101,11 @@ function testOverview(parent,r,choose) {
     amount(plan.viaEmbed.length,'file')+' linked only through Go embedding. Check runtime behavior separately.'));
   if (plan.limited) copy.append(element('small','warning','The search reached its limit. Some equally near tests were left out of the ranking.'));
   const actions=element('div','plan-actions');
+  if (loss) {
+    copy.append(element('small','warning',amount(loss.files,'file')+' lost a test link'+
+      (loss.outside?' ('+loss.outside+' outside the diff)':'')+'. Actual coverage may be unchanged.'));
+    actions.append(viewTests('lost','View lost test links',choose));
+  }
   if (first) actions.append(viewTests('first','View test order',choose));
   if (other) actions.append(viewTests('unlinked',amount(other,'unmatched path'),choose));
   parent.append(copy,actions);

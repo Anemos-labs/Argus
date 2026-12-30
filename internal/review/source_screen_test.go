@@ -187,7 +187,7 @@ func TestBearerReferencesUseTheSameScreenInPreviewAndReview(t *testing.T) {
 			t.Fatal("expected both Git-bound expressions exactly once")
 		}
 	}
-	preview := PreviewChange(t.Context(), dir, base, head, d, codemap.ScanReport{}, false)
+	preview := PreviewChange(t.Context(), dir, base, head, d, codemap.Revisions{}, false)
 	if preview.Paths != 7 || preview.Excluded != 5 || len(preview.Omissions) != 5 {
 		t.Fatal("local preview disagrees with live admission")
 	}

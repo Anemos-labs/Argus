@@ -33,15 +33,16 @@ type Change = struct {
 type Report struct {
 	// Only assemble can attest to individual gaps. Never restore this
 	// evidence from a saved report, or expose it in a public report.
-	gaps     map[string]string
-	Scan     string    `json:"scan"`
-	Commit   string    `json:"commit"`
-	Base     string    `json:"base"`
-	Depth    string    `json:"depth"`
-	Phase    string    `json:"phase"`
-	Counts   Counts    `json:"counts"`
-	Findings []Finding `json:"findings"`
-	Changes  []Change  `json:"changes"`
+	gaps           map[string]string
+	testLinkNotice string    // only aggregated map counts for the final walkthrough
+	Scan           string    `json:"scan"`
+	Commit         string    `json:"commit"`
+	Base           string    `json:"base"`
+	Depth          string    `json:"depth"`
+	Phase          string    `json:"phase"`
+	Counts         Counts    `json:"counts"`
+	Findings       []Finding `json:"findings"`
+	Changes        []Change  `json:"changes"`
 	// Seams are where two parts of the change, or the change and the code it talks to, meet: each checked from both sides.
 	Seams []Seam `json:"seams"`
 	Map   struct {
@@ -557,6 +558,9 @@ func Walkthrough(repo string, number int, r *Report, state string) string {
 	}
 	if withheld > 0 {
 		w("**Evidence missing** for %d %s. Argus withheld these from publication.\n\n", withheld, plural(withheld, "finding", "findings"))
+	}
+	if r.testLinkNotice != "" {
+		w("%s\n\n", r.testLinkNotice)
 	}
 	if c.Deferred > 0 || c.Disputed > 0 {
 		w("%d leads deferred and %d disputed. These need manual review.\n\n", c.Deferred, c.Disputed)

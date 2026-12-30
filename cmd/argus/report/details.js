@@ -200,6 +200,8 @@ function details(parent,f,model,data,visit,selection) {
     const section=block('What to check');
     list(section,f.checks,c=>{
       const row=checkDetails(c,model);
+      if (c.kind==='test_link_lost' && f.earlierTest) row.append(
+        element('small','','Before this change'),route(f.earlierTest,'→',p=>element('code','',p)));
       if (c.related?.length) row.append(route([c.path,...c.related],c.kind==='identical_files'?'=':'→'));
       return row;
     });

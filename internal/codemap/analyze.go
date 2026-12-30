@@ -224,11 +224,12 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		// If a change leaves every binding intact, the baseline alone
 		// covers the candidate too. Avoid a second graph traversal.
 		var after graph
+		var overlay map[string]*file
 		for _, change := range delta.files {
 			if sameBindings(base.Files[change.path], newFiles.files[change.path]) {
 				continue
 			}
-			overlay := maps.Clone(base.Files)
+			overlay = maps.Clone(base.Files)
 			for _, edited := range delta.files {
 				delete(overlay, edited.path)
 			}
@@ -257,7 +258,12 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		report.selectTests(delta, callers, base.Files, newFiles.files)
 		if req.CaptureReviewLinks != nil && delta.skipped == 0 {
 			if fork == req.Base {
-				req.CaptureReviewLinks(reviewLinks(req.Head, current, base.Files, newFiles.files))
+				links := reviewLinks(req.Head, current, base.Files, newFiles.files)
+				if overlay != nil && newFiles.skipped == 0 {
+					head := &snapshot{Base: req.Head, Files: overlay, resolved: current}
+					links.lost = g.lostTests(ctx, req, base, head, delta)
+				}
+				req.CaptureReviewLinks(links)
 			} else {
 				// The impact report includes newer target-branch edits. Reuse
 				// identical parsed blobs, but resolve calls on the PR alone.
@@ -265,7 +271,9 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 				known := maps.Clone(base.Files)
 				maps.Copy(known, newFiles.files)
 				if head, err := g.revisionSnapshot(ctx, req.Head, &snapshot{Files: known}); err == nil {
-					req.CaptureReviewLinks(reviewLinks(req.Head, head.resolved, head.Files, nil))
+					links := reviewLinks(req.Head, head.resolved, head.Files, nil)
+					links.lost = g.lostTests(ctx, req, base, head, delta)
+					req.CaptureReviewLinks(links)
 				}
 			}
 		}

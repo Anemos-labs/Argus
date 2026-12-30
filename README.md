@@ -12,7 +12,7 @@ From a trusted Argus checkout with [Go](go.mod) installed, run the following.
 go run ./cmd/argus demo
 ```
 
-Open the loopback URL in the terminal. **Try an example** takes you into a failed check, a plan for testing a pricing change, or a review with two replies still pending. The workspace uses sample data and needs no account, Docker or model credits. Press Ctrl+C to stop it.
+Open the local URL in the terminal. Choose **Try an example** to inspect a failed check, find a relevant test, compare two reviews or watch reviewer progress. The demo uses sample data and needs no account, Docker or model credits. Press Ctrl+C to stop it.
 
 ## Before opening a PR
 
@@ -22,7 +22,7 @@ Run `go install ./cmd/argus` from this checkout. Then run any of these commands 
 | --- | --- |
 | See affected tests, callers and [nearby guidance](docs/local-check.md#preview-review-context) for tracked edits | `argus check` |
 | Check exactly what you staged | `argus check --staged` |
-| Choose [which tests to run first](docs/local-check.md#choose-tests-to-run-first) from their links to edited files | `argus check --tests` |
+| Choose [which tests to run first](docs/local-check.md#choose-tests-to-run-first) and spot [lost test links](docs/local-check.md#lost-test-links) outside your edits | `argus check --tests` |
 | See [which tests reached edited code](docs/test-coverage.md#which-tests-reached-my-edits) and which lines the suite missed | `argus check --coverage coverage.json` |
 | Explore tests, callers and [edits reviewers may see together](docs/local-check.md#see-which-edits-reviewers-read-together) offline | `argus check --html review.html` |
 | Review committed changes since branching from main | `argus check --base main` |

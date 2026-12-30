@@ -43,6 +43,11 @@ function indexReport(report) {
     const members=check.members?.map(i=>inventory[i].path) || [check.path,...(check.related||[])];
     for (const path of new Set(members)) file(path).checks.push(check);
   }
+  // Historical route names must not create current files or links.
+  for (const e of report.review?.lostTests?.examples || []) {
+    const row=files.get(e.path);
+    if (row) row.earlierTest=e.route;
+  }
   for (const item of report.followUp?.findings || []) file(item.path).findings.push(item);
   for (const item of report.review?.omissions || []) if (item.path) file(item.path).gaps.push(item);
   for (const item of report.review?.requirements || []) if (item.path) file(item.path).requirements.push(item);
@@ -90,6 +95,9 @@ function indexReport(report) {
   if (scan) group('all','Indexed files',all);
   else group('edited','Changed files',all.filter(f=>f.changed));
   group('checks','To check',all.filter(f=>f.needsCheck));
+  if (!scan && report.review?.lostTests) {
+    group('lost','Lost test links',all.filter(f=>f.checks.some(c=>c.kind==='test_link_lost')));
+  }
   if (report.coverage) {
     group('missed','Files with misses',all.filter(f=>f.missed));
     group('unmeasured','Without data',all.filter(f=>f.measurement && f.measurement.state!=='measured'));

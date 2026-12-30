@@ -1,8 +1,8 @@
 import {h,button,modal,icon,anchor,fmt,hash,validCount,pullURL,sourceURL} from './ui.js';
 
-export function commandLine(command,label,status,compact=false) {
+export function commandLine(command,label,status,showLabel='') {
   const code=h('code','',command);
-  const disclosure=compact && h('details','command-source',h('summary','','Show test command'),code);
+  const disclosure=showLabel && h('details','command-source',h('summary','',showLabel),code);
   const copy=button(label,async()=>{
     status.textContent='';
     try {
@@ -21,15 +21,15 @@ export function commandLine(command,label,status,compact=false) {
 
 // The commit pair is the only variable part of this shell command. Never
 // include branch names, project paths, a title or a pasted URL.
-function checkCommand({base,head}) {
+function commitCommand({base,head},scan=false) {
   const full=id=>typeof id==='string' && (id.length===40 || id.length===64) &&
     !/[^0-9a-f]/i.test(id) && !/^0+$/.test(id);
   if (!full(base) || !full(head) || base.length!==head.length) return null;
-  return 'argus check --base '+base.toLowerCase()+' --head '+head.toLowerCase();
+  return (scan?'argus scan':'argus check')+' --base '+base.toLowerCase()+' --head '+head.toLowerCase();
 }
 
 function localSteps(pair) {
-  const command=checkCommand(pair);
+  const command=commitCommand(pair);
   if (!command) return null;
   const status=h('small',{role:'status'});
   return h('div','stack',
@@ -45,7 +45,7 @@ export function reviewUpdate(ctx,run) {
   const update=run.sinceReview;
   if (!update || !pullURL(run) || !['completed','partial'].includes(run.status)) return null;
   const {from,files,changed,dropped,paths=[]}=update;
-  const command=checkCommand({base:from,head:run.head});
+  const command=commitCommand({base:from,head:run.head});
   if (!command || from.toLowerCase()===run.head.toLowerCase() ||
       ![files,changed,dropped].every(validCount) || !files || changed>files ||
       !Array.isArray(paths) || paths.length>Math.min(8,changed) || new Set(paths).size!==paths.length ||
@@ -72,15 +72,58 @@ export function reviewUpdate(ctx,run) {
     paths.length>0 && paths.length<changed && h('small','','Showing '+fmt(paths.length)+' of '+fmt(changed)+' updated files.'),
     !ctx.demo && (changed>0 || dropped>0) && [
       h('strong','','Find tests for just this update'),
-      commandLine(command+' --tests','Copy test command',status,true),status,
+      commandLine(command+' --tests','Copy test command',status,'Show test command'),status,
       h('small','','Lists tests locally. Requires both commits.')
     ]);
-  const details=h('details',{class:'review-update local-report',open:ctx.view.updateRun===run.id},
-    h('summary','', 'Since the previous review',h('span','',title)),steps);
+  return comparison(ctx,run,'updateRun','review-update local-report','Since the previous review',title,steps);
+}
+
+function comparison(ctx,run,key,kind,label,title,steps) {
+  const details=h('details',{class:'review-comparison '+kind,open:ctx.view[key]===run.id},
+    h('summary','',label,h('span','',title)),steps);
   details.addEventListener('toggle',()=>{
-    if (details.isConnected) ctx.view.updateRun=details.open?run.id:null;
+    if (details.isConnected) ctx.view[key]=details.open?run.id:null;
   });
   return details;
+}
+
+// The old route belongs to the merge base, which can differ from both
+// the PR's target tip and its previous reviewed commit.
+export function lostTestLinks(ctx,run) {
+  if (!run.lostTests || !pullURL(run) || !['completed','partial'].includes(run.status)) return null;
+  const {files,outside,base,examples=[]}=run.lostTests;
+  const command=commitCommand({base,head:run.head},true);
+  if (!command || base.toLowerCase()===run.head.toLowerCase() || !validCount(files) || !files ||
+      !validCount(outside) || outside>files || !Array.isArray(examples) || examples.length>Math.min(files,6)) return null;
+  const seen=new Set();
+  let untouched=0;
+  for (const e of examples) {
+    if (!e || !sourceURL(run.repo,run.head,e.path) || seen.has(e.path) ||
+        e.outside!==undefined && typeof e.outside!=='boolean' ||
+        !Array.isArray(e.route) || e.route.length<2 || e.route.length>7 || new Set(e.route).size!==e.route.length ||
+        e.route.some(p=>!sourceURL(run.repo,base,p))) return null;
+    if (e.outside) untouched++;
+    seen.add(e.path);
+  }
+  if (untouched>outside || examples.length-untouched>files-outside) return null;
+  const link=(path,earlier=false)=>ctx.demo?h('code','',path):
+    h('a',{class:'text-link','aria-label':path+(earlier?' before this PR':' in this PR'),
+      href:sourceURL(run.repo,earlier?base:run.head,path),target:'_blank',rel:'noopener noreferrer'},h('code','',path));
+  const output='test-links-'+run.head.slice(0,8)+'.html';
+  const title=fmt(files)+(files===1?' file':' files')+(outside?' · '+fmt(outside)+' outside the diff':'');
+  const status=h('small',{role:'status'});
+  const steps=h('div','stack',
+    h('p','','Argus could trace a test to '+(files===1?'this file':'these files')+' before the PR. Another test may still cover the same behavior.'),
+    examples.length>0 && h('ul',{'aria-label':'Files that lost a test link'},examples.map(e=>
+      h('li','',h('div','inline',link(e.path),e.outside && h('small','','Outside the diff')),
+        h('div','earlier-test',h('span','','Before this PR'),
+          e.route.map((p,i)=>[i>0 && h('span',{'aria-hidden':'true'},'→'),link(p,true)]))))),
+    examples.length<files && h('small','',examples.length?'Showing '+fmt(examples.length)+' of '+fmt(files)+' files.':'No short paths to show.'),
+    !ctx.demo && examples.length<files && [
+      commandLine(command+' --html '+output,'Copy scan command',status,'Show scan command'),status,
+      h('small','','Run in your checkout. Open ',h('code','',output),' and choose Lost test links.')
+    ]);
+  return comparison(ctx,run,'lostTestsRun','lost-tests local-report','Lost test links',title,steps);
 }
 
 export function localComparison(pair,panel=false) {

@@ -14,6 +14,16 @@ type ReviewLinks struct {
 	callers  map[string][]string
 	tests    map[string]bool
 	launches map[string][]nodeLaunch
+	lost     *LostTestLinks
+}
+
+// LostTests describes the change from the PR fork, never a newer target
+// branch. Keep the comparison independent of the sampled impact graph.
+func (r ReviewLinks) LostTests(base, head string) *LostTestLinks {
+	if r.lost == nil || head == "" || r.head != head || base == "" || r.lost.Base != base {
+		return nil
+	}
+	return r.lost
 }
 
 func reviewLinks(head string, g graph, base, updated map[string]*file) ReviewLinks {

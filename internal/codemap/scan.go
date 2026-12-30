@@ -98,6 +98,13 @@ func scanSource(p string) bool {
 }
 
 func scanSnapshot(ctx context.Context, base *snapshot, exclude func(string) bool) (ScanReport, error) {
+	return scanGraph(ctx, base, exclude, false)
+}
+
+// Live reviews only need test reachability. Resolve eligibility, direct
+// links and shortest paths once here for both uses. Skip unrelated scans
+// for copies, co-edits and import loops on the review path.
+func scanGraph(ctx context.Context, base *snapshot, exclude func(string) bool, linksOnly bool) (ScanReport, error) {
 	g := base.resolved
 	out := ScanReport{
 		Base: base.Base, Indexed: len(g.paths), Skipped: base.Skipped,
@@ -126,12 +133,14 @@ func scanSnapshot(ctx context.Context, base *snapshot, exclude func(string) bool
 		out.Files = append(out.Files, ScanFile{Path: p, Bytes: f.Size, Test: test})
 		if test {
 			tests = append(tests, i)
-		} else if f.Size >= minCopySize {
+		} else if !linksOnly && f.Size >= minCopySize {
 			copies[f.OID] = append(copies[f.OID], i)
 		}
 	}
 	out.Tests = len(tests)
-	out.Patterns = base.Recent.scanPatterns(g.paths, index, out.Files)
+	if !linksOnly {
+		out.Patterns = base.Recent.scanPatterns(g.paths, index, out.Files)
+	}
 	for _, group := range copies {
 		if len(group) > 1 {
 			out.Copies = append(out.Copies, group)
@@ -149,7 +158,10 @@ func scanSnapshot(ctx context.Context, base *snapshot, exclude func(string) bool
 	}
 	deps := make([][]edge, len(out.Files))
 	hasEmbeds := false
-	imports := make([][]int, len(out.Files))
+	var imports [][]int
+	if !linksOnly {
+		imports = make([][]int, len(out.Files))
+	}
 	for _, l := range g.links {
 		if err := ctx.Err(); err != nil {
 			return ScanReport{}, err
@@ -173,7 +185,7 @@ func scanSnapshot(ctx context.Context, base *snapshot, exclude func(string) bool
 		target.Callers = append(target.Callers, from)
 		if !out.Files[from].Test {
 			target.Consumers++
-			if l.Kind == "imports" && !target.Test {
+			if !linksOnly && l.Kind == "imports" && !target.Test {
 				imports[from] = append(imports[from], to)
 			}
 		}
@@ -214,7 +226,9 @@ func scanSnapshot(ctx context.Context, base *snapshot, exclude func(string) bool
 			}
 		}
 	}
-	out.Cycles = scanCycles(ctx, imports)
+	if !linksOnly {
+		out.Cycles = scanCycles(ctx, imports)
+	}
 	if err := ctx.Err(); err != nil {
 		return ScanReport{}, err
 	}

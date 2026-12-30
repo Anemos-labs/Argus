@@ -26,6 +26,24 @@ func testRoute(route, steps []string) string {
 }
 
 func testOrder(b *strings.Builder, r localcheck.Report, full bool) {
+	if r.Review != nil && r.Review.LostTests != nil {
+		loss := r.Review.LostTests
+		fmt.Fprintf(b, "\nLost test links  ·  %s", count(loss.Files, "file"))
+		if loss.Outside > 0 {
+			fmt.Fprintf(b, "  ·  %d outside the diff", loss.Outside)
+		}
+		b.WriteString("\n  The map no longer shows a test path. Actual coverage may be unchanged.\n")
+		for _, e := range loss.Examples {
+			fmt.Fprintf(b, "  Before  ·  %s", strings.Join(e.Route, " → "))
+			if e.Path != e.Route[len(e.Route)-1] {
+				fmt.Fprintf(b, "  ·  now %s", e.Path)
+			}
+			b.WriteByte('\n')
+		}
+		if len(loss.Examples) < loss.Files {
+			fmt.Fprintf(b, "  Showing %d of %d paths. Use --html to see the affected files.\n", len(loss.Examples), loss.Files)
+		}
+	}
 	plan := r.TestPlan
 	if plan == nil {
 		if r.FollowUp != nil {

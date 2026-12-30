@@ -28,9 +28,11 @@ Argus uses this order. Each file appears once.
 
 1. **Measured misses.** If you [open local results](#use-local-test-results),
    a missed line or block comes first even when a test imports that file.
-2. **Lost test links.** Only [local branch comparisons](local-check.md#find-where-to-add-tests)
-   can identify a route that existed at the branch point. A lost link
-   still appears when the supplied tests recorded some execution.
+2. **Lost test links.** A [branch comparison](local-check.md#find-where-to-add-tests)
+   can show a path that existed at the branch point. A lost link still
+   appears when the supplied tests recorded some execution. You can also
+   check for lost links [before committing](local-check.md#lost-test-links)
+   and in [PR reports](review-workflow.md#lost-test-links).
 3. **No test link.** Check files with at least three recent edits or three
    direct callers outside tests.
 4. **Go embed only.** The same thresholds apply when every mapped test

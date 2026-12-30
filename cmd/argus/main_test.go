@@ -244,6 +244,11 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	write("price.ts", "import './cart'\n")
 	git("add", "price.ts")
 	git("commit", "-qm", "Link cart")
+	links := invoke(t, dir, 0, "check", "--tests", "--base", "HEAD~1")
+	if !strings.Contains(links, "Lost test links  ·  2 files  ·  1 outside the diff") ||
+		!strings.Contains(links, "Before  ·  cart.test.ts → cart.ts → price.ts") {
+		t.Fatal("test order lost the old path to an affected file", links)
+	}
 	output := invoke(t, dir, 0, "scan", "--base", "HEAD~1", "--coverage", "local.info")
 	focus := invoke(t, dir, 0, "scan", "--tests", "--base", "HEAD~1", "--coverage", "local.info")
 	for _, phrase := range []string{"1. price.ts  ·  Missed line 1", "2. cart.ts  ·  Lost test link", "Earlier test path  ·  cart.test.ts → cart.ts → price.ts"} {

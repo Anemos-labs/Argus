@@ -127,3 +127,83 @@ func TestLiveReviewShowsScriptLaunchInLongTest(t *testing.T) {
 		t.Fatal("retained excerpts")
 	}
 }
+
+func TestLiveReviewTestLossNeedsAnAssignedEditAndScreenedSource(t *testing.T) {
+	t.Parallel()
+	files := replaySnapshot{
+		"test_cart.py": "from checkout import value\nassert value==2\n",
+		"checkout.py":  "from core.tax import value\n",
+		"core/tax.py":  "value=2\n",
+		"unrelated.py": "other=True\n",
+	}
+	next := maps.Clone(files)
+	next["test_cart.py"] = "assert True\n"
+	next["checkout.py"] = "from core.tax import value\nready=True\n"
+	next["unrelated.py"] = "other=False\n"
+	dir, base, head := replayHistory(t, files, next)
+	d, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil || len(d.Pieces) != 3 {
+		t.Fatal("invalid fixture", err)
+	}
+	var routes codemap.ReviewLinks
+	m, err := codemap.Analyze(t.Context(), codemap.Request{Dir: dir, Base: base, Head: head, Repo: "org/cart", Installation: 1, RepositoryID: 11, CacheDir: t.TempDir(),
+		CaptureReviewLinks: func(g codemap.ReviewLinks) { routes = g }})
+	loss := routes.LostTests(base, head)
+	if err != nil || loss == nil || loss.Outside != 1 || loss.Files != 2 {
+		t.Fatal(err, loss)
+	}
+	// An empty sample of the dependency map cannot suggest these files.
+	m.Links, m.Paths, m.ChangedPaths, m.ImpactedPaths, m.TestPaths = nil, nil, nil, nil, nil
+	for _, trial := range []struct {
+		name, assignment, fixture string
+		withhold                  bool
+		want                      bool
+	}{
+		{"test change", "test_cart.py", "", false, true},
+		{"separate assignment", "unrelated.py", "", false, false},
+		{"outside the library", "test_cart.py", "core/**", false, false},
+		{"withheld intermediary", "test_cart.py", "", true, false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			cfg := Config{FileOnly: true, reviewLinks: routes}
+			if trial.fixture != "" {
+				cfg.FixturePaths = []string{trial.fixture}
+			}
+			out := Outcome{Base: base, Head: head, Map: &m, Restricted: true}
+			cfg = cfg.forReview(&out)
+			var assignment changes.Diff
+			var admitted []changes.Diff
+			for _, piece := range d.Pieces {
+				name := piece.Files[0].Path
+				if trial.withhold && name == "checkout.py" {
+					continue
+				}
+				if name == trial.assignment {
+					assignment = piece
+				}
+				admitted = append(admitted, piece)
+			}
+			cfg.live.losses = loss
+			cfg.live.scope(d, admitted)
+			if trial.withhold && (cfg.live.losses.Files != 2 || len(cfg.live.losses.Examples) != 0 || len(loss.Examples) != 2) {
+				t.Fatal("retained a withheld path or changed the underlying map")
+			}
+			packet, err := cfg.prepareEvidence(t.Context(), dir, base, head, assignment, &out, nil)
+			if err != nil || len(packet) > maxEvidenceSource || !strings.Contains(packet, assignment.Context) {
+				t.Fatal("wrong packet", err)
+			}
+			hint := "Static test paths disappeared"
+			_, note, found := strings.Cut(packet, hint)
+			note, _, _ = strings.Cut(note, "\n")
+			if (found && strings.Contains(note, `"core/tax.py"`)) != trial.want {
+				t.Fatal("wrong advisory scope", trial)
+			}
+			if trial.want && (!strings.Contains(packet, "value=2") || strings.Contains(note, "test_cart.py") || !strings.Contains(packet, "missing path alone")) {
+				t.Fatal("missing current evidence or confidence limit")
+			}
+			if trial.withhold && strings.Contains(packet, hint) {
+				t.Fatal("advisory crossed a withheld source")
+			}
+		})
+	}
+}
