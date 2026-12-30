@@ -297,6 +297,10 @@ body:has(dialog[open]) {overflow:hidden}
 .note .icon {margin-top:2px}
 .note .text-link {color:inherit;text-decoration:underline;text-underline-offset:3px}
 .loading,.signin {min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:18px;padding:24px}
+#main.page-transition {min-height:54dvh;align-content:center;text-align:center}
+.page-transition p {color:var(--muted);max-width:48ch}
+.page-transition .brand {justify-self:center}
+.page-symbol {display:grid;place-items:center;background:var(--gold-bg);color:var(--gold);width:50px;height:50px;border-radius:50%}
 .brand {display:flex;align-items:center;gap:8px;font-family:var(--title);font-size:22px;font-weight:800;letter-spacing:-.05em}
 .signin {
   grid-template-columns:minmax(0,930px);

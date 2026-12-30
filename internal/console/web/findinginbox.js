@@ -6,7 +6,6 @@ import {resultSearch} from './pullpicker.js';
 import {latestReviews} from './triage.js';
 import {reviewToolbar} from './reviewfilters.js';
 
-export const inboxPath='reviews?view=findings';
 const pageSize=12;
 const tones={critical:'red',high:'orange',medium:'amber',low:'blue'};
 const closed=run=>['closed','merged'].includes(run.pullState);

@@ -67,6 +67,12 @@ The [installer](../deploy/isolated/release-install.sh) repeats the checksum veri
 
 After success, retain the verified runtime scripts and reviewed pins for the next manual restart. Confirm the revision in the admin console and review provider readiness before resuming deliveries. The synthetic checks make no model or GitHub request.
 
+**An open tab can still show the previous version.** Finish any edits
+and choose **Reload dashboard**. The browser checks for a new page on
+reload. Scripts, fonts and styles use versioned addresses, so an old tab
+can keep working with cached files or prompt for a reload when a page
+needs a file from the prior release. Reloading leaves running reviews alone.
+
 ## Interrupted or ambiguous upgrades
 
 A retained `.guarded-upgrade` marker blocks subsequent upgrades. It records the previous and candidate image IDs and the provider selection. Keep it in place until an operator has verified the running release. Avoid concurrent changes while investigating.

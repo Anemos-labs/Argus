@@ -2,6 +2,12 @@
 
 The embedded console uses plain JavaScript modules. There is no frontend build step. Only these tests need Node, Playwright and axe-core.
 
+The sign-in screen loads a small shell. [Page modules](../../internal/console/web/pages.js)
+load as you navigate. Keep shared controls independent of pages that use
+them. Add each new stylesheet once to [console.css](../../internal/console/web/console.css)
+in cascade order, using the same one-line import form. Both the browser
+fixture and the embedded server combine these files.
+
 From this directory, with Node 22 and the Go version specified by the repository installed, run
 
 ```sh
@@ -14,6 +20,11 @@ npm run test:embedded
 The first suite intercepts all browser requests and serves local assets with a restrictive Content Security Policy. It checks authentication, organization selection, project settings, the Heimdallm catalog, model allocation, team activity, review triage and the inline GitHub PR list. It exercises map queries, suggested tests and memory health. Feedback checks cover all four ratings, clearing, original finding order and drafting project memory with a file path only.
 
 The suite checks five viewport widths and flags serious or critical axe findings. These automated checks complement manual keyboard, screen reader and visual testing.
+
+For changes to navigation, exercise a slow page, a missing module and a
+sign-out during loading. The embedded server tests also check release
+URLs, compression and cache validators. Intercepted browser traffic
+cannot demonstrate real repeat-visit cache performance.
 
 First-install checks cover offline and live profiles, host-managed credentials, local provider status, manual GitHub App registration and webhook setup. Registration tests intercept navigation before any GitHub request. Runtime checks simulate a slow response, an overlapping check, isolation failure and expired sessions. They verify that provider and review controls follow the latest state after success or failure. The shared `browser.cjs` harness only serves synthetic responses.
 

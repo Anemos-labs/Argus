@@ -534,3 +534,80 @@ test('sample shortcuts are keyboard accessible and never select files in ordinar
   await navigate(page,'reviews/run-2?example=merge');
   assert.equal(await page.getByLabel('Example guide').count(),0);
 });
+
+test('the sign-in shell defers workspaces and the first review page stays available on return',async t=>{
+  const {page,calls}=await session(t,{signedIn:false});
+  const assets=()=>page.evaluate(()=>performance.getEntriesByType('resource').map(r=>new URL(r.name).pathname));
+  const login=await assets();
+  for (const file of ['overview','knowledge','reviews','projects','search','live','operations','constellation']) {
+    assert.ok(!login.includes('/'+file+'.js'),'eagerly loaded '+file);
+  }
+  await page.getByLabel('Console access token').fill('synthetic-token');
+  await role(page,'Sign in').click();
+  await heading(page,'Review overview').waitFor();
+  const dashboard=await assets();
+  assert.ok(dashboard.includes('/overview.js'));
+  for (const file of ['reviews','knowledge','search','operations']) assert.ok(!dashboard.includes('/'+file+'.js'),file);
+  await navigate(page,'reviews');
+  await heading(page,'Reviews').waitFor();
+  await navigate(page,'overview');
+  await navigate(page,'reviews');
+  assert.equal((await assets()).filter(name=>name==='/reviews.js').length,1);
+  assert.deepEqual(calls,[]);
+});
+
+test('a slow page cannot replace a newer route or a signed-out console',async t=>{
+  const {page,calls}=await session(t);
+  async function begin(route,title,file) {
+    let release;
+    const gate=new Promise(resolve=>{release=resolve;});
+    t.after(release);
+    const request=page.waitForRequest(req=>req.url().endsWith('/'+file));
+    await page.route('**/'+file,async route=>{
+      await gate;
+      await route.fallback();
+    },{times:1});
+    await link(page,title).click();
+    await request;
+    await page.getByText('Opening '+title+'…',{exact:true}).waitFor();
+    assert.equal(new URL(page.url()).hash,'#/'+route);
+    return async()=>{
+      const done=page.waitForResponse(r=>r.url().endsWith('/'+file));
+      release();
+      await (await done).finished();
+      // Wait for this module's evaluation, including transitive imports.
+      await page.evaluate(async name=>{await import('/'+name);},file);
+    };
+  }
+  const first=await begin('operations','Performance','operations.js');
+  await link(page,'Reviews').click();
+  await heading(page,'Reviews').waitFor();
+  await first();
+  assert.equal(await page.locator('main').getAttribute('data-page'),'reviews');
+  const second=await begin('scan','Repository scan','scan.js');
+  await role(page,'Sign out').click();
+  await heading(page,'Sign in to Argus').waitFor();
+  await second();
+  assert.equal(await page.locator('main[data-page]').count(),0);
+  assert.equal(await page.title(),'Sign in · Argus');
+  assert.deepEqual(calls,[]);
+});
+
+test('a missing page after an upgrade offers a focused recovery and keeps navigation usable',async t=>{
+  const {page,calls}=await session(t);
+  await page.getByLabel('Organization').selectOption('Lyra');
+  await page.route('**/operations.js',route=>route.fulfill({status:404,body:''}),{times:1});
+  await link(page,'Performance').click();
+  await heading(page,'Could not open Performance').waitFor();
+  assert.equal(await link(page,'Performance').getAttribute('aria-current'),'page');
+  await role(page,'Reload dashboard').waitFor();
+  assert.equal(await page.evaluate(()=>document.activeElement?.id),'main');
+  await page.setViewportSize({width:320,height:730});
+  await role(page,'Open navigation for Lyra').waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await page.setViewportSize({width:1180,height:730});
+  await link(page,'Reviews').click();
+  await heading(page,'Reviews').waitFor();
+  assert.deepEqual(calls,[]);
+});

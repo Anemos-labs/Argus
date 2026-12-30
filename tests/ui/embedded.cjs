@@ -305,7 +305,7 @@ test('argus demo opens a read-only workspace without any server API or repositor
   await page.route('**/*',route=>{
     const request=route.request(),url=new URL(request.url());
     if (url.origin===origin && request.method()==='GET' &&
-        (url.pathname==='/' || /^\/[-a-z0-9]+\.(js|css|svg|woff2)$/.test(url.pathname))) return route.continue();
+        (url.pathname==='/' || /^\/ui\/[a-f0-9]{32}\/[-a-z0-9]+\.(js|css|svg|woff2)$/.test(url.pathname))) return route.continue();
     problems.push('Unexpected request '+url.pathname);
     return route.abort();
   });
