@@ -1,15 +1,15 @@
 import {h, svg, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table,
   muted, hash, capitalize, date, relative, fmt, duration, formDialog, modal} from './ui.js';
-import {runControl, runDialog, reviewerAvailable, modelList, reviewNotice} from './projects.js';
+import {runControl, runDialog, reviewerAvailable, modelList, reviewNotice, teamSummary} from './projects.js';
 import {findingActions, followUpFindings} from './feedback.js';
 import {findingFilters, findingLevel, severity} from './findings.js';
-import {discussionStatus, reviewOutcome} from './outcome.js';
+import {discussionStatus, replyShortfall, reviewOutcome} from './outcome.js';
 import {checkThreads,replyHelp} from './threadcheck.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
 import {reviewSafety, replacementReport, pendingSupply, finishedWithGaps, coverageOmissions, checkLabel} from './revision.js';
 import {latestReviews, queueNavigation} from './triage.js';
-import {replacementPasses, runProgress} from './live.js';
+import {queueTime, replacementPasses, runProgress} from './live.js';
 import {matchesRepo, pullReference} from './pullpicker.js';
 
 const tone = {running:'blue', queued:'amber', completed:'green', failed:'red', partial:'amber',
@@ -23,6 +23,11 @@ const runDuration = run => run.status === 'running' && run.startedAt ?
   h('time', {datetime:run.startedAt,'data-timer':true}, duration(elapsed(run))) : duration(elapsed(run));
 const cost = run => run.models?.length ? (run.costUsd > 0 ? '$' + run.costUsd.toFixed(4) : '—') : 'Subscription · no estimate';
 const runName = run => run.number ? '#' + run.number : 'Code map';
+const triggerNames = new Map([
+  ['manual','Manual'],['poll','Automatic PR check'],['command','PR comment'],
+  ['push','Branch update'],['map_refresh','Scheduled map refresh'],['opened','PR opened'],
+  ['reopened','PR reopened'],['synchronize','PR updated'],['ready_for_review','PR ready for review']
+]);
 
 // The dashboard and its drill-downs use the same local calendar days, even
 // when a daylight saving change makes the interval longer or shorter.
@@ -792,12 +797,22 @@ export function reviewDetail(ctx, id) {
   const waiting = active && !findings.length;
   const usageCount = n => active && !n ? '—' : fmt(n);
   const item = (name, value) => h('div', 'setting', h('dt', '', name), h('dd', '', value));
-  const message=run.message && !(active && run.coverage?.parallel) && note(run.message, run.status === 'failed' ? 'red' : run.status === 'partial' ? 'amber' : 'blue');
+  const shortfall=run.number>0 && replyShortfall(run);
+  const queuedHint=run.status==='queued' && run.message==='Waiting for an available worker.';
+  const message=run.message && !shortfall && !queuedHint && !(active && run.coverage?.parallel) &&
+    note(run.message, run.status === 'failed' ? 'red' : run.status === 'partial' ? 'amber' : 'blue');
+  const waited=queueTime(run);
+  const seconds=elapsed(run);
+  const timing=!active && waited && seconds>=0 && h('small','outcome-timing',
+    'Time in queue '+waited+' · Review time '+(seconds<1?'under 1s':duration(seconds)));
   const details=h('div', 'split',
       panel('Run details', null, h('dl', 'settings-list',
-        item('Trigger', run.reason || '—'), item('Started', date(run.startedAt)), item('Finished', date(run.finishedAt)),
-        item('Duration', runDuration(run)), run.number > 0 && item('Review policy', (run.panel ? 'Independent panel' : capitalize(run.depth)) +
-          (run.team>0 ? ' · '+fmt(run.team)+(run.coverage?.parallel ? ' concurrent slots' : ' worker limit') : '')))),
+        item('Trigger', triggerNames.get(run.reason) || run.reason || '—'),
+        run.startedAt && item('Started', date(run.startedAt)), run.finishedAt && item('Finished', date(run.finishedAt)),
+        seconds>=0 && item('Duration', runDuration(run)),
+        run.number > 0 && item('Review policy', run.panel ? 'Independent panel' : capitalize(run.depth)),
+        run.number>0 && run.team>0 && item('Reviewer limit',active ? teamSummary(ctx.system,run) :
+          fmt(run.team)+(run.coverage?.parallel ? ' concurrent slots' : ' workers')))),
       panel('Revision and map', run.map && anchor('map/' + encodeURIComponent('run:' + run.id), 'Explore map', 'text-link'),
         h('dl', 'settings-list', run.baseRef && item('Base branch', h('bdi','',run.baseRef)),
           item('Base', hash(run.base || run.map?.base)), item('Head', hash(run.head || run.map?.head)),
@@ -863,7 +878,7 @@ export function reviewDetail(ctx, id) {
   const disclosure = discussions.entries.size>0 && h('details','panel discussion-details',
     h('summary','', 'Review details, code context and usage'),details,usage);
   const outcome = !active && run.number>0 && reviewOutcome(run,newer,{
-    findings:findingList, concerns, rules, safety, gate,
+    findings:findingList, concerns, rules, safety, gate, check, shortfall, canRerun, timing,
     omissions,sources,coverage:run.coverage?.parallel && coverage, details:disclosure || details
   },ctx.view);
   const sections = !outcome ? [coverage,omissions,gate,delivery,message,sources,details,check,safety,rules,usage,findingList] :

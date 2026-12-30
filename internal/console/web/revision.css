@@ -131,6 +131,7 @@
 }
 .outcome-heading h2 {font-size:18px;color:var(--text)}
 .outcome-heading p {font-size:13.5px}
+.outcome-timing {font-variant-numeric:tabular-nums;color:var(--muted);text-wrap:balance}
 .outcome-heading .button {margin-left:auto}
 .outcome-icon {
   flex:none;display:grid;place-items:center;width:38px;height:38px;

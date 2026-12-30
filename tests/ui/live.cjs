@@ -213,6 +213,7 @@ test('clocks advance across conditional polls, changed snapshots replace progres
 
 test('queued, indexing and older jobs render only known progress and no empty success',async t=>{
   const state=fixture();
+  Object.assign(state.system,{active:1,workers:1,waiting:1});
   const job=queued(state.projects[0]);
   const old=running(state.projects[1],{id:'index',number:0,live:undefined,coverage:null,message:'Preparing code map.'});
   state.runs=[job,old];
@@ -227,6 +228,7 @@ test('queued, indexing and older jobs render only known progress and no empty su
   await link(live,'Open live run for Lyra/merchant #14').click();
   await progress(page).getByText('Queued',{exact:true}).waitFor();
   assert.match(await progress(page).innerText(),/Waiting /);
+  assert.match(await progress(page).innerText(),/Another job is using the only slot.*review hasn’t started/);
   assert.doesNotMatch(await progress(page).innerText(),/Elapsed|Deadline|turns|Paths verified|Pass 0/);
   assert.equal(await heading(page,'No findings recorded').count(),0);
   await navigate(page,'reviews/index');
@@ -236,6 +238,29 @@ test('queued, indexing and older jobs render only known progress and no empty su
   await progress(page).locator('.live-stage').filter({hasText:'Mapping code'}).waitFor();
   assert.match(await progress(page).innerText(),/Deadline reached/);
   assert.equal(await progress(page).locator('dl.live-stats').count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('queue wait stays separate as a review starts and finishes',async t=>{
+  const state=fixture();
+  const job=queued(state.projects[0],{createdAt:at(-200),message:'Waiting for an available worker.',
+    team:128,models:['heimdallm/example/test']});
+  Object.assign(state.system,{active:0,waiting:1,runtime:'file-only'});
+  state.runs=[job];
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/waiting');
+  const detail=progress(page);
+  await detail.getByText(/Waiting for a job slot/).waitFor();
+  await page.getByText('Up to 8 reviewers per file · 128 total at once',{exact:true}).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(),/only slot|slots are busy|Waiting for an available worker/);
+  const start=Date.parse(job.createdAt)+131000;
+  Object.assign(job,{status:'running',startedAt:new Date(start).toISOString(),message:'',live:{stage:'review'}});
+  await detail.getByText('Waited 2m 11s').waitFor();
+  assert.doesNotMatch(await detail.innerText(),/job slot|hasn’t started/);
+  Object.assign(job,{status:'completed',finishedAt:new Date(start+19500).toISOString(),live:null});
+  await region(page,'Review outcome').getByText('Time in queue 2m 11s · Review time 19s').waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
   assert.deepEqual(calls,[]);
 });
 

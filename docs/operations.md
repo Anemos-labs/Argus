@@ -10,6 +10,14 @@ across all dates. Use **Clear filters** to return to the full history.
 
 To act on an individual PR, open the **Review queue** on Overview. Within the selected organization it shows only the newest retained request per project and PR number. A new request supersedes the earlier one even while queued. A single PR can need both supply verification and a check review, so filter counts overlap. Select its report to inspect the exact revision. Confirm current branch rules and live status on GitHub. A missing queue entry does not establish that a PR has been reviewed.
 
+## Why is my review taking so long?
+
+Open the run from **Live activity**. The **Waiting** clock measures time in the queue. A job slot runs a review or a map update. A review can then use several reviewers. Increasing the reviewer limit on a project does not add job slots.
+
+Once a job starts, **Elapsed** includes fetching, mapping, selecting context, reviewing, verifying and publishing. **Stage** times only the current step. The deadline shows how much time the job has left before it times out. For a finished review, the report separates **Time in queue** from **Review time** when both intervals are available.
+
+Worker replies count answers received. A review can still fall short if too few answers cover the assigned changes or cite valid lines. Open the verification count to see any recorded gaps. Some earlier runs required a usable answer from every assigned reviewer. Their reports show the saved totals when available. A failed or partial review with zero findings leaves changes to check.
+
 ## Which reviews count
 
 Each finished attempt counts once. The service keeps up to 200 finished jobs across all projects in newest admission order. Default branch scans share that storage limit. The scorecards exclude scans, queued and running jobs, removed projects, and records whose repository no longer matches the registration. Removing a project or pruning history can change every affected total. The result describes a rolling sample with no fixed time window.
