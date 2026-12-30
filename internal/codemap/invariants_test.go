@@ -1,6 +1,7 @@
 package codemap
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -10,6 +11,41 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestChangedPairsSurviveCallerSamplingOnlyInMemory(t *testing.T) {
+	delta := tree{files: []entry{{path: "src.ts"}, {path: "api.ts"}, {path: "old.ts"}}, total: 3}
+	var before, after graph
+	for i := range maxLinks + 1 {
+		after.links = append(after.links, Link{fmt.Sprintf("consumer%d.ts", i), "src.ts", "imports"})
+	}
+	want := Link{"src.ts", "api.ts", "imports"}
+	before.links = []Link{{"old.ts", "api.ts", "uses"}}
+	after.links = append(after.links, want, want, Link{"api.ts", "api.ts", "uses"},
+		Link{"api.ts", "src.ts", "candidate"}, Link{"api.ts", "old.ts", "config"})
+	var report Report
+	report.impact(delta, before, after)
+	if !report.Truncated || len(report.Links) != maxLinks || slices.Contains(report.Links, want) ||
+		!slices.Equal(report.EditLinks(), []Link{want}) {
+		t.Fatal("wrong links after sampling unmodified callers")
+	}
+	raw, err := json.Marshal(report)
+	var copy Report
+	if err != nil || json.Unmarshal(raw, &copy) != nil || len(copy.EditLinks()) != 0 {
+		t.Fatal("transient edit graph persisted in report")
+	}
+	var wide graph
+	for i := range MaxEditLinks + 1 {
+		path := fmt.Sprintf("case%d.ts", i)
+		delta.files = append(delta.files, entry{path: path})
+		wide.links = append(wide.links, Link{path, "api.ts", "embeds"})
+	}
+	delta.total = len(delta.files)
+	var large Report
+	large.impact(delta, graph{}, wide)
+	if !slices.Equal(large.EditLinks(), wide.links[:MaxEditLinks]) {
+		t.Fatal("edit link cap")
+	}
+}
 
 func TestAliasChangesRebindUnmodifiedConsumers(t *testing.T) {
 	r := synthetic(t)

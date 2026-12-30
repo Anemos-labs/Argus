@@ -69,7 +69,7 @@ function nearestTestPath(files,source) {
   return paths.reverse();
 }
 
-function details(parent,f,model,data,visit) {
+function details(parent,f,model,data,visit,selection) {
   const {report:r,reasons}=data;
   function path(p) {
     if (p===f.path || !model.files.has(p)) return element('code','',p);
@@ -160,6 +160,7 @@ function details(parent,f,model,data,visit) {
     list(section,f.findings,findingState);
   }
   if (f.measurement) coverageDetail(f.measurement,block);
+  passDetails(f,model,block,visit,selection);
   if (f.checks.length) {
     const section=block('What to check');
     list(section,f.checks,c=>element('div','',

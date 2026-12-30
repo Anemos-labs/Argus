@@ -12,10 +12,11 @@ import (
 // automatic selector found without saving the source, asking a model for
 // more context or claiming to know what a particular provider will receive.
 type ContextPreview struct {
-	Searchable  int           `json:"searchable"`
-	Limited     bool          `json:"limited,omitempty"`
-	Unavailable bool          `json:"unavailable,omitempty"`
-	Passes      []ContextPass `json:"passes"`
+	Searchable    int           `json:"searchable"`
+	SearchSkipped bool          `json:"searchSkipped,omitempty"`
+	Limited       bool          `json:"limited,omitempty"`
+	Unavailable   bool          `json:"unavailable,omitempty"`
+	Passes        []ContextPass `json:"passes"`
 }
 
 type ContextPass struct {
@@ -77,7 +78,6 @@ func previewContext(ctx context.Context, dir, head string, diff changes.Diff, pa
 	for i, d := range sample {
 		pass := ContextPass{Number: i + 1, Files: len(d.Files), Excerpts: []briefing.Span{}}
 		if d.OmitExcerpts || len(d.Context) > maxEvidenceDiff {
-			pass.Limited = true
 			out.Passes = append(out.Passes, pass)
 			continue
 		}
@@ -95,5 +95,34 @@ func previewContext(ctx context.Context, dir, head string, diff changes.Diff, pa
 	}
 	out.Limited = limited || r.counts.Limited
 	out.Searchable = r.counts.Searchable
+	out.SearchSkipped = r.library == nil
 	return &out
+}
+
+// Use only direct links between changed files in this local snapshot.
+// Live reviews can have a different (sampled) map and different passes.
+func editedLinks(d changes.Diff, scan codemap.ScanReport) ([]codemap.Link, bool) {
+	edited := make(map[string]bool, len(d.Files))
+	for _, f := range d.Files {
+		edited[f.Path] = true
+	}
+	var links []codemap.Link
+	for _, to := range scan.Files {
+		if !edited[to.Path] {
+			continue
+		}
+		for _, idx := range to.Callers {
+			if idx < 0 || idx >= len(scan.Files) {
+				continue
+			}
+			from := scan.Files[idx]
+			if edited[from.Path] && from.Path != to.Path {
+				if len(links) == codemap.MaxEditLinks {
+					return links, true
+				}
+				links = append(links, codemap.Link{From: from.Path, To: to.Path, Kind: "local"})
+			}
+		}
+	}
+	return links, scan.Partial
 }

@@ -118,6 +118,31 @@ func more(b *strings.Builder, n int) {
 }
 
 func contextPreview(b *strings.Builder, c *review.ChangePreview) {
+	if g := c.Groups; g != nil {
+		if len(g.Passes) > 1 {
+			fmt.Fprintf(b, "\nParallel review groups  ·  %s within passes  ·  %d across passes\n", count(len(g.Links)-g.Across, "direct link"), g.Across)
+			b.WriteString("  Compare linked edits together in --html. Links cover files assigned to one pass each.\n")
+			if g.Limited {
+				b.WriteString("  The map or link sample is incomplete.\n")
+			}
+		}
+		skipped := 0
+		for i, pass := range g.Passes {
+			if pass.NoExcerpts == "" {
+				continue
+			}
+			skipped++
+			if skipped > rows {
+				continue
+			}
+			why := "The diff uses the available space"
+			if pass.NoExcerpts == "screened" {
+				why = "Privacy screening reduced surrounding text"
+			}
+			fmt.Fprintf(b, "  Pass %d  ·  %s  ·  %s. No optional excerpts.\n", i+1, count(len(pass.Changes), "file"), why)
+		}
+		more(b, skipped)
+	}
 	p := c.Context
 	if p == nil {
 		return
@@ -127,7 +152,11 @@ func contextPreview(b *strings.Builder, c *review.ChangePreview) {
 		return
 	}
 	labels := map[string]string{"changed": "Edited code", "source": "Related code", "test": "Test", "docs": "Documentation", "guidance": "Guidance"}
-	fmt.Fprintf(b, "\nContext preview  ·  Parallel passes %d/%d  ·  %s\n", len(p.Passes), c.ParallelPasses, count(p.Searchable, "searchable file"))
+	search := count(p.Searchable, "searchable file")
+	if p.SearchSkipped {
+		search = "No excerpt search for these passes"
+	}
+	fmt.Fprintf(b, "\nContext preview  ·  Parallel passes %d/%d  ·  %s\n", len(p.Passes), c.ParallelPasses, search)
 	n := 0
 	limited := p.Limited
 	for _, pass := range p.Passes {

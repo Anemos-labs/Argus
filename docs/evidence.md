@@ -18,7 +18,17 @@ The service fetches the selected Git objects without materializing the pull requ
 | Combined evidence | 48 KiB | Includes revision IDs and explanatory text. |
 | Each prompt built by Argus | 96 KiB | Includes instructions, evidence and any proposed observations sent for independent checking. |
 
-When the filter matches a restricted diff, Argus removes optional unchanged lines from the affected file, then screens every section again. It keeps additions, removals, headers and surviving deletion anchors. If any required evidence still matches, Argus withholds the entire file. Passes containing reduced context omit optional source excerpts, including on retries. The run details and GitHub summary count paths that used reduced context separately from excluded changes.
+When the filter matches a diff, Argus removes optional unchanged lines from the affected file, then screens every section again. It keeps additions, removals, headers and surviving deletion anchors. If any required evidence still matches, Argus withholds the entire file. Passes containing reduced context omit optional source excerpts, including on retries. The run details and GitHub summary count paths that used reduced context separately from excluded changes.
+
+### Which edits go together
+
+Each pass gives reviewers one set of numbered changes to check. Argus starts with application code, then tests and supporting files. Parallel passes also reserve room for reviewers to list the paths they checked.
+
+1. Argus tries to separate files with reduced context so other passes can still search for supporting code. This can add **at most one initial pass** and the associated provider calls. If full separation would cost more, Argus splits the mixed pass where the most files would regain access to excerpts. Any remaining mixed pass skips optional excerpts.
+2. Argus considers up to 512 direct imports, references and embedded resources between edited files in the proposed code map. It can move or swap whole edits when that keeps more links in the same pass. This step adds no passes. It leaves screened groups, split files, deletions and submodule pointers in place.
+3. If the original plan already exceeds the Astra pass limit, Argus keeps the original order and assignments. Any new plan must fit the approved limit. All passes share the existing time and spending limits.
+
+These links are static hints. Dynamic dispatch, missing imports and partial maps can obscure a relationship. Use the [local group preview](local-check.md#see-which-edits-reviewers-read-together) to find dependencies that still cross passes.
 
 ### Large changes
 

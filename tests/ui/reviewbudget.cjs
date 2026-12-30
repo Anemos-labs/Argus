@@ -461,6 +461,7 @@ test('approval shows GitHub size, audience and matched recent evidence before sp
   const scope=dialog.getByRole('group',{name:'GitHub change size'});
   assert.match(await scope.innerText(),/1 changed file\s*3 commits\s*\+37\s*−0/);
   await dialog.getByText(/One pass uses 8 reviewers and 1 final check/).waitFor();
+  assert.equal(await dialog.getByText(/groups related edits/).count(),0);
   await dialog.getByText('3 similar PRs · 35s median active time').click();
   const evidence=dialog.locator('.workload-evidence');
   assert.deepEqual(await evidence.locator('dd').allTextContents(),['1','10','10,550','$0.000004']);
@@ -505,6 +506,7 @@ test('missing, zero or malformed file counts never imply planned coverage or pri
     assert.equal(await dialog.locator('.line-balance').count(),0);
     assert.equal(await dialog.locator('.change-size').count(),i<3?0:1);
     if(i===3) assert.match(await dialog.locator('.change-size').innerText(),/0 changed files/);
+    assert.equal(await dialog.getByText(/groups related edits.*can add one pass/).count(),i===4?1:0);
     await dialog.getByText('Publicly visible',{exact:true}).waitFor();
     await role(dialog,'Cancel').click();
     await dialog.waitFor({state:'hidden'});

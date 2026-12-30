@@ -481,7 +481,8 @@ function reviewProgressSummary(run) {
   if (!c || running(run)) return null;
   const trimmed = validCount(c.contextTrimmed) && c.contextTrimmed > 0 && ['completed','partial'].includes(run.status) &&
     'Argus omitted optional surrounding lines for ' + fmt(c.contextTrimmed) +
-      (c.contextTrimmed === 1 ? ' path.' : ' paths.') + ' All changed lines remained required.';
+      (c.contextTrimmed === 1 ? ' path.' : ' paths.') +
+      ' Affected passes skipped optional excerpts. All changed lines remained required.';
   if (!c.parallel) return trimmed && h('p','panel panel-copy',trimmed);
   const teams=run.teams||[];
   const sum=key=>teams.reduce((n,t)=>n+(t[key]||0),0);

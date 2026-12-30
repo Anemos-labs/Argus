@@ -65,6 +65,7 @@ export function reviewerPlan(project,preview) {
       '-reviewer limit is shared across files. Large files can need more passes.');
   }
   return h('p','','A one-pass PR gets 8 reviewers and '+amount(finals,'final check')+
-    '. Larger changes share up to '+fmt(project.team)+
-    ' concurrent reviewers, at most 8 per file. Each pass may use one extra model request to select context.');
+    '. Up to '+fmt(project.team)+' reviewers work at once, at most 8 per file. Each pass can add a context lookup.',
+    valid(preview.size?.files) && preview.size.files>1 &&
+      ' Argus groups related edits when they fit. Separating edits with reduced context can add one pass.');
 }

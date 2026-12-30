@@ -2,7 +2,6 @@ package review
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/harness"
 	"github.com/anemos-labs/argus/internal/webhook"
 )
@@ -157,7 +157,7 @@ func (c ReviewCoverage) description() string {
 }
 
 // Prefer application logic over supporting material if a review runs out
-// of budget. Keep each group in Git order so neighboring edits stay together.
+// of budget. Use Git order within each category before grouping linked edits.
 func passPriority(path string) int {
 	switch {
 	case strings.HasPrefix(path, "benchmarks/"), strings.Contains(path, "/fixtures/"), strings.HasPrefix(path, "docs/"), strings.EqualFold(filepath.Ext(path), ".md"):
@@ -215,10 +215,13 @@ func screenPieces(piece changes.Diff) ([]changes.Diff, string, int) {
 // limit applies to a single reply, never to the number of changed files.
 const batchPathBytes = 1200
 
-func planPasses(diff changes.Diff, pathBudget int) ([]changes.Diff, ReviewCoverage) {
+func planPasses(diff changes.Diff, pathBudget int, links ...codemap.Link) ([]changes.Diff, ReviewCoverage) {
+	return planWithin(diff, pathBudget, 0, links)
+}
+
+func planWithin(diff changes.Diff, pathBudget, passLimit int, links []codemap.Link) ([]changes.Diff, ReviewCoverage) {
 	c := ReviewCoverage{Paths: len(diff.Files), Binary: diff.BinaryFiles}
 	c.recordBinaries(diff)
-	var passes []changes.Diff
 	groups := [3][]changes.Diff{}
 	for _, piece := range diff.Pieces {
 		parts, reason, line := screenPieces(piece)
@@ -232,40 +235,7 @@ func planPasses(diff changes.Diff, pathBudget int) ([]changes.Diff, ReviewCovera
 		priority := passPriority(piece.Files[0].Path)
 		groups[priority] = append(groups[priority], parts...)
 	}
-	var pending []changes.Diff
-	size, paths := 0, 0
-	flush := func() {
-		if len(pending) > 0 {
-			d := changes.JoinPieces(pending)
-			if pathBudget > 0 && len(pending) > 1 {
-				// Preserve the admitted single-file evidence in memory only.
-				// The slice is retired here, never reused for another pass.
-				d.Pieces = pending
-			}
-			passes = append(passes, d)
-			pending = nil
-			size, paths = 0, 0
-		}
-	}
-	for _, group := range groups {
-		for _, piece := range group {
-			cost := 0
-			if pathBudget > 0 {
-				name, _ := json.Marshal(piece.Files[0].Path)
-				cost = len(name) + 1
-			}
-			if len(pending) > 0 && (size+1+len(piece.Context) > maxEvidenceDiff || paths+cost > pathBudget || pending[len(pending)-1].Files[0].Path == piece.Files[0].Path) {
-				flush()
-			}
-			if len(pending) > 0 {
-				size++
-			}
-			pending = append(pending, piece)
-			size += len(piece.Context)
-			paths += cost
-		}
-	}
-	flush()
+	passes := groupPasses(groups, pathBudget, passLimit, links)
 	c.Planned = len(passes)
 	return passes, c
 }
@@ -299,7 +269,14 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 		pathBudget = batchPathBytes
 	}
 	scoped, fixtures := modelScope(cfg, j, diff)
-	passes, c := planPasses(scoped, pathBudget)
+	limit := 0
+	if len(cfg.Models) == 0 {
+		limit = 1
+		if j.Reason == "manual" && j.Approval != nil {
+			limit = max(1, j.Approval.Passes)
+		}
+	}
+	passes, c := planWithin(scoped, pathBudget, limit, out.Map.EditLinks())
 	if fixtures > 0 {
 		// Scoping removes text pieces but retains the complete inventory.
 		c.recordBinaries(diff)
@@ -336,12 +313,8 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 	cfg.readDecisions = nil
 	cfg.readMerged = nil
 	defer cfg.live.publish(out)
-	limit := len(passes)
-	if len(cfg.Models) == 0 {
-		limit = 1
-		if j.Reason == "manual" && j.Approval != nil {
-			limit = max(1, j.Approval.Passes)
-		}
+	if limit == 0 {
+		limit = len(passes)
 	}
 	combined := &Report{Scan: "review-" + short(out.Head), Commit: out.Head, Base: base, Depth: cfg.Depth, Phase: "done"}
 	remaining := map[string]int{}
