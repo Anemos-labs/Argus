@@ -31,7 +31,7 @@ func (r *Report) EditLinks() []Link {
 }
 
 func directLink(l Link) bool {
-	return l.Kind == "imports" || l.Kind == "uses" || l.Kind == "embeds"
+	return l.Kind == "imports" || l.Kind == "uses" || l.Kind == "embeds" || l.Kind == "launches"
 }
 
 func (r *Report) sample(paths []string) []string {

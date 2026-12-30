@@ -8,6 +8,23 @@ import (
 	"github.com/anemos-labs/argus/internal/localcheck"
 )
 
+// Keep ordinary routes compact. Show the point where a test starts a
+// separate Node process or worker, including launches by a helper.
+func testRoute(route, steps []string) string {
+	if !slices.Contains(steps, "launches") || len(steps)+1 != len(route) {
+		return strings.Join(route, " → ")
+	}
+	var b strings.Builder
+	b.WriteString(route[0])
+	for i, kind := range steps {
+		b.WriteString("  ")
+		b.WriteString(kind)
+		b.WriteString(" → ")
+		b.WriteString(route[i+1])
+	}
+	return b.String()
+}
+
 func testOrder(b *strings.Builder, r localcheck.Report, full bool) {
 	plan := r.TestPlan
 	if plan == nil {
@@ -64,7 +81,7 @@ func testOrder(b *strings.Builder, r localcheck.Report, full bool) {
 				if embedded[route[len(route)-1]] {
 					suffix = "  ·  Go embed"
 				}
-				fmt.Fprintf(b, "     %s%s\n", strings.Join(route, " → "), suffix)
+				fmt.Fprintf(b, "     %s%s\n", testRoute(route, plan.Steps[route[len(route)-1]]), suffix)
 				if !full {
 					break
 				}

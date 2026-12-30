@@ -109,6 +109,19 @@ Other tests to consider (1)
    whether an assertion covers the changed behavior. To see which lines
    ran, add [your coverage report](test-coverage.md).
 
+When a test starts a [Node.js program](codemap.md#nodejs-script-launches),
+the command can show where the new process starts.
+
+```text
+  1. test/command.test.cjs  ·  1 linked file
+     test/command.test.cjs  launches → cmd/cli.mjs  imports → lib/format.mjs
+```
+
+Here a change to `format.mjs` suggests the command test. Check the
+output it asserts. The [offline report](#open-an-offline-report) labels
+each step in the suggested route, including imports, code references and
+embedded files. Select a filename to inspect it.
+
 For example, if a Go test calls `cart.Total()`, Argus can follow a
 helper that created `cart` to find the right `Total` method.
 [Possible Go links](codemap.md#coverage-and-limits) stay out of the
@@ -433,6 +446,7 @@ Treat reports as project data. They include paths and Git IDs.
 | `changes[].testRoute` | One current route from a test to that edit within three links, when available. In plan mode, only selected targets qualify. A test may reach multiple edits. |
 | `tests`, `callers`, `checks` | Each test or caller appears once with one route. A route marked `previous` comes from the earlier tree. Checks identify paths that need attention. |
 | `testPlan.first` | Ordered subset of current tests. Each entry has a `path` and one of the shortest `routes` to each assigned file. A one-element route marks a targeted test itself. |
+| `testPlan.steps` | Optional link labels for each matched target path in `first`. Each label explains one step in order, so a three-file route has two labels. Values are `imports`, `uses`, `embeds` and `launches`. |
 | `testPlan.unlinked`, `testPlan.limited` | Reasons include `removed`, `path_filter` (a supported source path excluded from the scan), `outside_map`, `no_link` and `too_far` (with `distance`). The optional limit flag indicates reduced choice between nearest tests. |
 | `map`, `files` | Map coverage and limits. `map.tentative` counts possible Go links left out of routes when nonzero. A full scan includes eligible files. Each `callers` index in a file points to a zero-based position in that list. |
 | `testPriorities`, `files[].recentEdits` | A scan's ranked list of zero-based `files` indices, omitted when empty. An edit count is present for files with at least three edits in the sample. |

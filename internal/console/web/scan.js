@@ -75,7 +75,7 @@ function scanReport(project,report,demo,selection,signal) {
     h('summary','',count(files.length,'file')+' scanned · '+count(report.tests,'test file')+' · '+count(report.links,'link')),
     h('p','',fmt(report.indexed)+' indexed entries. '+fmt(report.excluded)+' left out of this scan by file type or path filters. '+
       fmt(report.skipped)+' skipped while building the map. '+fmt(report.unresolved)+' unresolved imports on the map.'),
-    h('p','','Argus follows imports, symbol uses and embedded files. Dynamic calls, unsupported languages and external tests can be absent. '+
+    h('p','','Argus follows imports, code references, embedded files and Node.js script launches. It can miss dynamic calls and external tests. '+
       'Test links suggest what to run. They cannot measure coverage. No code runs or goes to a model.'),
     h('p','','Test priorities include files with at least three callers or three recent edits and no test within three links, '+
       'or only test paths through Go embedding. Files with no link come first. Local results put missed lines or blocks first.'),

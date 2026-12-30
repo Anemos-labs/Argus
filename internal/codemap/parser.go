@@ -27,6 +27,7 @@ type file struct {
 	Size        int          `json:"size"`
 	Name        string       `json:"name,omitempty"` // package, module or crate name
 	Imports     []reference  `json:"imports,omitempty"`
+	Launches    []nodeLaunch `json:"launches,omitempty"`
 	Embeds      []string     `json:"embeds,omitempty"`   // Go file patterns, relative to the package
 	Defs        []string     `json:"defs,omitempty"`     // named declarations
 	Local       []string     `json:"local,omitempty"`    // declarations visible only in the owning project
@@ -82,6 +83,15 @@ func language(name string) string {
 	return ""
 }
 
+// The same blob can have different Node globals after a rename.
+func parserKey(name string) string {
+	switch ext := path.Ext(name); ext {
+	case ".cjs", ".mjs", ".cts", ".mts":
+		return ext
+	}
+	return parserKind(name)
+}
+
 func parserKind(name string) string {
 	switch p := path.Base(name); p {
 	case "go.mod", "tsconfig.json", "jsconfig.json", "package.json", "Cargo.toml":
@@ -108,7 +118,7 @@ func excluded(name string) bool {
 }
 
 func (f *file) factCount() int {
-	return len(f.Imports) + len(f.Embeds) + len(f.Defs) + len(f.Local) + len(f.Uses) + len(f.GoTypes)
+	return len(f.Imports) + len(f.Launches) + len(f.Embeds) + len(f.Defs) + len(f.Local) + len(f.Uses) + len(f.GoTypes)
 }
 
 func (f *file) keep(s string) bool {
@@ -169,7 +179,10 @@ func parseFile(name, id string, src []byte) *file {
 	case "Cargo.toml":
 		f.parseCargo(src)
 	case "TypeScript", "JavaScript":
-		f.parseJS(src)
+		tokens := f.parseJS(src)
+		if !f.Partial && (bytes.Contains(src, []byte("child_process")) || bytes.Contains(src, []byte("worker_threads"))) {
+			f.nodeLaunches(name, tokens)
+		}
 	case "HTML", "Vue", "Svelte":
 		f.parseMarkup(parserKind(name), string(src))
 	case "CSS":

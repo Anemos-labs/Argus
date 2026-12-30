@@ -100,6 +100,13 @@ summary {font-size:14px;color:var(--blue);font-weight:600;cursor:pointer;width:f
 .route {display:flex;align-items:baseline;gap:6px 9px;flex-wrap:wrap}
 .route>* {min-width:0}
 .route .edge {color:var(--muted)}
+.test-steps {flex-direction:column;align-items:flex-start;gap:0;flex-wrap:nowrap}
+.test-steps .edge {margin-left:4px;padding:2px 0 2px 14px;border-left:1px solid var(--stroke);font-size:13px}
+.test-steps :is(code,.path-link) {position:relative;padding:4px 0 4px 19px}
+.test-steps :is(code,.path-link)::before {
+  content:"";position:absolute;left:0;top:10px;width:7px;height:7px;border:1px solid var(--blue);border-radius:50%
+}
+.test-steps code::before {background:var(--blue)}
 .line-item {gap:6px 10px;flex-wrap:wrap}
 .line-item small {font-size:13px}
 .detail-help {margin-top:20px;font-size:13px}

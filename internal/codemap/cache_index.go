@@ -24,7 +24,7 @@ type searchIndex struct {
 const edgeBytes = 5
 
 // The order is part of the versioned snapshot format.
-var linkKinds = []string{"imports", "uses", "module", "config", "candidate", "embeds"}
+var linkKinds = []string{"imports", "uses", "module", "config", "candidate", "embeds", "launches"}
 
 func (s *snapshot) encodeIndex() ([]byte, error) {
 	g := s.resolved

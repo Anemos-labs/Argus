@@ -411,6 +411,34 @@ test('offline build changes give context without adding a manual task',async t=>
   assert.equal(await group.locator('option[value="checks"]').count(),0);
 });
 
+test('an unchanged Node test explains how it launches a script and reaches an edit',async t=>{
+  const {page,open,git,write,details,button}=await reportFixture(t);
+  write('format.mjs','export const format = String;\n');
+  write('cli.mjs',"import {format} from './format.mjs';\nconsole.log(format(4));\n");
+  write('launch.test.cjs',[
+    "const {spawnSync} = require('node:child_process');",
+    "spawnSync(process.execPath, ['cli.mjs', 'keep this sample out'], {cwd:__dirname});"
+  ].join('\n'));
+  git('add','.');
+  git('commit','-qm','Add CLI test');
+  write('format.mjs','export const format = value => String(value).trim();\n');
+  git('add','format.mjs');
+  await page.setViewportSize({width:320,height:680});
+  await open('check','--staged');
+  const route=details.locator('.route').filter({hasText:'launches'});
+  assert.deepEqual(await route.locator('.edge').allTextContents(),['launches','imports']);
+  await route.getByRole('button',{name:'launch.test.cjs'}).click();
+  await details.getByRole('heading',{name:'Suggested test',exact:true}).waitFor();
+  assert.deepEqual(await route.locator('.edge').allTextContents(),['launches','imports']);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  const download=page.waitForEvent('download');
+  await button('Save checklist').click();
+  const saved=readFileSync(await (await download).path(),'utf8');
+  assert.match(saved,/launch\.test\.cjs  launches → cli\.mjs  imports → format\.mjs/);
+  await route.getByRole('button',{name:'format.mjs'}).click();
+  await details.getByRole('heading',{name:'format.mjs',exact:true}).waitFor();
+});
+
 test('context preview opens exact ranges from outside the change and keeps a filtered checklist',async t=>{
   const {page,open,write,button,group,details}=await reportFixture(t);
   write('price.ts','export const price = 8;\n');

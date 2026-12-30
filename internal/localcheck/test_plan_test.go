@@ -23,6 +23,7 @@ func TestGoTestRoutesAndFilteredSource(t *testing.T) {
 	out := r.report(Tracked)
 	want := &TestPlan{
 		First: []TestPick{{"parse_test.go", [][]string{{"parse_test.go", "python.go"}}}},
+		Steps: map[string][]string{"python.go": {"uses"}},
 		Unlinked: []TestGap{
 			{Path: "binary.bin", Reason: "outside_map"},
 			{Path: "snapshot.go", Reason: "path_filter"},
@@ -51,6 +52,8 @@ func TestTestsToRunFirst(t *testing.T) {
 	want := &TestPlan{First: []TestPick{
 		{"b.test.ts", [][]string{{"b.test.ts", "amount.ts"}, {"b.test.ts", "qty.ts"}, {"b.test.ts", "total.ts"}}},
 		{"c.test.ts", [][]string{{"c.test.ts", "unit.ts"}}},
+	}, Steps: map[string][]string{
+		"amount.ts": {"imports"}, "qty.ts": {"imports"}, "total.ts": {"imports"}, "unit.ts": {"imports"},
 	}, Unlinked: []TestGap{{Path: "unknown.ts", Reason: "no_link"}}}
 	if !reflect.DeepEqual(out.TestPlan, want) || len(out.Tests) != 4 || out.Tests[0].Path != "a.test.ts" || out.Gaps {
 		t.Fatalf("first round or full candidate list changed unexpectedly: %#v %v", out.TestPlan, out.Tests)
@@ -207,5 +210,49 @@ func BenchmarkSharedTestPlan(b *testing.B) {
 		if !p.Limited || len(p.First) != 1 || len(p.First[0].Routes) != len(targets) {
 			b.Fatal("missing assignments")
 		}
+	}
+}
+
+func TestTestPlanNodeLaunchFollowsOnlySelectedContents(t *testing.T) {
+	r := newRepo(t)
+	const helper, launcher, test = "lib/format.mjs", "cmd/cli.mjs", "test/command.test.cjs"
+	const injected = `const cp=require("node:child_process");
+      const output=cp.execFileSync(process.execPath,["../cmd/cli.mjs"],{cwd:__dirname});
+      assert.equal(output.toString(), "4");`
+	r.write(helper, "export const format=String;\n")
+	r.write(launcher, "import {format} from '../lib/format.mjs';\nconsole.log(format(4));\n")
+	r.write(test, injected)
+	r.save()
+	r.write(helper, "export function format(value) {return value.toFixed(2)}\n")
+	r.cmd("add", helper)
+	r.write(test, "// Unstaged replacement\n")
+	staged := r.report(Staged)
+	want := []string{test, launcher, helper}
+	if staged.TestPlan == nil || !slices.Equal(staged.TestPlan.Steps[helper], []string{"launches", "imports"}) ||
+		len(staged.Changes) != 1 || !slices.Equal(staged.Changes[0].TestRoute, want) || len(staged.Tests) != 1 ||
+		staged.Tests[0].Previous || staged.Gaps {
+		t.Fatal("staged link missing", staged.TestPlan)
+	}
+	if staged.Review == nil || staged.Review.Context == nil || len(staged.Review.Context.Passes) != 1 {
+		t.Fatal("missing context")
+	}
+	var sawTest bool
+	for _, span := range staged.Review.Context.Passes[0].Excerpts {
+		if span.Path == test && span.Kind == "test" && span.Reason == "test_link" && slices.Equal(span.TestRoute, want) {
+			sawTest = true
+		}
+	}
+	if !sawTest {
+		t.Fatal("preview missed current test")
+	}
+	tracked := r.report(Tracked)
+	if tracked.TestPlan == nil || len(tracked.TestPlan.Steps) != 0 || !slices.Contains(tracked.TestPlan.Unlinked, TestGap{Path: helper, Reason: "no_link"}) {
+		t.Fatal("unselected launch influenced working tree", tracked.TestPlan)
+	}
+	r.write(test, injected)
+	r.cmd("rm", launcher)
+	removed := r.report(Staged)
+	if len(removed.Tests) != 1 || !removed.Tests[0].Previous || len(removed.TestPlan.Steps) != 0 || hasCheck(removed, "lost_import", test) {
+		t.Fatal("removed script turned into a recommendation or import warning", removed)
 	}
 }

@@ -7,11 +7,13 @@ import (
 )
 
 // scriptToken distinguishes quoted specifiers from keywords. The small lexer
-// handles static imports only. It never executes project code, resolves remote
+// handles static references only. It never executes project code, resolves remote
 // packages or assumes a dynamic expression produces a particular file.
 type scriptToken struct {
-	word    string
-	literal bool
+	word         string
+	offset       int32 // byte position of a name or punctuation token
+	literal      bool
+	openTemplate bool // a backtick inside a substitution may start another string
 }
 
 func ident(c byte) bool {
@@ -138,7 +140,9 @@ func (f *file) tokens(src []byte, python bool) []scriptToken {
 			if plain {
 				lit = s[start:i]
 			}
-			tokens = append(tokens, scriptToken{lit, true})
+			text := s[start:i]
+			tokens = append(tokens, scriptToken{word: lit, literal: true,
+				openTemplate: c == 96 && strings.LastIndex(text, "${") > strings.LastIndexByte(text, '}')})
 			i += quotes
 		default:
 			start := i
@@ -148,13 +152,13 @@ func (f *file) tokens(src []byte, python bool) []scriptToken {
 					i++
 				}
 			}
-			tokens = append(tokens, scriptToken{word: s[start:i]})
+			tokens = append(tokens, scriptToken{word: s[start:i], offset: int32(start)})
 		}
 	}
 	return tokens
 }
 
-func (f *file) parseJS(src []byte) {
+func (f *file) parseJS(src []byte) []scriptToken {
 	t := f.tokens(src, false)
 	runner, declaration := false, false
 	add := func(module string, reexport bool) {
@@ -216,6 +220,7 @@ func (f *file) parseJS(src []byte) {
 		}
 	}
 	f.Test = runner && declaration
+	return t
 }
 
 func (f *file) parsePython(src []byte) {

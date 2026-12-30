@@ -1,15 +1,19 @@
 package codemap
 
-import "slices"
+import (
+	"path"
+	"slices"
+)
 
-// ReviewLinks indexes incoming uses and imports for one exact revision.
+// ReviewLinks indexes incoming code references for one exact revision.
 // The PR impact map mixes old and new edges and can truncate before the
 // first test. Neither is suitable for following a path across several files.
 // Keep this separate index local to the host, outside persisted reports.
 type ReviewLinks struct {
-	head    string
-	callers map[string][]string
-	tests   map[string]bool
+	head     string
+	callers  map[string][]string
+	tests    map[string]bool
+	launches map[string][]nodeLaunch
 }
 
 func reviewLinks(head string, g graph, base, updated map[string]*file) ReviewLinks {
@@ -22,18 +26,38 @@ func reviewLinks(head string, g graph, base, updated map[string]*file) ReviewLin
 		if candidateTest(name, f) {
 			r.tests[name] = true
 		}
+		if f != nil && len(f.Launches) != 0 {
+			if r.launches == nil {
+				r.launches = make(map[string][]nodeLaunch)
+			}
+			r.launches[name] = f.Launches
+		}
 	}
 	// The resolver emits links in stable source and target order.
 	// Packaging a resource alone cannot show how a test uses its code.
 	for _, link := range g.links {
-		if link.Kind == "imports" || link.Kind == "uses" {
+		if directLink(link) && link.Kind != "embeds" {
 			r.callers[link.To] = append(r.callers[link.To], link.From)
 		}
 	}
 	return r
 }
 
-// Links reports a direct file-level use or import, never proof that
+// LaunchOffset locates the first call that launches this exact file. Only
+// reuse offsets on their own revision and on a resolved edge.
+func (r ReviewLinks) LaunchOffset(head, from, to string) (int, bool) {
+	sites := r.launches[from]
+	if len(sites) != 0 && r.Links(head, from, to) {
+		for _, site := range sites {
+			if path.Join(path.Dir(from), site.Path) == to {
+				return site.Offset, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// Links reports a direct file-level reference, never proof that
 // any particular symbol in that file is used.
 func (r ReviewLinks) Links(head, from, to string) bool {
 	if r.head == "" || head != r.head {

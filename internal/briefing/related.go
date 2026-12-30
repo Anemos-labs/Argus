@@ -14,13 +14,14 @@ import (
 // Focus contains only this assignment's edits and map hints. A hint can
 // improve ranking but cannot add a file to the screened revision.
 type Focus struct {
-	Patch      changes.Diff
-	Changed    []string // admitted edits across all passes, including this assignment
-	Neighbors  []string
-	Tests      []string
-	Links      func(string, string) bool // use or import in the proposed revision
-	TestRoutes [][]string                // from a test through screened callers to an edit
-	Together   []string                  // current paths often edited with an assigned file
+	Patch        changes.Diff
+	Changed      []string // admitted edits across all passes, including this assignment
+	Neighbors    []string
+	Tests        []string
+	Links        func(string, string) bool        // direct code reference in the proposed revision
+	LaunchOffset func(string, string) (int, bool) // anchor within an already selected script launcher
+	TestRoutes   [][]string                       // from a test through screened callers to an edit
+	Together     []string                         // current paths often edited with an assigned file
 }
 
 func category(name string, test bool) string {
@@ -211,7 +212,7 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 		slices.SortFunc(group[k], compareCandidates)
 		distinctCalls(group[k])
 	}
-	links.prioritize(group)
+	links.prioritize(group, focus.LaunchOffset)
 	return group, ctx.Err()
 }
 

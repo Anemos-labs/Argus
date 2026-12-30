@@ -12,10 +12,11 @@ import (
 // candidate list. Each target has one explanation or appears in Unlinked.
 // Only current edges qualify, even if a test survives from an older map.
 type TestPlan struct {
-	First    []TestPick `json:"first"`
-	Unlinked []TestGap  `json:"unlinked"`
-	Limited  bool       `json:"limited,omitempty"`
-	ViaEmbed []string   `json:"viaEmbed,omitempty"` // route targets reached only via Go embedding
+	First    []TestPick          `json:"first"`
+	Steps    map[string][]string `json:"steps,omitempty"` // link kinds for each selected target path
+	Unlinked []TestGap           `json:"unlinked"`
+	Limited  bool                `json:"limited,omitempty"`
+	ViaEmbed []string            `json:"viaEmbed,omitempty"` // route targets reached only via Go embedding
 }
 
 // A missing route cannot establish whether the code is tested.

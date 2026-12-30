@@ -108,10 +108,18 @@ function testDetails(f,r,block,pathList,route) {
   const summary=block(r.testPlan.first.length>1?'Suggested order · '+rank+' of '+r.testPlan.first.length:'Suggested test');
   if (self) summary.append(element('p','',r.followUp?'The fix plan includes this test.':'This test changed.'));
   if (routes.length) {
-    summary.append(element('p','','This test is among the closest to the files below. Check which behaviors it covers.'));
-    pathList(r.followUp?'Linked files in the fix plan':'Linked changes',routes.map(p=>({path:p.at(-1),route:p})),item=>
-      packaged.has(item.path)?element('div','',route(item.route),element('small','','Go embed only')):route(item.route));
+    if (!self) summary.append(element('p','','This test has a short path to your changes.'));
+    pathList(r.followUp?'Linked files in the fix plan':'Linked changes',routes.map(p=>({path:p.at(-1),route:p})),item=>{
+      const line=route(item.route,r.testPlan.steps?.[item.path]);
+      return packaged.has(item.path)?element('div','',line,element('small','','Go embed only')):line;
+    });
   }
+}
+
+function testRouteText(r,paths) {
+  const steps=r.testPlan.steps?.[paths.at(-1)];
+  if (!steps?.includes('launches')) return paths.join(' → ');
+  return paths[0]+steps.map((kind,i)=>'  '+kind+' → '+paths[i+1]).join('');
 }
 
 function testChecklist(f,r) {
@@ -129,9 +137,9 @@ function testChecklist(f,r) {
   if (f.pick) {
     const {rank,self,routes,packaged}=f.pick;
     lines.push('    Suggested order · '+rank+' of '+r.testPlan.first.length+(self?(r.followUp?' · Test in plan':' · Changed test'):''));
-    for (const route of routes) lines.push('    '+route.join(' → ')+(packaged.has(route.at(-1))?' · Go embed only':''));
+    for (const route of routes) lines.push('    '+testRouteText(r,route)+(packaged.has(route.at(-1))?' · Go embed only':''));
   }
-  if (f.firstRoute) lines.push('    Nearest test · '+f.firstRoute.join(' → '));
+  if (f.firstRoute) lines.push('    Nearest test · '+testRouteText(r,f.firstRoute));
   if (f.testGap) lines.push('    '+testGapReason(f.testGap));
   return lines;
 }

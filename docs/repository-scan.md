@@ -100,7 +100,7 @@ If every path passes through Go embedding, Argus shows **Go embed only**.
 The Go test may only check that the page loads. Check the rendered page
 as well when changing its styles.
 
-Argus follows imports, symbol uses and embedded files. It chooses one shortest route per dependent across your selection, even if several selected files share a test. A selected test also appears in the plan. A **caller** here means a file that depends on another file. The scan cannot establish that a particular function runs.
+Argus follows imports, code references, embedded files and [Node.js script launches](codemap.md#nodejs-script-launches). It chooses one shortest route per dependent across your selection, even if several selected files share a test. A selected test also appears in the plan. A **caller** here means a file that depends on another file. The scan cannot establish that a particular function runs.
 
 ## Find files that change together
 

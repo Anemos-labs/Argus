@@ -428,6 +428,19 @@ func (r *resolver) jsEdges(p string, f *file, add func(string, string)) {
 			add(target, "imports")
 		}
 	}
+	// Entry points are exact filenames. Never substitute a TypeScript
+	// source, package alias, or directory index for a missing executable.
+	for _, launch := range f.Launches {
+		if r.scriptTargets >= maxScriptTargets {
+			r.partial = true
+			return
+		}
+		r.scriptTargets++
+		target := path.Join(path.Dir(p), launch.Path)
+		if safePath(target) && nodeFile(target) {
+			add(target, "launches")
+		}
+	}
 }
 
 func (r *resolver) pythonTarget(name string) string {
