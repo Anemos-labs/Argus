@@ -39,8 +39,8 @@ test('current PRs keep active jobs and maps, history keeps older results without
   assert.equal(await role(page,'Current').getAttribute('aria-pressed'),'true');
   assert.deepEqual(await ids(page),['latest','unconfirmed','other','queued','map','active','failed']);
   await row(page,'unconfirmed').getByText('PR status unknown').waitFor();
-  for (const id of ['queued','active','map']) assert.equal(await row(page,id).locator('td').nth(2).innerText(),'—');
-  for (const id of ['latest','failed']) assert.equal(await row(page,id).locator('td').nth(2).innerText(),'0');
+  for (const id of ['queued','active','map','failed']) assert.equal(await row(page,id).locator('td').nth(2).innerText(),'—');
+  assert.equal(await row(page,'latest').locator('td').nth(2).innerText(),'0');
   for (const id of ['queued','active']) assert.equal(await remove(row(page,id)).count(),0);
   await role(page,'All history').click();
   assert.equal(new URL(page.url()).hash,'#/reviews?scope=all');
@@ -313,4 +313,115 @@ test('when storage is unavailable the sidebar and theme work, and a phone still 
   await page.getByRole('dialog').getByLabel('Organization').selectOption('');
   await switcher.waitFor({state:'hidden'});
   assert.deepEqual(calls,[]);
+});
+
+function outcomeHistory() {
+  const state = fixture();
+  const now = new Date().toISOString();
+  const current = {repo:state.projects[0].repo,projectId:'p1',id:'review',number:42,reason:'manual',
+    createdAt:now,startedAt:now,finishedAt:now,head:'a'.repeat(40),base:'b'.repeat(40),baseRef:'main',
+    status:'completed',team:8,depth:'standard',gateConclusion:'failure',
+    coverage:{verified:2,paths:2,started:1,planned:1},
+    policyFailures:[{name:'Include tests',path:'orders.go',reason:'No matching tests changed.'}],
+    findings:[
+      {title:'Receipt date',category:'Display',severity:'low',path:'receipts.go',line:4,confirms:2},
+      {title:'Repeat order',category:'Data integrity',severity:'high',path:'orders.go',line:9,confirms:3},
+      {title:'Invoice total',category:'Data integrity',severity:'medium',path:'invoice.go',line:21,confirms:2}
+    ],feedback:[{index:1,outcome:'follow_up',updatedAt:now}]};
+  state.runs = [current,{...current,id:'old',createdAt:new Date(Date.now()-60000).toISOString(),head:'c'.repeat(40)}];
+  return state;
+}
+
+test('search, severity and private ratings compose without changing original finding indices',async t=>{
+  const state=outcomeHistory();
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if(call.target.endsWith('/feedback')) state.runs[0].feedback.push({index:call.data.index,outcome:call.data.outcome});
+  }});
+  await navigate(page,'reviews/review');
+  const search=page.getByLabel('Search findings');
+  const rating=page.getByLabel('Private rating');
+  const severity=page.getByLabel('Finding severity');
+  const visible=page.locator('#saved-findings li:visible');
+  await search.fill('integrity INVOICE.go');
+  assert.equal(await visible.count(),1);
+  await severity.selectOption('high');
+  assert.equal(await visible.count(),0);
+  await page.getByText('No findings match both filters.').waitFor();
+  await role(page,'Clear finding filters').click();
+  assert.equal(await visible.count(),3);
+  await rating.selectOption('follow_up');
+  await visible.getByText('Repeat order').waitFor();
+  await rating.selectOption('unrated');
+  await severity.selectOption('low');
+  await visible.getByText('Receipt date').waitFor();
+  await search.fill('receipts.go');
+  await role(visible,'Rate finding').click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByLabel('Rating').selectOption('helpful');
+  await role(dialog,'Save feedback').click();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].data.index,0);
+  assert.equal(await visible.count(),0);
+  assert.equal(await search.inputValue(),'receipts.go');
+  assert.equal(page.url().includes('receipts'),false);
+  assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+  await role(page,'Clear finding filters').click();
+  assert.equal(await visible.count(),3);
+  await visible.last().getByText('Helpful').waitFor();
+});
+
+test('clearing the last rating removes its filter and preserves a separate search',async t=>{
+  const state=outcomeHistory();
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if(call.target.endsWith('/feedback') && call.data.outcome==='clear') state.runs[0].feedback=[];
+  }});
+  await navigate(page,'reviews/review');
+  await page.getByLabel('Search findings').fill('integrity');
+  await page.getByLabel('Private rating').selectOption('follow_up');
+  const visible=page.locator('#saved-findings li:visible');
+  assert.equal(await visible.count(),1);
+  await role(visible,'Edit feedback').click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByLabel('Rating').selectOption('clear');
+  await role(dialog,'Save feedback').click();
+  await dialog.waitFor({state:'hidden'});
+  await page.getByLabel('Private rating').waitFor({state:'detached'});
+  assert.equal(await visible.count(),2);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].data.index,1);
+});
+
+test('the report separates execution from the check, and jumps to the evidence for this revision', async t => {
+  const state=outcomeHistory();
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'reviews/review');
+  const summary=page.getByRole('region',{name:'Review outcome'});
+  await heading(summary,'Merge check failed').waitFor();
+  assert.equal(await page.locator('.heading .badge.green').count(),0);
+  assert.ok(await page.locator('#saved-findings').evaluate(el=>el.getBoundingClientRect().top<innerHeight));
+  await role(summary,'1 unmet rule').click();
+  assert.equal(await page.evaluate(()=>document.activeElement.querySelector('h2').textContent),'Safeguard failures');
+  assert.equal(new URL(page.url()).hash,'#/reviews/review');
+  await navigate(page,'reviews/old');
+  await heading(summary,'Earlier review').waitFor();
+  await link(summary,'View latest review').click();
+  await heading(summary,'Merge check failed').waitFor();
+  assert.deepEqual(calls,[]);
+});
+
+test('a failed review without findings is not counted as a clean result and local list search survives return',async t=>{
+  const state=outcomeHistory();
+  Object.assign(state.runs[0],{status:'failed',findings:[],policyFailures:[],gateConclusion:'',feedback:[]});
+  const {page}=await session(t,{state});
+  await navigate(page,'reviews');
+  await page.getByLabel('Search runs').fill('merchant');
+  const row=page.locator('tbody tr').first();
+  assert.equal(await row.locator('td').nth(2).innerText(),'—');
+  await row.locator('a.row-link').click();
+  await heading(page,'Review failed').waitFor();
+  await link(page,'All runs').click();
+  assert.equal(await page.getByLabel('Search runs').inputValue(),'merchant');
+  assert.equal(await page.evaluate(()=>document.activeElement.hash),'#/reviews/review');
+  assert.equal(page.url().includes('merchant'),false);
 });

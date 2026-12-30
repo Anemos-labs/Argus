@@ -1014,7 +1014,8 @@ test('team participation and corroboration are distinct from coordinated suggest
   const {page} = await session(t,{state});
   await navigate(page,'reviews/team');
   await heading(page,'Review teams').waitFor();
-  await page.getByText('3 unresolved').waitFor();
+  await page.getByText('3 unconfirmed',{exact:true}).waitFor();
+  await page.getByText('Unconfirmed concerns · 3',{exact:true}).waitFor();
   await page.getByText('2 confirmations').waitFor();
   assert.match(await page.locator('.team-table').innerText(),/0.0980/);
   assert.match(await page.locator('.evidence-badges').innerText(),/example\/second/);

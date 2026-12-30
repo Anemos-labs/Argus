@@ -10,8 +10,11 @@ export function sample() {
     links:[[1,0],[3,1],[0,2],[0,4],[5,0],[0,7],[6,0],[3,8],[6,7],[2,4]].map(([from,to], i) =>
       ({from:paths[from], to:paths[to], kind:i === 7 ? 'module' : 'uses'}))
   };
-  const snapshot = {...map, head:'c1f24ba3', head_parsed:1, changed:1, impacted:4,
-    changed_paths:[paths[0]], test_paths:[paths[5]], impacted_paths:[paths[1],paths[3],paths[5],paths[6]]};
+  function snapshot(head,changed) {
+    const impacted=[paths[1],paths[3],paths[5]].filter(path=>!changed.includes(path));
+    return {...map,head,head_parsed:changed.length,changed:changed.length,impacted:impacted.length,
+      changed_paths:changed,test_paths:[paths[5]],impacted_paths:impacted};
+  }
   const memory = (id,text,path,status,org = false) => ({
     id,text,paths:org ? [] : [path],org,ttlDays:30,status,
     reason:status === 'stale' ? 'Evidence changed on the default branch.' : '',
@@ -19,7 +22,7 @@ export function sample() {
     evidence:org ? [] : [{path,mode:'100644',blob:'7bc918ab'}]
   });
   const policy = memory('org','Every new public endpoint needs a contract test.', '', 'active', true);
-  const projects = ['Lyra-Works/orbit-api','Lyra-Works/ledger','Lyra-Works/identity','Atlas-Studio/relay'].map((repo,i) => ({
+  const projects = ['Lyra-Works/orbit-api','Lyra-Works/ledger','Lyra-Works/checkout','Atlas-Studio/relay'].map((repo,i) => ({
     id:'sample-' + i, repo, installation:i === 3 ? 200 : 100, repositoryId:1000 + i, branch:'main',
     private:true, enabled:true, automatic:i !== 1, gate:'high',
     feedbackSummary:{eligible:0,rated:0,helpful:0,incorrect:0,duplicate:0,followUp:0},
@@ -40,14 +43,19 @@ export function sample() {
     const i = seq++;
     const p = projects[i%4];
     const status = i === 0 ? 'running' : i === 1 ? 'queued' : i%10 === 4 ? 'partial' : i%12 === 5 ? 'failed' : 'completed';
-    const minutes = day*1440 + index * 61 + 5;
+    const minutes = i===1 ? 6 : day*1440 + index * 61 + 5;
+    // Keep the abbreviated commits distinct when browsing the sample queue.
+    const head = (0xcafe100+i).toString(16).padEnd(40,'0');
     const finding = entries[i%4];
     const number = i % 13 === 3 ? 0 : 832 - i;
-    const findings = number && status === 'completed' && i%3 !== 0 ?
-      [{severity:finding[0], category:finding[1], title:finding[2],path:paths[i%6],line:20 + i,confirms:p.depth === 'deep' ? 3 : 2,supportingModels:['Example model']}] : [];
+    const issue = ([severity,category,title],line) => ({severity,category,title,path:paths[0],line,
+      confirms:p.depth === 'deep' ? 3 : 2,supportingModels:['Example model']});
+    const findings = number && status === 'completed' && i%3 !== 0 ? [issue(finding,20+i)] : [];
+    if (i===2) findings.push(issue(entries[3],64),
+      issue(['low','Validation','An empty receipt number produces a blank link'],85));
     const feedback = [];
     if (findings.length) {
-      p.feedbackSummary.eligible++;
+      p.feedbackSummary.eligible+=findings.length;
       const outcome = ['helpful','duplicate','helpful','follow_up','incorrect',null][Math.floor(i/4)%6];
       if (outcome) {
         feedback.push({index:0,outcome,updatedAt:since(minutes-20)});
@@ -56,16 +64,24 @@ export function sample() {
       }
     }
     const completed = status === 'completed';
+    const reviewed = completed && number>0;
+    const changed = i===2 ? [paths[0]] : [paths[0],paths[5]];
+    const active = p.memories.filter(item=>item.status==='active').length;
+    const used = number>0 && status!=='queued' && status!=='running';
     return {
-      id:'run-' + i, projectId:p.id, repo:p.repo, number, reason:number ? 'synchronize' : 'push', status,
+      id:'run-' + i, projectId:p.id, repo:p.repo, number, reason:!number?'push':p.automatic?'synchronize':'manual', status,
       createdAt:since(minutes), startedAt:status === 'queued' ? null : since(minutes-1),
-      finishedAt:i < 2 ? null : since(minutes-8-i%12), head:'c1f24ba3'+String(i).padStart(32,'0'), base:map.base, feedback,
-      depth:p.depth, team:p.team, findings, map:number ? snapshot : map, posted:findings.length,
-      teams:completed && number ? [{model:'Example model',focus:'Code behavior',requested:p.team,responded:p.team,
+      finishedAt:i < 2 ? null : since(minutes-8-i%12), head, base:map.base, feedback,
+      depth:p.depth, team:p.team, findings, posted:findings.length,
+      map:number ? snapshot(head,changed) : map,
+      coverage:reviewed ? {paths:changed.length,verified:changed.length,planned:1,started:1,completed:1} : undefined,
+      teams:reviewed ? [{model:'Example model',focus:'Code behavior',requested:p.team,responded:p.team,
         usable:p.team,nominated:findings.length,corroborated:findings.length,inputTokens:23211,outputTokens:4238}] : [],
-      gateConclusion:completed && number ? (i === 2 || findings[0]?.severity === 'high' ? 'failure' : 'success') : '',
+      gateConclusion:reviewed ? (i === 2 || findings.some(f=>f.severity==='high') ? 'failure' : 'success') : '',
+      unresolved:i===6?1:0, unconfirmed:i===6?[{path:paths[0],line:34,severity:'low',confirms:1}]:[],
       policyFailures:i === 2 ? [{name:'Require service tests', path:paths[0], reason:'No matching test change in the pull request.'}] : [],
-      memory:{active:2, included:2, stale:0, pending:0, expired:0}, workers:p.team, inputTokens:23211, outputTokens:4238,
+      memory:used ? {active,included:active,stale:p.memories.length-active,pending:0,expired:0} : undefined,
+      workers:used?p.team:0, inputTokens:used?23211:0, outputTokens:used?4238:0,
       message:completed ? '' : ({running:'Reading project context.',queued:'Waiting for a worker.',partial:'Time limit reached.',failed:'Review unavailable.'})[status]
     };
   }));

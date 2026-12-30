@@ -75,14 +75,21 @@
   .github-preview .dialog-actions {gap:7px;padding:12px}
   .github-preview .dialog-actions .button {font-size:13px;padding-inline:9px}
 }
-.github-filter {
-  display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:12px var(--pad);
-  background:var(--rail);border-top:1px solid var(--rule);font-size:13px;scroll-margin-block-start:90px;
+.finding-filters {
+  display:flex;align-items:center;gap:9px 12px;flex-wrap:wrap;padding:12px var(--pad);
+  background:var(--rail);border-top:1px solid var(--rule);font-size:13px;scroll-margin-top:20px
 }
+.finding-filters input[type=search] {flex:1 1 210px;min-width:0;max-width:460px}
+.finding-filters select {min-height:37px;padding-block:6px;flex:0 1 auto}
+.finding-filters small:empty {display:none}
+.finding-filters .button {margin-left:auto}
+.finding-hint {flex-basis:100%}
+.github-filter {display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;min-width:0}
 .github-filter label {color:var(--soft);font-weight:550}
-.github-filter select {width:auto;min-height:34px;padding-block:5px}
-.github-intersection {display:none}
-#saved-findings:has(.delta-filtered):not(:has(>li:not([hidden]) .delta-tag:not(.delta-filtered)))+.github-intersection {display:block}
+@media (max-width:570px) {
+  .finding-filters :is(select,input[type=search],.github-filter) {flex:1 1 100%;width:100%}
+  .finding-filters .button {min-height:35px;padding:6px}
+}
 .discussion-details summary {
   color:var(--soft);font-size:13px;font-weight:550;padding:13px var(--pad);cursor:pointer;
 }
@@ -113,4 +120,48 @@
   }
   .discussion-row .github-discussion {grid-column:2;grid-row:2}
   .discussion-row .feedback-actions {grid-row:1/3;grid-column:3;justify-content:flex-end}
+}
+
+/* Lead with the result of this revision. Execution status is separate from
+   the merge check, and the links move focus to the evidence in this report. */
+.outcome {border-left:3px solid currentColor;overflow:hidden}
+.outcome-heading {
+  display:flex;align-items:center;gap:14px;padding:18px var(--pad);
+  background:linear-gradient(102deg,color-mix(in srgb,currentColor 6%,var(--panel)),var(--panel) 74%)
+}
+.outcome-heading h2 {font-size:18px;color:var(--text)}
+.outcome-heading p {font-size:13.5px}
+.outcome-heading .button {margin-left:auto}
+.outcome-icon {
+  flex:none;display:grid;place-items:center;width:38px;height:38px;
+  border-radius:50%;background:color-mix(in srgb,currentColor 12%,transparent)
+}
+.outcome-jumps {
+  display:flex;align-items:center;gap:2px 12px;flex-wrap:wrap;padding:7px calc(var(--pad) - 8px);
+  border-top:1px solid var(--rule)
+}
+.outcome-jumps button {
+  display:flex;align-items:center;text-align:left;gap:7px;padding:7px 8px;min-height:34px;
+  border-radius:6px;color:var(--soft);font-size:12.5px;font-weight:550
+}
+.outcome-jumps .icon {color:var(--muted)}
+.outcome-jumps button:is(:hover,:focus-visible) {color:var(--gold);background:var(--raised)}
+#main [tabindex="-1"] {scroll-margin-top:20px}
+#main [tabindex="-1"]:focus-visible {outline:2px solid var(--gold);outline-offset:3px}
+#saved-findings>li>.stack>strong {font-size:15px;line-height:1.45;letter-spacing:-.012em}
+#saved-findings>li>.stack>small {font-size:13px}
+#saved-findings>li>.stack>small code {color:var(--soft)}
+@media(max-width:690px) {
+  .outcome-heading {display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:start}
+  .outcome-icon {width:30px;height:30px}
+  .outcome-heading .button {grid-column:2;justify-self:start;margin:0}
+  .outcome-heading h2 {font-size:16px}
+  .outcome-jumps {gap:1px 4px}
+  .outcome-jumps button {min-height:40px}
+}
+.unconfirmed .revision-categories li {grid-template-columns:minmax(0,1fr) auto}
+.unconfirmed .text-link {min-width:0;white-space:normal}
+.unconfirmed .text-link code {color:inherit;overflow-wrap:anywhere}
+@media (max-width:640px) {
+  .unconfirmed .revision-categories li {grid-template-columns:minmax(0,1fr)}
 }

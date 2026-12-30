@@ -329,6 +329,8 @@ test('a full current report can filter against an empty prior report without cha
   const available = metric(page,'New to comparison');
   await available.press('Enter');
   assert.match(await view(page).innerText(),/Showing 100 of 100/);
+  await role(page,'Clear finding filters').click();
+  assert.equal(await available.getAttribute('aria-pressed'),'false');
   assert.equal(await view(page).locator('details').count(),0);
   assert.equal(await view(page).locator('button:disabled').count(),3);
   const rows = page.locator('.findings li:visible');
