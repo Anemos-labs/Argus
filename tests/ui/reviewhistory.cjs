@@ -428,6 +428,82 @@ function outcomeHistory() {
   return state;
 }
 
+test('private follow-ups surface earlier reviews and preserve the exact rated finding after sorting',async t=>{
+  const state=outcomeHistory();
+  state.system.pullStatus=true;
+  const [current,old]=state.runs;
+  current.pullState=old.pullState='open';
+  current.feedback=[];
+  old.feedback=[{index:0,outcome:'follow_up'},{index:1,outcome:'helpful'}];
+  state.runs.push({...old,id:'closed',number:9,pullState:'merged',projectId:'p2',repo:'Atlas/client'});
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if (call.target==='/api/projects/p1/runs/old/feedback') old.feedback[0].outcome=call.data.outcome;
+  }});
+  await navigate(page,'reviews');
+  assert.deepEqual(await ids(page),['review']);
+  const tab=role(page,'Follow-ups');
+  assert.equal(await tab.count(),1);
+  await tab.click();
+  assert.equal(new URL(page.url()).hash,'#/reviews?scope=followups');
+  assert.deepEqual(await ids(page),['old','closed']);
+  await row(page,'closed').getByText('PR merged').waitFor();
+  await row(page,'old').getByText('1 follow-up',{exact:true}).waitFor();
+  await row(page,'old').getByText('Receipt date',{exact:true}).waitFor();
+  await row(page,'old').getByText('Low',{exact:true}).waitFor();
+  await page.getByLabel('Search runs').fill('orders.go');
+  await heading(page,'No matching runs').waitFor();
+  await role(page,'Clear filters').click();
+  await page.getByLabel('Outcome',{exact:true}).selectOption('critical');
+  assert.deepEqual(await ids(page),[]);
+  await role(page,'Clear filters').click();
+  assert.equal(new URL(page.url()).hash,'#/reviews?scope=followups');
+  await page.getByLabel('Organization').selectOption('Lyra');
+  await row(page,'closed').waitFor({state:'detached'});
+  assert.deepEqual(await ids(page),['old']);
+  await page.setViewportSize({width:320,height:760});
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await row(page,'old').locator('a.row-link').click();
+  await heading(page,'Earlier review').waitFor();
+  const rating=page.getByLabel('Private rating');
+  assert.equal(await rating.inputValue(),'follow_up');
+  const visible=page.locator('#saved-findings li:visible');
+  assert.equal(await visible.count(),1);
+  await visible.getByText('Receipt date').waitFor();
+  await role(visible,'Edit feedback').click();
+  const dialog=page.getByRole('dialog',{name:'Finding feedback'});
+  await dialog.getByText(/Reviews.*Follow-ups/).waitFor();
+  await dialog.getByLabel('Rating').selectOption('incorrect');
+  await dialog.getByText(/misunderstood/i).waitFor();
+  await role(dialog,'Save feedback').click();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await rating.inputValue(),'');
+  assert.equal(await visible.count(),3);
+  await link(page,'Follow-ups').click();
+  await heading(page,'No follow-ups').waitFor();
+  assert.equal(await tab.getAttribute('aria-pressed'),'true');
+  assert.equal(await row(page,'closed').count(),0);
+  assert.deepEqual(calls,[{method:'POST',target:'/api/projects/p1/runs/old/feedback',
+    data:{head:old.head,index:0,outcome:'incorrect'}}]);
+});
+
+test('private follow-ups work without PR status tracking and never become a filter on a direct report',async t=>{
+  const state=outcomeHistory();
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'reviews');
+  assert.equal(await role(page,'Follow-ups').count(),1);
+  await role(page,'Follow-ups').click();
+  assert.deepEqual(await ids(page),['review','old']);
+  await row(page,'review').locator('a.row-link').click();
+  await role(page,'Clear finding filters').click();
+  assert.equal(await page.locator('#saved-findings li:visible').count(),3);
+  await link(page,'Follow-ups').click();
+  await role(page,'All runs').click();
+  await row(page,'old').locator('a.row-link').click();
+  assert.equal(await page.getByLabel('Private rating').inputValue(),'');
+  assert.deepEqual(calls,[]);
+});
+
 test('search, severity and private ratings compose without changing original finding indices',async t=>{
   const state=outcomeHistory();
   const {page,calls}=await session(t,{state,respond:call=>{

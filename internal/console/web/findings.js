@@ -65,7 +65,8 @@ export function findingFilters(ctx, run, findings, discussions, comparison) {
     empty.hidden = visible>0;
     empty.textContent = active===2 ? 'No findings match both filters.' : 'No findings match these filters.';
     hint.textContent = discussion==='outdated' ? 'These lines changed after the comment. A discussion can still be open.' :
-      discussion==='open' ? 'Includes unresolved discussions on outdated lines.' : '';
+      discussion==='open' ? 'Includes unresolved discussions on outdated lines.' :
+      rating.value==='follow_up' ? 'Only private follow-ups are shown. Clear finding filters to see the whole report.' : '';
   }
   comparison?.content.addEventListener('filterchange',apply);
   apply();
