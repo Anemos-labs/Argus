@@ -1,13 +1,13 @@
 # Restricted review tools
 
-Restricted reviews use the [file-only worker](file-only.md) with an empty checkout and a bounded evidence packet on stdin. The trusted Argus harness prepends `--evidence-only` to the launcher command. The launcher validates the request, removes that prefix and supplies `ARGUS_RESTRICTED=1` in the new child environment. An ordinary panel can also use `--no-agents --no-recon`, so those flags alone never select restricted mode.
+All PR reviews on the [file-only worker](file-only.md) use an empty checkout and a bounded evidence packet on stdin. The trusted Argus harness prepends `--evidence-only` to the launcher command. The launcher validates the request, removes that prefix and supplies `ARGUS_RESTRICTED=1` in the new child environment. An ordinary panel can also use `--no-agents --no-recon`, so those flags alone never select restricted mode.
 
 | Session | Tools offered to the model |
 | --- | --- |
 | Restricted E panel reviewer or coordinator | None |
 | Restricted delegated reviewer | None |
 | Restricted delegated coordinator | Only `agent` with `spawn`, `send`, `wait`, `status`, `cancel` and `close` |
-| Ordinary review | Existing Sleipnir registry, subject to the selected worker’s execution restrictions |
+| Standalone checkout evaluation | Existing Sleipnir registry, subject to the selected worker’s execution restrictions |
 
 The delegated coordinator can start independent reviewers, collect answers and request corrections. Every spawn uses review work, fresh context, read-only isolation and the single internal model selected by the harness. The coordinator must give each child the supplied evidence. The adapter rejects external questions, model and agent-definition overrides, worktree operations, merges and destructive close options. A missing detail in the packet stays unknown. Require manual assessment when the evidence is insufficient.
 

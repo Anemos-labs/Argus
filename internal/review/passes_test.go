@@ -70,7 +70,7 @@ func TestRestrictedPassCoverageKeepsOmissionsVisible(t *testing.T) {
 	d.Pieces = d.Pieces[:3]
 	d.BinaryFiles = 1
 	d.Partial = true
-	passes, c := planPasses(d, true, 0)
+	passes, c := planPasses(d, 0)
 	if len(passes) != 1 || c.Paths != 4 || c.Binary != 1 || c.Excluded != 2 || len(passes[0].Files) != 1 || passes[0].Files[0].Path != d.Files[2].Path {
 		t.Fatal("unsafe or incomplete evidence reached restricted review")
 	}
@@ -100,7 +100,7 @@ func TestBatchPathBudgetPreservesAllEvidence(t *testing.T) {
 		d.Files[i].Path = "src/" + strings.Repeat("a&", 12) + d.Files[i].Path
 		d.Pieces[i].Files[0] = d.Files[i]
 	}
-	passes, c := planPasses(d, true, batchPathBytes)
+	passes, c := planPasses(d, batchPathBytes)
 	if c.Planned < 2 || c.Excluded != 0 {
 		t.Fatal("expected multiple fully supplied passes")
 	}
@@ -125,7 +125,7 @@ func TestBatchPathBudgetPreservesAllEvidence(t *testing.T) {
 }
 
 func TestRegroupDoesNotReconsiderFindingsOrDropPieces(t *testing.T) {
-	input, _ := planPasses(passFixture(11, 28), true, batchPathBytes)
+	input, _ := planPasses(passFixture(11, 28), batchPathBytes)
 	if len(input) != 1 {
 		t.Fatal("unexpected initial plan")
 	}

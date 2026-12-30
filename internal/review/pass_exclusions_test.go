@@ -62,7 +62,7 @@ func TestParallelPassExclusionsCountPaths(t *testing.T) {
 	section := d.Pieces[0]
 	d.Pieces[0].Truncated = true
 	d.Pieces[0].Segments = []changes.Diff{section, section}
-	passes, coverage := planPasses(d, true, batchPathBytes)
+	passes, coverage := planPasses(d, batchPathBytes)
 	if len(passes) != 2 || len(passes[1].Files) != 2 {
 		t.Fatal("expected a split file followed by a shared packet")
 	}
@@ -89,12 +89,12 @@ func TestContextAloneCostsNoPassButIsStillScreened(t *testing.T) {
 	tail.Context = strings.Repeat("c", 9000)
 	d.Pieces[0].Truncated = true
 	d.Pieces[0].Segments = []changes.Diff{section, tail}
-	passes, c := planPasses(d, true, batchPathBytes)
+	passes, c := planPasses(d, batchPathBytes)
 	if len(passes) != 1 || c.Excluded != 0 || len(passes[0].Context) != len(section.Context) {
 		t.Fatal("unchanged fragment consumed an assignment")
 	}
 	d.Pieces[0].Segments[1].Context = "token = example"
-	if passes, c := planPasses(d, true, batchPathBytes); len(passes) > 0 || c.Excluded != 1 {
+	if passes, c := planPasses(d, batchPathBytes); len(passes) > 0 || c.Excluded != 1 {
 		t.Fatal("skipping context disabled whole-file screening")
 	}
 }

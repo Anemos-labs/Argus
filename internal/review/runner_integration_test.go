@@ -216,8 +216,8 @@ set -eu
 [ -z "${GIT_CONFIG_VALUE_0-}${GIT_CONFIG_COUNT-}" ]
 [ "$SLEIPNIR_HOME" = "$HOME/state" ]
 [ -f "$HOME/.sleipnir/chatgpt.json" ]
-[ ! -e .git/FETCH_HEAD ]
-if grep -Eqi 'extraheader|remote "|synthetic-installation-|https://github.com' .git/config; then exit 13; fi
+[ -d .git ]
+[ -z "$(find . -mindepth 1 ! -path './.git' -print -quit)" ]
 printf '%s\n' "$@" > ` + pipelineShell(filepath.Join(dir, "argv")) + `
 cat > ` + pipelineShell(filepath.Join(dir, "prompt")) + `
 cat <<'EVENTS'

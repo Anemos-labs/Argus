@@ -1,6 +1,6 @@
 # File-only review worker
 
-Choose this optional Linux/amd64 profile when a review can run from source files and the prepared PR context. The trusted Sleipnir process can read the checkout. It cannot run a shell, invoke Git, compile a project, execute project tests or change the checkout. A review from this profile cannot attest that a command passed. Use the [separate rootless worker](sandbox.md) for reviews requiring commands.
+On this Linux/amd64 profile the trusted Sleipnir process receives prepared [PR context](evidence.md) in an empty workspace. Only a separate standalone evaluation can supply a checkout. It cannot run a shell, invoke Git, compile a project, execute project tests or change the checkout. A review from this profile cannot attest that a command passed.
 
 ## Deployment boundary
 
@@ -66,7 +66,7 @@ The isolated CLI keeps the upstream release number for protocol checks. Its sepa
 - The login refresh writer and session metadata writer verify that newly created temporary files already have mode 0600, one link and the worker’s UID. Neither writer tries to change permissions.
 - Renewal verifies the exact home alias and dedicated directory identity, then uses the upstream shared file lock with one canonical path across process homes. A failure to acquire the lock aborts renewal.
 - The Git guard uses the pinned startup path after verifying `argv[0]`. It does not need to read a process symlink. The kernel still prevents launching Git or any hook.
-- A launcher-only `--evidence-only` prefix selects [restricted tools](restricted-tools.md). The model sees no tools except the read-only delegation control in a delegated coordinator's session. Ordinary jobs do not receive this prefix.
+- A launcher-only `--evidence-only` prefix selects [restricted tools](restricted-tools.md). The model sees no tools except the read-only delegation control in a delegated coordinator's session. Every PR uses this prefix. Standalone checkout evaluations omit it.
 
 Sleipnir v1.22.2 uses the [Business Source License 1.1](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/LICENSE). The terms permit modification, redistribution and non-production use. While the production restriction applies, the additional use grant requires combined annual revenue for the user and affiliates below US$10 million in the last completed fiscal year. Other production use requires commercial permission. Check the linked terms, including the change date and the requirement to display the license on copies.
 

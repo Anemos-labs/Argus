@@ -23,6 +23,9 @@ import (
 // Config contains deployment settings and the effective project policy for
 // one review. Neither repository content nor a webhook can set these values.
 type Config struct {
+	// Built once for a live PR. Standalone evaluations keep their own
+	// versioned input protocol and never inherit project notes.
+	live *reviewContext
 	// Experimental evaluation profiles. Only the trusted benchmark planner
 	// selects them. Repository settings and webhook data cannot enable them.
 	Calibrated, Balanced                       bool
@@ -76,10 +79,12 @@ type GitHubReport struct {
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
 // traces, command output and credentials never go into the job history.
 type Outcome struct {
-	DiscussionGate   *DiscussionGate  `json:"discussionGate,omitempty"`
-	GitHubReport     *GitHubReport    `json:"githubReport,omitempty"`
-	Coverage         *ReviewCoverage  `json:"coverage,omitempty"`
-	Dependencies     *supply.Summary  `json:"dependencies,omitempty"`
+	DiscussionGate *DiscussionGate `json:"discussionGate,omitempty"`
+	GitHubReport   *GitHubReport   `json:"githubReport,omitempty"`
+	Coverage       *ReviewCoverage `json:"coverage,omitempty"`
+	Dependencies   *supply.Summary `json:"dependencies,omitempty"`
+	// Restricted records approval and publishing policy, independent of
+	// the isolated worker workspace used for every live pull request.
 	Restricted       bool             `json:"restricted,omitempty"`
 	SupplyInventory  bool             `json:"supplyInventory,omitempty"`
 	RemovedTestCount int              `json:"removedTestCount,omitempty"`
@@ -329,7 +334,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if maintenance && !rn.maintenanceCurrent(ctx, reader, j, defaultBranch) {
 		return finish("skipped", maintenanceStopped)
 	}
-	mergeBase, err := checkout(ctx, token, j.Repo, defaultBranch, trusted, src, pr, out.Restricted)
+	mergeBase, err := checkout(ctx, token, j.Repo, defaultBranch, trusted, src, pr)
 	if err != nil {
 		return fail("The checkout could not be verified. The branch may have moved.")
 	}
@@ -482,7 +487,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		case out.supplyPending():
 			finish("completed", "Independent supply chain verification is required. Findings remain in Argus.")
 		default:
-			finish("completed", "Restricted review complete. Findings remain in Argus.")
+			finish("completed", "Review complete. Findings remain in Argus.")
 		}
 	}
 	if out.Restricted {

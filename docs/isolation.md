@@ -114,7 +114,7 @@ deploy/isolated/kernel.sh up-fileonly "$PINS"
 
 The [overlay](../deploy/isolated/fileonly.yml) sets `ARGUS_WORKER_MODE=file-only`. It removes the sandbox image setting and the entire engine mount. This profile requires no gateway, Docker socket or worker image digest. The reviewer retains its private state, work directory, admin token, socket directories and dedicated login at `$ARGUS_HOME/auth`. Preparation also creates `auth/locks` with mode 0700 for login renewal. Keep unrelated files out of both directories.
 
-The [worker launcher](../deploy/fileonly/main_linux_amd64.go) grants read-only access to the current job's source files, write access to a private session directory, and only the selected provider's authentication. It allows the pinned static executable and CA bundle. Network requests use the same private loopback proxy. The worker cannot run a shell or project tests. Its findings can cite inspected files, with no claim of execution. The trusted executable shares the reviewer's container and may still observe some filesystem metadata.
+The [worker launcher](../deploy/fileonly/main_linux_amd64.go) grants read-only access to the job’s empty PR workspace (or synthetic files in checkout evaluations), write access to a private session directory, and only the selected provider's authentication. It allows the pinned static executable and CA bundle. Network requests use the same private loopback proxy. The worker cannot run a shell or project tests. Its findings can cite verified changes, with no claim of execution. The trusted executable shares the reviewer's container and may still observe some filesystem metadata.
 
 #### Verify a running file-only deployment
 

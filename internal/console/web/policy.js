@@ -47,8 +47,8 @@ function trigger(system, p, example) {
   if (!p.valid) return held('Check the settings','Complete the required fields and check the selected limits before saving.');
   if (p.invalidRoster) return held('Check the models','Add 1–8 distinct model IDs in the form heimdallm/author/model.');
   if (restricted) {
-    if (system.runtime!=='file-only') return held('File-only worker needed','Restricted PRs cannot run on this worker.');
-    return manual('Approve the exact commits. Argus reads files only and excludes project memory.');
+    if (system.runtime!=='file-only') return held('File-only worker needed','This PR needs a file-only deployment.');
+    return manual('Approve this revision once. Argus excludes project memory.');
   }
   const command = example==='command';
   if (command && !p.allowCommands) return manual('Signed commands are off. You can still select the PR in Argus.');
@@ -99,7 +99,7 @@ function describe(system,project,p,example) {
       step(restricted && !p.githubReports ? 'lock':'reviews',restricted && !p.githubReports ? 'No automatic PR comments':'GitHub comments',share),
       step('shield',p.gate==='off'?'Merge check off':p.strict?'Strict merge check':'Merge check on',check+
         (p.gate==='off'?'':concerns+' Coverage, rules and discussion requirements still apply.'))),
-    h('small','',restricted?'This example uses restricted review rules.' :
+    h('small','',restricted?'Approval covers only the selected commits.' :
       'Assumes a trusted contributor in the same private, non-fork repository.',
       ' Actual requests still require GitHub verification.')
   ];

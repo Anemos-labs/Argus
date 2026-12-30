@@ -211,7 +211,7 @@ function providers(ctx, project, team, range) {
     (!ctx.system.heimdallm || ctx.system.offline) && note(providerHelp(ctx,'heimdallm',true),'amber'),
     note('Heimdallm receives review context, including code and eligible memories. Model usage can incur external charges.', 'amber'),
     h('small', '', 'Add 1–8 unique model IDs. Each model uses its default effort. Workers split evenly, with extras assigned from the top.'),
-    h('small', '', 'On restricted file-only reviews this sets concurrent slots. Each free slot takes the next assignment. Small changes may need fewer workers. All models share one timeout and one budget per review. Larger teams can spend the budget faster.'),
+    h('small', '', 'On file-only deployments, this limits simultaneous assignments. Each free slot takes the next assignment. Small changes may need fewer workers. All models share one timeout and one budget per review. Larger teams can spend the budget faster.'),
     rows, actions(add,browse));
   const input = team.querySelector('input');
   input.setAttribute('aria-describedby',range.id+' '+allocation.id);
@@ -435,7 +435,7 @@ function reviewPosting(system,project) {
   }
   if (project.private!==true) return 'Check who can read the results on the next screen before approving.';
   return 'Eligible private reviews can publish comments on GitHub.' +
-    (posts?' Approval also allows '+output+' on restricted PRs.':' Restricted findings stay local by default.');
+    (posts?' For forks, bots and unverified authors, approval also allows '+output+'.':' Findings for forks, bots and unverified authors stay local by default.');
 }
 
 export function runDialog(ctx, project, map = false, number = null, previous = null) {
@@ -604,7 +604,7 @@ async function refreshProject(ctx, project) {
   const apply = button('Apply changes',save,'check','primary');
   if (visibilityChanged) {
     content.append(
-      note('Restricted GitHub reports will turn off. ' + (remote.private ?
+      note('GitHub reports for PRs that need approval will turn off. ' + (remote.private ?
         'You can enable private automation in Edit settings after the refresh.' :
         'Automatic reviews, signed review commands and daily map checks will turn off.'),'amber'),
       h('label','check-field',confirm,h('strong','','I confirm the visibility change from ' +
@@ -719,7 +719,7 @@ function fixtureEditor(project) {
     spellcheck:'false','aria-label':title,'aria-describedby':'fixture-help',placeholder:'benchmarks/*/*/head/**'},
     (project.fixturePaths || []).join('\n')),
     h('span',{id:'fixture-help',class:'stack'},
-      h('span','','Leave blank to exclude nothing. List only intentional examples. Matching files are excluded from model coverage only for manually approved restricted reviews. The full inventory, project rules and supply-chain checks still apply.'),
+      h('span','','Leave blank to exclude nothing. List only intentional examples. Matching files are excluded from model coverage only when the PR’s origin requires approval. The full inventory, project rules and supply-chain checks still apply.'),
       h('span','','One pattern per line, up to 16. Start with a literal folder, use ',h('code','','*'),
         ' for one subfolder and end with ',h('code','','/**'),'. GitHub reports omit these patterns.')));
 }
@@ -919,7 +919,7 @@ export function editProject(ctx, project, startAt) {
     ruleEditor(ctx,project),canSetFixtures(ctx.system) && fixtureEditor(project),
     h('h4','','Repository context'),automation.map,
     h('div','stack',numberField('Memory life (days)', 'memoryDays', project.memoryDays, 1, 90),
-      h('small','','1–90 days. Restricted reviews exclude project memory.')));
+      h('small','','1–90 days. Only eligible private PRs can use project memory.')));
   const identity=h('div','policy-project',icon('projects'),h('bdi','',project.repo),
     typeof project.private==='boolean' && badge(project.private?'Private':'Public','neutral',false));
   const layout=h('div','policy-layout',h('div','policy-fields',identity,review,limits,safeguards,rules));
@@ -1014,11 +1014,11 @@ function projectDetail(ctx, p) {
         group('Models','engine','Models and limits','Edit models',
           setting('Models', modelList(p)),
           setting('Review depth', capitalize(p.depth)), setting('Workers', fmt(p.team)),
-          setting('Sessions', p.panel ? 'Independent panel' : 'Delegated'),
+          setting('Sessions', p.panel ? 'Independent panel' : p.models?.length && ctx.system.runtime==='file-only' ? 'Parallel reviews' : 'Delegated'),
           p.models?.length ? setting('Budget per review', '$' + fmt(p.budget)) : setting('Billing', 'ChatGPT subscription'),
           setting('Timeout', p.timeoutMinutes + ' min')),
         group('GitHub','shield','GitHub and checks','Edit GitHub settings',
-          ctx.system.githubReports && setting('Restricted reviews', !p.githubReports ? 'Local findings' :
+          ctx.system.githubReports && setting('PRs requiring approval', !p.githubReports ? 'Local findings' :
             ctx.system.githubThreads ? 'Summary and inline discussions' : 'GitHub report'),
           setting('Merge check', gateLabel(p.gate))),
         group('Rules','file','Paths and context','Edit rules',

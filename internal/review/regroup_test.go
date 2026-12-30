@@ -27,7 +27,7 @@ func TestBatchRegroupRejectedPassOnce(t *testing.T) {
 			out := initial
 			out.Head, out.Restricted = h.head, true
 			d := passFixture(8, 20)
-			passes, c := planPasses(d, true, batchPathBytes)
+			passes, c := planPasses(d, batchPathBytes)
 			if len(passes) != 1 || len(passes[0].Pieces) != 8 {
 				t.Fatal("pass lost its original pieces")
 			}

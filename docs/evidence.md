@@ -1,6 +1,6 @@
-# Restricted pull request reviews
+# How Argus reads a pull request
 
-Use a restricted review when Sleipnir must assess a change without filesystem access to the real repository. This mode requires the packaged file-only launcher. Its default is off for ordinary assessments. An unsupported runtime or an incomplete Git inventory stops the restricted review. There is no automatic retry with broader access.
+Every PR reviewer receives evidence in a fresh, empty workspace. The same source boundary applies to automatic, command and manual reviews. [Approval and posting](review-trust.md#restricted-reviews) depend on the PR’s origin. Public PRs, forks, bots and unverified authors require the packaged file-only worker and a single manual approval for the revision. An incomplete Git inventory stops model work. Argus never retries with checkout access.
 
 **The selected provider still receives source text.** The organization must permit sending the changed text and selected excerpts to that provider. The credential-pattern filter can miss sensitive material or reject harmless assignments. Filesystem isolation cannot determine whether every source string may be shared.
 
@@ -11,7 +11,7 @@ The service fetches the selected Git objects without materializing the pull requ
 | Input | Limit | Handling |
 | --- | --- | --- |
 | Numbered change | 24,000 bytes per pass, plus up to 8 KiB in place of optional excerpts for a complete single-file deletion | All changed text is required. The formatter normally includes up to two surrounding lines. |
-| Dependency map | 12 KiB | Optional path and edge hints from the typed map for this HEAD. The target tip can be newer than the merge base. |
+| Dependency map and eligible notes | 12 KiB combined | Argus reserves space for verified notes first. Optional path and edge hints come from the typed map for this HEAD. The target tip can be newer than the merge base. |
 | Source excerpts | 8 KiB total | Filtered HEAD records and, for independent panels, optional matching merge-base records. Up to 48 records, each at most 4 KiB. |
 | Combined evidence | 48 KiB | Includes revision IDs and explanatory text. |
 | Each prompt built by Argus | 96 KiB | Includes instructions, evidence and any proposed observations sent for independent checking. |
@@ -34,7 +34,7 @@ Open **Unconfirmed locations** in a local review to inspect up to 100 validated 
 
 Heimdallm uses the remaining project dollar budget across sequential passes. All passes share the original job deadline. Each Astra pass uses subscription quota. A single pass is the default. In **Confirm review**, set **Maximum review passes** and refresh the preview to approve additional Astra passes for that revision. The automatic Astra workflow retains a single pass. A fresh run starts from the beginning.
 
-The service excludes project memory, free-form hints and working tree edits. It treats repository content and reviewer output as untrusted data. The selected evidence travels on standard input. The worker receives no checkout path in that evidence.
+On eligible private PRs against the default branch, Argus can include [verified project notes](memory.md). Reviews requiring approval because of their origin exclude all saved notes. All PRs exclude free-form hints and working tree edits. It treats repository content and reviewer output as untrusted data. The selected evidence travels on standard input. The worker receives no checkout path in that evidence.
 
 ## Independent panel context
 
@@ -53,9 +53,9 @@ Reviewers list every changed file they could assess in `checked`, including file
 
 Argus creates a fresh private `job-*` directory separate from the checkout. The worker's current directory is `src` and its sole initial entry is an empty `.git` directory required by the harness. Neither directory contains repository data or project settings. Each Sleipnir process has its own sibling home and session state. The configured provider login remains separate from the checkout. A subscribed session uses the harness's dedicated authentication link in its home.
 
-The file-only launcher enforces read-only access to this empty source directory and confines process execution. Automatic surveys are disabled. [Restricted tool registries](restricted-tools.md) give individual reviewers no tools. A delegated coordinator can manage read-only review workers and relay the supplied evidence. In panel mode Argus supplies the evidence directly to every separate session. The coordinator also receives bounded, deduplicated claims without reviewer identifiers. No panel session has tools. A worker's claimed coverage does not prove that it understood every line.
+The separate Docker gateway accepts only eligible private PRs and receives the same empty directory. On file-only deployments the launcher enforces read-only access to this empty source directory and confines process execution. In file-only mode, automatic surveys are disabled. [Restricted tool registries](restricted-tools.md) give individual reviewers no tools. A delegated coordinator can manage read-only review workers and relay the supplied evidence. In panel mode Argus supplies the evidence directly to every separate session. The coordinator also receives bounded, deduplicated claims without reviewer identifiers. No panel session has tools. A worker's claimed coverage does not prove that it understood every line.
 
-The `argus-readonly/v4` assessment identifies evidence-only runs with paired panel context. Counters from restricted `v2` and `v3` runs remain readable for comparison. Use a fresh benchmark output directory for v4. Ordinary checkout runs keep their `v2` identity.
+For standalone evaluations, the `argus-readonly/v4` assessment identifies evidence-only runs with paired panel context. Counters from restricted `v2` and `v3` runs remain readable for comparison. Use a fresh benchmark output directory for v4. Ordinary checkout runs keep their `v2` identity.
 
 Argus removes the worker job when assessment returns. The final revision check still uses the real checkout. Quotes and line anchors remain bound to the original verified diff, and ordinary quorum and coverage checks still apply. A missing response, insufficient coverage or a moving revision cannot yield a completed clean review.
 

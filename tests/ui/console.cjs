@@ -476,7 +476,7 @@ test('links cannot silently change project, reach a paused project or cross orga
   await picker.getByText(/project is unavailable here/).waitFor();
   await input.fill(target);
   assert.equal(await choose.inputValue(),'p1');
-  await picker.getByText(/Restricted findings stay local/).waitFor();
+  await picker.getByText(/Findings for forks, bots and unverified authors stay local/).waitFor();
   assert.equal(await role(picker,'Preview revision').isDisabled(),true);
   assert.deepEqual(calls,[pullList()]);
   await role(picker,'Use Atlas/client #42').click();

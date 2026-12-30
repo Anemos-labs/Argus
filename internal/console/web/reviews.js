@@ -802,7 +802,7 @@ export function reviewDetail(ctx, id) {
           'Output includes reported reasoning and discarded replies. Input includes cache reads and repeated context across assignments.':
           'This earlier run recorded total output including reasoning. A separate reasoning count is unavailable.')),
       run.restricted ? panel('Review memory',badge('Excluded','neutral',false),
-        h('p','panel-copy','Project memories are excluded from restricted reviews.')) :
+        h('p','panel-copy','Argus leaves out saved notes when a PR’s origin requires approval.')) :
       panel('Review memory', project && anchor('memory/' + encodeURIComponent(project.id), 'View memory', 'text-link'),
         active && !hasMemory ? h('p','panel-copy','No memory use reported yet.') :
         h('dl', 'settings-list', item('Included', fmt(run.memory?.included)), item('Active', fmt(run.memory?.active)),

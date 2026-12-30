@@ -613,7 +613,7 @@ test('each visibility transition requires fresh confirmation and describes the s
   const apply=role(dialog,'Apply changes');
   const confirm=dialog.getByRole('checkbox',{name:/confirm the visibility change from Private to Public/});
   await role(page,refreshLabel).click();
-  await dialog.getByText(/Restricted GitHub reports.*Automatic reviews.*signed review commands.*daily map checks/).waitFor();
+  await dialog.getByText(/GitHub reports for PRs that need approval.*Automatic reviews.*signed review commands.*daily map checks/).waitFor();
   assert.equal(await apply.isDisabled(),true);
   await confirm.check();
   assert.equal(await apply.isEnabled(),true);
@@ -917,7 +917,7 @@ test('synthetic fixture directories are opt-in on live file-only deployments and
   await submit(page,'Save settings');
   assert.deepEqual(calls,[saved()]);
   await edit();
-  await dialog.getByText(/intentional examples.*manually approved restricted reviews.*project rules and supply-chain checks/).waitFor();
+  await dialog.getByText(/intentional examples.*origin requires approval.*project rules and supply-chain checks/).waitFor();
   const fixturePaths=['benchmarks/*/*/head/**','tests/example-1.seed_v2/**'];
   await field.fill(fixturePaths.join('\n\n')+'\n');
   await submit(page,'Save settings');

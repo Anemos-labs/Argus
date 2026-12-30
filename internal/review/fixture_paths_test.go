@@ -43,7 +43,7 @@ func TestModelScopeKeepsInventoryAndOmissions(t *testing.T) {
 	job := webhook.Job{Reason: "manual", Approval: &webhook.Approval{Restricted: true}}
 	cfg := Config{FileOnly: true, Restricted: true, FixturePaths: []string{"cases/*/head/**"}}
 	scoped, n := modelScope(cfg, job, d)
-	passes, c := planPasses(scoped, true, 0)
+	passes, c := planPasses(scoped, 0)
 	if len(d.Pieces) != 3 || len(scoped.Files) != 4 || len(scoped.Pieces) != 2 || n != 1 || c.Excluded != 1 || c.Binary != 1 || !scoped.Partial || len(passes) != 1 || passes[0].Files[0].Path != "cases/one/case.json" {
 		t.Fatal("incorrect scope or omission accounting")
 	}

@@ -79,18 +79,18 @@ func assessInput(ctx context.Context, cfg Config, src, parent, base, head, hints
 	} else {
 		diff, err = changes.Read(ctx, src, base, head)
 	}
-	if err != nil || (len(diff.Files) == 0 && !cfg.Restricted) {
+	if err != nil || (len(diff.Files) == 0 && !cfg.suppliedOnly()) {
 		return nil, stats, errors.New("No verifiable change was available.")
 	}
 	input, err := prepareWorker(ctx, cfg, src, parent, base, head, diff, outcome)
 	if err != nil {
 		return nil, stats, err
 	}
-	if cfg.Restricted {
+	if cfg.suppliedOnly() {
 		defer os.RemoveAll(input.parent)
 	}
 	task := func(group Config) string {
-		if group.Restricted {
+		if group.suppliedOnly() {
 			return delegatedPrompt(group, base, head, input.evidence)
 		}
 		return prompt(group, base, head, diff, hints)
@@ -99,7 +99,7 @@ func assessInput(ctx context.Context, cfg Config, src, parent, base, head, hints
 	switch {
 	case cfg.Panel:
 		source := input.evidence
-		if !cfg.Restricted {
+		if !cfg.suppliedOnly() {
 			source = panelSource(ctx, cfg, src, base, head, diff, hints)
 		}
 		answers, stats, err = harness.Panel(ctx, cfg.Harness(), cfg.Sleipnir, cfg.ChatGPTFile, input.src, input.parent, func(i int) string {
@@ -197,7 +197,7 @@ func delegatedPrompt(cfg Config, base, head, source string) string {
 			coverage = "Have each child check every changed file. Other model groups provide additional readers."
 		}
 	}
-	if cfg.Restricted {
+	if cfg.suppliedOnly() {
 		scope = "Assess only the supplied evidence at " + cfg.Depth + " depth. The coordinator may use only the agent tool to delegate and collect answers. Workers must use no tools."
 		coverage += " Give each child this instruction verbatim: " + evidenceRule + " Copy all supplied evidence into every child task, including the full changed text. Do not summarize or omit lines."
 	}
@@ -324,7 +324,7 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 	}
 	r := &Report{Scan: "review-" + short(head), Commit: head, Base: base, Depth: cfg.Depth, Phase: "done"}
 	r.Counts.Files, r.Counts.Shards = len(d.Files), len(d.Files)
-	if d.Partial || (cfg.Restricted && d.Truncated) {
+	if d.Partial || (cfg.suppliedOnly() && d.Truncated) {
 		r.Phase = "partial"
 	}
 	// Deduplicate per reader, then join the coverage sets in linear time.

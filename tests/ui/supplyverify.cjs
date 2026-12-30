@@ -596,7 +596,7 @@ test('routine file-only protection does not ask for verification or use a warnin
   const {page}=await session(t,{state});
   await navigate(page,'reviews/prior');
   const panel=page.locator('section.panel').filter({has:heading(page,'Review safeguards')});
-  await panel.getByText('Restricted review').waitFor();
+  await panel.getByText('Manual approval').waitFor();
   await panel.getByText(/Findings stay local/).waitFor();
   assert.equal(await panel.locator('.amber,.red').count(),0);
   assert.equal(await link(panel,'Compare commits').count(),0);

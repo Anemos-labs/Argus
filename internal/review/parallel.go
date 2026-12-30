@@ -332,7 +332,7 @@ func regroup(d changes.Diff, report *Report) []changes.Diff {
 func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Outcome, passes []changes.Diff, c ReviewCoverage, combined *Report, remaining map[string]int, partial bool, progress func(string), launch batchLauncher) (*Report, error) {
 	cfg := rn.Cfg
 	cfg.Restricted = true
-	if !out.Restricted || !cfg.FileOnly || cfg.Panel || len(cfg.Models) == 0 || harness.ValidateModels(cfg.Models) != nil || cfg.Harness().ValidateMixed() != nil || cfg.Timeout <= 0 || harness.CheckCheckout(src) != nil {
+	if !cfg.nativeBatch() || harness.ValidateModels(cfg.Models) != nil || cfg.Harness().ValidateMixed() != nil || cfg.Timeout <= 0 || harness.CheckCheckout(src) != nil {
 		return nil, ErrEvidenceMode
 	}
 	check := func() bool {
@@ -341,9 +341,6 @@ func (rn *Runner) parallelPasses(ctx context.Context, src, base string, out *Out
 	}
 	if !check() {
 		return nil, errors.New("The checkout does not match the selected revision.")
-	}
-	if out.Map != nil {
-		cfg.RelatedPaths = out.Map.ImpactedPaths
 	}
 	c.Parallel = true
 	defer c.finish(out, remaining, passes)

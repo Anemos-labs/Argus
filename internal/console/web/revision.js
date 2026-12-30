@@ -3,7 +3,7 @@ import {verificationChecklist, recordedChecks} from './supplyverify.js';
 
 const commit = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
 const endpoint = project => 'projects/' + encodeURIComponent(project.id);
-const restriction = 'Manual, file-only review. Project memory is excluded.';
+const restriction = 'Approval covers this revision. Project memory is excluded.';
 const localFindings = 'Findings stay local. GitHub can receive a generic merge check.';
 function restrictedReportHelp(threads) {
   const scope = threads ?
@@ -315,8 +315,8 @@ export function reviewSafety(ctx, run, replacement) {
     pending ? badge('Manual verification','amber',false) :
     run.supplyReviewed ? badge('Verification recorded','neutral',false) : null;
   const mode=run.restricted && h('div','revision-mode',
-    h('strong','inline',icon('shield',15),'Restricted review'),
-    h('span','','File-only access. Project memory is excluded. ',reportNotice(run.githubReport)));
+    h('strong','inline',icon('shield',15),'Manual approval'),
+    h('span','','This revision requires approval and excludes project memory. ',reportNotice(run.githubReport)));
   return panel('Review safeguards',status,
     replacement && h('p','panel-copy','A newer review of these commits confirmed the test deletions and found no supply-chain categories to verify. ',
       anchor('reviews/' + encodeURIComponent(replacement.id),'View newer review','text-link')),
@@ -422,7 +422,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
     const revision = h('div','revision-details',
       h('div','inline',h('strong','inline',icon('reviews'),project.repo + ' #' + number),
         badge(preview.private ? 'Private' : 'Public','neutral',false),
-        restricted && badge('Restricted','neutral',false),preview.draft && badge('Draft','neutral',false)),
+        restricted && badge('Approval required','neutral',false),preview.draft && badge('Draft','neutral',false)),
       h('small','','Head commit'), h('code','',preview.head),
       h('small','inline','Base commit · ',h('bdi','',preview.baseRef)), h('code','',preview.base));
     const approve = h('input',{type:'checkbox',required:true,autocomplete:'off',onchange:update});
