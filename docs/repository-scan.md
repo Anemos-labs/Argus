@@ -10,6 +10,11 @@ with searchable callers, dependencies and tests.
 Add [`--coverage cover.out`](test-coverage.md) to the local command to
 include measurements from a test run at HEAD.
 
+To [compare a branch with its starting point](local-check.md#compare-scans-across-a-branch),
+use `argus scan --base main --html branch.html`. This can reveal a lost
+test link in a file the PR never edited. The comparison uses local commits
+and leaves the saved service map alone.
+
 ## Find tests for a change
 
 1. Open **Repository scan** and choose your project. If there is no baseline, choose **Build code map**, wait for the update to finish and return to the scan.

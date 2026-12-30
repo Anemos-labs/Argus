@@ -36,6 +36,7 @@ type Report struct {
 	Tests      []Impact                `json:"tests"`
 	Callers    []Impact                `json:"callers"`
 	Checks     []Check                 `json:"checks"`
+	Comparison *Comparison             `json:"comparison,omitempty"`
 }
 
 type MapStats struct {
@@ -77,6 +78,10 @@ type Check struct {
 	Path    string   `json:"path"`
 	Related []string `json:"related,omitempty"`
 	Message string   `json:"message"`
+	// A scan's example loop can omit members of the same component.
+	// Members holds the complete component as indices into Report.Files.
+	Members []int  `json:"members,omitempty"`
+	Status  string `json:"status,omitempty"`
 }
 
 var safeRef = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_./~^-]{0,254}$`)
@@ -89,12 +94,12 @@ func (req Request) validate() error {
 		return nil
 	}
 	switch req.Scope {
-	case Tracked, Staged, Unstaged, Scan:
+	case Tracked, Staged, Unstaged:
 		if req.Ref == "" {
 			return nil
 		}
-	case Base:
-		if safeRef.MatchString(req.Ref) {
+	case Base, Scan:
+		if req.Scope == Scan && req.Ref == "" || safeRef.MatchString(req.Ref) {
 			return nil
 		}
 	}
@@ -135,7 +140,7 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 	r := Report{Version: 1, Scope: req.Scope, Head: s.head, BeforeTree: s.before, AfterTree: s.after,
 		Filtered: s.filtered, Gaps: s.filtered > 0,
 		Changes: []Change{}, Tests: []Impact{}, Callers: []Impact{}, Checks: []Check{}}
-	if req.Scope == Base {
+	if req.Ref != "" {
 		r.MergeBase = s.base
 	}
 	empty := req.Scope != Scan && req.Scope != FollowUp && s.before == s.after
@@ -185,7 +190,13 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 		history, cancel := context.WithTimeout(ctx, 3*time.Second)
 		list, e := s.source.run(history, nil, 8192, "rev-list", "--first-parent", "--max-count="+strconv.Itoa(codemap.HistoryLimit+1), anchor, "--")
 		if e == nil {
-			r.Patterns = codemap.LocalPatterns(history, s.private.dir, anchor, list, maps, targets, edited)
+			historyMaps := maps
+			if req.Scope == Scan {
+				// A scan always samples committed HEAD. A comparison must
+				// not drop files created since the common ancestor.
+				historyMaps.Before = maps.After
+			}
+			r.Patterns = codemap.LocalPatterns(history, s.private.dir, anchor, list, historyMaps, targets, edited)
 		}
 		cancel()
 		maps.After.Patterns = r.Patterns

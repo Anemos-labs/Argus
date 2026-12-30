@@ -22,6 +22,7 @@ Run one command from anywhere in the project worktree.
 | What I would open a PR for | `argus check --base origin/main` | Local merge base to HEAD, excluding uncommitted edits |
 | What changed since a finding | `argus check --plan plan.json` | Reviewed commit to tracked working files, including later commits |
 | Existing maintenance work | `argus scan` | The whole committed HEAD tree |
+| Test links and maintenance groups that changed on my branch | `argus scan --base main` | Full scans of the common ancestor and HEAD |
 
 New files appear after `git add`. A file marked with `git add -N` appears
 in the working changes and stays outside the staged comparison. Files
@@ -73,6 +74,43 @@ relationships, Git IDs and review locations. They omit source text. Save
 them outside the checkout or remove them before staging unrelated files.
 Open only HTML you generated or trust. The interactive report runs embedded
 JavaScript. Without scripts you can still read the text summary.
+
+## Compare scans across a branch
+
+Suppose you moved the checkout tests. Did an unchanged pricing module lose
+its only test link? Run this on the branch with your committed changes.
+Replace `main` with a local branch, remote-tracking ref or commit.
+
+```sh
+argus scan --base main --html branch.html
+```
+
+Argus scans every eligible file twice, once at the branch point (the Git
+merge base) and once at HEAD. Later changes on main stay out of the
+comparison. Staged and unstaged edits also stay out.
+
+1. Open **Lost test links**. Follow the earlier route from the test to
+   the affected file. For example, `cart.test.ts → cart.ts → price.ts`
+   suggests where to look for the missing scenario. Check whether a
+   replacement test covers it. **Gained test links** shows the reverse.
+   Both filters require a matching source file in both scans.
+2. Expand **Maintenance checks**. Every [loop, copy group or shared
+   file](repository-scan.md#find-maintenance-work) counts once. A group
+   with no earlier members of that type is **newly seen**. A group that
+   overlaps an earlier group has the **same** or **changed** members.
+   A different example loop through the same files leaves membership unchanged.
+3. Use **Affected files** for files with these differences, or **Indexed
+   files** for the full current scan. **Earlier only** lists groups with
+   no matching members at HEAD, even when every file disappeared.
+
+Paths match exactly. Argus also pairs one removed file with one added
+file when their contents, parser and test role match uniquely among
+unpaired indexed files. Edits during a move, ambiguous copies and incomplete
+maps can look like new or missing groups. Verify any apparent fix.
+Test links are static. Imported coverage applies only to HEAD.
+
+For a short terminal summary, omit `--html branch.html`. Use
+`argus check --base main` for a preview focused on the PR diff.
 
 ## Try a file rename
 
@@ -204,8 +242,9 @@ project settings, a different target branch or retries. See
 - **Change history** suggests [files often edited together](repository-scan.md#find-files-that-change-together).
   For example, `tests/ui/purchase.cjs` may change alongside `src/checkout.ts`
   even if neither imports the other. Local edits use history up to HEAD.
-  Branch comparisons stop at the merge base. A fix plan uses the reviewed
-  commit. Only eligible paths still present in both scans can be suggested.
+  `check --base` stops at the merge base. A fix plan uses the reviewed
+  commit. Change checks suggest paths present in both snapshots. Both
+  scan modes show recent history for the files at HEAD.
 - **Repository scan** reports existing loops, copies and shared files with
   at least three direct callers outside tests and no test within three
   links. See [map coverage](codemap.md#coverage-and-limits). Use
@@ -239,6 +278,11 @@ Treat reports as project data. They include paths and Git IDs.
 | `changes[].testRoute` | One current route from a test to that edit within three links, when available. In plan mode, only selected targets qualify. A test may reach multiple edits. |
 | `tests`, `callers`, `checks` | Each test or caller appears once with one route. A route marked `previous` comes from the earlier tree. Checks identify paths that need attention. |
 | `map`, `files` | Map coverage and limits. A full scan includes eligible files. Each `callers` index in a file points to a zero-based position in that list. |
+| `checks[].members` | For scan loops, every member as a zero-based `files` index. The example route uses `path` and `related`. |
+| `checks[].status` | In `scan --base`, `new`, `changed` or `same` for each current group. |
+| `comparison.before`, `comparison.earlier` | Branch point map counts and any changed or missing groups. Each group's `current` indices point into `checks`, starting at zero. An absent list means earlier only. |
+| `comparison.moves`, `comparison.lost`, `comparison.gained` | Exact move pairs keyed by current path, and current paths that lost or gained a static test route. Empty collections are omitted. |
+| `comparison.earlierSteps` | One step per dependency toward a former test. For a lost link, start at the prior name from `moves` or the same path, then follow the steps to the test. |
 | `patterns` | Optional counts for recent commits compared, broad commits skipped, frequently edited files and pairs. `shared` counts joint edits. `limited` marks a shortened selection. |
 
 The default exit code is 0 for a report. With `check --fail-on-gaps`, code 1

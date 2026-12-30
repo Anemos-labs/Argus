@@ -165,9 +165,19 @@ footer {display:flex;flex-wrap:wrap;justify-content:space-between;color:var(--mu
   .coverage-filters button[aria-pressed=true] {border-color:Highlight;border-width:2px}
 }
 
-#passes {margin-top:14px;border:1px solid var(--rule);border-radius:12px;background:var(--surface)}
-#passes summary {padding:12px 16px;line-height:1.6}
-#passes summary span {margin-left:12px;font-weight:450;font-size:14px;color:var(--muted)}
+#passes,#comparison {margin-top:14px;border:1px solid var(--rule);border-radius:12px;background:var(--surface)}
+#passes summary,#comparison>summary {padding:12px 16px;line-height:1.6}
+#passes summary span,#comparison>summary span {margin-left:12px;font-weight:450;font-size:14px;color:var(--muted)}
+.comparison-notes {font-size:14px;padding:0 16px 16px;max-width:90ch}
+.comparison-notes ul {list-style:none;padding:0}
+.comparison-notes h3,.comparison-notes>p:last-child {margin-top:14px}
+.prior-group {margin:6px 0}
+.prior-group summary {padding:3px 0}
+.prior-group bdi {margin-left:8px;color:var(--muted);font:13px ui-monospace,SFMono-Regular,Consolas,monospace}
+.prior-group code {font-size:13px;direction:ltr;unicode-bidi:isolate}
+.prior-group ul,.block .prior-group ul {padding-left:15px;border-left:2px solid var(--rule)}
+.prior-group li,.block .prior-group li {padding:3px 0}
+.block strong+p {margin-top:4px}
 .pass-overview {padding:0 16px 14px;font-size:14px}
 .pass-overview>ul {list-style:none;margin:10px 0 0;padding:0}
 .pass-overview li {padding:8px 0;border-top:1px solid var(--rule)}
@@ -185,7 +195,9 @@ footer {display:flex;flex-wrap:wrap;justify-content:space-between;color:var(--mu
   .pass-entry>span {text-align:left}
 }
 @media(max-width:480px) {
-  #passes summary span {display:block;margin:2px 0 0}
+  .metrics button {flex-direction:column;gap:2px}
+  .prior-group bdi {display:block;margin:4px 0 0 14px}
+  #passes summary span,#comparison>summary span {display:block;margin:2px 0 0}
   .pass-entry {grid-template-columns:minmax(0,1fr)}
   .pass-entry>:first-child {grid-row:auto;justify-self:start}
 }

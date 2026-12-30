@@ -36,6 +36,7 @@ func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 	for _, args := range [][]string{
 		{"typo"}, {"scan", "--staged"}, {"check", "--staged", "--unstaged"}, {"check", "--base", "main", "--staged"},
 		{"check", "--base", ""}, {"scan", "--fail-on-gaps"}, {"check", "unexpected-path"}, {"check", "--unknown"}, {"check", "--json"},
+		{"scan", "--base="}, {"scan", "--base", "main", "--base", "topic"}, {"scan", "--base", "--json"},
 		{"check", "--html"}, {"check", "--html", "--staged"}, {"scan", "--html", "-", "--json"}, {"check", "--html="},
 		{"check", "--html", "one.html", "--html", "two.html"},
 		{"check", "--coverage"}, {"scan", "--coverage="}, {"check", "--coverage", "--html", "new.html"},
@@ -175,6 +176,36 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	git("rm", "-qf", "image.bin")
 	if text := invoke(t, dir, 0, "check", "--staged", "--fail-on-gaps"); !strings.Contains(text, "removed module") {
 		t.Fatal(text)
+	}
+	git("restore", "--staged", "--worktree", "price.ts")
+	git("rm", "-q", "cart.test.ts")
+	write("price.ts", "import './cart'\n")
+	git("add", "price.ts")
+	git("commit", "-qm", "Link cart")
+	output := invoke(t, dir, 0, "scan", "--base", "HEAD~1", "--coverage", "local.info")
+	for _, phrase := range []string{"Branch scan · ", "1 newly seen", "Newly seen ·", "2 files lost a route", "cart.test.ts → cart.ts → price.ts", "only to HEAD"} {
+		if !strings.Contains(output, phrase) {
+			t.Fatal("expected", phrase, output)
+		}
+	}
+	var compared localcheck.Report
+	docJSON := invoke(t, dir, 0, "scan", "--base=HEAD^", "--json")
+	if json.Unmarshal([]byte(docJSON), &compared) != nil || compared.Scope != localcheck.Scan || compared.Comparison == nil ||
+		len(compared.Comparison.Lost) != 2 || len(compared.Checks) != 1 || compared.Checks[0].Status != "new" {
+		t.Fatal("expected a complete branch scan", docJSON)
+	}
+	if text := invoke(t, dir, 0, "scan", "--base", "HEAD"); !strings.Contains(text, "1 same") || strings.Contains(text, "What to check") {
+		t.Fatal("identical branches should summarize previous issues once", text)
+	}
+	if text := invoke(t, dir, 2, "scan", "--base", "absent", "--json"); !strings.Contains(text, "common ancestor") || strings.Contains(text, "absent") {
+		t.Fatal("missing local revision", text)
+	}
+	git("restore", "--source=HEAD^", "--staged", "--worktree", "cart.test.ts", "price.ts")
+	git("commit", "-qm", "Restore tests")
+	rechecked := invoke(t, dir, 0, "scan", "--base", "HEAD^")
+	if !strings.Contains(rechecked, "Current route  ·  cart.test.ts → cart.ts → price.ts") ||
+		!strings.Contains(rechecked, "Earlier only  ·  Import loop  ·  cart.ts, price.ts") {
+		t.Fatal("expected the new route and the previous loop", rechecked)
 	}
 }
 
