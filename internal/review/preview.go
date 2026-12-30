@@ -1,0 +1,57 @@
+package review
+
+import (
+	"context"
+
+	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/policy"
+	"github.com/anemos-labs/argus/internal/webhook"
+)
+
+// ChangePreview describes what could be assigned to a review of these
+// objects, independent of any project's provider, path rules or budget.
+// It contains no source text and never asserts successful verification.
+type ChangePreview struct {
+	InventoryComplete bool             `json:"inventoryComplete"`
+	Paths             int              `json:"paths"`
+	ParallelPasses    int              `json:"parallelPasses"`
+	StandardPasses    int              `json:"standardPasses"`
+	Binary            int              `json:"binary"`
+	Excluded          int              `json:"excluded"`
+	Trimmed           int              `json:"trimmed"`
+	Omissions         []ReviewOmission `json:"omissions"`
+	Requirements      []policy.Failure `json:"requirements"`
+	RemovedTests      int              `json:"removedTests"`
+}
+
+// PreviewChange uses the same admission, path screening and grouping code
+// as a live PR. No provider, installation, saved policy or human attestation
+// participates. A local preview has no ability to pass a check.
+func PreviewChange(ctx context.Context, dir, base, head string, d changes.Diff) ChangePreview {
+	out := Outcome{Head: head}
+	(&Runner{}).checkRequirements(ctx, dir, base, webhook.Job{}, &out, d)
+	p := ChangePreview{
+		InventoryComplete: d.InventoryComplete, Paths: len(d.Files), Binary: d.BinaryFiles,
+		Omissions: []ReviewOmission{}, Requirements: append([]policy.Failure{}, out.SupplyChain...),
+		RemovedTests: out.RemovedTestCount,
+	}
+	if !d.InventoryComplete || p.Paths == 0 {
+		var gaps ReviewCoverage
+		for _, f := range d.Files {
+			if f.Omission != "" {
+				gaps.omit(f.Path, f.Omission)
+				if f.Omission != "binary" {
+					p.Excluded++
+				}
+			}
+		}
+		p.Omissions = append(p.Omissions, gaps.Omissions...)
+		return p
+	}
+	_, parallel := planPasses(d, batchPathBytes)
+	_, standard := planPasses(d, 0)
+	p.StandardPasses, p.ParallelPasses = standard.Planned, parallel.Planned
+	p.Trimmed, p.Excluded = parallel.ContextTrimmed, parallel.Excluded
+	p.Omissions = append(p.Omissions, parallel.Omissions...)
+	return p
+}

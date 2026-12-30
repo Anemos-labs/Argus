@@ -1,0 +1,181 @@
+package localcheck
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+
+	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/codemap"
+)
+
+func index(scan codemap.ScanReport) map[string]codemap.ScanFile {
+	m := make(map[string]codemap.ScanFile, len(scan.Files))
+	for _, f := range scan.Files {
+		m[f.Path] = f
+	}
+	return m
+}
+
+func (r *Report) populate(maps codemap.Revisions, diff changes.Diff) {
+	after := maps.After
+	r.Map = &MapStats{Files: len(after.Files), Tests: after.Tests, Links: after.Links, Skipped: after.Skipped,
+		Excluded: after.Excluded, Unresolved: after.Unresolved, Partial: after.Partial, ImportLimit: maps.ImportLimit}
+	before := maps.Before
+	old, now := index(before), index(after)
+	changeset := make(map[string]bool, len(diff.Files))
+	deleted := make(map[string]bool)
+	if r.Scope == Scan {
+		r.Files = after.Files
+		before = codemap.ScanReport{}
+		old = nil
+	} else {
+		r.Map.PreviousPartial = before.Partial
+		r.Depth = 3
+		for _, f := range diff.Files {
+			changeset[f.Path] = true
+			file, ok := now[f.Path]
+			if f.Deleted {
+				file, ok = old[f.Path]
+				deleted[f.Path] = true
+			}
+			r.Changes = append(r.Changes, Change{Path: f.Path, Deleted: f.Deleted, Test: file.Test, Mapped: ok})
+		}
+		for _, lost := range maps.LostImports {
+			// A missing map entry alone is insufficient to infer removal.
+			if deleted[lost.Target] {
+				r.Checks = append(r.Checks, Check{"lost_import", lost.Caller, []string{lost.Target},
+					"A relative import still names a removed module. Check its new path or replacement."})
+			}
+		}
+		r.impact(before, after, now, changeset)
+	}
+	r.groups(before, after)
+	for _, f := range after.Files {
+		if f.Test {
+			continue
+		}
+		prior := old[f.Path]
+		switch {
+		case r.Scope == Scan:
+			if f.Consumers >= 3 && (f.TestDistance == 0 || f.TestDistance > 3) {
+				r.Checks = append(r.Checks, Check{"shared_path", f.Path, nil, "Three or more direct callers. No test was found within three links."})
+			}
+		case prior.TestDistance > 0 && f.TestDistance == 0:
+			r.Checks = append(r.Checks, Check{"test_link_lost", f.Path, nil, "A test used to reach this file. Check whether another test still exercises it."})
+		case changeset[f.Path] && f.TestDistance == 0:
+			r.Checks = append(r.Checks, Check{"check_tests", f.Path, nil, "No static path from a test. Check behavior in a targeted test."})
+		}
+	}
+	for _, f := range r.Changes {
+		if f.Deleted && f.Test {
+			r.Checks = append(r.Checks, Check{"removed_test", f.Path, nil, "Check that the scenarios in this test still run after the change."})
+		}
+	}
+}
+
+// Build a shortest route for each reachable consumer in each revision.
+// Never join a current edge to a historical edge. A surviving current
+// route takes priority even when a previous route was shorter.
+func (r *Report) impact(before, after codemap.ScanReport, now map[string]codemap.ScanFile, changed map[string]bool) {
+	seen := make(map[string]bool)
+	for pass, scan := range []codemap.ScanReport{after, before} {
+		parent := make([]int, len(scan.Files))
+		var queue []int
+		for i, f := range scan.Files {
+			parent[i] = -1
+			if changed[f.Path] {
+				parent[i] = i
+				queue = append(queue, i)
+			}
+		}
+		for distance := 0; distance <= r.Depth && len(queue) > 0; distance++ {
+			var next []int
+			for _, i := range queue {
+				f := scan.Files[i]
+				if distance < r.Depth {
+					for _, caller := range f.Callers {
+						if parent[caller] != -1 {
+							continue
+						}
+						parent[caller] = i
+						next = append(next, caller)
+					}
+				}
+				current, exists := now[f.Path]
+				if !exists || seen[f.Path] || distance == 0 && !current.Test {
+					continue
+				}
+				seen[f.Path] = true
+				item := Impact{Path: f.Path, Previous: pass == 1}
+				for k := i; ; k = parent[k] {
+					item.Route = append(item.Route, scan.Files[k].Path)
+					if parent[k] == k {
+						break
+					}
+				}
+				if current.Test {
+					r.Tests = append(r.Tests, item)
+				} else {
+					r.Callers = append(r.Callers, item)
+				}
+			}
+			queue = next
+		}
+	}
+	less := func(a, b Impact) int {
+		return cmp.Or(cmp.Compare(len(a.Route), len(b.Route)), strings.Compare(a.Path, b.Path))
+	}
+	slices.SortFunc(r.Tests, less)
+	slices.SortFunc(r.Callers, less)
+}
+
+// A surviving subset of an old component is still an existing group.
+// Compare membership by path because indices change as files move.
+func existingGroup(files []codemap.ScanFile, group []int, prior map[string]int) bool {
+	id := 0
+	for _, i := range group {
+		previous := prior[files[i].Path]
+		if previous == 0 || id != 0 && id != previous {
+			return false
+		}
+		id = previous
+	}
+	return id != 0
+}
+
+func (r *Report) groups(before, after codemap.ScanReport) {
+	cycles, copies := map[string]int{}, map[string]int{}
+	for i, group := range before.Cycles {
+		for _, id := range group.Members {
+			cycles[before.Files[id].Path] = i + 1
+		}
+	}
+	for i, group := range before.Copies {
+		for _, id := range group {
+			copies[before.Files[id].Path] = i + 1
+		}
+	}
+	for _, c := range after.Cycles {
+		if len(c.Route) < 2 || existingGroup(after.Files, c.Members, cycles) {
+			continue
+		}
+		var route []string
+		for _, i := range c.Route[1:] {
+			route = append(route, after.Files[i].Path)
+		}
+		r.Checks = append(r.Checks, Check{"import_cycle", after.Files[c.Route[0]].Path, route,
+			"This group contains an import loop. Follow the route and check initialization order."})
+	}
+	for _, group := range after.Copies {
+		if len(group) < 2 || existingGroup(after.Files, group, copies) {
+			continue
+		}
+		var paths []string
+		for _, i := range group[1:] {
+			paths = append(paths, after.Files[i].Path)
+		}
+		r.Checks = append(r.Checks, Check{"identical_files", after.Files[group[0]].Path, paths,
+			"These files are identical. Check whether they should stay in sync."})
+	}
+}

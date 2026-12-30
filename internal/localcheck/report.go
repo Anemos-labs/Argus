@@ -1,0 +1,141 @@
+package localcheck
+
+import (
+	"context"
+	"errors"
+	"os"
+	"regexp"
+
+	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/codemap"
+	"github.com/anemos-labs/argus/internal/review"
+)
+
+// Report is a stable, source-free local result. Head and MergeBase identify
+// real commits. BeforeTree and AfterTree can be ephemeral Git tree IDs.
+type Report struct {
+	Version    int                   `json:"version"`
+	Scope      Scope                 `json:"scope"`
+	Head       string                `json:"head,omitempty"`
+	MergeBase  string                `json:"mergeBase,omitempty"`
+	BeforeTree string                `json:"beforeTree"`
+	AfterTree  string                `json:"afterTree"`
+	Review     *review.ChangePreview `json:"review,omitempty"`
+	Gaps       bool                  `json:"gaps"`
+	Filtered   int                   `json:"filtered,omitempty"`
+	Changes    []Change              `json:"changes"`
+	Map        *MapStats             `json:"map,omitempty"`
+	Files      []codemap.ScanFile    `json:"files,omitempty"`
+	Depth      int                   `json:"depth,omitempty"`
+	Tests      []Impact              `json:"tests"`
+	Callers    []Impact              `json:"callers"`
+	Checks     []Check               `json:"checks"`
+}
+
+type MapStats struct {
+	Files           int  `json:"files"`
+	Tests           int  `json:"tests"`
+	Links           int  `json:"links"`
+	Skipped         int  `json:"skipped"`
+	Excluded        int  `json:"excluded"`
+	Unresolved      int  `json:"unresolved"`
+	Partial         bool `json:"partial"`
+	PreviousPartial bool `json:"previousPartial,omitempty"`
+	ImportLimit     bool `json:"importLimit,omitempty"`
+}
+
+type Change struct {
+	Path    string `json:"path"`
+	Deleted bool   `json:"deleted,omitempty"`
+	Test    bool   `json:"test,omitempty"`
+	Mapped  bool   `json:"mapped,omitempty"`
+}
+
+type Impact struct {
+	Path string `json:"path"`
+	// Route starts at the caller or test and ends at an edited file.
+	// It is evidence from one revision, never a mix of old and new edges.
+	Route    []string `json:"route"`
+	Previous bool     `json:"previous,omitempty"`
+}
+
+type Check struct {
+	Kind    string   `json:"kind"`
+	Path    string   `json:"path"`
+	Related []string `json:"related,omitempty"`
+	Message string   `json:"message"`
+}
+
+var safeRef = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_./~^-]{0,254}$`)
+
+func (req Request) validate() error {
+	switch req.Scope {
+	case Tracked, Staged, Unstaged, Scan:
+		if req.Ref == "" {
+			return nil
+		}
+	case Base:
+		if safeRef.MatchString(req.Ref) {
+			return nil
+		}
+	}
+	return errRef
+}
+
+// Run always cleans up on normal completion, error and cancellation. No
+// working path, credential, command output or source goes into an error.
+func Run(ctx context.Context, req Request) (Report, error) {
+	if req.Scope == "" {
+		req.Scope = Tracked
+	}
+	if err := req.validate(); err != nil {
+		return Report{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Report{}, err
+	}
+	dir, err := os.MkdirTemp("", "argus-check-")
+	if err != nil {
+		return Report{}, errWorkspace
+	}
+	result, err := analyze(ctx, req, dir)
+	if os.RemoveAll(dir) != nil {
+		return Report{}, errors.New("could not remove the private argus-check directory in the temporary folder")
+	}
+	if ctx.Err() != nil {
+		return Report{}, ctx.Err()
+	}
+	return result, err
+}
+
+func analyze(ctx context.Context, req Request, dir string) (Report, error) {
+	s, err := capture(ctx, req, dir)
+	if err != nil {
+		return Report{}, err
+	}
+	r := Report{Version: 1, Scope: req.Scope, Head: s.head, BeforeTree: s.before, AfterTree: s.after,
+		Filtered: s.filtered, Gaps: s.filtered > 0,
+		Changes: []Change{}, Tests: []Impact{}, Callers: []Impact{}, Checks: []Check{}}
+	if req.Scope == Base {
+		r.MergeBase = s.base
+	}
+	if req.Scope != Scan && s.before == s.after {
+		return r, nil
+	}
+	var diff changes.Diff
+	if req.Scope != Scan {
+		diff, err = changes.ReadReview(ctx, s.private.dir, s.base, s.target)
+		if err != nil {
+			return Report{}, errGit
+		}
+		preview := review.PreviewChange(ctx, s.private.dir, s.base, s.target, diff)
+		r.Review = &preview
+		r.Gaps = r.Gaps || !preview.InventoryComplete || preview.Binary != 0 || preview.Excluded != 0 || preview.Paths == 0
+	}
+	maps, err := codemap.ScanRevisions(ctx, s.private.dir, s.base, s.target)
+	if err != nil {
+		return Report{}, errors.New("could not build a local source map from the selected Git objects")
+	}
+	r.populate(maps, diff)
+	return r, ctx.Err()
+}
