@@ -757,7 +757,7 @@ test('file history separates path and line matches, ties feedback to original in
     earlier('older',{findings:[{...location,path:'other.ts'},{...location,title:'Round at checkout',line:9}],
       feedback:[{index:0,outcome:'helpful'},{index:1,outcome:'incorrect'}],
       githubReport:{syncedAt:current.createdAt,threads:[{index:1,url:discussion,resolved:true}]}}),
-    earlier('recheck',{number:32,status:'partial',findings:[{...location,title:'Unit totals'}],
+    run('recheck',32,11,{head:'c'.repeat(40),status:'partial',findings:[{...location,title:'Unit totals'}],
       githubReport:{syncedAt:current.createdAt,threads:[{index:0,url:discussion}]}}),
     earlier('wrong-project',{projectId:'p2'}),earlier('wrong-repo',{repo:'Lyra/new'}),
     earlier('other-visibility',{restricted:true}),

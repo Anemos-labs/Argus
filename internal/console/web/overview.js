@@ -3,7 +3,8 @@ import {connectButton, runControl, reviewNotice, reviewerAvailable} from './proj
 import {automaticUsage, projectDelivery, providerChanging} from './automation.js';
 import {registrationButton} from './registration.js';
 import {serviceStatus} from './readiness.js';
-import {reviewTable, reviewRanges, reviewPeriod, reviewsPath} from './reviews.js';
+import {reviewTable} from './reviewtable.js';
+import {reviewRanges, reviewPeriod, reviewsPath} from './reviewfilters.js';
 import {measuredTokens, reportedCost, dollars} from './usage.js';
 import {latestReviews, safeguardsOverview} from './triage.js';
 import {finishedWithGaps} from './revision.js';

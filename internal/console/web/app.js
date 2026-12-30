@@ -1,30 +1,13 @@
-import {reserveScene} from './constellation.js';
-import {tickLive, updateActivity} from './live.js';
 import {h, icon, anchor, button, iconButton, field, modal, toast, tick} from './ui.js';
-import {overview} from './overview.js';
-import {reviews, reviewDetail, reviewFilters, reviewsPath} from './reviews.js';
-import {inboxPath} from './findinginbox.js';
-import {searchConsole} from './search.js';
-import {projects} from './projects.js';
-import {settings} from './readiness.js';
-import {memory, codeMap} from './knowledge.js';
-import {repositoryScan} from './scan.js';
-import {operations} from './operations.js';
+import {pages,pageLoader} from './pages.js';
+import {reviewFilters, reviewsPath, inboxPath} from './reviewfilters.js';
 import {sample} from './sample.js';
 import {exampleFor, exampleGuide} from './examples.js';
 import {themeControl, sidebarControl} from './appearance.js';
 
 const root = document.querySelector('#app');
-const pages = {
-  overview: ['Overview', overview],
-  reviews: ['Reviews', reviews],
-  operations: ['Performance', operations],
-  projects: ['Projects', projects],
-  map: ['Code map', codeMap],
-  scan: ['Repository scan', repositoryScan],
-  memory: ['Memory', memory],
-  settings: ['Settings', settings]
-};
+const loader = pageLoader(loadingPage,render,missingPage);
+let live;
 
 let snapshot;
 let initialVersion;
@@ -97,7 +80,7 @@ function syncPullStates() {
 
 
 
-const logo = () => h('div', 'brand', h('img', {src: './icon.svg', width: 31, height: 31, alt: ''}), h('span','','Argus'));
+const logo = () => h('div', 'brand', h('img', {src: new URL('./icon.svg',import.meta.url), width: 31, height: 31, alt: ''}), h('span','','Argus'));
 const owner = repo => repo.split('/')[0];
 const organizations = projects => [...new Set(projects.map(project => owner(project.repo)))].sort();
 
@@ -136,6 +119,8 @@ async function request(path, data, tag = '', cancel) {
 // The access token is exchanged for an HttpOnly session through a same-origin
 // request. Neither the credential nor any review data goes to browser storage.
 function signIn(message = '') {
+  loader.cancel();
+  live = undefined;
   sessionEpoch++;
   pullViews.clear();
   sequence++;
@@ -230,7 +215,7 @@ function signIn(message = '') {
   });
   root.replaceChildren(h('main', 'signin', h('div', 'signin-box',
     h('div','signin-art',logo(),
-      h('img',{src:'./illustration.svg',width:500,height:340,alt:''}),
+      h('img',{src:new URL('./illustration.svg',import.meta.url),width:500,height:340,alt:''}),
       h('div','signin-story',h('strong','','Pull request reviews'),
         h('p','','Follow independent reviewers, check their evidence and decide what needs a closer look.'))),
     h('div', 'credentials', h('div','signin-tools',logo(),themeControl()),form,
@@ -375,6 +360,7 @@ function chooseScope(org, target) {
 }
 
 function toggleDemo() {
+  loader.cancel();
   drawer?.close();
   navigationState = {};
   sequence++;
@@ -465,8 +451,48 @@ function header(ctx, current) {
         !ctx.demo && refreshButton, search, h('div','session-actions',themeControl()))));
 }
 
-function palette() {
-  if (!document.querySelector('dialog[open]')) searchConsole(context,pages);
+async function palette() {
+  if (document.querySelector('dialog[open]')) return;
+  const epoch=sessionEpoch, path=location.hash, sample=Boolean(demo);
+  const current=()=>epoch===sessionEpoch && Boolean(demo)===sample && path===location.hash && !document.querySelector('dialog[open]');
+  let search;
+  try {
+    search=await import('./search.js');
+  } catch {
+    if (current()) toast('Could not load search. Reload the dashboard to try again.');
+    return;
+  }
+  if (current()) search.searchConsole(context,pages);
+}
+
+// Keep navigation usable on slow connections. A transition must remove
+// the previous page's actions before a new route can accept input.
+function transition(name,failed,...children) {
+  live=undefined;
+  const title=pages[name][0];
+  document.title=title+' · Argus';
+  const last=root.querySelector('.workspace > main');
+  const symbol=last?h('span','page-symbol',icon(failed?'warning':name,24)):logo();
+  const main=h('main',{class:'loading page-transition',id:'main',tabindex:-1},symbol,children);
+  if (!last) return root.replaceChildren(main);
+  const next=header(context(),name);
+  if (!failed) next.querySelector('.main-nav [aria-current]')?.removeAttribute('aria-current');
+  root.querySelector('.site-header').replaceWith(next);
+  last.replaceWith(main);
+}
+
+function loadingPage(name) {
+  window.scrollTo(0,0);
+  transition(name,false,h('p',{role:'status'},'Opening '+pages[name][0]+'…'));
+}
+
+function missingPage(name) {
+  transition(name,true,h('h1','','Could not open '+pages[name][0]),
+    h('p',{role:'alert'},'The connection may have dropped or Argus may have been updated. Reload this page to try again.'),
+    button('Reload dashboard',()=>location.reload(),'refresh','primary'),
+    demo && !standalone && !root.querySelector('.workspace') && button('Exit preview',toggleDemo,'close'),
+    !demo && !root.querySelector('.workspace') && button('Sign out',logout,'logout'));
+  document.getElementById('main').focus();
 }
 
 function render(navigated = false) {
@@ -488,7 +514,10 @@ function render(navigated = false) {
   try { detail = decodeURIComponent(id || ''); } catch { /* Invalid fragment opens the list. */ }
   const showTimes=current==='reviews' && detail && query==='timing=stages';
   if (showTimes && view.timedRun===undefined) view.timedRun=detail;
-  const [title, page] = pages[current];
+  const [title] = pages[current];
+  const page=loader.select(current,navigated);
+  if (!page) return;
+  live=page.live;
   if (ctx.demo && !ctx.scope) ctx.example = exampleFor(current,detail,query);
   if (ctx.example) demo.exampleID=ctx.example.id;
   document.title = (demo ? 'Sample · ' : '') + (view.inbox?'Findings':title) + ' · Argus';
@@ -496,10 +525,10 @@ function render(navigated = false) {
   const firstView = !root.querySelector('main[data-page]');
   const focusKey = focused?.getAttribute('aria-label') || focused?.id;
   const orbit = root.querySelector('.orbit');
-  const content = reserveScene(()=>current === 'reviews' && detail ? reviewDetail(ctx, detail, query) : page(ctx, detail));
+  const content = page.build(ctx,detail,query);
   const main = h('main', {id:'main', 'data-page':current, tabindex: -1},
     ctx.example && exampleGuide(ctx.example),content);
-  const skip = button('Skip to content', () => main.focus(), null, 'skip');
+  const skip = button('Skip to content', () => document.getElementById('main')?.focus(), null, 'skip');
   const workspace = h('div', 'workspace', header(ctx, current),
       demo && h('div', 'banner sample', icon('eye'), 'Sample data · Read-only',
         (current!=='overview' || scope) && button('Examples',()=>chooseScope('','overview'),'overview','quiet'),
@@ -624,7 +653,7 @@ document.addEventListener('visibilitychange', () => {
   else poll();
 });
 setInterval(poll, 15000);
-setInterval(() => { if (!document.hidden && !demo) tickLive(Date.now()); }, 1000);
+setInterval(() => { if (!document.hidden && !demo) live?.tickLive(Date.now()); }, 1000);
 // Fetch only the transient counters in between catalog refreshes. A new
 // stage, pass or run requires a matching coverage and project snapshot.
 async function sampleActivity() {
@@ -657,7 +686,7 @@ async function sampleActivity() {
     }
     if (document.querySelector('dialog[open]') || document.activeElement.matches('input,textarea,select:not(.orbit select)')) {
       pending = true;
-    } else updateActivity();
+    } else live?.updateActivity();
   } catch (err) {
     if (current !== sequence) return;
     if (err.status === 401) signIn('Session expired. Sign in again to continue.');

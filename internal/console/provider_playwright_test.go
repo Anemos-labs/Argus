@@ -175,7 +175,13 @@ func TestBrowserSignInLoop(t *testing.T) {
 				return
 			}
 		default:
-			if r.Method != http.MethodGet || strings.Contains(strings.TrimPrefix(path, "/"), "/") {
+			// The account pages still use direct font and stylesheet URLs.
+			name, versioned := strings.CutPrefix(path, bundle().prefix)
+			if !versioned {
+				name = strings.TrimPrefix(path, "/")
+			}
+			_, asset := bundle().files[name]
+			if r.Method != http.MethodGet || !(asset || path == "/" || path == "/favicon.ico" || path == "/login-handoff.js") {
 				deny(w)
 				return
 			}

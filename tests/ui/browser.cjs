@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const {before, after} = require('node:test');
 const path = require('node:path');
+const {readFileSync} = require('node:fs');
 const {chromium,firefox,webkit} = require('playwright');
 const engine = {chromium,firefox,webkit}[process.env.ARGUS_UI_BROWSER || 'chromium'];
 const axe = require('axe-core');
@@ -10,6 +11,12 @@ const axe = require('axe-core');
 const web = path.resolve(__dirname, '../../internal/console/web');
 const origin = 'http://127.0.0.1:40331';
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; font-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'";
+// Keep the same cascade as the embedded server. The accessibility audit
+// otherwise tries to inline imported sheets, which the console disallows.
+const styles=readFileSync(path.join(web,'console.css'),'utf8').trim().split(/\r?\n/).map(line=>{
+  const [,file]=line.match(/^@import "\.\/([a-z.-]+\.css)";$/);
+  return readFileSync(path.join(web,file),'utf8')+'\n';
+}).join('');
 const role = (page, name) => page.getByRole('button', {name, exact:true});
 const link = (page, name) => page.getByRole('link', {name, exact:true});
 const heading = (page, name) => page.getByRole('heading', {name, exact:true});
@@ -81,7 +88,8 @@ async function session(t, {state = fixture(), signedIn = true, respond, respondS
       errors.push('Unexpected asset');
       return route.abort();
     }
-    return route.fulfill({path:path.join(web, file),headers:{'Content-Security-Policy':csp}});
+    const data=file==='console.css'?{contentType:'text/css',body:styles}:{path:path.join(web,file)};
+    return route.fulfill({...data,headers:{'Content-Security-Policy':csp}});
   });
   // A cold browser process can take longer on a busy shared runner. Keep
   // the shorter interaction timeout for controls once the shell is ready.

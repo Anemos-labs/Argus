@@ -2,7 +2,8 @@ import {h, icon, anchor, button, modal, muted, capitalize} from './ui.js';
 import {blocked, editProject, runDialog} from './projects.js';
 import {checkLabel} from './revision.js';
 import {matchesRepo, pullReference} from './pullpicker.js';
-import {findingShortcuts, inboxPath} from './findinginbox.js';
+import {findingShortcuts} from './findinginbox.js';
+import {inboxPath} from './reviewfilters.js';
 
 function report(run) {
   const check=run.status==='completed' && checkLabel(run);
