@@ -190,9 +190,16 @@ func (a *recorder) RoundTrip(r *http.Request) (*http.Response, error) {
 		a.reviews = append(a.reviews, rv)
 		send(github.Comment{ID: 28})
 	case "POST /check-runs":
-		var start map[string]string
-		if json.Unmarshal(body, &start) != nil || len(start) != 3 || start["head_sha"] != a.head || start["name"] != github.CheckName ||
-			start["status"] != "in_progress" || a.started != 0 {
+		var start struct {
+			Name, Status string
+			Head         string `json:"head_sha"`
+			Output       struct{ Title, Summary string }
+		}
+		d := json.NewDecoder(bytes.NewReader(body))
+		d.DisallowUnknownFields()
+		if d.Decode(&start) != nil || start.Head != a.head || start.Name != github.CheckName ||
+			start.Status != "in_progress" || a.started != 0 || start.Output.Title != "Preparing the review" ||
+			start.Output.Summary != "Argus is fetching this revision and checking the commits. Follow the run under Live activity in Argus." {
 			return reject("check did not start exactly once on the approved head")
 		}
 		a.started++
@@ -202,7 +209,9 @@ func (a *recorder) RoundTrip(r *http.Request) (*http.Response, error) {
 			Status, Conclusion string
 			Output             map[string]string
 		}
-		if json.Unmarshal(body, &finish) != nil || a.started != 1 || a.finished != 0 || finish.Status != "completed" ||
+		d := json.NewDecoder(bytes.NewReader(body))
+		d.DisallowUnknownFields()
+		if d.Decode(&finish) != nil || a.started != 1 || a.finished != 0 || finish.Status != "completed" ||
 			len(finish.Output) != 2 || finish.Output["summary"] == "" || finish.Output["title"] == "" {
 			return reject("malformed or repeated check completion")
 		}

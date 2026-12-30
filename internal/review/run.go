@@ -205,22 +205,25 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	var report *Report
 	var check, metadata *github.Client
 	var checkID int64
+	stage := rn.stage
+	var stopUpdates func()
 	defer func() {
 		if checkID == 0 {
 			return
 		}
+		rn.stage("finalize")
 		if out.Status == "completed" {
 			out.DiscussionGate = verifyDiscussions(ctx, metadata, j.Repo, j.Number, out, rn.Cfg.GitHubReports)
 		}
 		finishCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer stop()
-		conclusion, summary := gateResult(rn.Cfg.Gate, out)
-		if check.FinishCheck(finishCtx, j.Repo, checkID, conclusion, summary) != nil {
+		reason, summary := gateDecision(rn.Cfg.Gate, out)
+		if check.FinishCheck(finishCtx, j.Repo, checkID, reason, summary) != nil {
 			out.Status = "failed"
 			out.Message = "GitHub could not finalize the required check. Review the current revision again."
 			return
 		}
-		out.GateConclusion = conclusion
+		out.GateConclusion = reason.Conclusion()
 		if notice := policyNotice(rn.Cfg.Gate); out.Status == "completed" && notice != "" {
 			out.Message = strings.TrimSpace(notice + " " + out.Message)
 		}
@@ -315,6 +318,10 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 			if err != nil || checkID == 0 {
 				return fail("Could not start the required check. Verify Checks write permission.")
 			}
+			stage, stopUpdates = rn.withCheckProgress(ctx, func(request context.Context, stage string) error {
+				return check.UpdateCheck(request, j.Repo, checkID, stage)
+			})
+			defer stopUpdates()
 		}
 		if !out.Restricted {
 			gh, err = rn.App.ClientFor(ctx, j.Installation, j.Repo)
@@ -347,7 +354,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if err != nil {
 		return fail("The checkout could not be verified. The branch may have moved.")
 	}
-	rn.stage("map")
+	stage("map")
 	progress("Mapping dependencies against verified Git objects.")
 	// Only default-branch objects can establish memory evidence. Project access
 	// is bound to stable installation and repository IDs as well as full name.
@@ -404,7 +411,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		}
 		return finish("completed", "Default branch indexed.")
 	}
-	rn.stage("inventory")
+	stage("inventory")
 	progress("Preparing changed files and checking project requirements.")
 	var history *editHistory
 	var observe func(changes.Position, string, [2]int)
@@ -426,6 +433,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		return finish("partial", "Git returned incomplete change evidence. Check for unsupported paths, symlinks or oversized source. No model work started.")
 	}
 	run := *rn
+	// Observe only preparation and pass activity. Publication always
+	// rechecks the original runner's current policy.
+	run.Stage = stage
 	if run.Cfg.DiscussionContext {
 		if repo.Private != run.Cfg.ReportPrivate || rn.PolicyCurrent == nil || !rn.PolicyCurrent() {
 			return finish("skipped", "Review settings or visibility changed. Refresh the project before reviewing this revision.")
@@ -472,6 +482,9 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	}
 	if report == nil {
 		return finish("partial", out.Coverage.description())
+	}
+	if stopUpdates != nil {
+		stopUpdates()
 	}
 	rn.stage("verify")
 	items, withheld := report.actionable()

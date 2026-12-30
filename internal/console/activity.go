@@ -26,6 +26,7 @@ type runView struct {
 
 type liveActivity struct {
 	Stage        string            `json:"stage"`
+	StageTimes   []stageTime       `json:"stageTimes,omitempty"`
 	Since        time.Time         `json:"since"`
 	LastEvent    time.Time         `json:"lastEvent,omitzero"`
 	Events       int               `json:"events"`
@@ -93,13 +94,14 @@ func newRunActivity(ctx context.Context, cfg review.Config, pr bool, start time.
 	default:
 		groups = append(groups, liveGroup{Label: "Astra 6.3", Expected: roster})
 	}
-	return &runActivity{team: roster, parallel: parallel, view: liveActivity{Stage: "access", Since: start, Deadline: deadline, Groups: groups}}
+	return &runActivity{team: roster, parallel: parallel, view: liveActivity{
+		Stage: "access", Since: start, Deadline: deadline, Groups: groups,
+		StageTimes: []stageTime{{Stage: "access", Visits: 1}},
+	}}
 }
 
 func (a *runActivity) stage(stage string) {
-	switch stage {
-	case "access", "fetch", "map", "inventory", "search", "review", "synthesis", "verify", "publish":
-	default:
+	if !knownStage(stage) {
 		return
 	}
 	a.mu.Lock()
@@ -127,7 +129,7 @@ func (a *runActivity) stage(stage string) {
 	} else if stage == v.Stage {
 		return
 	}
-	v.Stage, v.Since = stage, time.Now().UTC()
+	v.changeStage(stage, time.Now().UTC())
 }
 
 func (a *runActivity) observe(event harness.Activity) {
@@ -188,6 +190,7 @@ func (a *runActivity) snapshot() *liveActivity {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	v := a.view
+	v.StageTimes = slices.Clone(v.StageTimes)
 	v.Groups = slices.Clone(v.Groups)
 	v.Targets = slices.Clone(v.Targets)
 	// Each process can independently reach the reporting ceiling.

@@ -284,3 +284,43 @@
   .pool-status progress {flex:1 0 100%;order:3}
 }
 .first-copy .disabled-control .explanation {top:auto;bottom:calc(100% + 6px);left:0;right:auto}
+
+/* Active wall time. A bar shows a share of the time already spent. */
+.stage-times {min-width:0;font-size:13px;font-variant-numeric:tabular-nums}
+.live-job .stage-times {border-top:1px solid var(--border);padding-top:10px}
+.stage-times.panel {padding:10px var(--pad)}
+.stage-toggle {width:100%;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;
+  gap:12px;text-align:left;min-height:34px;color:var(--soft)}
+.stage-toggle>span:first-child {display:flex;align-items:center;gap:9px;font-size:14px;font-weight:550}
+.stage-summary {color:var(--muted);font-size:12.5px}
+.stage-toggle:hover,.stage-toggle:focus-visible {color:var(--gold)}
+.stage-toggle[aria-expanded=true]>.icon {transform:rotate(180deg)}
+.stage-body {padding:6px 0 7px}
+.stage-chart {margin:0 0 12px;padding:10px 14px;border-radius:9px;background:var(--canvas);color:var(--soft)}
+.stage-row {display:grid;grid-template-columns:minmax(185px,33%) 1fr;align-items:center;gap:16px;min-height:32px}
+.stage-row :is(dt,dd) {display:flex;align-items:center;gap:8px;margin:0}
+.stage-row dt {flex-wrap:wrap;row-gap:3px}
+.stage-row dd {min-width:0;gap:12px}
+.stage-row strong {font-weight:560;min-width:74px;text-align:right;white-space:nowrap}
+.stage-row svg {flex:1;min-width:0;height:6px;border-radius:4px;background:var(--border);fill:var(--muted)}
+.stage-row.longest {color:var(--gold)}
+.stage-row.longest svg {fill:currentColor}
+.stage-visits,.stage-now {font-size:12px;color:var(--muted)}
+.stage-now {font-weight:600;color:var(--blue)}
+.stage-body p {line-height:1.55;color:var(--soft);font-size:13px}
+.stage-body p+p {margin-top:4px;color:var(--muted);font-size:12px}
+@media (max-width:700px) {
+  .stage-toggle {grid-template-columns:1fr auto;gap:3px 8px;padding:4px 0}
+  .stage-toggle>.icon {grid-column:2;grid-row:1}
+  .stage-summary {grid-row:2;grid-column:1/-1;line-height:1.5}
+}
+@media (max-width:550px) {
+  .stage-chart {padding:10px 12px}
+  .stage-row {position:relative;display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:7px 0}
+  .stage-row dt {padding-right:70px}
+  .stage-row strong {position:absolute;right:0;top:7px;min-width:0}
+}
+@media (forced-colors:active) {
+  .stage-row svg {fill:CanvasText}
+  .stage-row.longest {color:LinkText}
+}

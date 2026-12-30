@@ -30,7 +30,7 @@ func (c *Client) StartCheck(ctx context.Context, repo, sha string) (int64, error
 			ID int64 `json:"id"`
 		} `json:"app"`
 	}
-	in := map[string]string{"name": CheckName, "head_sha": sha, "status": "in_progress"}
+	in := map[string]any{"name": CheckName, "head_sha": sha, "status": "in_progress", "output": checkStages["fetch"]}
 	if err := c.request(ctx, repo, checks, http.MethodPost, "/check-runs", in, &response); err != nil {
 		return 0, err
 	}
@@ -50,31 +50,19 @@ var (
 // FinishCheck takes a short, service-authored status or count. Never supply
 // source text, model output, API responses or diagnostic logs. Check summaries
 // support Markdown, so fall back to a fixed message for rich or long input.
-func (c *Client) FinishCheck(ctx context.Context, repo string, id int64, conclusion, summary string) error {
-	if id <= 0 {
-		return errInput
-	}
-	var title string
-	switch conclusion {
-	case "success":
-		title = "Argus review passed"
-	case "failure":
-		title = "Argus review failed"
-	case "cancelled":
-		title = "Argus review canceled"
-	case "action_required":
-		title = "Argus review needs attention"
-	default:
+func (c *Client) FinishCheck(ctx context.Context, repo string, id int64, reason CheckReason, summary string) error {
+	result, ok := checkResult[reason]
+	if id <= 0 || !ok {
 		return errInput
 	}
 	summary = strings.TrimSpace(summary)
 	if !plainSummary.MatchString(summary) || opaqueValue.MatchString(summary) {
-		summary = title + "."
+		summary = result.title + "."
 	}
 	in := map[string]any{
 		"status":     "completed",
-		"conclusion": conclusion,
-		"output":     map[string]string{"title": title, "summary": summary},
+		"conclusion": result.conclusion,
+		"output":     checkOutput{result.title, summary},
 	}
 	return c.request(ctx, repo, checks, http.MethodPatch, fmt.Sprintf("/check-runs/%d", id), in, nil)
 }

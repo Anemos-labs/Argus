@@ -13,6 +13,7 @@ import {projectNoteButton} from './knowledge.js';
 import {reviewSafety, replacementReport, pendingSupply, finishedWithGaps, coverageOmissions, checkLabel} from './revision.js';
 import {latestReviews, queueNavigation} from './triage.js';
 import {queueTime, replacementPasses, runProgress} from './live.js';
+import {stageBreakdown} from './stagetimes.js';
 import {resultSearch} from './pullpicker.js';
 import {measuredTokens, reportedCost, dollars, observedCost} from './usage.js';
 import {attemptsButton} from './prusage.js';
@@ -893,8 +894,9 @@ export function reviewDetail(ctx, id, query) {
     findings:findingList, concerns, rules, safety, gate, check, shortfall, canRerun, timing,
     omissions,sources,coverage:run.coverage?.parallel && coverage, details:disclosure || details
   },ctx.view);
-  const sections = !outcome ? [coverage,omissions,gate,delivery,message,sources,details,check,safety,rules,usage,findingList] :
-    [outcome,message,delivery,concerns,findingList,rules,gate,safety,check,coverage,omissions,sources,disclosure || [details,usage]];
+  const stages=!active && stageBreakdown(ctx,run);
+  const sections = !outcome ? [coverage,omissions,gate,delivery,message,stages,sources,details,check,safety,rules,usage,findingList] :
+    [outcome,stages,message,delivery,concerns,findingList,rules,gate,safety,check,coverage,omissions,sources,disclosure || [details,usage]];
   return [
     back,
     heading(run.repo + ' ' + runName(run), h('span', 'inline', runBadge(run), pullLabel(run,latest), 'Requested ' + date(run.createdAt)),

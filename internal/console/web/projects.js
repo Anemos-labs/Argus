@@ -691,7 +691,7 @@ function mergeCheck(project) {
     effect,strict,
     h('div','stack',
       h('p',{class:'policy-help',id:'gate-setup'},
-        'An enabled check sends a status separately from PR comments. To block merges, grant the App ',
+        'The check shows progress and the outcome separately from PR comments. To block merges, grant the App ',
         h('strong','','Checks write'),' permission and require ',h('strong','','Argus / review'),
         ' in GitHub branch rules. Argus cannot change those rules.')),
     h('details','',

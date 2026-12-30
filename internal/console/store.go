@@ -116,6 +116,7 @@ type Run struct {
 	CreatedAt         time.Time         `json:"createdAt"`
 	StartedAt         *time.Time        `json:"startedAt"`
 	FinishedAt        *time.Time        `json:"finishedAt"`
+	StageTimes        []stageTime       `json:"stageTimes,omitempty"`
 	Depth             string            `json:"depth"`
 	Team              int               `json:"team"`
 	review.Outcome
@@ -239,6 +240,11 @@ func load(dir string) (catalog, error) {
 			return catalog{}, errors.New("invalid review history")
 		}
 		ids[r.ID] = true
+		// Read timing history before enabling it on disk. Older catalogs
+		// have no timings, and a bad interval must not hide a verdict.
+		if !validStageTimes(r.StageTimes, r.StartedAt, r.FinishedAt) {
+			r.StageTimes = nil
+		}
 		if r.FinishedAt == nil {
 			now := time.Now().UTC()
 			r.FinishedAt = &now

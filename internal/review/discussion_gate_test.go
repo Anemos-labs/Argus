@@ -119,3 +119,31 @@ func TestRequiredDiscussionGate(t *testing.T) {
 		})
 	}
 }
+
+func TestPublicCheckReasonTracksTheFirstUnmetRequirement(t *testing.T) {
+	out := Outcome{Status: "completed", Restricted: true, DiscussionGate: &DiscussionGate{}, Unresolved: 10}
+	expect := func(mode string, want github.CheckReason, conclusion string) {
+		t.Helper()
+		reason, summary := gateDecision(mode, out)
+		if reason != want || reason.Conclusion() != conclusion || summary == "" {
+			t.Fatalf("%s: reason %d, conclusion %q (want %d, %q)", mode, reason, reason.Conclusion(), want, conclusion)
+		}
+	}
+	expect("all", github.CheckPassed, "success")
+	expect("all-strict", github.CheckStrict, "action_required")
+	out.DiscussionGate.Total, out.DiscussionGate.MissingReasons = 1, 1
+	expect("all", github.CheckDiscussions, "action_required")
+	expect("all-strict", github.CheckStrict, "action_required")
+	out.DiscussionGate.Unavailable = true
+	expect("all", github.CheckDiscussionAccess, "action_required")
+	out.Findings = []Summary{{Severity: "medium"}}
+	expect("all", github.CheckFinding, "failure")
+	expect("high", github.CheckDiscussionAccess, "action_required")
+	expect("off", github.CheckPolicy, "action_required")
+	out.Status = "partial"
+	expect("all", github.CheckIncomplete, "action_required")
+	out.Status = "failed"
+	expect("all", github.CheckInterrupted, "action_required")
+	out.Status = "canceled"
+	expect("all", github.CheckCanceled, "cancelled")
+}

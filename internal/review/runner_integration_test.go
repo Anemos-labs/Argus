@@ -447,11 +447,15 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.reviews = append(a.reviews, review)
 		respond(map[string]int{"id": 78})
 	case "POST /check-runs":
-		var start map[string]string
-		if json.Unmarshal(b, &start) != nil || start["name"] != github.CheckName || start["status"] != "in_progress" || a.checkHead != "" {
+		var start struct {
+			Name, Status string
+			Head         string `json:"head_sha"`
+			Output       struct{ Title, Summary string }
+		}
+		if json.Unmarshal(b, &start) != nil || start.Name != github.CheckName || start.Status != "in_progress" || a.checkHead != "" || start.Output.Title != "Preparing the review" {
 			a.t.Error("invalid check start")
 		}
-		a.checkHead = start["head_sha"]
+		a.checkHead = start.Head
 		respond(map[string]any{"id": 79, "name": github.CheckName, "head_sha": a.checkHead, "app": map[string]int{"id": 3}})
 	case "PATCH /check-runs/79":
 		var finish struct{ Status, Conclusion string }

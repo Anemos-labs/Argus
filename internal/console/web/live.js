@@ -1,12 +1,13 @@
 import {h, icon, anchor, badge, date, duration, fmt} from './ui.js';
 import {activityScene} from './constellation.js';
+import {stageNames as stages,stageBreakdown,tickStageTimes} from './stagetimes.js';
 
-const stages = {
-  access:'Checking access', fetch:'Fetching revisions', map:'Mapping code',
-  inventory:'Planning review', search:'Selecting context', review:'Reviewing changes', synthesis:'Checking responses',
-  verify:'Verifying results', publish:'Publishing results'
-};
 const preparing = stage => ['access','fetch','map','inventory'].includes(stage);
+const finishing={
+  verify:'Checking the revision and review settings again before publishing.',
+  publish:'Sending results to GitHub.',
+  finalize:'Updating the GitHub check. A completed review can still need action.'
+};
 const count = value => Number.isSafeInteger(value) && value >= 0;
 // A replacement retires one scheduled pass. Its replacement work is
 // already in planned. Older runs have splits but no deletionRetries.
@@ -54,6 +55,7 @@ function clockText(at, kind, now) {
 
 // Only clocks advance between snapshots. All progress comes from the runner.
 export function tickLive(nowMs, root=document) {
+  tickStageTimes(nowMs,root);
   for (const el of root.querySelectorAll('[data-live-at]')) {
     const next = clockText(Number(el.dataset.liveAt), el.dataset.liveClock, nowMs);
     if (el.textContent !== next) el.textContent = next;
@@ -193,6 +195,13 @@ function job(ctx, run, detail, first, current) {
   const searching=live.stage==='search';
   const tally = groupTally(groups,parallel);
   const stage = queued ? 'Queued' : Object.hasOwn(stages,live.stage) ? stages[live.stage] : 'In progress';
+  const closing=Object.hasOwn(finishing,live.stage) && finishing[live.stage];
+  // At this point the last dispatch group may still be in the snapshot.
+  // Show settled totals instead of labelling old replies as active work.
+  const settled=closing && parallel ? {
+    responses:run.providerTurns,inputTokens:run.inputTokens,outputTokens:run.outputTokens
+  } : live;
+  const repeated=Array.isArray(live.stageTimes) && live.stageTimes.some(row=>row?.stage===live.stage && count(row.visits) && row.visits>1);
   const title = run.repo + (run.number ? ' #' + run.number : ' · Code map');
   const pulse = !ctx.demo && !ctx.failure && !queued;
   const pass = !queued && count(started) && count(planned) && planned > 0 && planned >= started && (parallel || started > 0);
@@ -206,12 +215,12 @@ function job(ctx, run, detail, first, current) {
       !detail && h('a',{class:'live-link',href:'#/'+path(run),'aria-label':'Open live run for '+title},
         icon(run.number ? 'reviews' : 'map',16),h('bdi','',title),icon('right',14)),
       h('strong','live-stage',h('span',{class:pulse ? 'live-dot pulsing' : 'live-dot','aria-hidden':'true'}),stage),
-      pass && !singlePass && h('span','live-pass',(parallel ? 'Passes started ' : 'Pass ')+ratio(started,planned)),
-      parallel && !singlePass && count(batch) && batch > 0 && h('span','live-wave',
+      !closing && pass && !singlePass && h('span','live-pass',(parallel ? 'Passes started ' : 'Pass ')+ratio(started,planned)),
+      !closing && parallel && !singlePass && count(batch) && batch > 0 && h('span','live-wave',
         fmt(batch)+(batch===1 ? ' pass' : ' passes')+' scheduled in this wave'),
       h('div','live-times',
         waited && h('span','','Waited ',waited),
-        since && h('span','','Stage ',since),
+        since && h('span','',repeated?'This round ':'Stage ',since),
         elapsed && h('span','',queued ? 'Waiting ' : 'Elapsed ',elapsed),
         deadline && h('span','','Deadline · ',deadline)));
   const scene = first && !queued && !ctx.demo && !ctx.failure && activityScene(run);
@@ -259,7 +268,8 @@ function job(ctx, run, detail, first, current) {
       fmt(splits)+(splits===1?' incomplete pass was':' incomplete passes were')+
       ' split into smaller groups. Each still requires independent checks.'),
     parallel && deletionLabel && h('p','live-hint',deletionLabel+'. Each inconclusive single-file deletion gets at most one more review.'),
-    ...(summary ? [summary] : breakdown)];
+    ...(closing ? [h('p','live-hint',closing),stats(run,settled,[],detail,false,false)] : summary ? [summary] : breakdown),
+    detail && !queued && stageBreakdown(ctx,run)];
   // Moving the canvas to a detached replacement row releases pointer capture
   // during a drag. Leave it mounted and change just the surrounding controls.
   if (current && scene && scene.parentNode === wrapper && wrapper.parentNode === current) {
