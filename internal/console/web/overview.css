@@ -217,6 +217,7 @@
   .live-line {gap:8px 12px}
   .live-link {flex-basis:100%}
   .live-times {flex-basis:100%;margin-left:0}
+  .live-link+.live-stage+.live-times {flex-basis:auto;margin-left:auto}
   .live-stats {grid-template-columns:repeat(auto-fit,minmax(min(110px,100%),1fr));gap:12px}
   .live-metric dd {font-size:15px}
   .live-group {padding:8px 10px}

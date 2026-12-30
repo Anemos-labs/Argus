@@ -1,5 +1,6 @@
 import {h, icon, iconButton, anchor, badge, select, relative} from './ui.js';
 import {pendingSupply, finishedWithGaps} from './revision.js';
+import {discussionStatus} from './outcome.js';
 
 const baseFilters = [
   ['all','All'], ['supply','Verification'], ['rules','Rules'], ['checks','Merge checks'],
@@ -48,7 +49,7 @@ export function latestReviews(ctx) {
   return [...latest.values()];
 }
 
-function discussionReasons(report) {
+function discussionReasons(report,includeResolved=true) {
   const reasons = [];
   const add = (label,tone,action) => reasons.push({key:'discussions',label,tone,action});
   if (report?.failed || report?.threadFailure) {
@@ -65,10 +66,25 @@ function discussionReasons(report) {
     const outdated = threads.filter(t => t.outdated).length;
     const open = threads.length - resolved;
     const counts = [open && fmt(open)+' open',resolved && fmt(resolved)+' resolved',outdated && fmt(outdated)+' outdated'];
-    add('Discussions · '+counts.filter(Boolean).join(' · '),open ? 'blue' : 'neutral',
+    if (open || includeResolved || reasons.length) add('Last sync · '+counts.filter(Boolean).join(' · '),open ? 'blue' : 'neutral',
       'Check GitHub for replies and changes since the last sync.');
   }
   return reasons;
+}
+
+// The merge check covers the entire PR. A later sync only covers the
+// discussions linked to this report and cannot clear a check requirement.
+function discussionRequirement(gate) {
+  if (!gate) return null;
+  const {blocked,unavailable}=discussionStatus(gate);
+  if (!blocked) return null;
+  if (unavailable) return {label:'Threads unverified',action:'Check GitHub access and report delivery, then rerun the review.'};
+  const {open,missingReasons:n}=gate;
+  const counts=[open && fmt(open)+' open',n && fmt(n)+(n===1?' missing reason':' missing reasons')];
+  let action='Resolve open threads across all revisions, then rerun the review.';
+  if (n && open) action='Reply with a reason, resolve open threads and rerun the review.';
+  else if (n) action='Reply with a reason in each affected thread, then rerun the review.';
+  return {label:'At check · '+counts.filter(Boolean).join(' · '),action};
 }
 
 // Only fixed labels and counts enter the queue. Details such as filenames,
@@ -82,10 +98,22 @@ function classify({run,requested,previous,unknown}) {
   const rules = run.policyFailures?.length;
   if (rules) add('rules',fmt(rules) + (rules === 1 ? ' unmet rule' : ' unmet rules'),'orange',
     'Inspect the project rules and the changes they require.');
-  if (run.gateConclusion === 'failure') add('checks','Check failed','red',
-    'Review the failed check and confirm the branch rules.');
-  if (run.gateConclusion === 'action_required') add('checks','Action required','amber',
-    'Inspect the check and resolve the reported issue.');
+  const safeguard=reasons[0]?.action;
+  if (run.gateConclusion === 'failure') add('checks','Check failed','red',safeguard ||
+    (run.findings?.length ? 'Check the confirmed findings against this commit.' :
+      'Review the failed check and confirm the branch rules.'));
+  const requirement=discussionRequirement(run.discussionGate);
+  if (run.gateConclusion === 'action_required') {
+    let label='Action required';
+    let action=safeguard || requirement?.action;
+    if (run.status==='partial') action='Check coverage before retrying this revision.';
+    else if (run.status==='failed') action='Check the run error before retrying.';
+    else if (!action && run.status==='completed' && Number.isSafeInteger(run.unresolved) && run.unresolved>0) {
+      label+=' · '+fmt(run.unresolved)+' unconfirmed';
+      action='Resolving discussions alone cannot clear this check. Inspect the unconfirmed concerns.';
+    }
+    add('checks',label,'amber',action || 'Inspect the check and resolve the reported issue.');
+  }
   // Same outcome set as the Reviews page's "Latest check issues" filter.
   const attention = reasons.length > 0;
   const critical = run.findings?.filter(f => f.severity === 'critical').length || 0;
@@ -102,8 +130,9 @@ function classify({run,requested,previous,unknown}) {
     'Confirm whether the revision needs another check.');
   if (active) add('active',run.status === 'running' ? 'Running' : 'Queued','blue',
     'Wait for this run to finish before acting on its results.');
-  reasons.push(...discussionReasons(run.githubReport));
   if (unknown) add('unknown','PR status unknown','neutral','Check the PR status and latest commit on GitHub.');
+  if (requirement) add('discussions',requirement.label,'amber',requirement.action);
+  reasons.push(...discussionReasons(run.githubReport,reasons.length>0));
   if (previous && !reasons.length) add('latest','Latest review completed','neutral',
     'This review recorded no inline discussions. Check the earlier review below.');
   const priority = active ? 4 : critical ? 0 : attention ? 1 : high ? 2 : 3;
@@ -214,12 +243,22 @@ export function safeguardsOverview(ctx,latest = latestReviews(ctx)) {
   const attention = rows.filter(item => item.attention).length;
   const link = attention > 0 && anchor('reviews?focus=attention',fmt(attention) +
     (attention === 1 ? ' PR needs' : ' PRs need') + ' a merge check or safeguard review','text-link');
+  const explanation = h('p',{id:'triage-scope',class:'triage-scope',hidden:!view.help},
+    'Latest review per PR across all dates. Categories overlap. ',
+    tracked ? 'Find merged and closed PRs and earlier revisions in review history.' :
+      'Check GitHub for current PR status and branch rules.',
+    showDiscussions && ' “At check” covers all revisions. “Last sync” covers the linked discussions in one report.');
+  const help = iconButton('info','How the review queue works',()=>{
+    view.help=!view.help;
+    explanation.hidden=!view.help;
+    help.setAttribute('aria-expanded',String(view.help));
+  });
+  help.setAttribute('aria-expanded',String(Boolean(view.help)));
+  help.setAttribute('aria-controls',explanation.id);
+  const unknown = h('p','triage-scope','Unknown means Argus could not confirm the PR status or latest commit on GitHub.');
   section.append(
-    h('div','panel-top',h('div','inline',title,showing),h('div','queue-tools',project,sort)),
-    h('p','triage-scope',tracked ? 'One review per PR. History includes merged and closed PRs and earlier revisions.' :
-      'Most recent run per PR across all dates. Categories can overlap. Check GitHub for current PR status and branch rules.',
-      latest.some(item => item.unknown) && ' Unknown means Argus could not confirm the PR status or latest commit on GitHub.',
-      showDiscussions && ' GitHub discussion status reflects the last sync. Merge checks and private ratings are separate.'),
+    h('div','panel-top',h('div','inline',title,showing,help),h('div','queue-tools',project,sort)),
+    explanation,unknown,
     h('div',{role:'group','aria-label':'Filter review queue',class:'triage-filters'},controls),
     list,empty,h('div','triage-footer',link,h('div','triage-pager',info,previous,next)));
 
@@ -229,6 +268,7 @@ export function safeguardsOverview(ctx,latest = latestReviews(ctx)) {
     showing.textContent = fmt(scoped.length)+' of '+fmt(total)+(total===1?' PR':' PRs');
     if (link) link.hidden=Boolean(view.project);
     const matches = ordered(scoped,view);
+    unknown.hidden=!matches.some(row=>row.reasons.some(reason=>reason.key==='unknown'));
     controls.forEach((control,i) => {
       const key = filters[i][0];
       const n = key==='all' ? scoped.length : scoped.filter(row=>

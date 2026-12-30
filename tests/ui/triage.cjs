@@ -43,7 +43,14 @@ test('review queue separates overlapping outcomes and links the exact retained r
   const {page,calls} = await session(t,{state:history()});
   const panel = queue(page);
   await panel.getByText('7 of 8 PRs').waitFor();
+  const help=role(panel,'How the review queue works');
+  assert.equal(await help.getAttribute('aria-expanded'),'false');
+  await help.focus();
+  await page.keyboard.press('Space');
+  assert.equal(await help.getAttribute('aria-expanded'),'true');
   await panel.getByText(/across all dates.*overlap.*current PR status/).waitFor();
+  await help.click();
+  await panel.getByText(/across all dates.*overlap/).waitFor({state:'hidden'});
   const counts = {all:7,supply:2,rules:1,checks:2,high:2,incomplete:1,active:2};
   for (const [key,n] of Object.entries(counts)) {
     assert.equal(await filter(page,key).locator('span').textContent(),String(n));
@@ -98,17 +105,55 @@ test('GitHub discussions distinguish delivery and last sync from merge checks an
   await panel.getByText('4 of 5 PRs').waitFor();
   await filter(page,'discussions').click();
   assert.deepEqual(await ids(page),['synced','unsynced','unknown','partial-delivery']);
-  await reports(page).first().getByText('Discussions · 1 open · 1 resolved · 1 outdated').waitFor();
+  await reports(page).first().getByText('Last sync · 1 open · 1 resolved · 1 outdated').waitFor();
   await reports(page).nth(1).getByText('Discussions unsynced').waitFor();
   assert.doesNotMatch(await reports(page).nth(1).innerText(),/open|resolved/i);
   await panel.getByText('GitHub delivery unconfirmed').waitFor();
   await panel.getByText('Some discussions unconfirmed').waitFor();
-  await panel.getByText('Discussions · 1 resolved',{exact:true}).waitFor();
+  await panel.getByText('Last sync · 1 resolved',{exact:true}).waitFor();
   await link(panel,'1 PR needs a merge check or safeguard review').waitFor();
   assert.ok(!(await panel.innerHTML()).includes(raw));
   await filter(page,'checks').click();
   assert.deepEqual(await ids(page),['synced']);
   await panel.getByText('Check failed').waitFor();
+  assert.deepEqual(calls,[]);
+});
+
+test('queue separates PR-wide requirements at check time from the last sync of this report',async t=>{
+  const state=fixture();
+  const syncedAt=new Date().toISOString();
+  const resolved={syncedAt,threads:[{index:0,resolved:true}]};
+  const blocked={gateConclusion:'action_required'};
+  const clean={total:1,open:0,missingReasons:0};
+  state.runs=[
+    run('done',20,1,{gateConclusion:'success',githubReport:resolved,discussionGate:clean}),
+    run('reason',21,2,{...blocked,discussionGate:{...clean,missingReasons:1},githubReport:resolved}),
+    run('open',22,3,{...blocked,discussionGate:{total:3,open:2,missingReasons:1}}),
+    run('invalid',23,4,{...blocked,discussionGate:{...clean,open:2}}),
+    run('strict',24,5,{...blocked,discussionGate:clean,unresolved:10,unconfirmed:[{path:raw}]}),
+    run('advisory',25,6,{gateConclusion:'success',discussionGate:clean,unresolved:10})
+  ];
+  const {page,calls}=await session(t,{state,width:320});
+  const panel=queue(page);
+  await reports(page).first().waitFor();
+  assert.deepEqual(await ids(page),['reason','open','invalid','strict']);
+  assert.equal(await filter(page,'discussions').locator('span').textContent(),'3');
+  const first=await reports(page).first().innerText();
+  assert.match(first,/At check · 1 missing reason/);
+  assert.match(first,/Last sync · 1 resolved/);
+  assert.match(first,/Reply.*reason.*rerun/i);
+  assert.match(await reports(page).nth(1).innerText(),/At check · 2 open · 1 missing reason/);
+  assert.match(await reports(page).nth(2).innerText(),/Threads unverified/);
+  assert.match(await reports(page).nth(3).innerText(),/10 unconfirmed.*\n.*Resolving discussions alone/);
+  assert.doesNotMatch(await panel.innerHTML(),new RegExp(raw));
+  await filter(page,'discussions').click();
+  assert.deepEqual(await ids(page),['reason','open','invalid']);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await reports(page).first().click();
+  await page.getByRole('region',{name:'PR discussion requirements'}).getByText(/1 missing a valid reason/).waitFor();
+  await link(page,'Next PR').click();
+  await heading(page,'Lyra/merchant #22').waitFor();
   assert.deepEqual(calls,[]);
 });
 
@@ -171,7 +216,7 @@ test('clean and counts-only reruns keep earlier open or unsynced discussions on 
   const prior = reports(page).nth(1);
   await prior.getByText('Earlier discussions').waitFor();
   await prior.getByText('dddddddd').waitFor();
-  await prior.getByText('Discussions · 1 open · 1 resolved · 1 outdated').waitFor();
+  await prior.getByText('Last sync · 1 open · 1 resolved · 1 outdated').waitFor();
   await reports(page).last().getByText('Discussions unsynced').waitFor();
   earlier.githubReport.threads[0].resolved=true;
   await role(page,'Refresh state').click();
@@ -332,7 +377,11 @@ test('sample queue uses sample reports only and never submits an action', async 
   await reports(page).first().waitFor();
   assert.ok((await ids(page)).every(id=>id.startsWith('run-')));
   assert.ok(!(await queue(page).innerText()).includes('Atlas'));
+  await filter(page,'discussions').click();
+  assert.deepEqual(await ids(page),['run-9']);
+  await queue(page).getByText('At check · 1 missing reason').waitFor();
   await reports(page).first().click();
+  await page.getByRole('region',{name:'PR discussion requirements'}).getByText(/0 open · 1 missing a valid reason/).waitFor();
   await heading(page,'Run details').waitFor();
   assert.equal(await role(page,'Run again').count(),0);
   await role(page,'Exit preview').click();
