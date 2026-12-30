@@ -57,6 +57,7 @@ function indexReport(report) {
     row.missed=c.lines.missed+c.blocks.missed>0;
   }
   const comparison=indexComparison(report,files);
+  indexTests(report.testPlan,files);
   const all=[...files.values()];
   for (const f of all) {
     const route=f.source?.testRoute;
@@ -87,7 +88,11 @@ function indexReport(report) {
     group('loops','Import loops',all.filter(f=>f.checks.some(c=>c.kind==='import_cycle')));
     group('copies','Identical files',all.filter(f=>f.checks.some(c=>c.kind==='identical_files')));
   } else {
-    group('tests','Tests to try',report.tests.map(i=>files.get(i.path)));
+    const first=report.testPlan?.first.map(p=>files.get(p.path)) || [];
+    const more=report.tests.map(i=>files.get(i.path)).filter(f=>!f.pick);
+    group('tests','Tests to try',[...first,...more]);
+    if (first.length) group('first','Tests to run first',first);
+    if (report.testPlan?.unlinked.length) group('unlinked','No nearby test',report.testPlan.unlinked.map(g=>files.get(g.path)));
     group('callers','Callers',report.callers.map(i=>files.get(i.path)));
     group('gaps','Review gaps',all.filter(f=>f.gaps.length));
     group('context','Review input',all.filter(f=>f.context.length));

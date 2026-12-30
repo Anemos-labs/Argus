@@ -52,20 +52,21 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff, changeset, 
 	r.Map.ImportLimit = maps.ImportLimit
 	r.Map.PreviousPartial = before.Partial
 	r.Depth = 3
-	steps := map[string]int{}
 	for _, f := range diff.Files {
 		file, ok := now[f.Path]
-		var route []string
 		if f.Deleted {
 			file, ok = old[f.Path]
 			deleted[f.Path] = true
-		} else if ok && targets[f.Path] {
-			route = nearestTest(after.Files, file, r.Depth, steps)
 		}
 		r.Changes = append(r.Changes, Change{
 			Path: f.Path, Deleted: f.Deleted, Test: file.Test, Mapped: ok,
-			TestDistance: file.TestDistance, Consumers: file.Consumers, TestRoute: route,
+			TestDistance: file.TestDistance, Consumers: file.Consumers,
 		})
+	}
+	r.TestPlan = planTests(after.Files, targets, deleted, r.Depth, maxTestChoices)
+	routes := r.TestPlan.byTarget()
+	for i, f := range r.Changes {
+		r.Changes[i].TestRoute = routes[f.Path]
 	}
 	for _, lost := range maps.LostImports {
 		// A missing map entry alone is insufficient to infer removal.

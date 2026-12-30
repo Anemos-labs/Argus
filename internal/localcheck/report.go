@@ -34,6 +34,7 @@ type Report struct {
 	Patterns   *codemap.ChangePatterns `json:"patterns,omitempty"`
 	Depth      int                     `json:"depth,omitempty"`
 	Tests      []Impact                `json:"tests"`
+	TestPlan   *TestPlan               `json:"testPlan,omitempty"`
 	Callers    []Impact                `json:"callers"`
 	Checks     []Check                 `json:"checks"`
 	Comparison *Comparison             `json:"comparison,omitempty"`
@@ -87,6 +88,9 @@ type Check struct {
 var safeRef = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_./~^-]{0,254}$`)
 
 func (req Request) validate() error {
+	if req.TestsOnly && req.Scope == Scan {
+		return errRef
+	}
 	if req.Scope == FollowUp || req.Plan != nil {
 		if req.Scope != FollowUp || req.Ref != "" || !req.Plan.Valid() {
 			return errPlan
@@ -184,7 +188,7 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 			return r, nil
 		}
 	}
-	if anchor != "" && (targets == nil || len(targets) > 0 && diff.InventoryComplete) {
+	if !req.TestsOnly && anchor != "" && (targets == nil || len(targets) > 0 && diff.InventoryComplete) {
 		// Only the original checkout knows the shallow boundary. Even
 		// shared object stores can hold commits hidden from this branch.
 		history, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -202,7 +206,7 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 		maps.After.Patterns = r.Patterns
 	}
 	if req.Scope != Scan {
-		preview := review.PreviewChange(ctx, s.private.dir, s.base, s.target, diff, maps.After)
+		preview := review.PreviewChange(ctx, s.private.dir, s.base, s.target, diff, maps.After, !req.TestsOnly)
 		r.Review = &preview
 		r.Gaps = r.Gaps || !preview.InventoryComplete || preview.Binary != 0 || preview.Excluded != 0 || preview.Paths == 0 && s.before != s.after
 	}

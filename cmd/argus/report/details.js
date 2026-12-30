@@ -130,7 +130,8 @@ function details(parent,f,model,data,visit,selection) {
     pathList(title,items,item=>{
       if (!item.route) return path(item.path);
       return element('div','',route(item.route),item.previous?
-        element('small','','Previous revision. Check whether this route still exists.'):null);
+        element('small','','Previous revision. Check whether this route still exists.'):
+        f.firstRoute?.[0]===item.path?element('small','pick-label','Suggested test '+model.files.get(item.path).pick.rank):null);
     });
   }
 
@@ -149,7 +150,7 @@ function details(parent,f,model,data,visit,selection) {
     if (!src.test) facts.push(src.testDistance===1?'Direct test link':src.testDistance?
       'Nearest test is '+amount(src.testDistance,'link')+' away':'No static test link');
     parent.append(element('p','',(src.deleted?'Before removal · ':'')+facts.join('  ·  ')));
-  } else if (src) {
+  } else if (src && !f.testGap) {
     parent.append(element('p','','Outside the static map. Check callers and tests manually.'));
   }
 
@@ -177,7 +178,8 @@ function details(parent,f,model,data,visit,selection) {
     const loop=f.checks.find(c=>c.members?.length>c.related?.length);
     if (loop) pathList('All files in the loop group',loop.members.map(i=>r.files[i].path),path);
   }
-  if (f.impact) {
+  testDetails(f,r,block,pathList,route);
+  if (f.impact && !f.pick) {
     const {route:paths,previous}=f.impact;
     if (paths.length>1) block(previous?'Route in the previous revision':'Route to '+(r.followUp?'a selected finding':'an edit'),
       route(paths),previous?element('p','','Check whether this path still applies to the change.'):null);

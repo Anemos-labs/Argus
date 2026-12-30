@@ -1,0 +1,88 @@
+// Keep every candidate. The first round is a ranked subset, with one
+// current route per assigned target. Historical paths stay separate.
+function indexTests(plan,files) {
+  if (!plan) return;
+  plan.first.forEach((item,i)=>{
+    const file=files.get(item.path);
+    const routes=item.routes.filter(p=>p.length>1);
+    file.pick={rank:i+1,self:routes.length!==item.routes.length,routes};
+    for (const route of routes) {
+      const source=files.get(route.at(-1));
+      source.firstRoute=route;
+      // A multi-source traversal can reach a different target first.
+      // Keep the assigned route available even on unchanged plan files.
+      const prior=source.tests.findIndex(t=>t.path===item.path && !t.previous);
+      if (prior!==-1) source.tests.splice(prior,1);
+      source.tests.unshift({path:item.path,route});
+    }
+  });
+  for (const gap of plan.unlinked) files.get(gap.path).testGap=gap;
+}
+
+function testGapReason(gap) {
+  switch (gap.reason) {
+    case 'removed': return 'Removed or renamed. Check the previous behavior in a surviving test.';
+    case 'outside_map': return 'Outside the code map. Check this path manually.';
+    case 'too_far': return 'The nearest test is '+amount(gap.distance,'link')+' away. Follow it in a repository scan.';
+    default: return 'No static link to a test. Check dynamic calls and external tests.';
+  }
+}
+
+function testOverview(parent,r,choose) {
+  const plan=r.testPlan;
+  if (!plan) return;
+  const first=plan.first.length, other=plan.unlinked.length;
+  const linked=plan.first.reduce((n,p)=>n+p.routes.length,0);
+  // A single obvious test or a change entirely outside the map needs
+  // no extra panel. The file picker still includes every group.
+  if (!other && r.tests.length===1 && linked===1 && !plan.limited ||
+      !r.tests.length && plan.unlinked.every(g=>g.reason==='outside_map')) return;
+  const title=!first?'No current test within '+amount(r.depth,'link'):
+    first===r.tests.length?amount(first,'test')+' to try':'Start with '+first+' of '+amount(r.tests.length,'test');
+  const note=first?linked+' of '+amount(linked+other,'path')+' matched. '+(r.followUp?'Tests in the fix plan':'Changed tests')+
+    ' come first. Among equally close tests, prefer those that reach more files.':
+    'Check for tests beyond these links or outside the map.';
+  const copy=element('div','plan-copy',element('h2','',title),element('p','',note));
+  if (plan.limited) copy.append(element('small','warning','The search reached its limit. Some equally near tests were left out of the ranking.'));
+  const actions=element('div','plan-actions');
+  function filter(id,label) {
+    const item=button(label,()=>{
+      choose(id);
+      const selected=document.querySelector('#list [aria-current]');
+      selected?.focus({preventScroll:true});
+      selected?.scrollIntoView({block:'nearest'});
+    });
+    item.dataset.group=id;
+    actions.append(item);
+  }
+  if (first) filter('first','View test order');
+  if (other) filter('unlinked',amount(other,'unmatched path'));
+  parent.append(copy,actions);
+  parent.hidden=false;
+}
+
+function testDetails(f,r,block,pathList,route) {
+  if (f.testGap && !f.checks.some(c=>['check_tests','test_link_lost','removed_test'].includes(c.kind))) {
+    block('No nearby test',element('p','',testGapReason(f.testGap)));
+  }
+  if (!f.pick) return;
+  const {rank,self,routes}=f.pick;
+  const summary=block(r.testPlan.first.length>1?'Suggested order · '+rank+' of '+r.testPlan.first.length:'Suggested test');
+  if (self) summary.append(element('p','',r.followUp?'The fix plan includes this test.':'This test changed.'));
+  if (routes.length) {
+    summary.append(element('p','','This test is among the closest to the files below. Check which behaviors it covers.'));
+    pathList(r.followUp?'Linked files in the fix plan':'Linked changes',routes.map(p=>({path:p.at(-1),route:p})),item=>route(item.route));
+  }
+}
+
+function testChecklist(f,r) {
+  const lines=[];
+  if (f.pick) {
+    const {rank,self,routes}=f.pick;
+    lines.push('    Suggested order · '+rank+' of '+r.testPlan.first.length+(self?(r.followUp?' · Test in plan':' · Changed test'):''));
+    for (const route of routes) lines.push('    '+route.join(' → '));
+  }
+  if (f.firstRoute) lines.push('    Nearest test · '+f.firstRoute.join(' → '));
+  if (f.testGap) lines.push('    '+testGapReason(f.testGap));
+  return lines;
+}
