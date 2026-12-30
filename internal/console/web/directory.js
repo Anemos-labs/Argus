@@ -1,6 +1,90 @@
-import {h,icon,button,select,panel,table,fmt,empty} from './ui.js';
+import {h,icon,iconButton,button,select,panel,table,fmt,empty} from './ui.js';
 import {automaticUsage,projectDelivery} from './automation.js';
 import {savedMode,strictGate,thresholdOf} from './policy.js';
+
+const repositoryKey=p=>p.installation+'/'+p.repo.toLowerCase();
+
+// Installation discovery spans every connected account, even with a project
+// scope active. Keep the complete inventory searchable and bound the DOM.
+export function repositoryPicker(inventory,registered,query,open) {
+  const keys=new Set(registered.map(repositoryKey));
+  const ids=new Set(registered.map(p=>p.id));
+  const available=inventory.filter(p=>!keys.has(repositoryKey(p)) && !(p.id && ids.has(p.id)))
+    .map(project=>({project,name:project.repo.toLowerCase()}))
+    .sort((a,b)=>a.name.localeCompare(b.name));
+  const search=h('input',{type:'search',autofocus:true,value:query,
+    placeholder:'Find an owner or repository',autocomplete:'off',autocapitalize:'off',spellcheck:'false',oninput:filter});
+  const previous=iconButton('left','Previous repositories',()=>render(start-limit));
+  const next=iconButton('right','Next repositories',()=>render(start+limit));
+  const pages=h('div','repo-pages',previous,next);
+  const summary=h('small',{role:'status'});
+  const list=h('select',{name:'index',size:Math.min(6,Math.max(3,available.length)),required:true,
+    'aria-label':'GitHub repositories',onchange:selectRepository});
+  const detail=h('div',{class:'repo-detail',role:'status'});
+  const existing=h('div','repo-existing');
+  const missing=h('p','repo-missing','Check the GitHub App’s repository access and any pending organization approval. Archived or disabled repositories are hidden.');
+  const region=h('div','repo-inventory',h('div','repo-heading',summary,pages),list,detail,existing,missing);
+  const limit=50;
+  let matches, start, confirm;
+  search.addEventListener('keydown',event=>{
+    if (event.key!=='Enter' || event.isComposing) return;
+    event.preventDefault();
+    if (!list.hidden) list.focus();
+  });
+  function selectRepository() {
+    const project=list.selectedIndex>=0 && matches[start+list.selectedIndex]?.project;
+    confirm.disabled=!project;
+    detail.hidden=confirm.disabled;
+    if (!detail.hidden) detail.replaceChildren(h('strong','',project.repo),
+      h('span','muted',project.private?'Private':'Public',project.branch?' · '+project.branch:''));
+  }
+  function render(offset) {
+    const paging=document.activeElement===previous || document.activeElement===next;
+    start=offset;
+    const total=matches.length, end=Math.min(total,start+limit);
+    pages.hidden=total<=limit;
+    previous.disabled=start===0;
+    next.disabled=end>=total;
+    summary.textContent=total>limit ? fmt(start+1)+'–'+fmt(end)+' of '+fmt(total)+' available' :
+      total ? fmt(total)+' available' : '';
+    list.replaceChildren(...matches.slice(start,end).map(({project:p},i)=>
+      h('option',{value:start+i},p.repo+(p.private?' · Private':' · Public'))));
+    list.hidden=list.disabled=!total;
+    list.selectedIndex=-1;
+    list.scrollTop=0;
+    selectRepository();
+    if (paging && document.activeElement!==previous && document.activeElement!==next) list.focus();
+  }
+  function filter() {
+    const term=search.value.trim().toLowerCase();
+    matches=term ? available.filter(p=>p.name.includes(term)) : available;
+    const added=term ? registered.filter(p=>p.repo.toLowerCase().includes(term)) : [];
+    existing.hidden=!added.length;
+    existing.replaceChildren();
+    if (added.length) {
+      if (matches.length) existing.append(h('small','',fmt(added.length)+' already added'));
+      const links=added.length>3 ? added.filter(p=>p.repo.toLowerCase()===term) : added;
+      if (!links.length) existing.append(h('small','','Narrow your search to open a project.'));
+      for (const p of links) existing.append(button('Open '+p.repo,()=>open(p),'projects','small'));
+    }
+    missing.hidden=Boolean(matches.length || added.length);
+    render(0);
+    if (!matches.length) summary.textContent=added.length ? fmt(added.length)+' already added' : term?'No matching repositories':'No new repositories';
+  }
+  return {
+    search,region,
+    start(button) { confirm=button; filter(); },
+    read(data,projects) {
+      const value=data.get('index');
+      const project=value!==null && value===list.value && matches[Number(value)]?.project;
+      if (!project) throw new Error('Select a repository first.');
+      if (projects.some(p=>repositoryKey(p)===repositoryKey(project) || (project.id && p.id===project.id))) {
+        throw new Error('This project was already added. Refresh repositories to open it.');
+      }
+      return project;
+    }
+  };
+}
 
 // Compare only the current organization's registered projects. Search terms
 // and filters live in memory and never become part of a URL or an API call.

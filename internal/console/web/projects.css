@@ -1,3 +1,18 @@
+.repo-dialog {width:540px}
+.repo-dialog .dialog-content {gap:12px}
+.repo-dialog .actions {gap:6px}
+.repo-dialog .actions .button {font-size:12px;padding-inline:9px}
+.repo-inventory,.repo-existing {display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.repo-heading,.repo-pages {display:flex;align-items:center;justify-content:space-between;gap:6px}
+.repo-heading small {color:var(--text);font-weight:550}
+.repo-pages .icon-button {border:1px solid var(--border)}
+.repo-inventory select {padding:3px;width:100%;min-width:0}
+.repo-inventory option {border-radius:5px}
+.repo-inventory .button {white-space:normal;overflow-wrap:anywhere;justify-content:flex-start;text-align:left}
+.repo-detail {border-left:2px solid var(--gold);padding-left:10px;overflow-wrap:anywhere}
+.repo-detail span {display:block;font-size:12px}
+.repo-missing {font-size:13px;color:var(--muted)}
+
 .project-directory {container:directory / inline-size}
 .project-directory .panel-top {padding-block:14px 8px;min-height:54px}
 .directory-filters {display:grid;align-items:center;gap:10px;grid-template-columns:minmax(240px,1fr) minmax(460px,auto);padding:0 var(--pad) 15px}

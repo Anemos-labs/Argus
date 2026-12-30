@@ -1,7 +1,7 @@
 import {h, icon, anchor, button, actions, heading, panel, badge, empty, note, field, select, table,
   muted, hash, capitalize, date, relative, fmt, formDialog, modal, fileOnlyInfo} from './ui.js';
 import {feedbackSummary} from './feedback.js';
-import {projectDirectory} from './directory.js';
+import {projectDirectory,repositoryPicker} from './directory.js';
 import {pullPicker} from './pullpicker.js';
 import {previewReview, validFixturePaths} from './revision.js';
 import {setup, registrationButton} from './registration.js';
@@ -486,59 +486,59 @@ export function runDialog(ctx, project, map = false, number = null, previous = n
   }
 }
 
-async function discover(ctx) {
+async function discover(ctx,query = '') {
   if (!connectedApp(ctx) || document.querySelector('dialog[open]')) return;
+  const route=location.hash;
+  const currentRoute=() => location.hash===route && connectedApp(ctx);
   const waiting = modal('Discover projects', h('div', 'dialog-content',
     h('p', {class:'inline',role:'status'}, icon('refresh'), 'Reading GitHub App installations…')));
   const current = watchDiscovery(ctx,waiting);
+  const controller = new AbortController();
+  waiting.addEventListener('close',() => controller.abort(),{once:true});
   let found;
   try {
-    found = (await ctx.post('discover', {})).projects || [];
+    found = (await ctx.post('discover', {},controller.signal)).projects;
     if (!Array.isArray(found) || found.some(item => typeof item?.repo !== 'string' || !item.repo ||
-        !Number.isSafeInteger(item.installation) || item.installation < 1)) throw new Error();
+        typeof item.private !== 'boolean' || !Number.isSafeInteger(item.installation) || item.installation < 1)) throw new Error();
   } catch {
     if (!current()) return;
     waiting.close();
     const settings = anchor('settings', 'Review GitHub settings', 'button', 'settings');
     const failed = modal('Discovery failed', h('div', 'dialog-content',
       h('div',{role:'alert'},note('Could not read GitHub App installations. Check repository access or install the App in another organization.', 'red')),
-      actions(settings,organizationButton(ctx))));
+      actions(retryButton(() => query),settings,organizationButton(ctx))));
     watchDiscovery(ctx,failed);
     settings.addEventListener('click',() => failed.close());
     return;
   }
   if (!current()) return;
   waiting.close();
-  const available = found.filter(item => !ctx.data.projects.some(p =>
-    p.installation === item.installation && p.repo.toLowerCase() === item.repo.toLowerCase()));
-  if (!available.length) {
-    watchDiscovery(ctx,modal('Add project', empty('projects', 'No new repositories',
-      'Check that the GitHub App is installed and has access to the repositories you want to add.',organizationButton(ctx))));
-    return;
-  }
-  available.sort((a,b) => a.repo.localeCompare(b.repo));
-  const search = h('input', {type:'search', 'aria-label':'Filter repositories', placeholder:'Filter by owner or repository', autofocus:true});
-  const list = h('select', {name:'index', required:true, size:Math.min(8, Math.max(3, available.length))});
-  const count = h('small', {role: 'status'});
-  const filter = () => {
-    const term = search.value.toLowerCase().trim();
-    list.replaceChildren(...available.flatMap((p, i) => p.repo.toLowerCase().includes(term) ?
-      [h('option', {value:i}, p.repo + (p.private ? ' · Private' : ''))] : []));
-    count.textContent = list.length + ' available. Select a repository to add it.';
-  };
-  search.addEventListener('input', filter);
-  filter();
-  const dialog = formDialog('Add project', [search, field('GitHub repositories', list), count,
-    actions(organizationButton(ctx)),
-    h('p','policy-help','New projects start in Manual mode. You can keep choosing PRs yourself or use Edit settings to enable automatic reviews for a private project.')
+  const picker = repositoryPicker(found,ctx.currentProjects(),query,project => {
+    if (!active() || dialog.hasAttribute('aria-busy')) return;
+    dialog.close();
+    ctx.chooseScope(project.repo.split('/')[0],projectPath(project));
+  });
+  const dialog = formDialog('Add project', [
+    field('Filter repositories across all connected accounts',picker.search),picker.region,
+    actions(retryButton(() => picker.search.value),organizationButton(ctx)),
+    h('small','','New projects start in Manual mode. Use Edit settings to enable automatic reviews for a private project.')
   ], 'Add project', async data => {
     if (!active()) throw new Error('GitHub access changed. Close this dialog and refresh the project list.');
-    const project = available[Number(data.get('index'))];
-    if (!project) throw new Error('Select a repository first.');
+    const project = picker.read(data,ctx.currentProjects());
     await ctx.change('projects', {installation: project.installation, repo: project.repo}, 'Project added');
     if (active()) ctx.chooseScope(project.repo.split('/')[0], project.id ? projectPath(project) : 'projects');
-  });
+  },{cls:'repo-dialog'});
   const active = watchDiscovery(ctx,dialog);
+  picker.start(dialog.querySelector('button[type=submit]'));
+
+  function retryButton(value) {
+    return button('Refresh repositories',event => {
+      const source=event.currentTarget.closest('dialog');
+      if (!source?.open || source.hasAttribute('aria-busy') || !currentRoute()) return;
+      source.close();
+      discover(ctx,value());
+    },'refresh');
+  }
 }
 
 // Discovery supplies a preview only. A refresh can never register a replacement

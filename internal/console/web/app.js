@@ -96,15 +96,17 @@ const logo = () => h('div', 'brand', h('img', {src: './icon.svg', width: 31, hei
 const owner = repo => repo.split('/')[0];
 const organizations = projects => [...new Set(projects.map(project => owner(project.repo)))].sort();
 
-async function request(path, data, tag = '') {
+async function request(path, data, tag = '', cancel) {
   const write = data !== undefined;
+  // Discover can paginate across installations for up to two minutes.
   // A PR list can use eight seconds to obtain a grant and twenty to read GitHub.
-  const timeout = write ? 65000 : path.endsWith('/pulls') ? 32000 : 15000;
+  const timeout = path === 'discover' ? 130000 : write ? 65000 : path.endsWith('/pulls') ? 32000 : 15000;
+  const deadline = AbortSignal.timeout(timeout);
   const res = await fetch('/api/' + path, {
     method: write ? 'POST' : 'GET',
     headers: write ? {'Content-Type': 'application/json', 'X-Argus': '1'} : tag ? {'If-None-Match':tag} : {},
     body: write ? (data instanceof ArrayBuffer ? data : JSON.stringify(data)) : undefined,
-    signal: AbortSignal.timeout(timeout),
+    signal: cancel && AbortSignal.any ? AbortSignal.any([deadline,cancel]) : deadline,
     cache: 'no-store', credentials: 'same-origin', redirect: 'error', mode: 'same-origin'
   });
   if (res.status === 304 && (path === 'state' || path === 'activity') && tag) return {unchanged:true, tag};
@@ -295,13 +297,13 @@ async function refresh(manual = false) {
   }
 }
 
-async function access(path, data) {
+async function access(path, data, cancel) {
   if (demo) throw new Error('Sample data is read-only.');
   if (failure) throw new Error('Reconnect to Argus and try again.');
   const epoch = sessionEpoch;
   let value;
   try {
-    value = await request(path, data);
+    value = await request(path, data, '', cancel);
   } catch (err) {
     // A late result from a closed session must never replace the current UI
     // or sign out a different operator who has already signed in again.
@@ -392,6 +394,7 @@ function context() {
     chooseScope, toggleDemo, runtimeCheck, recheckRuntime, failure, sessionEpoch,
     refreshState: () => epoch === sessionEpoch && refresh(true),
     currentSystem: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.system : null,
+    currentProjects: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.projects : null,
     currentProviderSetup: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.system?.providerSetup : null,
     currentModelPause: () => !demo && !failure && epoch === sessionEpoch ? snapshot?.system?.modelPause : null,
     update: patch => { Object.assign(view, patch); render(); }};

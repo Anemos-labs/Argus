@@ -257,6 +257,117 @@ const appIdentity={slug:'argus-test',owner:'Anemos-labs',ownerType:'Organization
 const organizationDialog=page=>page.getByRole('dialog',{name:'Add organization',exact:true});
 const repositoryDialog=page=>page.getByRole('dialog',{name:'Add project',exact:true});
 
+test('repository picker searches all pages and clears selection on every page or filter change',async t=>{
+  const state=fixture();
+  const inventory=Array.from({length:103},(_,i)=>({
+    ...project('Other/shop-'+String(i+1).padStart(3,'0'),'s'+i),installation:99,private:i!==102,branch:'trunk'
+  }));
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if (call.target===discovery.target) return {json:{projects:[...state.projects,...inventory]}};
+    if (call.target==='/api/projects') state.projects.push(inventory[102]);
+  }});
+  await navigate(page,'projects');
+  await page.getByLabel('Organization').selectOption('Lyra');
+  await page.setViewportSize({width:320,height:700});
+  await role(page,'Add project').click();
+  const dialog=repositoryDialog(page), search=dialog.getByLabel('Filter repositories');
+  const list=dialog.getByLabel(/GitHub repositories/), add=role(dialog,'Add project');
+  await list.waitFor();
+  assert.equal(await list.locator('option').count(),50);
+  assert.equal(await add.isDisabled(),true);
+  await dialog.getByText(/1–50 of 103/).waitFor();
+  await list.selectOption({index:0});
+  assert.equal(await add.isEnabled(),true);
+  await role(dialog,'Next repositories').click();
+  assert.equal(await add.isDisabled(),true);
+  assert.equal(await list.inputValue(),'');
+  await role(dialog,'Next repositories').click();
+  await dialog.getByText(/101–103 of 103/).waitFor();
+  assert.equal(await role(dialog,'Next repositories').isDisabled(),true);
+  await role(dialog,'Previous repositories').click();
+  await list.selectOption({index:1});
+  await search.fill('  OTHER/shop-103 ');
+  await search.press('Enter');
+  assert.equal(await add.isDisabled(),true);
+  assert.deepEqual(calls,[discovery]);
+  assert.equal(await list.locator('option').count(),1);
+  assert.match(await list.locator('option').textContent(),/Other\/shop-103.*Public/);
+  await list.selectOption({index:0});
+  await dialog.getByText(/trunk/).waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await submit(page,'Add project');
+  assert.deepEqual(calls,[discovery,{method:'POST',target:'/api/projects',data:{installation:99,repo:'Other/shop-103'}}]);
+  await page.getByRole('heading',{name:'Other/shop-103',exact:true}).waitFor();
+});
+
+test('repository picker cancels slow discovery on close and ignores the abandoned request',async t=>{
+  const {page,calls}=await session(t);
+  await page.evaluate(()=>{
+    const native=window.fetch;
+    window.fetch=(url,options)=>{
+      if (url!=='/api/discover') return native(url,options);
+      window.discoverySignal=options.signal;
+      return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(options.signal.reason)));
+    };
+  });
+  await navigate(page,'projects');
+  await role(page,'Add project').click();
+  const loading=page.getByRole('dialog',{name:'Discover projects'});
+  await role(loading,'Close dialog').click();
+  await page.waitForFunction(()=>window.discoverySignal?.aborted);
+  assert.equal(await page.locator('dialog[open]').count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('repository picker rechecks registrations after a background update',async t=>{
+  const state=fixture(), added=project('Other/new','p3');
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if (call.target===discovery.target) return {json:{projects:[added]}};
+  }});
+  await navigate(page,'projects');
+  await role(page,'Add project').click();
+  const dialog=repositoryDialog(page);
+  await dialog.getByLabel(/GitHub repositories/).selectOption({index:0});
+  state.projects.push(added);
+  await poll(page);
+  await role(dialog,'Add project').click();
+  await dialog.getByRole('alert').getByText(/already added/).waitFor();
+  await role(dialog,'Refresh repositories').click();
+  await dialog.getByText('No new repositories',{exact:true}).waitFor();
+  assert.deepEqual(calls,[discovery,discovery]);
+});
+
+test('repository picker separates missing access from existing projects and refreshes without adding',async t=>{
+  const state=fixture(), extra=project('Other/first','p3');
+  const inventory=[{...state.projects[1],repo:'atlas/CLIENT'},extra];
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if (call.target===discovery.target) return {json:{projects:inventory}};
+  }});
+  await navigate(page,'projects');
+  await page.getByLabel('Organization').selectOption('Lyra');
+  await page.setViewportSize({width:320,height:700});
+  await role(page,'Add project').click();
+  const dialog=repositoryDialog(page), search=dialog.getByLabel('Filter repositories');
+  await search.fill('Other/second');
+  await dialog.getByText(/No matching repositories/).waitFor();
+  await dialog.getByText(/archived or disabled/i).waitFor();
+  assert.equal(await role(dialog,'Add project').isDisabled(),true);
+  inventory.push(project('Other/second','p4'));
+  await role(dialog,'Refresh repositories').click();
+  await dialog.getByLabel(/GitHub repositories/).waitFor();
+  assert.equal(await search.inputValue(),'Other/second');
+  assert.equal(await role(dialog,'Add project').isDisabled(),true);
+  assert.equal(await dialog.locator('option').count(),1);
+  await search.fill('ATLAS/client');
+  await dialog.getByText(/already added/i).waitFor();
+  assert.equal(await role(dialog,'Add project').isDisabled(),true);
+  await role(dialog,'Open Atlas/client').click();
+  await page.getByRole('heading',{name:'Atlas/client',exact:true}).waitFor();
+  assert.equal(await page.getByLabel('Organization').inputValue(),'Atlas');
+  assert.deepEqual(calls,[discovery,discovery]);
+});
+
 // Inspect the destination without clicking through. The mock browser must
 // never open GitHub, even when the link would normally launch a new tab.
 async function checkAppLink(dialog,label,href) {
