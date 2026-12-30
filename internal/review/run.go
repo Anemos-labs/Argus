@@ -257,7 +257,7 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if maintenance && !rn.maintenanceAllowed(ctx, j, defaultBranch) {
 		return finish("skipped", maintenanceStopped)
 	}
-	rn.stage("fetch")
+	rn.stage("github")
 	// Do not obtain a write grant, start Git, or contact a model while the
 	// provenance and revision of a PR are still unverified.
 	var err error
@@ -350,6 +350,8 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 	if maintenance && !rn.maintenanceCurrent(ctx, reader, j, defaultBranch) {
 		return finish("skipped", maintenanceStopped)
 	}
+	// Keep the finer setup timings local. GitHub already shows preparation.
+	rn.stage("checkout")
 	mergeBase, err := checkout(ctx, token, j.Repo, defaultBranch, trusted, src, pr)
 	if err != nil {
 		return fail("The checkout could not be verified. The branch may have moved.")

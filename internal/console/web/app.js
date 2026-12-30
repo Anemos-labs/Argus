@@ -6,6 +6,10 @@ import {exampleFor, exampleGuide} from './examples.js';
 import {themeControl, sidebarControl} from './appearance.js';
 
 const root = document.querySelector('#app');
+// Keep a live region mounted across page refreshes. Only the open run's
+// stage can update it. Timers and model counters change every second.
+const stageNotice=h('div',{id:'stage-notice',role:'status','aria-atomic':'true'});
+document.body.append(stageNotice);
 const loader = pageLoader(loadingPage,render,missingPage);
 let live;
 
@@ -118,6 +122,7 @@ async function request(path, data, tag = '', cancel) {
 
 function resetView() {
   view.openPulls?.job?.abort();
+  stageNotice.replaceChildren();
   view = {};
 }
 

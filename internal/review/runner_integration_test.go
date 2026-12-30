@@ -544,6 +544,8 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 		}
 	}
 	runner.PolicyCurrent = func() bool { return tc.change != "late-policy" }
+	var stages []string
+	runner.Stage = func(stage string) { stages = append(stages, stage) }
 	runner.Progress = func(snapshot Outcome) {
 		if snapshot.Memory.Context != "" || len(snapshot.Findings) != 0 {
 			t.Error("progress included note text or unverified findings")
@@ -572,6 +574,9 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 		job.Approval = &webhook.Approval{Base: base, BaseRef: ref, Head: job.Head}
 	}
 	out := runner.Run(t.Context(), job)
+	if len(stages) < 2 || stages[0] != "github" || stages[1] != "checkout" || slices.Contains(stages, "fetch") {
+		t.Fatalf("expected separate GitHub setup and Git checkout stages, got %v", stages)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if out.Memory.Context != "" || out.Status == "skipped" && len(out.Findings) != 0 {

@@ -1,10 +1,12 @@
 import {h, icon, anchor, badge, date, duration, fmt} from './ui.js';
 import {activityScene} from './constellation.js';
 import {stageNames as stages} from './stagehistory.js';
-import {stageBreakdown,tickStageTimes} from './stagetimes.js';
+import {explanations,stageBreakdown,tickStageTimes} from './stagetimes.js';
 import {queueMS} from './usage.js';
 
-const preparing = stage => ['access','fetch','map','inventory'].includes(stage);
+const preparing = stage => ['access','github','checkout','map','inventory'].includes(stage);
+const stageLabel = run => run.status==='queued' ? 'Queued' :
+  Object.hasOwn(stages,run.live?.stage) ? stages[run.live.stage] : 'In progress';
 const finishing={
   verify:'Checking the revision and review settings again before publishing.',
   publish:'Sending results to GitHub.',
@@ -116,7 +118,7 @@ function groupCard(group, detail, parallel, leads) {
 
 function dispatchStats(tally, live, leads) {
   const searching=live.stage==='search';
-  if (!tally && !searching && !preparing(live.stage) && live.stage !== 'review' && !leads) return null;
+  if (!tally && !searching && live.stage !== 'review' && !leads) return null;
   const reported = tally && count(tally.active);
   return h('dl','live-stats live-dispatch',
     metric(searching ? 'Active searches' : leads ? 'Active leads' : 'Active workers',reported ? fmt(tally.active) : 'Pending'),
@@ -194,7 +196,7 @@ function job(ctx, run, detail, first, current) {
   const leads = live.stage === 'synthesis';
   const searching=live.stage==='search';
   const tally = groupTally(groups,parallel);
-  const stage = queued ? 'Queued' : Object.hasOwn(stages,live.stage) ? stages[live.stage] : 'In progress';
+  const stage = stageLabel(run);
   const closing=Object.hasOwn(finishing,live.stage) && finishing[live.stage];
   // At this point the last dispatch group may still be in the snapshot.
   // Show settled totals instead of labelling old replies as active work.
@@ -261,8 +263,7 @@ function job(ctx, run, detail, first, current) {
   const summary=parallel && replyProgress(ctx,run,tally,statsSoFar,title,breakdown);
   const metrics = [
     queued && h('p','live-hint',queueHint(ctx,run)),
-    !parallel && run.number > 0 && !groups.length && preparing(live.stage) &&
-      h('p','live-hint','Review activity is pending while Argus prepares the changes.'),
+    !groups.length && preparing(live.stage) && h('p','live-hint',explanations[live.stage]),
     run.coverage?.fixtures>0 && h('p','live-hint',fmt(run.coverage.fixtures)+' fixture paths outside model scope'),
     parallel && splits>0 && h('p','live-hint',
       fmt(splits)+(splits===1?' incomplete pass was':' incomplete passes were')+
@@ -324,5 +325,14 @@ export function liveActivity(ctx) {
 }
 
 export function runProgress(ctx, run) {
-  return ['running','queued'].includes(run.status) && board(ctx,[run],true);
+  const active=['running','queued'].includes(run.status);
+  if (!ctx.demo && !ctx.failure) {
+    const label=active?stageLabel(run):'Finished. Check the outcome.';
+    const last=ctx.view.stageNotice;
+    if (last?.id===run.id && last.label!==label) {
+      document.getElementById('stage-notice').textContent=(run.number?'Review · ':'Code map · ')+label;
+    }
+    ctx.view.stageNotice={id:run.id,label};
+  }
+  return active && board(ctx,[run],true);
 }

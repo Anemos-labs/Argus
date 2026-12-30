@@ -247,10 +247,15 @@ Open **Argus / review** on the PR’s [latest commit](https://docs.github.com/en
 
 Progress updates use the original check, even if comments are off. They
 contain fixed labels and guidance. File paths, reviewer counts, timings,
-model responses and errors stay out of these updates. Argus samples the
-stage after 15 seconds, sends up to four changes and stops updating on
-the first error. Fast stages can pass between updates. Finalizing the
-check is a separate request. Turning the check off disables both.
+model responses and errors stay out of these updates. Argus sends up to
+four changes, at least five seconds apart. Preparation steps have to last
+six seconds to appear and can use at most two updates. Review and response
+checks can appear after two seconds in that step.
+
+Brief steps can pass between updates. A long review with multiple rounds
+can reach the update limit before it finishes. Argus stops optional updates
+on the first error and during the last 15 seconds of the job's time limit.
+The final decision uses a separate request. Turning the check off disables both.
 
 ## Reading the result
 

@@ -48,14 +48,14 @@ export function sample() {
   function finishedStages(i) {
     const total=(7+i%12)*60000;
     const mapping=(20+i%5*15)*1000;
-    return stages([['access',1000],['fetch',14000],['map',mapping],['inventory',5000],
+    return stages([['access',1000],['github',2000],['checkout',12000],['map',mapping],['inventory',5000],
       ['review',total-mapping-45000],['synthesis',19000],['verify',3000],['publish',2000],['finalize',1000]]);
   }
   const activeReview={
     models:[model],team:128,providerTurns:1,inputTokens:6340,outputTokens:31,
     coverage:{parallel:true,paths:1,verified:0,started:1,planned:1,batch:1},
     live:{stage:'review',since:since(0.5),deadline:since(-86),lastEvent:since(0.1),
-      stageTimes:stages([['access',200],['fetch',3800],['map',76000],['inventory',2000],['search',128000],['review',0]]),
+      stageTimes:stages([['access',200],['github',1300],['checkout',2500],['map',76000],['inventory',2000],['search',128000],['review',0]]),
       events:18,responses:6,inputTokens:40891,outputTokens:734,targets:[paths[7]],
       groups:[{label:model,expected:8,started:8,active:2,workers:6,responses:6,events:18,
         lastEvent:since(0.1),done:false}]}

@@ -21,6 +21,8 @@ sure the review covers the latest commit.
 | Waiting | A review or a map update occupies one job slot. Increasing the reviewer limit on a project cannot add slots. |
 | Elapsed | Time since the job started, including preparation and GitHub publication. The deadline shows time left on the job. |
 | Stage or This round | Time since the current step started. This clock resets when the same step starts again. |
+| GitHub setup | Argus checks repository access and commit IDs. Starting a required check and posting an initial walkthrough also count here when enabled. |
+| Fetching commits | Git transfers the requested history and verifies the commits. For a PR, this includes finding the common ancestor. |
 | Stage times | Expand the longest stage to compare time spent mapping, finding context, reviewing and checking the replies. Each bar shows a share of elapsed time. |
 | Finalizing the check | Argus is finishing the GitHub check. A completed review also checks discussions across the PR. |
 
@@ -28,6 +30,11 @@ For example, two review rounds of 14 and 31 seconds add up to 45 seconds
 in **Stage times**. Eight reviewers working together for 31 seconds still
 take 31 seconds. Time in the queue stays separate. Older reports can show
 **Time in queue** and **Review time** without individual stage times.
+
+Before dispatch, the console describes the current work. Once review starts,
+**Pending** means Argus is waiting for worker counts. An explicit zero
+means the dispatcher reported zero. On a run's detail page, a screen reader
+can announce stage changes without repeating the clock or worker counts.
 
 For a parallel review, look at the label above the progress bar. **Search replies**, **Reviewer replies** and **Verification replies** each count answers for the current step. The bar starts over for a new step or group of assignments. Argus shows it only when it has consistent counts for all groups.
 
@@ -65,6 +72,10 @@ shows the [95th percentile](#timings). Select a stage to open up to five
 of the slowest reviews. **Performance** returns you to the same selection.
 The table counts completed PR reviews with valid timings, including
 repeated attempts. Code map jobs and unfinished reviews stay out.
+
+**GitHub and Git combined** is the single setup time saved by older versions.
+It counts toward those reviews' total time. Only runs that measured the two
+steps separately contribute to **GitHub setup** and **Fetching commits**.
 
 Argus saves the stage name, total milliseconds and number of rounds when
 a worker finishes. Stage totals must account for the entire active time.
