@@ -54,10 +54,14 @@ jobs:
           go run ./cmd/argus-bench -corpus benchmarks/constraints -split holdout -configs A,B,C,D,E,F,G,H
           go run ./cmd/argus-bench -corpus benchmarks/continuity -split holdout -configs A,B,C,D,E,F,G,H
           go run ./cmd/argus-bench -corpus benchmarks/ledger -split holdout -configs A,B,C,D,E,F,G,H
-  browser:
+  browser_tests:
     # This Playwright release packages Chromium for Ubuntu 24.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ['1/4', '2/4', '3/4', '4/4', embedded]
     defaults:
       run:
         working-directory: tests/ui
@@ -66,6 +70,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.suite == 'embedded'
         with:
           go-version-file: go.mod
           cache: false
@@ -73,9 +78,31 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
-      - run: npx --no-install playwright install --with-deps chromium --only-shell
+      - run: npx --no-install playwright install chromium --only-shell
+      # Hosted runners normally have the libraries. Avoid a package index
+      # update on every job, but keep the installer for clean images.
+      - name: Check Chromium runtime
+        run: |
+          if ! node -e "require('playwright').chromium.launch().then(browser => browser.close())"; then
+            npx --no-install playwright install-deps chromium
+          fi
       - run: npm test
+        if: matrix.suite != 'embedded'
+        env:
+          NODE_OPTIONS: --test-shard=${{ matrix.suite }}
       - run: npm run test:embedded
+        if: matrix.suite == 'embedded'
+  browser:
+    # Keep one stable check name. A failed dependency must never skip it.
+    if: always()
+    needs: browser_tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every browser suite
+        env:
+          RESULT: ${{ needs.browser_tests.result }}
+        run: test "$RESULT" = success
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 10
