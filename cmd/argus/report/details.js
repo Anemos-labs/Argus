@@ -160,6 +160,7 @@ function details(parent,f,model,data,visit,selection) {
   if (model.scan && !roles.length) roles.push('Indexed file');
   if (!roles.length) roles.push('Related path');
   parent.append(element('p','kicker',roles.join('  ·  ')),element('h2','',f.path));
+  if (f.workspace) parent.append(element('p','stage-label',stageLabel(f.workspace)));
   const src=f.source;
   if (src && (model.scan || src.mapped)) {
     const facts=src.test && !src.consumers?[]:[amount(src.consumers||0,'non-test caller')];

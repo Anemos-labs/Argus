@@ -74,6 +74,10 @@ function indexReport(report) {
   }
   const comparison=indexComparison(report,files);
   indexTests(report.testPlan,files);
+  for (const step of report.workspace?.files || []) {
+    const row=files.get(step.path);
+    if (row) row.workspace=step;
+  }
   const all=[...files.values()];
   for (const f of all) {
     if (f.source?.testViaEmbed) f.viaEmbed=true;

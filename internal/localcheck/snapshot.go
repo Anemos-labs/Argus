@@ -12,8 +12,8 @@ import (
 	"github.com/anemos-labs/argus/internal/testcoverage"
 )
 
-// Scope determines exactly which trees are compared. Base and Scan use
-// only existing commits. All other scopes ignore untracked files.
+// Scope selects the comparison. Base and Scan use committed files unless
+// a local target is explicit. No comparison includes untracked files.
 type Scope string
 
 const (
@@ -29,7 +29,8 @@ type Request struct {
 	Dir      string
 	Scope    Scope
 	Ref      string
-	Head     string // Optional full commit ID for Base or Scan. Empty selects HEAD.
+	Head     string      // Optional full commit ID for Base or Scan. Empty selects HEAD.
+	Local    LocalTarget // For Base or Scan instead of a commit. Never valid with Head.
 	Plan     *review.FixPlan
 	Coverage []testcoverage.Input
 	// TestsOnly skips optional history and review context for checks.
@@ -44,6 +45,7 @@ type snapshot struct {
 	head, base, target string
 	baseCommit         string
 	before, after      string
+	initial, index     string // local HEAD (or an empty start) and the captured index
 }
 
 func (g git) staged(ctx context.Context) ([]byte, error) {
@@ -229,7 +231,7 @@ func capture(ctx context.Context, req Request, dir string) (snapshot, error) {
 		}
 		s.base = req.Plan.Head
 	}
-	if req.Scope == Scan || req.Scope == Base {
+	if (req.Scope == Scan || req.Scope == Base) && (req.Ref != "" || req.Local == "") {
 		if head == "" {
 			return snapshot{}, errRef
 		}
@@ -244,13 +246,16 @@ func capture(ctx context.Context, req Request, dir string) (snapshot, error) {
 				return snapshot{}, errRef
 			}
 		}
-		s.before, err = dst.oid(ctx, "rev-parse", "--verify", s.base+"^{tree}")
-		if err != nil {
-			return snapshot{}, err
+		if req.Local == "" {
+			s.before, err = dst.oid(ctx, "rev-parse", "--verify", s.base+"^{tree}")
+			if err != nil {
+				return snapshot{}, err
+			}
+			s.after, err = dst.oid(ctx, "rev-parse", "--verify", s.target+"^{tree}")
+			return s, err
 		}
-		s.after, err = dst.oid(ctx, "rev-parse", "--verify", s.target+"^{tree}")
-		return s, err
 	}
+	s.initial = head
 	if head == "" {
 		tree, e := dst.oid(ctx, "write-tree")
 		if e != nil {
@@ -260,27 +265,45 @@ func capture(ctx context.Context, req Request, dir string) (snapshot, error) {
 		if err != nil {
 			return snapshot{}, err
 		}
+		s.initial = s.base
 	}
+	return s.captureLocal(ctx, req)
+}
+
+func (s snapshot) captureLocal(ctx context.Context, req Request) (snapshot, error) {
+	src, dst := s.source, s.private
+	stagedOnly := req.Scope == Staged || req.Local == Index
+	var err error
 	var staged, tracked []byte
-	if req.Scope == Staged || req.Scope == Unstaged {
+	if req.Scope != FollowUp {
 		staged, err = src.staged(ctx)
 		if err != nil {
 			return snapshot{}, err
 		}
-		tree, e := dst.stageTree(ctx, s.base, staged)
-		if e != nil {
-			return snapshot{}, e
-		}
-		if req.Scope == Staged {
-			s.after = tree
-		} else {
-			s.base, err = dst.commit(ctx, tree)
+		// The cached diff is relative to HEAD. Applying it at the fork
+		// would silently drop files already committed on this branch.
+		s.index = s.initial
+		if len(staged) > 0 {
+			tree, e := dst.stageTree(ctx, s.initial, staged)
+			if e != nil {
+				return snapshot{}, e
+			}
+			s.index, err = dst.commit(ctx, tree)
 			if err != nil {
 				return snapshot{}, err
 			}
 		}
+		if stagedOnly {
+			s.target = s.index
+			s.after, err = dst.oid(ctx, "rev-parse", "--verify", s.index+"^{tree}")
+			if err != nil {
+				return snapshot{}, err
+			}
+		} else if req.Scope == Unstaged {
+			s.base = s.index
+		}
 	}
-	if req.Scope != Staged {
+	if !stagedOnly {
 		tracked, err = src.tracked(ctx)
 		if err != nil {
 			return snapshot{}, err
@@ -289,24 +312,34 @@ func capture(ctx context.Context, req Request, dir string) (snapshot, error) {
 		if err != nil {
 			return snapshot{}, err
 		}
+		s.target, err = dst.commit(ctx, s.after)
+		if err != nil {
+			return snapshot{}, err
+		}
 	}
-	if now, e := src.headCommit(ctx); e != nil || now != head {
+	if now, e := src.headCommit(ctx); e != nil || now != s.head {
 		return snapshot{}, errMoved
 	}
-	if req.Scope == Staged || req.Scope == Unstaged {
+	if req.Ref != "" {
+		if now, e := src.ref(ctx, req.Ref); e != nil || now != s.baseCommit {
+			return snapshot{}, errMoved
+		}
+	}
+	if req.Scope != FollowUp {
 		if now, e := src.staged(ctx); e != nil || !bytes.Equal(now, staged) {
 			return snapshot{}, errMoved
 		}
 	}
-	if req.Scope != Staged {
+	if !stagedOnly {
 		if now, e := src.tracked(ctx); e != nil || !bytes.Equal(now, tracked) {
 			return snapshot{}, errMoved
 		}
 	}
-	s.before, err = dst.oid(ctx, "rev-parse", "--verify", s.base+"^{tree}")
-	if err != nil {
-		return snapshot{}, err
+	if req.Scope == Scan && req.Ref == "" {
+		// A standalone scan indexes just the selected tree.
+		s.base, s.before = s.target, s.after
+	} else {
+		s.before, err = dst.oid(ctx, "rev-parse", "--verify", s.base+"^{tree}")
 	}
-	s.target, err = dst.commit(ctx, s.after)
 	return s, err
 }

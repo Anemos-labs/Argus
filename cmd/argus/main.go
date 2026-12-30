@@ -21,14 +21,20 @@ import (
 const help = `Argus  ·  Local review tools
 
   argus check                  Staged and unstaged edits to tracked files
-  argus check --tests          Which tests to run first and which files to check by hand
+  argus check --tests          Suggested test order and files to check by hand
   argus check --staged         Changes ready to commit
   argus check --unstaged       Edits since staging
   argus check --base main      Commits on this branch since it split from main
+  argus check --base main --staged
+                               Branch commits plus the changes staged for the next commit
+  argus check --base main --worktree
+                               Branch commits plus all tracked edits
   argus check --base B --head H
                                PR changes at commit H since it split from B
   argus check --plan plan.json Follow selected findings from a saved fix plan
-  argus scan                   Maintenance checks on the entire HEAD revision
+  argus scan                   Check the whole project at the current commit
+  argus scan --worktree        Scan the project with your tracked edits
+  argus scan --staged          Scan the project as it would be committed
   argus scan --tests           Where to check or extend tests first
   argus scan --base main       Compare the full scan with the branch point
   argus scan --head H          Scan commit H without checking it out
@@ -40,7 +46,7 @@ read static links and optional test reports without running tests or editing the
 Demo opens a loopback server and needs no repository.
 None of these commands requires a provider.
 
-  --head COMMIT                Full local commit ID (check --base or scan)
+  --head COMMIT                Full local commit ID for check --base or scan, without edits
   --json                       Print the complete report as JSON (check, scan)
   --html review.html           Save an offline report to a new file (check, scan)
   --coverage FILE              Read LCOV, Cobertura, coverage.py JSON or Go results
@@ -123,7 +129,7 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		htmlFile = s
 		return nil
 	})
-	var staged, unstaged, failGaps, testsOnly bool
+	var staged, unstaged, worktree, failGaps, testsOnly bool
 	var base, head, plan string
 	options.Func("head", "", func(s string) error {
 		if head != "" || s == "" || strings.HasPrefix(s, "-") {
@@ -142,10 +148,18 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		return nil
 	})
 	options.BoolVar(&testsOnly, "tests", false, "")
+	options.BoolVar(&staged, "staged", false, "")
+	options.BoolVar(&worktree, "worktree", false, "")
 	if args[0] == "check" {
-		options.BoolVar(&staged, "staged", false, "")
 		options.BoolVar(&unstaged, "unstaged", false, "")
-		options.StringVar(&plan, "plan", "", "")
+		options.Func("plan", "", func(s string) error {
+			if plan != "" || s == "" || strings.HasPrefix(s, "-") {
+				invalidOption = "plan"
+				return fmt.Errorf("expected one plan filename")
+			}
+			plan = s
+			return nil
+		})
 		options.BoolVar(&failGaps, "fail-on-gaps", false, "")
 	}
 	err := options.Parse(args[1:])
@@ -164,6 +178,8 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 			return fail("Use --head once with a full local commit ID.")
 		case "base":
 			return fail("Choose one local branch or commit, such as --base main.")
+		case "plan":
+			return fail("Use --plan once with a saved fix plan, such as --plan plan.json.")
 		case "test-coverage":
 			return fail("Use --test-coverage with the tracked test path and its own report, such as tests/cart.test.js=cart.info.")
 		case "coverage":
@@ -179,36 +195,37 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 	if *asJSON && htmlFile != "" {
 		return fail("Choose one output format, --html or --json.")
 	}
-	req := localcheck.Request{Dir: dir, Scope: localcheck.Tracked, Coverage: reports, TestsOnly: testsOnly}
-	var selected int
-	options.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "base":
-			selected++
-			req.Scope, req.Ref = localcheck.Base, base
-		case "plan":
-			selected++
-			req.Scope = localcheck.FollowUp
-		case "staged":
-			if staged {
-				selected++
-				req.Scope = localcheck.Staged
-			}
-		case "unstaged":
-			if unstaged {
-				selected++
-				req.Scope = localcheck.Unstaged
-			}
+	scan := args[0] == "scan"
+	if head != "" && (!scan && base == "" || staged || worktree || unstaged || plan != "") {
+		return fail("Use --head with check --base or scan, without local edits or a fix plan.")
+	}
+	if plan != "" && (base != "" || staged || worktree || unstaged) {
+		return fail("Use --plan on its own. It already includes later commits and tracked edits.")
+	}
+	if staged && worktree {
+		return fail("Choose --staged for the next commit or --worktree for all tracked edits.")
+	}
+	if unstaged && (staged || worktree || base != "") {
+		return fail("Use --unstaged on its own to see changes since staging.")
+	}
+	req := localcheck.Request{Dir: dir, Ref: base, Head: head, Coverage: reports, TestsOnly: testsOnly}
+	switch {
+	case scan || base != "":
+		req.Scope = localcheck.Base
+		if scan {
+			req.Scope = localcheck.Scan
 		}
-	})
-	if selected > 1 {
-		return fail("Choose one scope from --staged, --unstaged, --base or --plan.")
-	}
-	if head != "" && args[0] == "check" && req.Scope != localcheck.Base {
-		return fail("Use --head with check --base or scan to inspect a committed revision.")
-	}
-	req.Head = head
-	if req.Scope == localcheck.FollowUp {
+		if staged {
+			req.Local = localcheck.Index
+		} else if worktree {
+			req.Local = localcheck.Worktree
+		}
+	case staged:
+		req.Scope = localcheck.Staged
+	case unstaged:
+		req.Scope = localcheck.Unstaged
+	case plan != "":
+		req.Scope = localcheck.FollowUp
 		if !filepath.IsAbs(plan) {
 			plan = filepath.Join(dir, plan)
 		}
@@ -216,9 +233,8 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		if err != nil {
 			return fail(err.Error())
 		}
-	}
-	if args[0] == "scan" {
-		req.Scope = localcheck.Scan
+	default:
+		req.Scope = localcheck.Tracked
 	}
 	report, err := localcheck.Run(ctx, req)
 	if err != nil {

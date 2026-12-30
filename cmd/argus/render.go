@@ -29,6 +29,21 @@ func count(n int, singular string) string {
 }
 
 func label(r localcheck.Report) string {
+	if w := r.Workspace; w != nil {
+		target := "tracked edits"
+		if w.Target == localcheck.Index {
+			target = "staged changes"
+		}
+		switch r.Scope {
+		case localcheck.Scan:
+			if r.Comparison != nil {
+				return "Branch scan · " + r.MergeBase[:8] + " → branch with " + target
+			}
+			return "Repository with " + target
+		case localcheck.Base:
+			return "Branch with " + target + " · since " + r.MergeBase[:8]
+		}
+	}
 	switch r.Scope {
 	case localcheck.Scan:
 		if r.Comparison != nil {
@@ -45,6 +60,59 @@ func label(r localcheck.Report) string {
 		return "Unstaged changes"
 	default:
 		return "Tracked edits"
+	}
+}
+
+func workspaceSummary(b *strings.Builder, r localcheck.Report) {
+	w := r.Workspace
+	if w == nil {
+		return
+	}
+	if w.Unavailable {
+		b.WriteString("Could not separate the edits. Check the staging area in Git.\n")
+		return
+	}
+	var counts []string
+	if r.MergeBase != "" {
+		counts = append(counts, fmt.Sprintf("%d committed", w.Committed))
+	}
+	counts = append(counts, fmt.Sprintf("%d staged", w.Staged))
+	if w.Target == localcheck.Worktree {
+		counts = append(counts, fmt.Sprintf("%d unstaged", w.Unstaged))
+	}
+	fmt.Fprintf(b, "Files  ·  %s\n", strings.Join(counts, "  ·  "))
+	if w.Split == 0 && w.Restored == 0 {
+		return
+	}
+	if w.Split > 0 {
+		fmt.Fprintf(b, "Staged and edited again  ·  %s. Preview the next commit with argus check --staged.\n", count(w.Split, "file"))
+	}
+	if w.Restored > 0 {
+		fmt.Fprintf(b, "Back to the starting version  ·  %s outside the final diff.\n", count(w.Restored, "file"))
+	}
+	n := 0
+	for _, file := range w.Files {
+		if n == rows {
+			break
+		}
+		if !file.Restored && !(file.Staged && file.Unstaged) {
+			continue
+		}
+		var steps []string
+		if file.Committed {
+			steps = append(steps, "Committed")
+		}
+		if file.Staged {
+			steps = append(steps, "Staged")
+		}
+		if file.Unstaged {
+			steps = append(steps, "Unstaged")
+		}
+		if file.Restored {
+			steps = append(steps, "No net change")
+		}
+		fmt.Fprintf(b, "  %s  ·  %s\n", file.Path, strings.Join(steps, " → "))
+		n++
 	}
 }
 
@@ -280,8 +348,12 @@ func renderText(r localcheck.Report, testsOnly bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Argus  ·  %s", label(r))
 	if r.Review != nil {
-		fmt.Fprintf(&b, "  ·  %s\n", count(r.Review.Paths, "path"))
+		fmt.Fprintf(&b, "  ·  %s", count(r.Review.Paths, "path"))
+	} else if r.Scope == localcheck.Scan {
+		fmt.Fprintf(&b, "  ·  %s  ·  %s", count(r.Map.Files, "file"), count(r.Map.Tests, "test file"))
 	}
+	b.WriteByte('\n')
+	workspaceSummary(&b, r)
 	if r.BaseCommit != "" && r.BaseCommit != r.MergeBase {
 		fmt.Fprintf(&b, "\nBase tip %.8s · changes since common ancestor %.8s\n", r.BaseCommit, r.MergeBase)
 	}
@@ -307,7 +379,6 @@ func renderText(r localcheck.Report, testsOnly bool) string {
 		}
 		preview(&b, r)
 	} else {
-		fmt.Fprintf(&b, "  ·  %s  ·  %s\n", count(r.Map.Files, "file"), count(r.Map.Tests, "test file"))
 		if testsOnly {
 			measurementTotals(&b, r.Coverage, true)
 			testExecutions(&b, r.Coverage, true, true)

@@ -30,7 +30,8 @@ func invoke(t *testing.T, dir string, want int, args ...string) string {
 func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 	sha := strings.Repeat("d", 40)
 	for _, args := range [][]string{
-		{"check", "--head", sha}, {"check", "--head", sha, "--staged"}, {"check", "--head", sha, "--unstaged"},
+		{"check", "--head", sha}, {"check", "--base", "main", "--head", sha, "--worktree"},
+		{"scan", "--head", sha, "--staged"}, {"scan", "--head", sha, "--worktree"}, {"check", "--head", sha, "--staged"}, {"check", "--head", sha, "--unstaged"},
 		{"check", "--plan", "private-example", "--head", sha}, {"scan", "--head", "--tests"},
 		{"scan", "--head", sha, "--head", sha}, {"scan", "--head=private-example"}, {"check", "--base", "main", "--head"},
 	} {
@@ -45,7 +46,10 @@ func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{
-		{"typo"}, {"scan", "--staged"}, {"check", "--staged", "--unstaged"}, {"check", "--base", "main", "--staged"},
+		{"typo"}, {"scan", "--unstaged"}, {"check", "--staged", "--unstaged"}, {"check", "--base", "main", "--unstaged"},
+		{"check", "--staged", "--worktree"}, {"scan", "--staged", "--worktree"}, {"check", "--worktree", "--unstaged"},
+		{"check", "--plan="}, {"check", "--plan", "a", "--plan", "b"}, {"check", "--plan", "--staged"},
+		{"check", "--plan", "a", "--worktree"},
 		{"check", "--base", ""}, {"scan", "--fail-on-gaps"}, {"check", "unexpected-path"}, {"check", "--unknown"}, {"check", "--json"},
 		{"scan", "--base="}, {"scan", "--base", "main", "--base", "topic"}, {"scan", "--base", "--json"},
 		{"check", "--html"}, {"check", "--html", "--staged"}, {"scan", "--html", "-", "--json"}, {"check", "--html="},
@@ -74,7 +78,8 @@ func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 	}
 }
 
-func TestCLITextJSONAndExitCodes(t *testing.T) {
+func cliRepo(t *testing.T) (string, func(...string) string, func(string, string)) {
+	t.Helper()
 	dir := t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()
@@ -95,6 +100,63 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 		}
 	}
 	git("init", "--template=", "-b", "main")
+	return dir, git, write
+}
+
+func TestLocalSelections(t *testing.T) {
+	dir, git, write := cliRepo(t)
+	write("price.ts", "export const amount = 3;\n")
+	write("price.test.ts", "import './price';\n")
+	git("add", "--all")
+	if out := invoke(t, dir, 0, "scan", "--staged"); !strings.Contains(out, "Repository with staged changes") || !strings.Contains(out, "2 staged") {
+		t.Fatal(out)
+	}
+	git("commit", "-m", "Start")
+	git("switch", "-qc", "checkout")
+	write("cart.ts", "export const items = 1;\n")
+	git("add", "cart.ts")
+	git("commit", "-m", "Cart")
+	write("price.ts", "export const amount = 4;\n")
+	git("add", "price.ts")
+	write("price.ts", "export const amount = 3;\n")
+	write("local.info", "TN:\nSF:price.ts\nDA:1,1\nend_of_record\n")
+
+	staged := invoke(t, dir, 0, "check", "--base", "main", "--staged", "--tests")
+	if !strings.Contains(staged, "Branch with staged changes") || !strings.Contains(staged, "1 committed  ·  1 staged") ||
+		!strings.Contains(staged, "price.test.ts") || strings.Contains(staged, "unstaged") {
+		t.Fatal(staged)
+	}
+	local := invoke(t, dir, 0, "check", "--worktree", "--base", "main", "--tests")
+	if !strings.Contains(local, "Branch with tracked edits") || !strings.Contains(local, "price.ts  ·  Staged → Unstaged → No net change") ||
+		strings.Contains(local, "price.test.ts") {
+		t.Fatal(local)
+	}
+	out := invoke(t, dir, 0, "check", "--worktree")
+	if !strings.Contains(out, "No changes") || !strings.Contains(out, "Staged and edited again") || out != invoke(t, dir, 0, "check") {
+		t.Fatal(out)
+	}
+	for _, op := range []string{"check", "scan"} {
+		for _, target := range []localcheck.LocalTarget{"", localcheck.Worktree, localcheck.Index} {
+			args := []string{op, "--base", "main", "--json", "--coverage", "local.info"}
+			if target != "" {
+				args = append(args, "--"+string(target))
+			}
+			var got localcheck.Report
+			raw := invoke(t, dir, 0, args...)
+			if json.Unmarshal([]byte(raw), &got) != nil || got.Head != git("rev-parse", "HEAD") || got.Coverage == nil ||
+				(got.Workspace == nil) != (target == "") || got.Workspace != nil && got.Workspace.Target != target ||
+				(got.Comparison != nil) != (op == "scan") || (got.AfterTree == git("write-tree")) != (target == localcheck.Index) {
+				t.Fatalf("wrong snapshot or coverage for %v", args)
+			}
+		}
+	}
+	if out := invoke(t, dir, 0, "scan", "--base", "main", "--worktree", "--tests"); !strings.Contains(out, "Branch scan") || !strings.Contains(out, "1 unstaged") {
+		t.Fatal(out)
+	}
+}
+
+func TestCLITextJSONAndExitCodes(t *testing.T) {
+	dir, git, write := cliRepo(t)
 	write("price.ts", "export const amount = 3;\n")
 	write("AGENTS.md", "# Reviews\nKeep amounts in cents.\n")
 	write("cart.ts", "import {amount} from './price';\nexport const total = amount;\n")

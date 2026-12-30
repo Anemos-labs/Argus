@@ -24,6 +24,7 @@ type Report struct {
 	MergeBase      string                  `json:"mergeBase,omitempty"`
 	BeforeTree     string                  `json:"beforeTree"`
 	AfterTree      string                  `json:"afterTree"`
+	Workspace      *Workspace              `json:"workspace,omitempty"`
 	Review         *review.ChangePreview   `json:"review,omitempty"`
 	FollowUp       *FollowUpReport         `json:"followUp,omitempty"`
 	Coverage       *testcoverage.Report    `json:"coverage,omitempty"`
@@ -92,6 +93,9 @@ type Check struct {
 var safeRef = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_./~^-]{0,254}$`)
 
 func (req Request) validate() error {
+	if req.Local != "" && (req.Local != Index && req.Local != Worktree || req.Scope != Base && req.Scope != Scan || req.Head != "") {
+		return errors.New("choose a staged or working tree only for a branch comparison or scan without --head")
+	}
 	if req.Head != "" && (!objectID(req.Head) || req.Scope != Base && req.Scope != Scan) {
 		return errHead
 	}
@@ -146,8 +150,11 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 		return Report{}, err
 	}
 	r := Report{Version: 1, Scope: req.Scope, Head: s.head, BeforeTree: s.before, AfterTree: s.after,
-		Filtered: s.filtered, Gaps: s.filtered > 0,
+		Workspace: s.workspace(ctx, req), Filtered: s.filtered, Gaps: s.filtered > 0,
 		Changes: []Change{}, Tests: []Impact{}, Callers: []Impact{}, Checks: []Check{}}
+	if err := ctx.Err(); err != nil {
+		return Report{}, err
+	}
 	if req.Ref != "" {
 		r.BaseCommit = s.baseCommit
 		r.MergeBase = s.base
@@ -201,8 +208,8 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 		if e == nil {
 			historyMaps := maps
 			if req.Scope == Scan {
-				// A scan always samples the selected commit. A comparison must
-				// not drop files created since the common ancestor.
+				// Use files from the selected snapshot, including local
+				// additions. History still ends at a real commit.
 				historyMaps.Before = maps.After
 			}
 			r.Patterns = codemap.LocalPatterns(history, s.private.dir, anchor, list, historyMaps, targets, edited)

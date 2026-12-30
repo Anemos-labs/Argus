@@ -2,20 +2,22 @@
 
 Use **Repository scan** before opening a PR. It looks across the saved default branch for files that depend on your change, potential tests, import loops and repeated code. It uses the full eligible [code map](codemap.md), including entries outside the interactive map sample. It runs locally on the Argus service and uses no model credits.
 
-Working in a local checkout? Run [`argus check`](local-check.md) to
-automatically trace the files you edited or `argus scan` to check the
-committed HEAD revision without connecting to the service. Use
-`argus scan --html scan.html` for an [offline report](local-check.md#open-an-offline-report)
-with searchable callers, dependencies and tests.
-Add [`--coverage cover.out`](test-coverage.md) to the local command to
-include measurements from a test run at HEAD. To inspect a different
-commit, [select it with `--head`](local-check.md#check-the-commits-from-a-pr)
-and use measurements from that commit.
+In a local checkout, you can scan before committing. To see whether a
+change broke a test link in another file, run the following.
 
-To [compare a branch with its starting point](local-check.md#compare-scans-across-a-branch),
-use `argus scan --base main --html branch.html`. This can reveal a lost
-test link in a file the PR never edited. The comparison uses local commits
-and leaves the saved service map alone.
+```sh
+argus scan --base main --worktree --html branch.html
+```
+
+Open the [offline report](local-check.md#compare-scans-across-a-branch)
+and choose **Lost test links**. The scan includes tracked edits. Use
+`--staged` in place of `--worktree` to preview your next commit, or omit
+both to compare only committed files. The saved service map stays unchanged.
+
+For a single snapshot, run `argus scan` at HEAD or [select a commit](local-check.md#check-the-commits-from-a-pr)
+with `--head`. Add [coverage from the same files](test-coverage.md) to see
+which lines your tests missed. Use [`argus check`](local-check.md) to
+focus on the files you changed.
 
 ## Where to add tests first
 

@@ -41,7 +41,7 @@ function testSignal(f) {
 const embedAdvice='All mapped test paths go through Go embedding. Check that a test runs the packaged code.';
 
 function testAction(f) {
-  if (f.lost) return {text:'Check the earlier test path. Verify the same behavior still runs at the selected commit.'};
+  if (f.lost) return {text:'Check the earlier test path. Verify the same behavior still runs with these changes.'};
   if (f.viaEmbed) return {text:embedAdvice};
   if (f.source.testDistance) return {text:f.missed?
     'Check the missed locations. Extend a linked test to exercise the behavior.':

@@ -12,30 +12,59 @@ to your PATH if necessary. Run `argus --help` to confirm the installation.
 
 ## Choose what to check
 
-Run one command from anywhere in the project worktree.
+Run these commands in the project you're editing. Start with `argus check --tests`
+to find [tests for your changes](#choose-tests-to-run-first).
 
-| I want to check | Command | Comparison |
+| What to check | Command | What's included |
 | --- | --- | --- |
-| What I'm editing | `argus check` | HEAD to the tracked working files, including staged changes |
-| What I'm about to commit | `argus check --staged` | HEAD to the Git index |
-| Only edits since staging | `argus check --unstaged` | Index to the tracked working files |
-| What I would open a PR for | `argus check --base origin/main` | Local merge base to HEAD, excluding uncommitted edits |
-| A PR I have open in Argus | **Check locally** → **Copy local check** | The listed commits, even if I’m on another branch |
-| What changed since a finding | `argus check --plan plan.json` | Reviewed commit to tracked working files, including later commits |
-| Existing maintenance work | `argus scan` | The whole committed HEAD tree |
-| Where to extend tests | `argus scan --tests` | Test priorities for committed HEAD, including available edit history |
-| Test links and maintenance groups that changed on my branch | `argus scan --base main` | Full scans of the common ancestor and HEAD |
+| My edits | `argus check` | Staged and unstaged edits to tracked files |
+| My next commit | `argus check --staged` | Changes from HEAD to the staging area |
+| Edits since staging | `argus check --unstaged` | Changes from the staging area to the working files |
+| Branch commits | `argus check --base main` | Committed changes since the branch split from main |
+| Branch plus my next commit | `argus check --base main --staged` | Branch commits and staged changes |
+| Branch with work in progress | `argus check --base main --worktree` | Branch commits, staged changes and unstaged edits |
+| The whole project | `argus scan` | Files at HEAD. Add `--staged` or `--worktree` to include edits. |
+
+For a PR in Argus, copy the [exact commit comparison](#check-the-commits-from-a-pr).
+After a fix, [check the findings again](#follow-up-on-review-findings)
+with `argus check --plan plan.json`.
 
 New files appear after `git add`. A file marked with `git add -N` appears
 in the working changes and stays outside the staged comparison. Files
 outside Git stay out of scope. A local branch or commit works in place of
-`origin/main`. Argus never fetches a missing or stale reference.
+`main`. Argus never fetches a missing or stale reference.
 
 If you have test results for the selected snapshot, add
 `--coverage coverage.xml` to either command. [Import test coverage](test-coverage.md)
 explains how to combine LCOV, Cobertura, coverage.py JSON and Go reports.
 To find [tests that reached an edit](test-coverage.md#which-tests-reached-my-edits),
 use a report with pytest-cov contexts or a separate report per test file.
+
+## Preview a branch before committing
+
+Suppose you committed a cart change, staged a new price, then undid the
+price change in your editor. Git still has the new price staged.
+
+```sh
+argus check --base main --worktree --html branch.html
+argus check --base main --staged --tests
+```
+
+Open `branch.html` and expand **Staging details**. The price file appears
+under both **Staged** and **Unstaged**. **No net change** means the file
+matches the starting version again. The working comparison checks only the
+cart change. The second command suggests tests for the cart and the staged
+price. Run `argus check --staged` to see the next commit on its own.
+
+A file can appear in several groups. Argus checks the final difference
+once. The staging list includes paths whose changes cancel out, even
+when the final comparison is empty. If you only request `--staged`,
+Argus leaves later edits out of the report.
+
+To check the whole project as you edit, run `argus scan --worktree`.
+Add `--base main` to [compare full scans](#compare-scans-across-a-branch)
+and find test links lost outside the changed files. Use `--staged` instead
+of `--worktree` for the project as it would be committed.
 
 ## Check the commits from a PR
 
@@ -60,6 +89,7 @@ refresh. The review preview checks GitHub again. To inspect the whole
 repository at that PR commit, use `argus scan --head H`. Add `--base B`
 to compare scans. Replace the letters with the actual IDs.
 
+Use `--head` for a committed revision. It cannot be combined with local edits.
 `--head` requires a full 40- or 64-character commit ID. Branch names,
 short IDs and tag objects don’t qualify. Git must have the commits and
 enough history to find one merge base. If your checkout is missing them,
@@ -267,7 +297,8 @@ argus scan --base main --html branch.html
 
 Argus scans every eligible file twice, once at the branch point (the Git
 merge base) and once at the selected commit (HEAD by default). Later changes on main stay out of the
-comparison. Staged and unstaged edits also stay out.
+comparison. To include edits on your branch, add `--staged` for the next
+commit or `--worktree` for all tracked edits.
 
 1. Open **Lost test links**. Follow the earlier route from the test to
    the affected file. For example, `cart.test.ts → cart.ts → price.ts`
@@ -468,7 +499,9 @@ Treat reports as project data. They include paths and Git IDs.
 | --- | --- |
 | `version`, `scope` | Contract version 1 and the selected comparison |
 | `coverage` | Optional [imported measurements](test-coverage.md#data-and-limits), with separate counts for recorded lines and Go blocks. |
-| `head`, `baseCommit`, `mergeBase` | The selected commit, resolved target commit and common ancestor. The last two appear with `--base`. |
+| `head`, `baseCommit`, `mergeBase` | The selected commit (HEAD for local edits), resolved target commit and common ancestor. The last two appear with `--base`. |
+| `workspace` | Included for `check` of all tracked edits and local branch previews or scans. `target` is `staged` or `worktree`. `committed` counts changes since the branch point with `--base`. Only `worktree` includes `unstaged` edits. `split` counts files edited after staging. `restored` counts paths matching the starting version again. Counts can overlap. |
+| `workspace.files` | Up to 1,000 paths with their steps, prioritizing files edited after staging and restored files. `omitted` counts further paths. If `unavailable` is true, ignore all staging counts. The review and its gap status are independent. |
 | `beforeTree`, `afterTree` | Compared tree IDs. Temporary trees can disappear when the command exits. |
 | `review` | Inventory, pass estimates, up to 100 named omissions and examples of dependency or build changes. The `requirements` key keeps its existing name for compatibility. Absent for a scan or empty comparison. |
 | `review.groups` | Optional parallel plan. Each `passes[].changes` list contains zero-based indices into `changes`. The optional `noExcerpts` reason is `screened` or `size`. Each `links` pair gives caller and dependency indices. `across` counts links crossing passes. `limited` flags an incomplete map or link sample. |

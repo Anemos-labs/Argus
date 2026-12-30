@@ -60,7 +60,9 @@ func branchChecks(b *strings.Builder, r localcheck.Report) []localcheck.Check {
 	if len(c.Lost)+len(c.Gained) > 0 {
 		b.WriteString("  Run the relevant tests to verify coverage.\n")
 	}
-	if r.Coverage != nil {
+	if r.Coverage != nil && r.Workspace != nil {
+		b.WriteString("  Imported measurements apply only to the selected local files.\n")
+	} else if r.Coverage != nil {
 		b.WriteString("  Imported measurements apply only to the selected commit.\n")
 	}
 	return append(fresh, changed...)

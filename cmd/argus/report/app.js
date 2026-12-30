@@ -1,13 +1,37 @@
 // A self-contained snapshot. The browser never needs access to the checkout.
+function scopeSummary(r,scan) {
+  if (r.workspace) {
+    const staged=r.workspace.target==='staged';
+    if (r.mergeBase) return (scan?'Comparing the whole project at the branch point and now. ':'Branch changes since the split. ')+
+      (staged?'Includes staged changes only after the last commit.':'Includes staged and unstaged edits to tracked files.');
+    if (staged) return 'The whole project as it would look after your next commit.';
+    return scan?'The whole project with tracked edits. Untracked files stay out.':'Staged and unstaged edits together. Untracked files stay out.';
+  }
+  if (r.comparison) return 'Comparing the whole repository at the branch point and the selected commit.';
+  if (scan) return 'Files at the selected commit.';
+  if (r.followUp) return 'Tracked changes since the reviewed commit.';
+  if (r.scope==='base') return 'Committed changes since the merge base.';
+  if (r.scope==='staged') return 'Changes ready to commit. Unstaged edits stay out.';
+  return 'Edits since staging. Untracked files stay out.';
+}
+
+function commitLine(r) {
+  return (!r.workspace && (r.scope==='scan' || r.scope==='base')?'Selected commit · ':'HEAD · ')+r.head;
+}
+
+function treeLine(r) {
+  return r.scope==='scan' && !r.comparison?'Scanned Git tree · '+r.afterTree:'Git trees · '+r.beforeTree+' → '+r.afterTree;
+}
+
 function overview(r,scan) {
   const notice=message=>document.getElementById('notices').append(element('p','',message));
   const info=text=>document.getElementById('coverage').append(element('p','',text));
   const {review:v,map:m,patterns:p}=r;
   const subtitle=document.getElementById('subtitle');
-  subtitle.textContent=(r.comparison?'Comparing the whole repository at the branch point and the selected commit. ':scan?'Files at the selected commit. ':r.followUp?'Tracked changes since the reviewed commit. ':
-    r.scope==='base'?'Committed changes since the merge base. ':'Untracked files stay outside this comparison. ')+
-    (r.comparison && r.coverage?'Imported results apply only to the selected commit. No tests or models ran.':
-      r.coverage?'Results imported from your test runs. Argus ran no tests or models.':'Static analysis only. No tests or models ran.');
+  const note=!r.coverage?'No tests or models ran.':r.comparison?'Imported results apply only to the second scan. No tests or models ran.':
+    'Results imported from your test runs. Argus ran no tests or models.';
+  subtitle.textContent=scopeSummary(r,scan)+' '+note;
+  if (r.workspace?.unavailable) notice('Could not separate the edits. Check the staging area in Git.');
   if (r.filtered) notice('Git filters affect '+amount(r.filtered,'path')+'. Argus kept the staged versions. Stage the intended edits and check again.');
   if (v && !v.inventoryComplete) notice('The change list is incomplete. A live review would stop before the first pass.');
   if (v && v.binary+v.excluded) notice('Inspect '+amount(v.binary+v.excluded,'omitted path')+' manually.');
@@ -29,16 +53,17 @@ function overview(r,scan) {
   if (p) info('Recent edits · '+amount(p.compared,'commit comparison')+' · '+p.broad+' broad changes skipped.'+
     (p.limited?' The history sample reached a limit.':'')+' Files can change together without sharing an import.');
   if (r.followUp) info('Plan based on '+r.followUp.head+'. Test routes focus on the selected findings.');
-  if (r.head) info((scan || r.scope==='base'?'Selected commit · ':'HEAD · ')+r.head);
+  if (r.head) info(commitLine(r));
   if (r.baseCommit) info('Base commit · '+r.baseCommit);
   if (r.mergeBase) info('Merge base · '+r.mergeBase);
-  if (!scan) info('Compared Git trees · '+r.beforeTree+' → '+r.afterTree);
+  if (!scan || r.workspace) info(treeLine(r));
 }
 
 function checklist(data,rows,group,viewed) {
   const lines=['Argus · '+data.label,group+' · '+amount(rows.length,'path')];
   const r=data.report;
-  if (r.head) lines.push((r.scope==='scan'||r.scope==='base'?'Selected commit · ':'HEAD · ')+r.head);
+  if (r.head) lines.push(commitLine(r));
+  if (r.workspace?.unavailable) lines.push('Staging details unavailable. Check the staging area in Git.');
   if (r.baseCommit) lines.push('Base commit · '+r.baseCommit);
   if (r.mergeBase && !r.comparison) lines.push('Merge base · '+r.mergeBase);
   if (r.comparison) {
@@ -46,10 +71,11 @@ function checklist(data,rows,group,viewed) {
     if (r.map.partial || r.map.previousPartial) lines.push('One or both maps are incomplete. Verify differences manually.');
   }
   if (r.coverage) lines.push('Imported results · '+r.coverage.formats.join(' + ')+' · Verify the report revision.');
-  if (r.scope!=='scan') lines.push('Git trees · '+r.beforeTree+' → '+r.afterTree);
+  if (r.scope!=='scan' || r.workspace) lines.push(treeLine(r));
   lines.push('Marks record files viewed. Verify behavior and run the relevant tests.','');
   for (const file of rows) {
     lines.push((viewed.has(file)?'[x] ':'[ ] ')+file.path);
+    if (file.workspace) lines.push('    '+stageLabel(file.workspace));
     for (const g of file.gaps) lines.push('    '+data.reasons[g.reason]);
     for (const item of file.requirements) lines.push('    Dependency or build change · '+item.name);
     for (const item of file.findings) lines.push('    '+findingState(item));
@@ -93,11 +119,12 @@ function openReport(data) {
   $('title').textContent=label;
   $('kind').textContent=scan?'Repository scan':r.followUp?'Fix plan':'Local review';
   overview(r,scan);
+  workspaceOverview($('workspace'),r,files,openFile);
   const passOptions=element('optgroup');
   passOptions.label='Estimated parallel passes';
   const comparisons=element('optgroup'), inventory=element('optgroup');
   comparisons.label='Since the branch point';
-  inventory.label='Repository at the selected commit';
+  inventory.label=r.workspace?'Scanned files':'Repository at the selected commit';
   for (const g of groups.values()) {
     if (!g.rows.length && ![firstGroup,'all'].includes(g.id)) continue;
     const option=element('option','',g.n?g.label+' · '+amount(g.rows.length,'file'):g.label);
@@ -185,7 +212,7 @@ function openReport(data) {
   }
   function openFile(file,pass) {
     const i=rows.indexOf(file);
-    back.push({group:group.value,text:find.value,remaining:remaining.checked,selected:current()});
+    if (current() && (current()!==file || pass)) back.push({group:group.value,text:find.value,remaining:remaining.checked,selected:current()});
     if (back.length>50) back.shift();
     if (!pass && i!==-1) return select(i,'detail');
     group.value=pass || 'all';

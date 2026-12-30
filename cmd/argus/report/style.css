@@ -96,7 +96,7 @@ summary {font-size:14px;color:var(--blue);font-weight:600;cursor:pointer;width:f
 .context-paths summary {padding:6px 0}
 .context-paths[open] summary {margin-bottom:8px}
 .block code,.path-link {font-size:13px;direction:ltr;unicode-bidi:isolate}
-.block .path-link {font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:500;max-width:100%}
+.block .path-link,.stage-file .path-link {font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:500;max-width:100%}
 .route {display:flex;align-items:baseline;gap:6px 9px;flex-wrap:wrap}
 .route>* {min-width:0}
 .route .edge {color:var(--muted)}
@@ -173,6 +173,29 @@ footer {display:flex;flex-wrap:wrap;justify-content:space-between;color:var(--mu
 }
 @media(forced-colors:active) {
   .coverage-filters button[aria-pressed=true] {border-color:Highlight;border-width:2px}
+}
+
+#workspace {border:1px solid var(--rule);border-radius:12px;background:var(--surface);margin-bottom:12px;font-size:14px}
+#workspace summary {width:100%;padding:12px 16px;border-radius:11px}
+#workspace summary span {color:var(--muted);font-weight:450}
+#workspace summary strong {color:var(--warm);font-weight:620}
+#workspace summary :is(span,strong) {margin-left:14px}
+#workspace.attention summary {background:var(--tint)}
+#workspace.attention[open] summary {border-radius:11px 11px 0 0}
+.stage-body {padding:4px 16px 12px}
+.attention .stage-body {padding-top:13px}
+.stage-body p {color:var(--ink)}
+.stage-controls,.stage-file {display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;color:var(--muted)}
+.stage-controls {margin-bottom:10px}
+.stage-body p+.stage-controls {margin-top:12px}
+.stage-controls :is(select,input) {max-width:100%;color:var(--ink)}
+.stage-files ul {padding:0;list-style:none}
+.stage-file {border-top:1px solid var(--rule);justify-content:space-between;padding:5px 0}
+.stage-file code {color:var(--ink);padding:4px 0}
+.stage-label {font-size:14px;font-weight:550}
+@media(max-width:720px) {
+  #workspace summary :is(span,strong) {display:block;margin:3px 0 0}
+  .stage-file {flex-direction:column;align-items:flex-start;gap:0}
 }
 
 #passes,#comparison {margin-top:14px;border:1px solid var(--rule);border-radius:12px;background:var(--surface)}

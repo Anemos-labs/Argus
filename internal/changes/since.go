@@ -35,7 +35,22 @@ func PathsSince(ctx context.Context, dir string, previous, current Revision, for
 			return nil, errors.New("changes: review base changed")
 		}
 	}
-	paths, skipped, err := g.list(previous.Head, current.Head)
+	return g.pathNames(previous.Head, current.Head)
+}
+
+// LocalPaths compares two pinned snapshots in a disposable local repository.
+// A staged snapshot can have no parents. Published PRs use PathsSince, which
+// additionally checks the lineage of the two reviewed commits.
+func LocalPaths(ctx context.Context, dir, before, after string) ([]string, error) {
+	g, err := openGit(ctx, dir, before, after)
+	if err != nil {
+		return nil, err
+	}
+	return g.pathNames(before, after)
+}
+
+func (g git) pathNames(before, after string) ([]string, error) {
+	paths, skipped, err := g.list(before, after)
 	if err != nil {
 		return nil, err
 	}
