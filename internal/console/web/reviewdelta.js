@@ -107,7 +107,7 @@ export function reviewDelta(ctx, run) {
   const content = h('section',{id:'review-delta',class:'review-delta','aria-label':'Finding comparison',hidden:true});
   const markers = (run.findings || []).map(() => h('div',{class:'delta-tag',hidden:true}));
   const selected = () => content.isConnected && location.hash === route;
-  const toggle = button('Compare revisions', () => {
+  const toggle = button('Compare findings', () => {
     if (!selected()) return;
     if (content.hidden) load();
     else close();
@@ -120,7 +120,7 @@ export function reviewDelta(ctx, run) {
   const changed = () => content.dispatchEvent(new Event('filterchange'));
   function expand(open) {
     toggle.setAttribute('aria-expanded',String(open));
-    toggle.replaceChildren(icon(open ? 'close' : 'branch',15), open ? 'Hide comparison' : 'Compare revisions');
+    toggle.replaceChildren(icon(open ? 'close' : 'branch',15), open ? 'Hide comparison' : 'Compare findings');
     content.hidden = !open;
   }
   function close() {

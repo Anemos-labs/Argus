@@ -343,6 +343,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 	if len(passes) == 0 {
 		return nil, nil
 	}
+	cfg.live.updated = rn.reviewUpdate(ctx, src, base, j, out, diff, passes)
 	cfg.live.scope(diff, passes)
 	if cfg.DiscussionContext && j.Number > 0 {
 		if progress != nil {

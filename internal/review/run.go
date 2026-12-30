@@ -85,6 +85,7 @@ type GitHubReport struct {
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
 // traces, command output and credentials never go into the job history.
 type Outcome struct {
+	SinceReview    *ReviewUpdate   `json:"sinceReview,omitempty"`
 	Sources        *ReviewSources  `json:"sources,omitempty"`
 	CheckDecision  *CheckDecision  `json:"checkDecision,omitempty"`
 	DiscussionGate *DiscussionGate `json:"discussionGate,omitempty"`
@@ -160,6 +161,9 @@ type Runner struct {
 	// PolicyCurrent rechecks the snapshot used for this job, without holding
 	// a service lock while checking out data or contacting providers.
 	PolicyCurrent func() bool
+	// Previous is a local hint from the same PR. Never copy credentials,
+	// comments, prior findings or earlier source into this comparison.
+	Previous *ReviewRevision `json:"-"`
 	// PriorReviews supplies only local anchors. GitHub must separately
 	// confirm the merge, exact revision and current state of the thread.
 	PriorReviews func(baseRef string, restricted bool) []PriorReview
@@ -262,6 +266,9 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 			} else {
 				out = finish("partial", "The job reached its time limit. Coverage is incomplete.")
 			}
+		}
+		if out.Status != "completed" && out.Status != "partial" {
+			out.SinceReview = nil
 		}
 		if walk != 0 && out.Status != "completed" {
 			notify, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -477,6 +484,9 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 	}
 	run := *rn
 	run.Cfg.reviewLinks = reviewGraph
+	if repo.Private != rn.Cfg.ReportPrivate {
+		run.Previous = nil
+	}
 	// Observe only preparation and pass activity. Publication always
 	// rechecks the original runner's current policy.
 	run.Stage = stage

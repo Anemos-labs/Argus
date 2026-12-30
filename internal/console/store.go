@@ -174,6 +174,7 @@ func (db *catalog) prune() {
 		finished++
 		return finished > maxHistory
 	})
+	retainReviewUpdates(db.Runs)
 }
 
 // Transactions are serialized by Service.mu. Reports are immutable after

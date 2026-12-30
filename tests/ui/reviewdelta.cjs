@@ -4,7 +4,7 @@ const axe = require('axe-core');
 const {fixture, session, navigate, heading, role, submit, auditLayout} = require('./browser.cjs');
 
 const endpoint = '/api/runs/current/comparison';
-const compare = page => role(page,'Compare revisions');
+const compare = page => role(page,'Compare findings');
 const hide = page => role(page,'Hide comparison');
 const view = page => page.getByRole('region',{name:'Finding comparison'});
 const metric = (page,label) => view(page).locator('.delta-count').filter({hasText:label});
@@ -463,4 +463,103 @@ test('fix plan excludes unknown coordinates and starts archived reviews with no 
   const preview=await planText(page).inputValue();
   assert.match(preview,/Current entry/);
   assert.doesNotMatch(preview,/\.git\/index|\.\.\/a.go|Moved entry/);
+});
+
+function followUpState() {
+  const state=workspace();
+  const [current,,prior]=state.runs;
+  state.runs=[current,prior];
+  current.sinceReview={runId:prior.id,from:prior.head,files:12,changed:2,dropped:1,paths:['src/total.go','tests/cart.go']};
+  current.coverage={paths:12,verified:12,started:3,planned:3,completed:3};
+  prior.coverage={paths:11,verified:11,started:2,planned:2,completed:2};
+  return state;
+}
+
+test('the update compares the exact pushes and copies a test plan for only that interval',async t=>{
+  const state=followUpState();
+  const [current,prior]=state.runs;
+  const {page,calls}=await session(t,{state,width:320});
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+    writeText:async text=>{window.copied=text;}
+  }}));
+  await navigate(page,'reviews/current');
+  const card=page.locator('.review-update');
+  const summary=card.locator(':scope > summary');
+  assert.match(await summary.innerText(),/Since the previous review.*2 of 12 files changed · 1 file reverted/s);
+  await summary.press('Enter');
+  assert.deepEqual(await card.getByRole('listitem').allTextContents(),current.sinceReview.paths);
+  assert.equal(await card.getByRole('link',{name:'Previous report'}).getAttribute('href'),'#/reviews/prior');
+  const diff=card.getByRole('link',{name:'View changes on GitHub'});
+  assert.equal(await diff.getAttribute('href'),'https://github.com/Lyra/merchant/compare/'+prior.head+'..'+current.head);
+  const text=card.locator('.command-source code');
+  assert.equal(await text.isVisible(),false);
+  const expected='argus check --base '+prior.head+' --head '+current.head+' --tests';
+  await role(card,'Copy test command').press('Enter');
+  await card.getByText('Command copied.').waitFor();
+  assert.equal(await page.evaluate(()=>window.copied),expected);
+  assert.equal(await text.isVisible(),false);
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}));
+  await role(card,'Copy test command').click();
+  await text.waitFor();
+  assert.equal(await text.innerText(),expected);
+  assert.equal(await page.evaluate(()=>window.getSelection().toString()),expected);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.deepEqual(calls,[]);
+  await summary.press('Space');
+  assert.equal(await diff.isVisible(),false);
+  await summary.press('Enter');
+  await card.getByRole('link',{name:'Previous report'}).click();
+  await page.waitForURL('**/#/reviews/prior');
+  await page.locator('.findings li').filter({hasText:'Former title'}).first().waitFor();
+  assert.equal(await card.count(),0);
+});
+
+test('review updates stay separate from coverage, checks and location comparisons',async t=>{
+  const state=followUpState();
+  const [run,prior]=state.runs;
+  run.status='partial';
+  run.coverage.verified=11;
+  run.gateConclusion='neutral';
+  run.sinceReview={...run.sinceReview,changed:10,dropped:0,paths:['dir/'+'long'.repeat(36)+'.go']};
+  const {page,calls}=await session(t,{state,width:328});
+  await navigate(page,'reviews/current');
+  const card=page.locator('.review-update');
+  await card.locator(':scope > summary').press('Enter');
+  await card.getByText('Showing 1 of 10 updated files.').waitFor();
+  assert.equal((await card.getByRole('listitem').innerText()).trim(),run.sinceReview.paths[0]);
+  assert.match(await page.getByRole('region',{name:'Review outcome'}).innerText(),/11 of 12/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.deepEqual(calls,[]);
+});
+
+test('the report skips stale history and shows equal trees without claiming a fix',async t=>{
+  const state=followUpState();
+  const [current,prior]=state.runs;
+  const runs=[];
+  for(const [i,bad] of [{from:'HEAD'}, {from:current.head}, {from:'c'.repeat(40)},
+    {files:0}, {changed:13}, {paths:['a','a']}, {paths:['../up']}, {dropped:-1},
+    {paths:['line\nbreak']}, {changed:1,paths:['one','two']}].entries()) {
+    runs.push({...current,id:'bad'+i,number:i+1,sinceReview:{...current.sinceReview,runId:'earlier'+i,...bad}},
+      {...prior,id:'earlier'+i,number:i+1});
+  }
+  runs.push({...current,id:'missing',number:48},{...current,id:'other',number:49},
+    {...prior,id:'other-prior',number:49,projectId:'p2'},
+    {...current,id:'deleted',number:50},{...prior,id:'same-commit',number:50});
+  current.sinceReview={runId:prior.id,from:prior.head,files:12,changed:0,dropped:0};
+  state.runs.push(...runs);
+  const {page,calls}=await session(t,{state});
+  for (const run of runs.filter(r=>r.sinceReview)) {
+    await navigate(page,'reviews/'+run.id);
+    await heading(page,'Lyra/merchant #'+run.number).waitFor();
+    assert.equal(await page.locator('.review-update').count(),0,run.id);
+  }
+  await navigate(page,'reviews/current');
+  const card=page.locator('.review-update');
+  await card.locator(':scope > summary').press('Enter');
+  assert.match(await card.innerText(),/No file changes/);
+  assert.doesNotMatch(await card.innerText(),/fixed|resolved/i);
+  assert.equal(await role(card,'Copy test command').count(),0);
+  assert.deepEqual(calls,[]);
 });
