@@ -50,11 +50,12 @@ func TestPublicationProofRestrictedConclusions(t *testing.T) {
 			var start struct {
 				Name, Status string
 				Head         string `json:"head_sha"`
+				Reference    string `json:"external_id"`
 				Output       struct{ Title, Summary string }
 			}
 			d := json.NewDecoder(r.Body)
 			d.DisallowUnknownFields()
-			if d.Decode(&start) != nil || start.Name != github.CheckName || start.Status != "in_progress" || start.Head != sha ||
+			if d.Decode(&start) != nil || !strings.HasPrefix(start.Reference, "argus-") || start.Name != github.CheckName || start.Status != "in_progress" || start.Head != sha ||
 				start.Output.Title != "Preparing the review" ||
 				start.Output.Summary != "Argus is fetching this revision and checking the commits. Follow the run under Live activity in Argus." {
 				t.Error("unexpected data in restricted check start")
@@ -128,8 +129,8 @@ func TestPublicationProofRestrictedConclusions(t *testing.T) {
 					t.Fatal("incorrect conclusion or a disclosure in the private review summary")
 				}
 				body = nil
-				id, err := check.StartCheck(t.Context(), repo, out.Head)
-				if err != nil || check.FinishCheck(t.Context(), repo, id, result, summary) != nil {
+				run, err := check.StartCheck(t.Context(), repo, out.Head)
+				if err != nil || run.Finish(t.Context(), result, summary) != nil {
 					t.Fatal("restricted check did not complete")
 				}
 				var sent struct {

@@ -1,5 +1,5 @@
 import {h, icon, anchor, fmt} from './ui.js';
-import {oldBuildCheck,coverageCaution,reviewTimedOut,recordedCheck} from './revision.js';
+import {oldBuildCheck,coverageCaution,reviewTimedOut,recordedCheck,checkProblem} from './revision.js';
 
 // These are the PR-wide counts captured by the merge check. The per-finding
 // discussion sync describes a different scope and can be more recent.
@@ -69,6 +69,8 @@ function verdict(run,newer,urgent,sections,check) {
     'This pull request is '+run.pullState+'. The report describes the revision reviewed at the time.','neutral'];
   if (newer || run.pullState==='outdated') return ['Earlier review',
     'These findings belong to an earlier run. Check the latest revision before acting on them.','neutral'];
+  const problem=checkProblem(run);
+  if (problem) return [problem.label,problem.action,'amber'];
   if (run.status==='partial' || run.status==='failed') {
     if (run.gateConclusion==='neutral') {
       const c=run.coverage;

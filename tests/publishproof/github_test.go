@@ -193,11 +193,12 @@ func (a *recorder) RoundTrip(r *http.Request) (*http.Response, error) {
 		var start struct {
 			Name, Status string
 			Head         string `json:"head_sha"`
+			Reference    string `json:"external_id"`
 			Output       struct{ Title, Summary string }
 		}
 		d := json.NewDecoder(bytes.NewReader(body))
 		d.DisallowUnknownFields()
-		if d.Decode(&start) != nil || start.Head != a.head || start.Name != github.CheckName ||
+		if d.Decode(&start) != nil || start.Head != a.head || !strings.HasPrefix(start.Reference, "argus-") || start.Name != github.CheckName ||
 			start.Status != "in_progress" || a.started != 0 || start.Output.Title != "Preparing the review" ||
 			start.Output.Summary != "Argus is fetching this revision and checking the commits. Follow the run under Live activity in Argus." {
 			return reject("check did not start exactly once on the approved head")
@@ -258,7 +259,7 @@ func (a *recorder) verify(t *testing.T, out review.Outcome, status, conclusion s
 			t.Fatal("a corroborated finding lost its changed line, title or side")
 		}
 	}
-	if status != "completed" && len(a.reviews) == 0 {
+	if (status != "completed" || a.denyFinish) && len(a.reviews) == 0 {
 		for _, text := range a.walks {
 			// A check-finalization error happens after the completed clean
 			// walkthrough. It can already name files that were reviewed.
