@@ -19,6 +19,7 @@ import (
 type ReviewOmission struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+	Line   int    `json:"line,omitempty"`
 }
 
 const maxReviewOmissions = 100
@@ -93,10 +94,14 @@ func (c *ReviewCoverage) finish(out *Outcome, remaining map[string]int, passes [
 	c.publish(out)
 }
 
-func (c *ReviewCoverage) excludePiece(piece changes.Diff, reason string) {
+func (c *ReviewCoverage) excludePiece(piece changes.Diff, reason string, line int) {
 	c.Excluded++
 	if len(piece.Files) == 1 {
+		before := len(c.Omissions)
 		c.omit(piece.Files[0].Path, reason)
+		if len(c.Omissions) > before && reason == "withheld" {
+			c.Omissions[before].Line = line
+		}
 	}
 }
 
@@ -166,23 +171,23 @@ func passPriority(path string) int {
 // A review pass must preserve every changed line and anchor. When the
 // surrounding text triggers screening, retry with just that required input.
 // Screen every section before admitting any, including context-only sections.
-func screenPieces(piece changes.Diff) ([]changes.Diff, string) {
+func screenPieces(piece changes.Diff) ([]changes.Diff, string, int) {
 	if len(piece.Files) != 1 || piece.Partial {
-		return nil, "incomplete"
+		return nil, "incomplete", 0
 	}
 	parts := []changes.Diff{piece}
 	if piece.Truncated {
 		if len(piece.Segments) == 0 {
-			return nil, "incomplete"
+			return nil, "incomplete", 0
 		}
 		parts = piece.Segments
 	}
 	trim := false
 	for _, part := range parts {
 		if part.Partial || part.Truncated || part.Context == "" {
-			return nil, "incomplete"
+			return nil, "incomplete", 0
 		}
-		if sensitive.MatchString(part.Context) {
+		if blocked, _ := screenChange(part); blocked {
 			trim = true
 		}
 	}
@@ -190,8 +195,8 @@ func screenPieces(piece changes.Diff) ([]changes.Diff, string) {
 	for _, part := range parts {
 		if trim {
 			part, _ = part.WithoutSurrounding()
-			if sensitive.MatchString(part.Context) {
-				return nil, "withheld"
+			if blocked, line := screenChange(part); blocked {
+				return nil, "withheld", line
 			}
 			part.OmitExcerpts = true
 		}
@@ -200,9 +205,9 @@ func screenPieces(piece changes.Diff) ([]changes.Diff, string) {
 		}
 	}
 	if len(admitted) == 0 {
-		return nil, "incomplete"
+		return nil, "incomplete", 0
 	}
-	return admitted, ""
+	return admitted, "", 0
 }
 
 // Long path lists alone can exhaust the 2,048 token completion budget.
@@ -216,9 +221,9 @@ func planPasses(diff changes.Diff, pathBudget int) ([]changes.Diff, ReviewCovera
 	var passes []changes.Diff
 	groups := [3][]changes.Diff{}
 	for _, piece := range diff.Pieces {
-		parts, reason := screenPieces(piece)
+		parts, reason, line := screenPieces(piece)
 		if reason != "" {
-			c.excludePiece(piece, reason)
+			c.excludePiece(piece, reason, line)
 			continue
 		}
 		if parts[0].OmitExcerpts {
