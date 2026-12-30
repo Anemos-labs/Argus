@@ -28,7 +28,7 @@ type EarlierGroup struct {
 
 func mapStats(s codemap.ScanReport) MapStats {
 	return MapStats{Files: len(s.Files), Tests: s.Tests, Links: s.Links, Skipped: s.Skipped,
-		Excluded: s.Excluded, Unresolved: s.Unresolved, Partial: s.Partial}
+		Excluded: s.Excluded, Unresolved: s.Unresolved, Tentative: s.Tentative, Partial: s.Partial}
 }
 
 func testStep(files []codemap.ScanFile, f codemap.ScanFile) int {

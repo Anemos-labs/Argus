@@ -282,7 +282,8 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 func sameBindings(a, b *file) bool {
 	return a == b || a != nil && b != nil && a.Name == b.Name && a.BaseURL == b.BaseURL && a.Test == b.Test &&
 		a.CustomItems == b.CustomItems && slices.Equal(a.Local, b.Local) && slices.Equal(a.Embeds, b.Embeds) &&
-		slices.Equal(a.Imports, b.Imports) && slices.Equal(a.Defs, b.Defs) && slices.Equal(a.Uses, b.Uses)
+		slices.Equal(a.Imports, b.Imports) && slices.Equal(a.Defs, b.Defs) && slices.Equal(a.Uses, b.Uses) &&
+		slices.Equal(a.GoTypes, b.GoTypes)
 }
 
 type indexed struct {

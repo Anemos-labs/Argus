@@ -22,19 +22,20 @@ type reference struct {
 // A file records unresolved facts. Binding these to the current tree again is
 // necessary even for unchanged files: their dependencies may have moved.
 type file struct {
-	lines       int         // transient, for local measurement bounds only
-	OID         string      `json:"oid"`
-	Size        int         `json:"size"`
-	Name        string      `json:"name,omitempty"` // package, module or crate name
-	Imports     []reference `json:"imports,omitempty"`
-	Embeds      []string    `json:"embeds,omitempty"` // Go file patterns, relative to the package
-	Defs        []string    `json:"defs,omitempty"`   // named declarations
-	Local       []string    `json:"local,omitempty"`  // declarations visible only in the owning project
-	Uses        []string    `json:"uses,omitempty"`   // unqualified and qualified references
-	BaseURL     string      `json:"base_url,omitempty"`
-	Test        bool        `json:"test,omitempty"`
-	CustomItems bool        `json:"custom_items,omitempty"` // custom C# source membership
-	Partial     bool        `json:"partial,omitempty"`
+	lines       int          // transient, for local measurement bounds only
+	OID         string       `json:"oid"`
+	Size        int          `json:"size"`
+	Name        string       `json:"name,omitempty"` // package, module or crate name
+	Imports     []reference  `json:"imports,omitempty"`
+	Embeds      []string     `json:"embeds,omitempty"`   // Go file patterns, relative to the package
+	Defs        []string     `json:"defs,omitempty"`     // named declarations
+	Local       []string     `json:"local,omitempty"`    // declarations visible only in the owning project
+	Uses        []string     `json:"uses,omitempty"`     // unqualified and qualified references
+	GoTypes     []goTypeHint `json:"go_types,omitempty"` // declared fields and return types
+	BaseURL     string       `json:"base_url,omitempty"`
+	Test        bool         `json:"test,omitempty"`
+	CustomItems bool         `json:"custom_items,omitempty"` // custom C# source membership
+	Partial     bool         `json:"partial,omitempty"`
 }
 
 func language(name string) string {
@@ -107,7 +108,7 @@ func excluded(name string) bool {
 }
 
 func (f *file) factCount() int {
-	return len(f.Imports) + len(f.Embeds) + len(f.Defs) + len(f.Local) + len(f.Uses)
+	return len(f.Imports) + len(f.Embeds) + len(f.Defs) + len(f.Local) + len(f.Uses) + len(f.GoTypes)
 }
 
 func (f *file) keep(s string) bool {
@@ -270,33 +271,10 @@ func (f *file) parseGo(src []byte) {
 			f.Uses = append(f.Uses, name)
 		}
 	}
-	// Retain qualifier/member pairs for cross-package symbol resolution and
-	// bare references for same-package consumers. Never retain string values.
-	selectorNames := map[*ast.Ident]bool{}
-	ast.Inspect(tree, func(node ast.Node) bool {
-		if f.factCount() >= maxFileFacts {
-			f.Partial = true
-			return false
-		}
-		switch n := node.(type) {
-		case *ast.FuncDecl:
-			if n.Body != nil && n.Type != nil {
-				methodUses(n, use)
-			}
-		case *ast.SelectorExpr:
-			if n.Sel != nil {
-				selectorNames[n.Sel] = true
-				if ident, ok := n.X.(*ast.Ident); ok {
-					use(ident.Name + "." + n.Sel.Name)
-				}
-			}
-		case *ast.Ident:
-			if !selectorNames[n] && n != tree.Name {
-				use(n.Name)
-			}
-		}
-		return true
-	})
+	refs := goReferences{file: f, use: use, locals: make(map[string]goBinding)}
+	for _, decl := range tree.Decls {
+		refs.walk(decl)
+	}
 	slices.Sort(f.Defs)
 	slices.Sort(f.Uses)
 }
@@ -325,38 +303,4 @@ func typeName(expr ast.Expr) string {
 			return ""
 		}
 	}
-}
-
-// Use declared receiver and argument types to relate method calls to their
-// implementation file. The separator cannot occur in a Go identifier.
-func methodUses(fn *ast.FuncDecl, use func(string)) {
-	bound := map[string]string{}
-	for _, list := range []*ast.FieldList{fn.Recv, fn.Type.Params, fn.Type.Results} {
-		if list == nil {
-			continue
-		}
-		for _, field := range list.List {
-			if typ := typeName(field.Type); typ != "" && len(typ) <= maxPathBytes {
-				for _, name := range field.Names {
-					bound[name.Name] = typ
-				}
-			}
-		}
-	}
-	if len(bound) == 0 {
-		return
-	}
-	ast.Inspect(fn.Body, func(node ast.Node) bool {
-		switch n := node.(type) {
-		case *ast.FuncLit:
-			return false
-		case *ast.SelectorExpr:
-			if receiver, ok := n.X.(*ast.Ident); ok && n.Sel != nil {
-				if typ := bound[receiver.Name]; typ != "" {
-					use(typ + "#" + n.Sel.Name)
-				}
-			}
-		}
-		return true
-	})
 }

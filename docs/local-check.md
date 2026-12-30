@@ -68,13 +68,20 @@ Other tests to consider (1)
 1. Run the suggested files with your project's test runner. Changed tests
    come first. With `--plan`, Argus targets the selected finding locations,
    even when the files are unchanged.
-2. Check any unmatched paths. Argus distinguishes removed files, files
-   outside the map, paths with no known test and paths more than three
-   links from a test. A previous route can still suggest a useful test
-   after a deletion. Only tests present in the current map appear.
+2. Check any unmatched paths. Argus distinguishes removed files, filtered
+   paths, other files outside the map, files with no known test and files
+   more than three links from a test. For example, Argus skips files named
+   `snapshot.go` when looking for tests. You can still review the diff.
+   A previous route can still suggest a useful test after a deletion.
+   Only tests present in the current map appear.
 3. Run your usual full suite before merging. Static routes cannot tell
    whether an assertion covers the changed behavior. To see which lines
    ran, add [your coverage report](test-coverage.md).
+
+For example, if a Go test calls `cart.Total()`, Argus can follow a
+helper that created `cart` to find the right `Total` method.
+[Possible Go links](codemap.md#coverage-and-limits) stay out of the
+order when several files could supply the same method.
 
 **How the order works.** Argus looks for the nearest tests within three
 static links. Among those it favors the test that reaches the most files
@@ -377,8 +384,8 @@ Treat reports as project data. They include paths and Git IDs.
 | `changes[].testRoute` | One current route from a test to that edit within three links, when available. In plan mode, only selected targets qualify. A test may reach multiple edits. |
 | `tests`, `callers`, `checks` | Each test or caller appears once with one route. A route marked `previous` comes from the earlier tree. Checks identify paths that need attention. |
 | `testPlan.first` | Ordered subset of current tests. Each entry has a `path` and one of the shortest `routes` to each assigned file. A one-element route marks a targeted test itself. |
-| `testPlan.unlinked`, `testPlan.limited` | Unmatched paths with a reason of `removed`, `outside_map`, `no_link` or `too_far` (with `distance`). The optional limit flag indicates reduced choice between nearest tests. |
-| `map`, `files` | Map coverage and limits. A full scan includes eligible files. Each `callers` index in a file points to a zero-based position in that list. |
+| `testPlan.unlinked`, `testPlan.limited` | Reasons include `removed`, `path_filter` (a supported source path excluded from the scan), `outside_map`, `no_link` and `too_far` (with `distance`). The optional limit flag indicates reduced choice between nearest tests. |
+| `map`, `files` | Map coverage and limits. `map.tentative` counts possible Go links left out of routes when nonzero. A full scan includes eligible files. Each `callers` index in a file points to a zero-based position in that list. |
 | `testPriorities`, `files[].recentEdits` | A scan's ranked list of zero-based `files` indices, omitted when empty. An edit count is present for files with at least three edits in the sample. |
 | `checks[].members` | For scan loops, every member as a zero-based `files` index. The example route uses `path` and `related`. |
 | `checks[].status` | In `scan --base`, `new`, `changed` or `same` for each current group. |
