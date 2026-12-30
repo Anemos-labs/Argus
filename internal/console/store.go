@@ -71,7 +71,7 @@ func (p Policy) valid() bool {
 		return false
 	}
 	return review.ValidFixturePaths(p.FixturePaths) && validReviewProfile(p.Team, p.Depth, p.Models, p.Panel) && policy.Validate(p.Rules) == nil &&
-		(p.Gate == "off" || p.Gate == "all" || p.Gate == "high") &&
+		review.ValidGate(p.Gate) &&
 		p.TimeoutMinutes >= 1 && p.TimeoutMinutes <= 240 && p.MemoryDays >= 1 && p.MemoryDays <= 90 &&
 		p.Budget >= 0.1 && p.Budget <= 100 && math.Abs(p.Budget*100-math.Round(p.Budget*100)) < 1e-6
 }

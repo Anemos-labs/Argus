@@ -29,13 +29,21 @@ func TestRequiredDiscussionGate(t *testing.T) {
 				Unavailable:      tc.unavailable,
 			}
 			out := Outcome{Status: "completed", DiscussionGate: g}
-			for _, mode := range []string{"high", "all"} {
+			for _, mode := range []string{"high", "all", "high-strict", "all-strict"} {
 				got, message := gateResult(mode, out)
 				if got != tc.want || len(message) > 320 || message == "" {
 					t.Fatalf("mode %s returned %s, %q", mode, got, message)
 				}
 				if tc.open == 2 && !strings.Contains(message, "2 open, 2 missing a reason") {
 					t.Error("check did not describe the two requirements")
+				}
+				// Advisory concerns must never mask another reason for a block.
+				if mode == "high" || mode == "all" {
+					advisory := out
+					advisory.Unresolved, advisory.UnresolvedHigh = 10, 1
+					if result, text := gateResult(mode, advisory); result != got || text != message {
+						t.Error("advisory concerns changed the discussion check")
+					}
 				}
 			}
 		})
