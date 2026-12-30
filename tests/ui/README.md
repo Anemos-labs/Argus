@@ -19,23 +19,25 @@ npm run test:embedded
 
 ## Reproduce a CI run
 
-The [CI workflow](../../.github/workflows/ci.yml) runs the intercepted
-browser tests in four groups. To repeat one group, use the number in the
-job name. For example, to repeat `browser_tests (1/4)` on Linux or macOS,
-run this in `tests/ui`.
+Match the job name in the [CI workflow](../../.github/workflows/ci.yml).
+For `browser_tests (1/4)` run this from `tests/ui`.
 
 ```sh
-NODE_OPTIONS=--test-shard=1/4 npm test
+node suites.mjs 1/4
 ```
 
-Each group runs one file at a time. The console, live review, review
-history, project and dependency suites can run two cases at once. Each case
-gets its own browser context and intercepted responses. Keep mutable
-fixtures, clocks and pending requests local to the case. Group membership
-can change when you add a file. Run `npm test` for all four groups.
+Replace `1/4` with the group that failed. Use `npm run test:embedded` for
+the embedded job. It runs the Go-backed tests one at a time.
 
-For a failure in `browser_tests (embedded)`, use `npm run test:embedded`.
-That group runs separately, with one offline case at a time.
+The four browser jobs each run up to two files at once. A file can also run
+two cases together. Each case gets its own browser context and intercepted
+responses. Keep mutable fixtures, clocks and pending requests local to a case.
+Use `npm test` to run all four groups one file at a time.
+
+When you add a `.cjs` suite, put it in one group in [suites.mjs](suites.mjs).
+Choose a shorter group using recent CI times. Every run checks that the
+groups cover each suite exactly once. The shared `browser.cjs` helper is
+excluded from that list.
 
 ## What the checks cover
 
