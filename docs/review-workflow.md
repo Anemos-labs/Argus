@@ -6,6 +6,14 @@ The dashboard should answer three questions in order.
 2. **Is work advancing?** Show active requests, waiting assignments and returned replies while the model runs. Verification starts after readers finish. Mark a path verified only once every piece qualifies. Keep the map optional, preserve the camera during updates and show the scope of the visible graph.
 3. **Can I rely on the result?** Show verified paths, rejected passes, independent votes and usage. Explain missing measurements on older jobs. Keep human checks for dependencies and build changes separate from the approval to run a review. Never infer an attestation from a rerun.
 
+## Finding a pull request
+
+- **Have a link?** Open **Search** with Ctrl+K or ⌘ K and paste a GitHub PR link. A matching saved report appears first, with the reviewed commit and result. **Open picker** lets you request another review. Search stays inside the selected organization.
+- **Know the number?** Choose **Run review** and enter `42`, `#42`, `owner/repo#42` or the GitHub link. If the link identifies another available project, choose the named project to switch. You can also find an open PR by title, branch or commit. Enter or the arrow keys move you to a result. A partial list still allows direct number entry.
+- **Need to change settings?** In Search choose **Actions** or type `>`. Add part of the repository name to narrow the list. Opening a project editor leaves saved settings unchanged.
+
+Pasted links are parsed locally. Opening the picker requests the selected project's open PRs. **Preview revision** asks Argus to verify the commits. Check both commits and the publication notice before you approve **Start review**.
+
 ## Reading a report
 
 1. In **Overview**, choose a project in **Review queue**. Pick a category or sort by time. Counts overlap because one PR can have both an unmet rule and a high severity finding. The activity date range below the queue only affects historical metrics.
@@ -42,6 +50,7 @@ These references describe other products and individual experiences. They sugges
 - [GitLab appearance preferences](https://docs.gitlab.com/user/profile/preferences/) and [a request for a lighter dashboard](https://forum.cursor.com/t/light-mode-option-for-the-cursor-com-dashboard-page/99815) informed the visible theme menu. Theme and sidebar choices are local to the browser. Queries and project selections stay out of browser storage.
 - [CodeRabbit's settings preview](https://docs.coderabbit.ai/configuration/web-app) and [a report of surprising Bugbot triggers](https://forum.cursor.com/t/bugbot-not-automatically-reviewing-prs/172753) informed the saved and draft examples. [GitLab CI Lint](https://docs.gitlab.com/ci/yaml/lint/) shows the value of checking a sample before applying a policy.
 - [Shopify's save bar](https://shopify.dev/docs/api/app-bridge-library/apis/save-bar) and [a GitHub report of lost edits](https://github.com/orgs/community/discussions/118994) informed the unsaved indicator and discard confirmation.
+- [GitHub CLI](https://cli.github.com/manual/gh_pr_view) accepts PR numbers and URLs. [A VS Code issue](https://github.com/microsoft/vscode/issues/333149) describes the friction of having a link ready and being unable to paste it. [GitHub's response to keyboard navigation feedback](https://github.blog/changelog/2025-07-16-upcoming-deprecation-of-github-command-palette-feature-preview/) and [GitLab's scoped commands](https://docs.gitlab.com/user/search/command_palette/) informed the search shortcuts.
 
 ## Product references
 
