@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {role,fixture,session,revision} = require('./browser.cjs');
+const axe = require('axe-core');
+const {role,fixture,session,revision,auditLayout,navigate} = require('./browser.cjs');
 
 async function confirmReview(page) {
   await role(page,'Run review').click();
@@ -14,6 +15,106 @@ async function confirmReview(page) {
 const posts = calls => calls.filter(c => c.method === 'POST').map(c => [c.target,c.data]);
 const preview = '/api/projects/p1/preview';
 const run = '/api/projects/p1/run';
+
+function previousReview(state,changes={}) {
+  const {head,base,baseRef}=revision(31);
+  return {id:'previous',number:31,projectId:'p1',repo:state.projects[0].repo,head,base,baseRef,
+    status:'completed',createdAt:new Date().toISOString(),finishedAt:new Date().toISOString(),depth:'standard',
+    team:8,gateConclusion:'success',...changes};
+}
+
+test('a matching review can be opened from approval without spending another review or reusing consent',async t=>{
+  const state=fixture();
+  state.system.heimdallm=true;
+  Object.assign(state.projects[0],{models:['heimdallm/lyra/slot-1'],budget:7.25,timeoutMinutes:65});
+  const older=previousReview(state,{id:'older',createdAt:new Date(Date.now()-60000).toISOString()});
+  state.runs=[older,previousReview(state,{gateConclusion:'action_required'})];
+  const {page,calls}=await session(t,{state,width:360,respond:call=>{
+    if (call.target.endsWith('/pulls')) return {json:{pulls:[{number:31,title:'Matching revision',
+      head:older.head,base:older.base,baseRef:older.baseRef}]}};
+  }});
+  await role(page,'Run review').click();
+  await page.getByRole('button',{name:/Matching revision.*Same commits.*Action required/}).click();
+  assert.deepEqual(posts(calls),[]);
+  await role(page,'Preview revision').click();
+  const dialog=page.getByRole('dialog',{name:'Confirm review'});
+  await dialog.getByText(/Heimdallm · \$7.25 budget · 65 min limit/).waitFor();
+  await dialog.getByText(/Another review can incur new charges/).waitFor();
+  await dialog.getByText(/Requests in flight can exceed it/).waitFor();
+  await dialog.getByText('Action required',{exact:true}).waitFor();
+  const stamp=dialog.locator('.revision-footer time');
+  const expires=Date.parse(await stamp.getAttribute('datetime'));
+  const remaining=expires-await page.evaluate(()=>Date.now());
+  assert.ok(remaining>0 && remaining<=300000);
+  await page.evaluate(async()=>{(await import('/ui.js')).tick();});
+  assert.equal(await stamp.innerText(),await page.evaluate(ms=>new Date(ms).toLocaleTimeString(),expires));
+  assert.equal(await role(dialog,'Start review').isDisabled(),true);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await dialog.getByLabel(/I approve reviewing PR/).check();
+  await dialog.getByRole('link',{name:'Open report'}).click();
+  await dialog.waitFor({state:'hidden'});
+  await page.waitForURL('**/#/reviews/previous');
+  assert.deepEqual(posts(calls),[[preview,{number:31}]]);
+});
+
+test('history needs matching project, PR, branch and both commits and never transfers from the picker',async t=>{
+  const state=fixture();
+  const last=previousReview(state,{status:'partial',gateConclusion:'action_required'});
+  const base='c'.repeat(40);
+  state.runs=[last,...[{number:37},{repo:'Other/repo'},{projectId:'p2'},{baseRef:'release'},
+    {head:'d'.repeat(40)},{head:undefined}].map((changes,i)=>previousReview(state,{base,id:'other-'+i,...changes}))];
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if (call.target.endsWith('/pulls')) return {json:{pulls:[{number:31,title:'Moved target',
+      head:last.head,base:last.base,baseRef:last.baseRef}]}};
+    if (call.target===preview) return {json:revision(31,{base})};
+  }});
+  await role(page,'Run review').click();
+  await page.getByRole('button',{name:/Moved target.*Same commits.*Partial coverage/}).click();
+  await role(page,'Preview revision').click();
+  const dialog=page.getByRole('dialog',{name:'Confirm review'});
+  await dialog.getByText(/target branch or commits changed/).waitFor();
+  assert.equal(await dialog.getByText(/Same commits/).count(),0);
+  assert.equal(await dialog.getByRole('link').count(),0);
+  assert.equal(await role(dialog,'Start review').isDisabled(),true);
+  assert.deepEqual(posts(calls),[[preview,{number:31}]]);
+});
+
+test('navigating away or hiding a page retires the active approval even during refresh',async t=>{
+  const state=fixture();
+  const active={base:undefined,baseRef:undefined,finishedAt:undefined,gateConclusion:undefined};
+  state.runs=[previousReview(state,{...active,status:'running'}),
+    previousReview(state,{...active,id:'waiting',status:'queued'})];
+  let complete;
+  const waiting=new Promise(resolve=>{complete=resolve;});
+  const {page,calls}=await session(t,{state,respond:call=>{
+    if (call.target===preview && call.data.passes) return waiting;
+  }});
+  const dialog=await confirmReview(page);
+  await dialog.getByRole('link',{name:'View progress'}).waitFor();
+  await dialog.getByText(/replaces any waiting review/).waitFor();
+  assert.equal(await dialog.getByRole('link',{name:'View queued job'}).getAttribute('href'),'#/reviews/waiting');
+  assert.equal(await dialog.getByText(/Same commits/).count(),0);
+  await dialog.getByLabel(/I approve reviewing PR/).check();
+  await navigate(page,'projects');
+  await dialog.waitFor({state:'hidden'});
+  await navigate(page,'overview');
+  await confirmReview(page);
+  assert.equal(await dialog.getByLabel(/I approve reviewing PR/).isChecked(),false);
+  await dialog.getByRole('spinbutton').fill('5');
+  const requested=page.waitForRequest(req=>req.url().endsWith(preview));
+  await role(dialog,'Refresh preview').click();
+  await requested;
+  await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+  await dialog.waitFor({state:'hidden'});
+  const finished=page.waitForResponse(res=>res.url().endsWith(preview));
+  complete({json:revision(31,{passes:5})});
+  await finished;
+  await confirmReview(page);
+  assert.equal(await dialog.getByRole('spinbutton').inputValue(),'1');
+  assert.equal(await role(dialog,'Start review').isDisabled(),true);
+  assert.deepEqual(posts(calls),[[preview,{number:31}],[preview,{number:31}],[preview,{number:31,passes:5}],[preview,{number:31}]]);
+});
 
 test('an open Astra picker cannot approve a newer paid provider profile', async t => {
   const state = fixture();

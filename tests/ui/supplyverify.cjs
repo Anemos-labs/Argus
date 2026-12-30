@@ -473,7 +473,8 @@ test('restricted approval explains the GitHub report without selecting supply ch
   previous.restricted=true;
   const {page,calls}=await session(t,{state,width:320,respond:call=>call.target.endsWith('/preview') ? {json:preview} : undefined});
   const dialog=await openPreview(page);
-  await dialog.getByText(/Project memory is excluded.*one report.*screened finding titles and file links.*partial coverage.*source code and raw model responses/).waitFor();
+  await dialog.getByText(/Project memory is excluded/).waitFor();
+  await dialog.getByText(/one report.*screened finding titles and file links.*partial coverage.*source code and raw model responses/).waitFor();
   await dialog.getByText(/Anyone can read the GitHub report/).waitFor();
   assert.equal(await dialog.getByText(/Findings stay local/).count(),0);
   assert.equal(await start(dialog).isDisabled(),true);

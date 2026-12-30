@@ -14,6 +14,14 @@ The dashboard should answer three questions in order.
 
 Pasted links are parsed locally. Opening the picker requests the selected project's open PRs. **Preview revision** asks Argus to verify the commits. Check both commits and the publication notice before you approve **Start review**.
 
+## Deciding whether to run again
+
+**Same commits** means the latest matching report in this dashboard snapshot has the same project, repository, PR, target branch, head and base commits. **Open report** or **View progress** leaves the preview without starting another review. The project settings may have changed. A missing label just means there is no match in the available history.
+
+Queued and running jobs appear separately for the PR. They can still be checking the commits. Another manual request replaces a waiting review of this PR and waits for any running review to finish.
+
+Before starting, check the time limit, provider and GitHub audience. Heimdallm shares one budget across the passes in each review. Requests in flight can exceed it. Astra uses subscription quota for each pass. To run again, approve a new preview. The displayed expiry uses your local clock. Changing the pass limit requires a fresh preview. Closing the dialog or leaving the page clears the selection, including any optional verification.
+
 ## Reading a report
 
 1. In **Overview**, choose a project in **Review queue**. Pick a category or sort by time. Counts overlap because one PR can have both an unmet rule and a high severity finding. The activity date range below the queue only affects historical metrics.
@@ -44,6 +52,7 @@ Dots mark edited sections. **Save settings** applies all sections together. Clos
 
 These references describe other products and individual experiences. They suggest tasks to test in Argus. They do not measure success for Argus users.
 
+- [GitHub Copilot's review API](https://docs.github.com/en/rest/pulls/copilot-code-review) distinguishes active and completed reviews. A [report about repeat Bugbot runs](https://forum.cursor.com/t/bugbot-triggers-multiple-times-despite-once-per-pr-configuration/162801) illustrates how a changed base can surprise someone expecting a single review. Argus shows the exact revision match and the cost of starting again before approval.
 - [Qodo's PR triage](https://docs.qodo.ai/governance/pr-triage) uses priority and next actions. [GitHub dashboard feedback](https://github.com/orgs/community/discussions/197297) values time filters and flags the cost of dropping familiar context. Argus keeps the repository, PR number, revision and reason together in a compact row.
 - [CodeRabbit's status check](https://docs.coderabbit.ai/pr-reviews/status-check) distinguishes whether the reviewer finished from what it found. Argus shows the check conclusion and links to the rule, coverage or findings that need attention.
 - [GitHub rule insights](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/managing-rulesets-for-a-repository) and [a SonarQube request to compare past scans](https://community.sonarsource.com/t/new-quality-gate-over-old-scans/26584) informed **Compare merge rules**. Argus separates the check GitHub received from examples using [the same evidence](review-trust.md#reading-the-result).

@@ -6,7 +6,7 @@ import {findingFilters, findingLevel, severity} from './findings.js';
 import {discussionStatus, reviewOutcome} from './outcome.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
-import {reviewSafety, replacementReport, pendingSupply, finishedWithGaps, coverageOmissions} from './revision.js';
+import {reviewSafety, replacementReport, pendingSupply, finishedWithGaps, coverageOmissions, checkLabel} from './revision.js';
 import {latestReviews, queueNavigation} from './triage.js';
 import {replacementPasses, runProgress} from './live.js';
 
@@ -138,12 +138,6 @@ function runBadge(run) {
   if (finishedWithGaps(run)) return badge('Partial coverage','amber');
   if (run.number>0 && run.status==='completed') return badge('Completed','neutral');
   return state(run.status);
-}
-
-export function checkLabel(run) {
-  const label = {success:'Check passed', failure:'Check failed', action_required:'Action required', cancelled:'Check canceled'};
-  return pendingSupply(run) ? 'Supply verification' : label[run.gateConclusion] ||
-    (run.policyFailures?.length ? 'Safeguard failed' : '');
 }
 
 function runState(run) {

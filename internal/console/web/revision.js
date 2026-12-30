@@ -1,13 +1,13 @@
-import {h, icon, anchor, button, badge, modal, note, panel, fmt, table, field} from './ui.js';
+import {h, icon, anchor, button, badge, modal, note, panel, fmt, table, field, relative} from './ui.js';
 import {verificationChecklist, recordedChecks} from './supplyverify.js';
 
 const commit = /^[0-9a-f]{40}([0-9a-f]{24})?$/i;
 const endpoint = project => 'projects/' + encodeURIComponent(project.id);
-const restriction = 'Public, forked, bot or unverified contributions require manual, file-only review. Project memory is excluded. ';
+const restriction = 'Manual, file-only review. Project memory is excluded.';
 const localFindings = 'Findings stay local. GitHub can receive a generic merge check.';
-export function restrictedReportHelp(threads) {
+function restrictedReportHelp(threads) {
   const scope = threads ?
-    'Argus updates one PR summary and groups new discussions in one GitHub review. Each screened finding gets a discussion on the diff with its title and file link. Argus reuses matching threads without reopening them. ' :
+    'Argus updates one PR summary. Each screened finding gets a discussion on the diff with its title and file link. Argus groups new threads in one review and reuses matches without reopening them. ' :
     'Argus updates one report in the GitHub PR conversation with screened finding titles and file links. ';
   return scope + 'The report flags partial coverage and excludes source code and raw model responses.';
 }
@@ -15,6 +15,11 @@ const archived = new Map([['merged','PR merged'],['closed','PR closed'],['outdat
 const hasCategories = run => Array.isArray(run.supplyChain) && run.supplyChain.length > 0;
 const hasRemovedTests = run => Number.isSafeInteger(run.removedTestCount) && run.removedTestCount > 0;
 export const pendingSupply = run => !archived.has(run.pullState) && hasCategories(run) && !run.supplyReviewed;
+export function checkLabel(run) {
+  const label = {success:'Check passed', failure:'Check failed', action_required:'Action required', cancelled:'Check canceled'};
+  return pendingSupply(run) ? 'Supply verification' : label[run.gateConclusion] ||
+    (run.policyFailures?.length ? 'Safeguard failed' : '');
+}
 // A completed set of passes can still leave unsupplied files.
 export function finishedWithGaps(run) {
   const c=run.coverage;
@@ -59,6 +64,50 @@ function sameRevision(r,project,revision) {
 
 const validRunId = id => typeof id === 'string' && id && id.trim() === id && new TextEncoder().encode(id).length <= 128;
 const emptyList = value => value == null || (Array.isArray(value) && value.length === 0);
+
+function priorResult(run) {
+  if (run.status === 'completed') return checkLabel(run) || 'Completed';
+  return {failed:'Review failed',partial:'Partial coverage',
+    cancelled:'Review canceled',canceled:'Review canceled'}[run.status] || 'Earlier review';
+}
+
+// The dashboard lists runs newest first. Only a finished report can claim a
+// revision match. A running job may still be reading the base from GitHub.
+// Neither hint grants approval or supplies verification evidence.
+export function reviewHistoryFor(runs,project,revision) {
+  if (!project) return [];
+  const samePull = runs.filter(r => r.projectId === project.id && r.repo === project.repo &&
+    r.number === revision.number && validRunId(r.id));
+  const running = samePull.find(r=>r.status==='running');
+  const queued = samePull.find(r=>r.status==='queued');
+  const prior = commit.test(revision.head) && commit.test(revision.base) && revision.baseRef &&
+    samePull.find(r => r.status!=='running' && r.status!=='queued' &&
+      r.head===revision.head && r.base===revision.base && r.baseRef===revision.baseRef);
+  return [
+    running && {run:running,label:'PR review',result:'In progress',action:'View progress'},
+    queued && {run:queued,label:'PR review',result:'Queued',action:'View queued job'},
+    prior && {run:prior,label:'Same commits',result:priorResult(prior),action:'Open report'}
+  ].filter(Boolean);
+}
+
+function reviewHistory(history,paid,dialog,leave) {
+  function entry({run,label,result,action}) {
+    const link = anchor('reviews/'+encodeURIComponent(run.id),action,'text-link');
+    link.addEventListener('click',event => {
+      if (dialog.hasAttribute('aria-busy')) return event.preventDefault();
+      if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) leave();
+    });
+    return h('div','',
+      h('strong','inline',icon('clock',16),label,badge(result,'neutral',false)),
+      h('div','inline',link,relative(run.createdAt)));
+  }
+  return h('div','revision-history',
+    history.map(entry),
+    history.some(({run})=>run.status==='queued'||run.status==='running') &&
+      h('p','','Starting again replaces any waiting review for this PR. A running review can finish first.'),
+    h('p','',paid ? 'Another review can incur new charges.' : 'Another review can use more Astra quota.',
+      ' Settings may have changed.'));
+}
 
 function supplyReport(runs,id,project,revision) {
   if (!validRunId(id) || !revision.baseRef) return null;
@@ -318,7 +367,18 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
   const content = h('div','');
   const dialog = modal('Confirm review',content,'revision-dialog');
   let retire;
-  dialog.addEventListener('close',() => retire?.(),{once:true});
+  const leave = () => {
+    retire?.();
+    retire = null;
+    dialog.close();
+  };
+  window.addEventListener('hashchange',leave);
+  window.addEventListener('pagehide',leave);
+  dialog.addEventListener('close',() => {
+    retire?.();
+    window.removeEventListener('hashchange',leave);
+    window.removeEventListener('pagehide',leave);
+  },{once:true});
   function render({preview,expires,passes}) {
     retire?.();
     let permit = preview.permit, timer;
@@ -334,6 +394,8 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
     const needsIsolation = restricted && ctx.system.runtime !== 'file-only';
     const allowed = preview.allowed && !needsIsolation;
     const paid = project.models?.length > 0;
+    const history = reviewHistoryFor(ctx.runs,project,preview);
+    const provider = paid ? 'Heimdallm · $' + fmt(project.budget) + ' budget' : 'Astra · ChatGPT subscription';
     const limit = allowed && !paid && h('input',{type:'number',min:1,max:1000,step:1,value:passes,
       required:true,inputmode:'numeric',autocomplete:'off','aria-label':'Maximum review passes',
       'aria-describedby':'revision-pass-hint',oninput:editPasses,onchange:editPasses});
@@ -343,8 +405,8 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
     const offered = preview.supplyRun != null || preview.supplyChecks != null;
     const status = h('div',{class:'form-error',role:'alert',hidden:true});
     const revision = h('div','revision-details',
-      h('strong','inline',icon('reviews'),project.repo + ' #' + number),
-      h('div','inline',badge(preview.private ? 'Private' : 'Public','neutral',false),
+      h('div','inline',h('strong','inline',icon('reviews'),project.repo + ' #' + number),
+        badge(preview.private ? 'Private' : 'Public','neutral',false),
         restricted && badge('Restricted','neutral',false),preview.draft && badge('Draft','neutral',false)),
       h('small','','Head commit'), h('code','',preview.head),
       h('small','inline','Base commit · ',h('bdi','',preview.baseRef)), h('code','',preview.base));
@@ -356,15 +418,21 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
     const actions = h('div','dialog-actions',cancel,allowed && start);
     const body = h('div','dialog-content',revision,
       changed && note('The target branch or commits changed since your last view. Check the new head and base before approving.','amber'),
-      restricted && note(restriction + (publish ? restrictedReportHelp(threads) : localFindings)),
-      allowed && restricted && fixtureNotice(preview.fixturePaths),
+      history.length>0 && reviewHistory(history,paid,dialog,leave),
       !allowed && note(needsIsolation ? 'Review blocked. This project needs an available file-only worker.' :
         'Review blocked. Check the project settings and recheck the review provider in Settings before requesting a new preview.','red'),
-      allowed && !restricted && note('This review uses the displayed commits and can publish comments on GitHub. Eligible project memories may be included.'),
-      allowed && paid && note('Heimdallm will receive source context. External charges may apply. ' +
-        'Large changes are split by evidence size. Heimdallm automatically runs as many passes as needed. All passes share the project’s dollar budget and time limit.','amber'),
-      limit && field('Maximum review passes',limit,h('span',{id:'revision-pass-hint'},
-        'Choose a whole number from 1 to 1,000. Large changes are split by evidence size. Reviews stop at the project time limit. Astra uses quota per pass and has no dollar limit.')),
+      h('div','revision-policy',
+        allowed && h('div','',
+          h('strong','inline',icon('engine',16),provider+' · '+fmt(project.timeoutMinutes)+' min limit'),
+          paid ? h('p','','Heimdallm receives source context and may charge for each pass. ' +
+            'Heimdallm automatically runs as many passes as needed. All passes share one budget. Requests in flight can exceed it.') :
+            field('Maximum review passes',limit,h('span',{id:'revision-pass-hint'},
+              '1–1,000 passes. Large changes may need more than one. Astra uses quota per pass and has no dollar limit.'))),
+        restricted ? h('div','',h('strong','inline',icon('shield',16),publish ? scope : 'Local findings'),
+          h('p','',restriction),h('p','',publish ? restrictedReportHelp(threads) : localFindings)) :
+          allowed && h('div','',h('strong','inline',icon('eye',16),'GitHub comments'),
+            h('p','','Argus can publish comments on GitHub. Eligible project memories may be included.'))),
+      allowed && restricted && fixtureNotice(preview.fixturePaths),
       replacement && note('A newer review of these commits confirmed the test deletions. The earlier checklist has been retired.'),
       allowed && offered && !replacement && (verification ? h('div','supply-approval',
         h('strong','inline','Previous supply-chain findings',badge('Verification optional','neutral',false)),
@@ -381,7 +449,8 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
         h('strong','','I approve reviewing PR #' + number + ' at the head and base shown above.'),
         h('small','',publish && (preview.private ? 'Includes a ' : 'Anyone can read the ') + scope + '. ',
           passes > 1 && 'Up to ' + fmt(passes) + ' Astra passes · ',
-          'Single use · Expires within five minutes. Changed commits require a fresh preview.'))),
+          'Single use · Expires by ',h('time',{datetime:new Date(expires).toISOString()},
+            new Date(expires).toLocaleTimeString()),'. Changed commits require a fresh preview.'))),
       status,actions);
     content.replaceChildren(body,footer);
     retire = discard;
