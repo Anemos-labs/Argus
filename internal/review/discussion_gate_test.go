@@ -1,11 +1,61 @@
 package review
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
 	"github.com/anemos-labs/argus/internal/github"
 )
+
+func TestCompareChecksPreservesTheOriginalVerdict(t *testing.T) {
+	out := Outcome{Status: "completed", GateConclusion: "action_required", DiscussionGate: &DiscussionGate{},
+		Unresolved: 10, UnresolvedHigh: 1}
+	want := map[string]string{"all": "success", "high": "success", "all-strict": "action_required", "high-strict": "action_required"}
+	if got := out.CompareChecks(); !maps.Equal(got, want) || out.GateConclusion != "action_required" {
+		t.Fatal("comparison rewrote or misread the historical check", got)
+	}
+	out.UnresolvedHigh = 0
+	want["high-strict"] = "success"
+	if got := out.CompareChecks(); !maps.Equal(got, want) {
+		t.Fatal("strict high included lower-severity concerns", got)
+	}
+	out.DiscussionGate.Total, out.DiscussionGate.Open = 1, 1
+	for mode := range want {
+		want[mode] = "action_required"
+	}
+	if got := out.CompareChecks(); !maps.Equal(got, want) {
+		t.Fatal("comparison ignored open discussions", got)
+	}
+	for _, change := range []func(*Outcome){
+		func(o *Outcome) { o.Status = "partial" },
+		func(o *Outcome) { o.GateConclusion = "" },
+		func(o *Outcome) { o.DiscussionGate = nil },
+		func(o *Outcome) { o.UnresolvedHigh = 11 },
+		func(o *Outcome) { o.UnsavedFindings = 1 },
+		func(o *Outcome) { o.Findings = []Summary{{Severity: "unknown"}} },
+		func(o *Outcome) { o.Findings = make([]Summary, MaxFindingSummaries) },
+		func(o *Outcome) { o.SupplyReviewed = "legacy" },
+	} {
+		invalid := out
+		change(&invalid)
+		if invalid.CompareChecks() != nil {
+			t.Fatal("incomplete records cannot be compared")
+		}
+	}
+}
+
+func TestCheckPolicySurvivesReportPublication(t *testing.T) {
+	for _, mode := range []string{"all", "high", "all-strict", "high-strict"} {
+		prefix := policyNotice(mode)
+		out := Outcome{Message: prefix + " Restricted review complete. Findings remain in Argus."}
+		out.RecordGitHubReport(GitHubReport{})
+		out.RecordGitHubReport(GitHubReport{Failed: true})
+		if prefix == "" || out.Message != prefix+" Restricted review complete. Could not confirm the GitHub report. Check the pull request before retrying." {
+			t.Fatal("posting a saved report must preserve the local policy and update the delivery message")
+		}
+	}
+}
 
 func TestRequiredDiscussionGate(t *testing.T) {
 	for _, tc := range []struct {

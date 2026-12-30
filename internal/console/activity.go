@@ -20,7 +20,8 @@ import (
 // Neither the catalog nor final review accounting contains these estimates.
 type runView struct {
 	*Run
-	Live *liveActivity `json:"live,omitempty"`
+	Live            *liveActivity     `json:"live,omitempty"`
+	CheckComparison map[string]string `json:"checkComparison,omitempty"`
 }
 
 type liveActivity struct {

@@ -146,6 +146,21 @@
 }
 .outcome-jumps .icon {color:var(--muted)}
 .outcome-jumps button:is(:hover,:focus-visible) {color:var(--gold);background:var(--raised)}
+.check-comparison {border-top:1px solid var(--rule);color:var(--soft);font-size:13px}
+.check-comparison summary {padding:11px var(--pad);font-weight:600;cursor:pointer}
+.check-comparison summary:is(:hover,:focus-visible) {background:var(--raised);color:var(--gold)}
+.check-comparison summary:focus-visible {outline-offset:-3px}
+.comparison-grid {display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,1fr);align-items:center;gap:16px 24px;padding:5px var(--pad) var(--pad)}
+.comparison-grid .stack {gap:6px}
+.comparison-grid strong {color:var(--text)}
+.comparison-grid table {table-layout:fixed;white-space:normal}
+.comparison-grid :is(td,th) {padding:9px 5px;text-align:center}
+.comparison-grid th:first-child {text-align:left}
+.comparison-grid th[scope=row] {color:var(--soft)}
+.comparison-grid .badge {max-width:100%;white-space:normal;justify-content:center}
+@media(max-width:1080px) {
+  .comparison-grid {grid-template-columns:minmax(0,1fr)}
+}
 #main [tabindex="-1"] {scroll-margin-top:20px}
 #main [tabindex="-1"]:focus-visible {outline:2px solid var(--gold);outline-offset:3px}
 #saved-findings>li>.stack>strong {font-size:15px;line-height:1.45;letter-spacing:-.012em}

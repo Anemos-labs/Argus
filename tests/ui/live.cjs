@@ -405,9 +405,44 @@ test('a recorded passing check keeps advisory concerns visible even if the polic
   await navigate(page,'reviews/active');
   const result=page.getByRole('region',{name:'Review outcome'});
   await heading(result,'Merge check passed').waitFor();
+  await role(result,'0 confirmed findings').waitFor();
   await result.getByText(/advisory for this check/).waitFor();
   await role(result,'10 unconfirmed concerns').click();
   await page.getByText('app.js:20',{exact:true}).waitFor();
   assert.equal(await role(page,'Rate finding').count(),0);
+  assert.deepEqual(calls,[]);
+});
+
+test('comparing thresholds keeps the historical check and uses only supplied examples',async t=>{
+  const state=fixture();
+  const checkComparison={all:'success',high:'success','all-strict':'action_required','high-strict':'action_required'};
+  const job=running(state.projects[0],{status:'completed',live:null,number:12,finishedAt:at(-1),
+    gateConclusion:'action_required',unresolved:10,unresolvedHigh:1,findings:[],checkComparison,
+    coverage:{paths:34,verified:34,planned:1,started:1,completed:1},
+    discussionGate:{total:1,open:0,missingReasons:0}});
+  state.runs=[job,{...job,id:'old',number:14,checkComparison:null},
+    {...job,id:'missing',number:15,checkComparison:{...checkComparison,'all-strict':'unknown'}}];
+  const {page,calls}=await session(t,{state});
+  await navigate(page,'reviews/active');
+  const outcome=region(page,'Review outcome');
+  const toggle=outcome.getByText('Compare merge rules',{exact:true});
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  const table=outcome.getByRole('table',{name:'Merge check examples'});
+  assert.deepEqual(await table.getByRole('cell').allTextContents(),['Pass','Needs action','Pass','Needs action']);
+  await outcome.getByText(/leaves the original result unchanged/).waitFor();
+  await heading(outcome,'Merge check needs action').waitFor();
+  await role(outcome,'0 confirmed findings').waitFor();
+  await page.evaluate(axe.source);
+  for(const width of [320,390,1001,1440]) {
+    await page.setViewportSize({width,height:750});
+    assert.deepEqual(await auditLayout(page),[]);
+    assert.equal(await table.evaluate(el=>el.getBoundingClientRect().right<=innerWidth &&
+      [...el.querySelectorAll('td,th,.badge')].every(n=>n.scrollWidth<=n.clientWidth+1)),true);
+  }
+  for(const id of ['old','missing']) {
+    await navigate(page,'reviews/'+id);
+    assert.equal(await toggle.count(),0);
+  }
   assert.deepEqual(calls,[]);
 });

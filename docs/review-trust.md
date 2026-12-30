@@ -218,6 +218,19 @@ requirements pass. With strict mode selected, the same review needs action.
 Inspect the cited lines in the reviewed commit and run another review
 after addressing any issues.
 
+Open **Compare merge rules** in the report to see how the current check
+logic would treat the evidence recorded for that review. Each row shows a
+severity threshold. **Confirmed only** treats unconfirmed concerns as
+advisory. **Strict** also requires action for unconfirmed concerns at that
+severity. Both columns include the saved project rule results, supply
+verification and discussion status. Comparing options leaves the saved
+result, GitHub and the project settings unchanged.
+
+New completed checks name the policy used in the local run message. Older
+messages may omit it. Argus skips the comparison when the check did not
+finish, discussion evidence is missing or the saved findings were cut short.
+The comparison cannot see later replies, file changes or rule edits.
+
 For checks that started, Argus applies these outcomes in order.
 
 | Condition | Conclusion |

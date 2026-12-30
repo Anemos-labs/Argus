@@ -197,6 +197,9 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	// copies before removing the local comparison keys from the wire view.
 	for i := range db.Runs {
 		run := &db.Runs[i]
+		if run.Number > 0 {
+			runs[i].CheckComparison = run.CompareChecks()
+		}
 		run.Findings = slices.Clone(run.Findings)
 		for j := range run.Findings {
 			run.Findings[j].AnchorKey = ""

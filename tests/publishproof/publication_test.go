@@ -60,6 +60,9 @@ func TestPublicationAndCheckPrecedence(t *testing.T) {
 			out := f.runner.Run(t.Context(), f.job)
 			f.api.verify(t, out, tc.status, tc.check, tc.posted)
 			if tc.status == "completed" && tc.gate != "off" {
+				if got := out.CompareChecks(); got[tc.gate] != tc.check || !strings.HasPrefix(out.Message, "This run ") {
+					t.Fatalf("local policy or comparison disagrees with publication: %v", got)
+				}
 				g := out.DiscussionGate
 				if g == nil || g.Unavailable || g.Total != tc.posted || g.Open != tc.posted || g.MissingReasons != tc.posted {
 					t.Fatal("published findings must each require an explanation and resolution")

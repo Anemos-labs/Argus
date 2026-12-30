@@ -702,8 +702,10 @@ export function reviewDetail(ctx, id) {
           item('Pending', fmt(run.memory?.pending)), item('Stale or expired', run.memory ? fmt(run.memory.stale + run.memory.expired) : '—')))),
     run.number > 0 && teams(run),
   ];
-  const findingList=run.number > 0 && panel('Findings', waiting ? muted('Pending') : comparison ?
-      h('div','delta-toolbar',muted(fmt(findings.length)),comparison.toggle) : muted(fmt(findings.length)),
+  const unknownCount=!findings.length && (run.status!=='completed' || !Array.isArray(run.findings));
+  const findingCount=muted(waiting?'Pending':unknownCount?'Unknown':fmt(findings.length));
+  const findingList=run.number > 0 && panel('Findings', comparison && !waiting ?
+      h('div','delta-toolbar',findingCount,comparison.toggle) : findingCount,
       run.unsavedFindings>0 && note(fmt(run.unsavedFindings)+' additional confirmed findings exceeded the saved report limit. The list shows the highest severity findings first.','amber'),
       comparison?.content, filter.control,
       findings.length ? [
@@ -727,7 +729,7 @@ export function reviewDetail(ctx, id) {
   const outcome = !active && run.number>0 && reviewOutcome(run,newer,{
     findings:findingList, concerns, rules, safety, gate,
     coverage:omissions || (run.coverage?.parallel && coverage), details:disclosure || details
-  });
+  },ctx.view);
   const sections = !outcome ? [coverage,omissions,gate,delivery,message,details,check,safety,rules,usage,findingList] :
     [outcome,message,delivery,concerns,findingList,rules,gate,safety,check,coverage,omissions,disclosure || [details,usage]];
   return [
