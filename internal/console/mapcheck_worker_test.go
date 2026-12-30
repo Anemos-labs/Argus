@@ -101,6 +101,7 @@ func expectWorkerCheck(t *testing.T, f *githubConsole, reason string, delay time
 func TestMapCheckWorkerVerified(t *testing.T) {
 	for _, status := range []string{"completed", "partial"} {
 		t.Run(status, func(t *testing.T) {
+			t.Parallel()
 			f, cfg := newMapCheckWorker(t, nil)
 			cfg.Panel, cfg.DailyLimit = true, 1
 			partial := status == "partial"
@@ -174,6 +175,7 @@ func TestMapCheckWorkerIncomplete(t *testing.T) {
 		{"failed worker", review.Outcome{Status: "failed", MemoryVerified: true, Map: &codemap.Report{Base: checkHead}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f, cfg := newMapCheckWorker(t, nil)
 			f.call(atlasAPI+"settings", cfg, 200)
 			f.next().result <- tc.out
@@ -231,6 +233,7 @@ func awaitWorkerCancellation(t *testing.T, ctx context.Context) {
 func TestMapCheckWorkerDiscardRevokedProbe(t *testing.T) {
 	for _, action := range []string{"disable", "pause project", "disable and restore"} {
 		t.Run(action, func(t *testing.T) {
+			t.Parallel()
 			f, cfg, ctx, resume := blockedWorkerCheck(t)
 			off := cfg
 			if action == "pause project" {
@@ -272,6 +275,7 @@ func TestMapCheckWorkerDiscardRevokedProbe(t *testing.T) {
 func TestMapCheckWorkerCanceled(t *testing.T) {
 	for _, action := range []string{"disable", "disable and restore", "pause project", "operator stop", "public", "branch"} {
 		t.Run(action, func(t *testing.T) {
+			t.Parallel()
 			f, cfg := newMapCheckWorker(t, nil)
 			// Keep a verified result in flight until after the policy edit.
 			// A rapid opt-out and opt-in must not restore the old claim.
@@ -352,6 +356,7 @@ func TestMapCheckWorkerConcurrentNote(t *testing.T) {
 
 func TestMapCheckWorkerShutdown(t *testing.T) {
 	t.Run("probe", func(t *testing.T) {
+		t.Parallel()
 		f, _, ctx, resume := blockedWorkerCheck(t)
 		done := make(chan struct{})
 		go func() {
@@ -370,6 +375,7 @@ func TestMapCheckWorkerShutdown(t *testing.T) {
 		}
 	})
 	t.Run("pending", func(t *testing.T) {
+		t.Parallel()
 		f, _, _, resume := blockedWorkerCheck(t)
 		// Fill the only worker during the metadata read, after the initial
 		// capacity check. The map job should remain pending until shutdown.

@@ -96,6 +96,7 @@ func TestTrustMatrixManualConsent(t *testing.T) {
 		fileOnly bool
 	}{{"docker", false}, {"file_only", true}} {
 		t.Run(runtime.name, func(t *testing.T) {
+			t.Parallel()
 			f := trustConsole(t, runtime.fileOnly, false)
 			count := 0
 			for i, c := range trustCases {

@@ -192,6 +192,7 @@ func TestWatchAdmissionScope(t *testing.T) {
 func TestWatchInvalidation(t *testing.T) {
 	for _, action := range []string{"disable", "pause", "policy", "remove", "cancel", "error", "app"} {
 		t.Run(action, func(t *testing.T) {
+			t.Parallel()
 			f := watchConsole(t)
 			f.check(watchList(), "baseline")
 			req := f.begin()

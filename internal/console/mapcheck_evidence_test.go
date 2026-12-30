@@ -204,6 +204,7 @@ func TestQuietMapChecksReserveFairly(t *testing.T) {
 func TestMapCheckLateReadCannotOverrideChangedAuthorization(t *testing.T) {
 	for _, change := range []string{"disable", "branch", "app", "remove", "pause", "note", "deadline"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			f := newGitHubConsole(t)
 			f.register(71, "Atlas/Beacon", 200)
 			s := f.s
