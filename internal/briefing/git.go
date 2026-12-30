@@ -104,7 +104,16 @@ func load(ctx context.Context, req Request, files []file) error {
 	if err != nil {
 		return err
 	}
+	if err := g.describe(ctx, head, files); err != nil {
+		return err
+	}
+	return g.contents(ctx, files, req.MaxBytes)
+}
 
+func (g repository) describe(ctx context.Context, head string, files []file) error {
+	if len(files) == 0 {
+		return nil
+	}
 	// Request literal names only. No recursive tree walk or globs. Git
 	// supplies the mode and uncompressed size before any blob is requested.
 	args := []string{"ls-tree", "--full-tree", "-z", "-l", head, "--"}
@@ -146,7 +155,7 @@ func load(ctx context.Context, req Request, files []file) error {
 		}
 		f.size = size
 	}
-	return g.contents(ctx, files, req.MaxBytes)
+	return nil
 }
 
 func (g repository) contents(ctx context.Context, files []file, budget int) error {

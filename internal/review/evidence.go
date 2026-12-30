@@ -194,15 +194,42 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 			search.budget = budget / 3
 			budget -= search.budget
 		}
+		var older briefing.Selection
+		if cfg.EarlierCode {
+			if r.earlier == nil {
+				prior, err := r.library.Before(ctx, src, base, r.priority)
+				if err != nil {
+					if ctx.Err() != nil {
+						return "", ctx.Err()
+					}
+					return "", ErrEvidenceData
+				}
+				r.earlier, r.base = prior, base
+				r.counts.EarlierEnabled = true
+				r.counts.EarlierLimited = prior.Limited()
+			}
+			if r.base != base {
+				return "", ErrEvidenceData
+			}
+			older = r.earlier.Excerpts(d, nil, budget/4)
+			r.counts.EarlierLimited = r.counts.EarlierLimited || older.Limited
+			budget -= len(older.Context)
+		}
 		var err error
 		selection, err = r.library.Related(ctx, focus, budget)
 		if err != nil {
 			return "", err
 		}
+		excerpts = "Optional HEAD excerpts. Start and end are inclusive line numbers. Check actual usage, tests and requirements. Only assigned changes count toward coverage.\n" + selection.Context
+		if older.Context != "" && len(older.Spans)+len(selection.Spans) <= maxPanelRecords {
+			excerpts += "Earlier code from before the merge base. Use as background only. This may be obsolete. The numbered comparison above determines current behavior.\n" + older.Context
+			selection.Spans = append(selection.Spans, older.Spans...)
+		} else if older.Context != "" {
+			r.counts.EarlierLimited = true
+		}
 		if search != nil && search.budget > 0 {
 			search.prior = selection.Spans
 		}
-		excerpts = "Optional HEAD excerpts. Start and end are inclusive line numbers. Check actual usage, tests and requirements. Only assigned changes count toward coverage.\n" + selection.Context
 	} else if !d.OmitExcerpts && !borrowsExcerptSpace {
 		changed := make([]string, 0, len(d.Files))
 		for _, file := range d.Files {

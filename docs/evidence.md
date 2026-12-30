@@ -12,7 +12,7 @@ The service fetches the selected Git objects without materializing the pull requ
 | --- | --- | --- |
 | Numbered change | 24,000 bytes per pass, plus up to 8 KiB in place of optional excerpts for a complete single-file deletion | All changed text is required. The formatter normally includes up to two surrounding lines. |
 | Dependency map and eligible notes | 3 KiB of map hints, 12 KiB combined | Argus reserves space for verified notes first. Optional path and edge hints come from the typed map for this HEAD. The target tip can be newer than the merge base. |
-| Source excerpts | Up to 24 KiB | Filtered ranges from the PR revision. Each record includes the path and inclusive start and end lines. Up to 48 records, each at most 4 KiB. |
+| Source excerpts | Up to 24 KiB | Filtered ranges from the PR revision and, only when [enabled for the project](briefing.md#earlier-versions), earlier versions of edited files. Each record includes the path and inclusive start and end lines. Up to 48 records, each at most 4 KiB. |
 | Combined evidence | 48 KiB | Includes revision IDs and explanatory text. |
 | Each prompt built by Argus | 96 KiB | Includes instructions, evidence and any proposed observations sent for independent checking. |
 

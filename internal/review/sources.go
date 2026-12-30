@@ -11,6 +11,9 @@ import (
 // ReviewSources measures what Argus assembled. Only aggregate counts are
 // retained. An excerpt is neither proof of model attention nor coverage.
 type ReviewSources struct {
+	EarlierEnabled    bool `json:"earlierEnabled,omitempty"`
+	Earlier           int  `json:"earlier,omitempty"`
+	EarlierLimited    bool `json:"earlierLimited,omitempty"`
 	Searchable        int  `json:"searchable"`
 	Limited           bool `json:"limited,omitempty"`
 	Changed           int  `json:"changed,omitempty"`
@@ -25,6 +28,8 @@ type ReviewSources struct {
 }
 
 type reviewContext struct {
+	earlier  *briefing.Earlier
+	base     string
 	notes    string
 	priority []string
 	excluded map[string]bool
@@ -117,6 +122,8 @@ func (r *reviewContext) record(s briefing.Selection) {
 	r.counts.Clipped = r.counts.Clipped || s.Limited
 	for _, span := range s.Spans {
 		switch span.Kind {
+		case "earlier":
+			r.counts.Earlier++
 		case "changed":
 			r.counts.Changed++
 		case "source":

@@ -216,6 +216,7 @@ func TestFindingDeltaBarriers(t *testing.T) {
 		{"restricted", "scope_changed", func(r *Run) { r.Restricted = true }},
 		{"team", "profile_changed", func(r *Run) { r.Team++ }},
 		{"depth", "profile_changed", func(r *Run) { r.Depth = "deep" }},
+		{"earlier code", "profile_changed", func(r *Run) { r.EarlierCode = true }},
 		{"panel", "profile_changed", func(r *Run) { r.Panel = true }},
 		{"models", "profile_changed", func(r *Run) { r.Models = []string{"heimdallm/demo/model"} }},
 	} {

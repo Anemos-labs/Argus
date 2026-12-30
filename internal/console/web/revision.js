@@ -358,6 +358,7 @@ async function requestPreview(ctx,project,number,passes = 1) {
       !commit.test(preview.head) || !commit.test(preview.base) ||
       typeof preview.baseRef !== 'string' || !preview.baseRef || typeof preview.private !== 'boolean' || typeof preview.draft !== 'boolean' ||
       typeof preview.restricted !== 'boolean' || typeof preview.allowed !== 'boolean' ||
+      (preview.earlierCode !== undefined && typeof preview.earlierCode !== 'boolean') ||
       (preview.githubReports !== undefined && typeof preview.githubReports !== 'boolean') ||
       (preview.githubThreads !== undefined && typeof preview.githubThreads !== 'boolean') ||
       (preview.fixturePaths != null && !validFixturePaths(preview.fixturePaths)) ||
@@ -366,7 +367,8 @@ async function requestPreview(ctx,project,number,passes = 1) {
   }
   // A settings edit in another tab can change the provider, budget or scope
   // while this dialog holds the original project snapshot.
-  if ((project.policyRevision !== undefined || preview.policyRevision !== undefined) &&
+  if (Boolean(project.earlierCode)!==Boolean(preview.earlierCode) ||
+      (project.policyRevision !== undefined || preview.policyRevision !== undefined) &&
       (typeof preview.policyRevision !== 'string' || !preview.policyRevision.trim() ||
        preview.policyRevision !== project.policyRevision)) {
     throw new Error('Project settings changed. Close this dialog, refresh the dashboard and check the latest settings before previewing again.');
@@ -440,6 +442,7 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
         allowed && h('div','',
           h('strong','inline',icon('engine',16),provider+' · '+fmt(project.timeoutMinutes)+' min limit'),
           h('p','','Argus sends the changes and selected code, tests and documentation from this revision to the provider.'),
+          preview.earlierCode && h('p','','Source history is on. The provider may also receive earlier versions of changed files, including deleted code.'),
           paid && ctx.system.runtime === 'file-only' && h('p','',
             'A one-pass PR gets 8 reviewers and '+fmt(project.models.length)+(project.models.length===1?' final check.':' final checks.')+
             ' Larger changes share up to '+fmt(project.team)+' concurrent reviewers, at most 8 per file. Each pass may use one extra model request to select context.'),

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -73,6 +74,46 @@ func TestSupportingSourceRespectsReviewScope(t *testing.T) {
 		out.Map = nil
 		if _, err = cfg.buildEvidence(t.Context(), dir, head, base, d, &out); !errors.Is(err, ErrEvidenceData) {
 			t.Fatal("retrieved source from wrong revision")
+		}
+	}
+}
+
+func TestEarlierCodeIsSeparateFromCurrentReview(t *testing.T) {
+	t.Parallel()
+	const path = "price.go"
+	dir, _, base := replayHistory(t, replaySnapshot{path: "const OldOnly = 44\n"}, replaySnapshot{path: "const Price = 10\n"})
+	pipelineWrite(t, filepath.Join(dir, path), "const Price = 15\n", 0600)
+	if _, err := git(t.Context(), dir, "", "add", "--", path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(t.Context(), dir, "", "-c", "user.name=Example", "-c", "user.email=example@example.invalid", "commit", "-qam", "example"); err != nil {
+		t.Fatal(err)
+	}
+	head, err := git(t.Context(), dir, "", "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	diff, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passes, _ := planPasses(diff, batchPathBytes)
+	if len(passes) != 1 {
+		t.Fatal("missing pass")
+	}
+	for _, enabled := range []bool{false, true} {
+		for _, manual := range []bool{false, true} {
+			out := Outcome{Base: base, Head: head, Restricted: manual}
+			cfg := Config{FileOnly: true, EarlierCode: enabled}.forReview(&out)
+			cfg.live.scope(diff, passes)
+			packet, err := cfg.buildEvidence(t.Context(), dir, base, head, passes[0], &out)
+			if err != nil || out.Sources == nil || !strings.Contains(packet, passes[0].Context) {
+				t.Fatal("current change unavailable", err)
+			}
+			if (cfg.live.earlier != nil) != enabled || strings.Contains(packet, "OldOnly") != enabled || strings.Contains(packet, "before_merge_base") != enabled ||
+				out.Sources.EarlierEnabled != enabled || (out.Sources.Earlier == 1) != enabled || strings.Contains(packet, "example@example.invalid") {
+				t.Fatalf("history setting %t did not match input counts %+v", enabled, out.Sources)
+			}
 		}
 	}
 }

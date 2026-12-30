@@ -37,8 +37,8 @@ Both reviews must meet these conditions.
 - The project ID (installation and repository IDs), repository name, PR
   number and restriction level match. [Restricted reviews](review-trust.md#restricted-reviews)
   compare only with restricted reviews.
-- Depth, reviewer count, panel setting and ordered list of configured
-  models match. Reviewer wording, severity, votes and the number of comments
+- Depth, reviewer count, panel and source history settings, and the
+  ordered list of configured models match. Reviewer wording, severity, votes and the number of comments
   published play no part in the pairing.
 
 The catalog keeps at most 200 finished runs across all projects and at most

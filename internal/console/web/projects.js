@@ -931,6 +931,8 @@ export function editProject(ctx, project, startAt) {
     ruleEditor(ctx,project),canSetFixtures(ctx.system) && fixtureEditor(project),
     h('h4','','Repository context'),
     h('small','','Every review searches the PR revision for related code, tests and documentation. Argus shares selected excerpts with the provider.'),
+    checkbox('earlierCode','Include earlier versions of changed files',
+      'For every review of this project, the provider may receive excerpts from before the PR’s starting point. This can include code you deleted.',Boolean(project.earlierCode)),
     automation.map,
     h('div','stack',numberField('Memory life (days)', 'memoryDays', project.memoryDays, 1, 90),
       h('small','','1–90 days. Only eligible private PRs can use project memory.')));
@@ -943,6 +945,7 @@ export function editProject(ctx, project, startAt) {
     timeoutMinutes: Number(data.get('timeoutMinutes')), memoryDays: Number(data.get('memoryDays')),
     gate: readGate(data), rules: readRules(data), models:readModels(ctx,project,data),
     ...readFixturePaths(ctx,project,data),
+    ...(data.has('earlierCode') || project.earlierCode ? {earlierCode:data.has('earlierCode')} : {}),
     ...(data.has('panel') || project.panel ? {panel:data.has('panel')} : {}),
     ...(ctx.system.githubReports && (data.has('githubReports') || project.githubReports)
       ? {githubReports:data.has('githubReports')} : {}),
@@ -1039,6 +1042,7 @@ function projectDetail(ctx, p) {
           setting('Path rules',p.rules?.length ? fmt(p.rules.length) : 'None'),
           canSetFixtures(ctx.system) && p.fixturePaths?.length > 0 &&
             setting('Fixture exclusions',fmt(p.fixturePaths.length)+(p.fixturePaths.length===1?' pattern':' patterns')),
+          setting('Source history',p.earlierCode?'Earlier versions included when available':'Current PR only'),
           setting('Daily map checks',p.mapRefresh?'On':'Off'),
           setting('Memory lifetime',p.memoryDays+' days'))),
       h('div','project-insight',preview,context)),

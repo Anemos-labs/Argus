@@ -11,6 +11,16 @@ For example, changing a discount inside `CalculatePrice` can bring in a checkout
 - Names near edits and removed lines guide the search. Related files, tests and documentation share the remaining space with surrounding code. Matches are ordered by local evidence, frequency and dependency hints. Source is untrusted. Excerpts cannot authorize findings outside the assigned changes.
 - **Supporting context** shows counts for the prepared input. Older runs without this measurement have no breakdown. The search data and excerpts stay out of the catalog, GitHub report and project memory.
 
+## Earlier versions
+
+By default, the provider sees the PR comparison and selected supporting context from the proposed revision. For a project where earlier code can help explain a change, open **Review settings → Paths and context** and enable **Include earlier versions of changed files**. This is a saved project setting. It applies to manual and automatic PR reviews. Changing repository visibility resets it.
+
+**Earlier versions can include code you removed.** Enable this only if your provider may receive that material. The setting never shares commit messages, author metadata or branch names as history. It does not authorize the reviewer to browse Git.
+
+Argus looks back up to 64 first-parent steps from the merge base for the closest different version of each of up to 64 eligible edited files. It stops following a file at a rename, deletion or unsupported mode. The same path must pass screening at the PR head, the merge base and the selected earlier revision. The search reads at most 8 MiB of additional file contents. It omits versions identical to the proposed file.
+
+An excerpt follows the first assigned line number, which may have moved across revisions. Each pass can use up to 4 KiB for these lines within its existing evidence allowance. The reviewer receives an explicit warning about stale behavior. The history cannot prove a current regression or supply new anchors. **Supporting context** shows whether history added any excerpts.
+
 ## Additional lookups
 
 All live PRs use the automatic selection above. Parallel Heimdallm reviews can also ask for up to four exact identifiers or file locations per pass. One model sees the change and the first selection and can request missing evidence before the review begins. For example, a model can ask for the definition of `applyDiscount` after seeing it called in one of the supplied excerpts. Each request can return up to two additional ranges at the same revision. These ranges share the 24 KiB excerpt allowance and 48-record limit. The service searches its screened files in memory. Requests cannot invoke Git, read the working tree, contact other services or change the revision.

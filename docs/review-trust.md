@@ -71,7 +71,7 @@ Argus verifies Git objects without checking out PR files. The worker starts
 without repository files, project memory or organization memory.
 
 **The model provider receives the changes and may receive selected source, tests and documentation** from the PR revision. See [what reaches a reviewer](evidence.md). Check the provider before confirming.
-Incomplete or oversized evidence can stop the review. Restricted findings
+If the project enables [earlier versions](briefing.md#earlier-versions), the provider can also receive code removed before the PR. The preview shows this saved setting. Incomplete or oversized evidence can stop the review. Restricted findings
 stay in Argus by default. An enabled GitHub check can report a generic result.
 
 ## GitHub reports for restricted reviews
