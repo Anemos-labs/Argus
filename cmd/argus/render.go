@@ -23,6 +23,9 @@ func count(n int, singular string) string {
 func label(r localcheck.Report) string {
 	switch r.Scope {
 	case localcheck.Scan:
+		if r.Comparison != nil {
+			return "Branch scan · " + r.MergeBase[:8] + " → " + r.Head[:8]
+		}
 		return "Repository at " + r.Head[:8]
 	case localcheck.Base:
 		return "Branch commits · " + r.MergeBase[:8] + " → " + r.Head[:8]
@@ -262,11 +265,20 @@ func render(r localcheck.Report) string {
 	} else {
 		fmt.Fprintf(&b, "  ·  %s  ·  %s\n", count(r.Map.Files, "file"), count(r.Map.Tests, "test file"))
 	}
+	checks := r.Checks
+	if r.Comparison != nil {
+		checks = branchChecks(&b, r)
+	}
 	measurements(&b, r.Coverage, r.Scope == localcheck.Scan)
-	if len(r.Checks) > 0 {
-		fmt.Fprintf(&b, "\nWhat to check (%d)\n", len(r.Checks))
-		for _, c := range r.Checks[:min(rows, len(r.Checks))] {
+	if len(checks) > 0 {
+		fmt.Fprintf(&b, "\nWhat to check (%d)\n", len(checks))
+		for _, c := range checks[:min(rows, len(checks))] {
 			const limit = 5
+			if c.Status == "new" {
+				b.WriteString("  Newly seen ·")
+			} else if c.Status == "changed" {
+				b.WriteString("  Changed group ·")
+			}
 			fmt.Fprintf(&b, "  %s", c.Path)
 			if len(c.Related) > 0 {
 				sep := " → "
@@ -278,9 +290,14 @@ func render(r localcheck.Report) string {
 					fmt.Fprintf(&b, " … +%d", len(c.Related)-limit)
 				}
 			}
+			if len(c.Members) > len(c.Related) {
+				fmt.Fprintf(&b, "  ·  Example loop in a group of %d files", len(c.Members))
+			}
 			fmt.Fprintf(&b, "\n    %s\n", c.Message)
 		}
-		more(&b, len(r.Checks))
+		more(&b, len(checks))
+	} else if r.Comparison != nil {
+		b.WriteString("\nNo new or changed maintenance groups were seen.\n")
 	} else if r.Scope == localcheck.Scan {
 		b.WriteString("\nNo import loops, identical files or shared files far from tests were found in the map.\n")
 	}
@@ -327,7 +344,7 @@ func render(r localcheck.Report) string {
 		fmt.Fprintf(&b, "  ·  %d unresolved imports", m.Unresolved)
 	}
 	b.WriteString("\n")
-	if m.Partial || m.PreviousPartial || m.ImportLimit {
+	if r.Comparison == nil && (m.Partial || m.PreviousPartial || m.ImportLimit) {
 		b.WriteString("Some mapping was incomplete. Check unlisted dependencies manually.\n")
 	}
 	b.WriteString("Local analysis only. No model calls or tests ran. Project rules apply during PR review.\n")

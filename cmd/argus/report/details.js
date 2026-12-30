@@ -19,6 +19,11 @@ function flagFor(f,done) {
   if (done) return 'Viewed';
   if (f.gaps.length) return 'Omitted';
   if (f.requirements.length) return 'Verify';
+  if (f.lost) return 'Lost test link';
+  if (f.fresh) return 'New check';
+  if (f.regrouped) return 'Changed group';
+  if (f.gained) return 'Gained link';
+  if (f.departed) return 'Left group';
   if (f.missed) return 'Missed';
   if (f.measurement?.state==='out_of_range') return 'Out of range';
   const flag={check_tests:'No test link',test_link_lost:'Lost test link',shared_path:'Shared',removed_test:'Removed',
@@ -75,15 +80,15 @@ function details(parent,f,model,data,visit,selection) {
     if (p===f.path || !model.files.has(p)) return element('code','',p);
     return button(p,()=>visit(model.files.get(p)),'text path-link');
   }
-  function route(paths,separator='→') {
+  function route(paths,separator='→',render=path) {
     const line=element('div','route');
     if (paths.length>10) {
-      list(line,paths,p=>path(p));
+      list(line,paths,render);
       return line;
     }
     for (const p of paths) {
       if (line.childNodes.length) line.append(element('span','edge',separator));
-      line.append(path(p));
+      line.append(render(p));
     }
     return line;
   }
@@ -159,14 +164,18 @@ function details(parent,f,model,data,visit,selection) {
     const section=block('Findings to recheck',element('p','','Verify the behavior. A line edit alone cannot confirm a fix.'));
     list(section,f.findings,findingState);
   }
+  comparisonDetails(f,model,block,route);
   if (f.measurement) coverageDetail(f.measurement,block);
   passDetails(f,model,block,visit,selection);
   if (f.checks.length) {
     const section=block('What to check');
-    list(section,f.checks,c=>element('div','',
-      element('p','',c.message),
-      c.related?.length?route([c.path,...c.related],c.kind==='identical_files'?'=':'→'):null
-    ));
+    list(section,f.checks,c=>{
+      const row=checkDetails(c,model);
+      if (c.related?.length) row.append(route([c.path,...c.related],c.kind==='identical_files'?'=':'→'));
+      return row;
+    });
+    const loop=f.checks.find(c=>c.members?.length>c.related?.length);
+    if (loop) pathList('All files in the loop group',loop.members.map(i=>r.files[i].path),path);
   }
   if (f.impact) {
     const {route:paths,previous}=f.impact;

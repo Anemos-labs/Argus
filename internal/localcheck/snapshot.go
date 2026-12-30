@@ -217,7 +217,7 @@ func capture(ctx context.Context, req Request, dir string) (snapshot, error) {
 		if head == "" {
 			return snapshot{}, errRef
 		}
-		if req.Scope == Base {
+		if req.Ref != "" {
 			ref, e := src.ref(ctx, req.Ref)
 			if e != nil {
 				return snapshot{}, errRef

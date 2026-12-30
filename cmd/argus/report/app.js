@@ -4,15 +4,18 @@ function overview(r,scan) {
   const info=text=>document.getElementById('coverage').append(element('p','',text));
   const {review:v,map:m,patterns:p}=r;
   const subtitle=document.getElementById('subtitle');
-  subtitle.textContent=(scan?'Committed files at HEAD. ':r.followUp?'Tracked changes since the reviewed commit. ':
+  subtitle.textContent=(r.comparison?'Comparing the whole repository at the branch point and HEAD. ':scan?'Committed files at HEAD. ':r.followUp?'Tracked changes since the reviewed commit. ':
     r.scope==='base'?'Committed changes since the merge base. ':'Untracked files stay outside this comparison. ')+
-    (r.coverage?'Results imported from your test runs. Argus ran no tests or models.':'Static analysis only. No tests or models ran.');
+    (r.comparison && r.coverage?'Imported results apply only to HEAD. No tests or models ran.':
+      r.coverage?'Results imported from your test runs. Argus ran no tests or models.':'Static analysis only. No tests or models ran.');
   if (r.filtered) notice('Git filters affect '+amount(r.filtered,'path')+'. Argus kept the staged versions. Stage the intended edits and check again.');
   if (v && !v.inventoryComplete) notice('The change list is incomplete. A live review would stop before the first pass.');
   if (v && v.binary+v.excluded) notice('Inspect '+amount(v.binary+v.excluded,'omitted path')+' manually.');
   if (r.gaps && !r.filtered && v?.inventoryComplete && !v.excluded && !v.binary) notice('Review evidence is incomplete. Compare against the Git changes directly.');
   if (v?.requirements?.length) notice('GitHub needs human verification. Select “To check” for affected paths.');
-  if (m?.partial || m?.previousPartial || m?.importLimit) notice('The static map is incomplete. Check unlisted dependencies manually.');
+  if (m?.partial || m?.previousPartial || m?.importLimit) notice(r.comparison?
+    'One or both maps are incomplete. Missing files or links can explain a difference.':
+    'The static map is incomplete. Check unlisted dependencies manually.');
   if (v?.removedTests) info(amount(v.removedTests,'test file')+' removed. Check that the same scenarios still run.');
   if (v?.inventoryComplete && !r.followUp) info('Estimated review size · '+amount(v.parallelPasses,'parallel pass','parallel passes')+
     ' or '+amount(v.standardPasses,'standard pass','standard passes')+'. Project rules still apply on GitHub.');
@@ -35,6 +38,10 @@ function checklist(data,rows,group,viewed) {
   const lines=['Argus · '+data.label,group+' · '+amount(rows.length,'path')];
   const r=data.report;
   if (r.head) lines.push('HEAD · '+r.head);
+  if (r.comparison) {
+    lines.push('Branch point · '+r.mergeBase);
+    if (r.map.partial || r.map.previousPartial) lines.push('One or both maps are incomplete. Verify differences manually.');
+  }
   if (r.coverage) lines.push('Imported results · '+r.coverage.formats.join(' + ')+' · Verify the report revision.');
   if (r.scope!=='scan') lines.push('Git trees · '+r.beforeTree+' → '+r.afterTree);
   lines.push('Marks record files viewed. Verify behavior and run the relevant tests.','');
@@ -43,7 +50,10 @@ function checklist(data,rows,group,viewed) {
     for (const g of file.gaps) lines.push('    '+data.reasons[g.reason]);
     for (const item of file.requirements) lines.push('    Human verification · '+item.name);
     for (const item of file.findings) lines.push('    '+findingState(item));
-    for (const c of file.checks) lines.push('    '+c.message);
+    if (file.lost) lines.push('    Lost test link · Check whether a test still covers this behavior.');
+    if (file.gained) lines.push('    Gained a test link · Run the test to verify coverage.');
+    for (const g of file.departed||[]) lines.push('    Left group · '+checkNames[g.kind]);
+    for (const c of file.checks) lines.push('    '+(c.status?scanStatus[c.status]+' · ':'')+c.message);
     if (file.measurement) lines.push(...coverageChecklist(file.measurement));
     if (file.passes && (r.review.parallelPasses>1 || file.passes[0].reason)) {
       for (const pass of file.passes) lines.push('    Estimated '+pass.label.toLowerCase()+' · '+excerptStatus(pass));
@@ -69,26 +79,34 @@ function openReport(data) {
   let rows=[], index=0, back=[];
   const current=()=>rows[index];
   const active=()=>groups.get(group.value);
-  const firstGroup=r.followUp?'findings':scan?'all':groups.get('checks').rows.length?'checks':'edited';
+  const firstGroup=groups.get('branch')?.rows.length?'branch':r.followUp?'findings':scan?'all':groups.get('checks').rows.length?'checks':'edited';
 
   $('title').textContent=label;
   $('kind').textContent=scan?'Repository scan':r.followUp?'Fix plan':'Local review';
   overview(r,scan);
   const passOptions=element('optgroup');
   passOptions.label='Estimated parallel passes';
+  const comparisons=element('optgroup'), inventory=element('optgroup');
+  comparisons.label='Since the branch point';
+  inventory.label='Repository at HEAD';
   for (const g of groups.values()) {
     if (!g.rows.length && ![firstGroup,'all'].includes(g.id)) continue;
     const option=element('option','',g.n?g.label+' · '+amount(g.rows.length,'file'):g.label);
     option.value=g.id;
-    (g.n?passOptions:group).append(option);
+    const section=g.n?passOptions:g.comparison?comparisons:r.comparison?inventory:group;
+    section.append(option);
   }
+  if (comparisons.childElementCount) group.append(comparisons);
+  if (inventory.childElementCount) group.append(inventory);
   if (passOptions.childElementCount) group.append(passOptions);
   group.value=firstGroup;
   find.value='';
   remaining.checked=false;
   const singular={findings:'Plan file',all:'Indexed file',edited:'Changed file',shared:'Shared file',
+    branch:'Affected file',lost:'Lost test link',gained:'Gained test link',
     tests:scan?'Test file':'Test to try',callers:'Caller'};
-  const keyGroups=scan?['all','checks','shared','tests']:r.followUp?['findings','edited','tests','callers']:['edited','checks','tests','callers'];
+  const keyGroups=r.comparison?['branch','lost','gained','all']:scan?['all','checks','shared','tests']:
+    r.followUp?['findings','edited','tests','callers']:['edited','checks','tests','callers'];
   function choose(id) {
     group.value=id;
     find.value='';
@@ -96,6 +114,7 @@ function openReport(data) {
     filter();
   }
   if (r.coverage) coverageOverview($('imported'),r.coverage,model,choose);
+  comparisonOverview($('comparison'),r,model);
   passOverview($('passes'),r,model,choose);
   for (const id of keyGroups) {
     const {rows:members,label}=groups.get(id);

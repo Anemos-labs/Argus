@@ -26,6 +26,7 @@ const help = `Argus  ·  Local review tools
   argus check --base main      Commits on this branch since it split from main
   argus check --plan plan.json Follow selected findings from a saved fix plan
   argus scan                   Maintenance checks on the entire HEAD revision
+  argus scan --base main       Compare the full scan with the branch point
   argus demo                   Explore a sample review in your browser
 
 Run check and scan in a Git worktree. New files enter scope after git add.
@@ -100,10 +101,18 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 	})
 	var staged, unstaged, failGaps bool
 	var base, plan string
+	var invalidBase bool
+	options.Func("base", "", func(s string) error {
+		if base != "" || s == "" || strings.HasPrefix(s, "-") {
+			invalidBase = true
+			return fmt.Errorf("expected one local revision")
+		}
+		base = s
+		return nil
+	})
 	if args[0] == "check" {
 		options.BoolVar(&staged, "staged", false, "")
 		options.BoolVar(&unstaged, "unstaged", false, "")
-		options.StringVar(&base, "base", "", "")
 		options.StringVar(&plan, "plan", "", "")
 		options.BoolVar(&failGaps, "fail-on-gaps", false, "")
 	}
@@ -113,6 +122,9 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		return 0
 	}
 	if err != nil || options.NArg() > 0 {
+		if invalidBase || slices.Contains(args, "--base") && base == "" {
+			return fail("Choose one local branch or commit, such as --base main.")
+		}
 		if slices.Contains(args, "--coverage") && len(reports) == 0 {
 			return fail("Choose a file after --coverage, such as --coverage coverage.xml.")
 		}

@@ -36,7 +36,8 @@ function indexReport(report) {
     }
   }
   for (const check of report.checks) {
-    for (const path of new Set([check.path,...(check.related||[])])) file(path).checks.push(check);
+    const members=check.members?.map(i=>inventory[i].path) || [check.path,...(check.related||[])];
+    for (const path of new Set(members)) file(path).checks.push(check);
   }
   for (const item of report.followUp?.findings || []) file(item.path).findings.push(item);
   for (const item of report.review?.omissions || []) if (item.path) file(item.path).gaps.push(item);
@@ -55,11 +56,12 @@ function indexReport(report) {
     row.measurement=c;
     row.missed=c.lines.missed+c.blocks.missed>0;
   }
+  const comparison=indexComparison(report,files);
   const all=[...files.values()];
   for (const f of all) {
     const route=f.source?.testRoute;
     if (route && !f.tests.some(t=>t.path===route[0])) f.tests.unshift({path:route[0],route});
-    f.needsCheck=Boolean(f.checks.length || f.requirements.length || f.gaps.length || f.missed);
+    f.needsCheck=Boolean(f.checks.length || f.requirements.length || f.gaps.length || f.missed || f.lost);
     f.priority=f.gaps.length?0:f.requirements.length?1:f.missed?2:f.checks.length?3:f.changed?4:5;
   }
   // Do not sort the original file array. Callers are indices into it.
@@ -67,10 +69,11 @@ function indexReport(report) {
   const shared=(a,b)=>(b.source?.consumers||0)-(a.source?.consumers||0)||order(a,b);
   all.sort((a,b)=>a.priority-b.priority || (scan?shared(a,b):order(a,b)));
   const groups=new Map();
-  function group(id,label,rows) {
-    groups.set(id,{id,label,rows});
+  function group(id,label,rows,comparison=false) {
+    groups.set(id,{id,label,rows,comparison});
   }
   if (report.followUp) group('findings','Plan files',all.filter(f=>f.findings.length));
+  if (comparison) comparisonGroups((id,label,rows)=>group(id,label,rows,true),all);
   if (scan) group('all','Indexed files',all);
   else group('edited','Changed files',all.filter(f=>f.changed));
   group('checks','To check',all.filter(f=>f.needsCheck));
@@ -93,5 +96,5 @@ function indexReport(report) {
   if (scan) group('often','Often edited',all.filter(f=>f.edits).sort((a,b)=>b.edits-a.edits||order(a,b)));
   else group('all','All paths',all);
   const passes=indexPasses(report,files,groups,all);
-  return {files,groups,scan,passes};
+  return {files,groups,scan,passes,comparison};
 }

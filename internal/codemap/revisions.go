@@ -15,6 +15,8 @@ type Revisions struct {
 	Before, After ScanReport
 	LostImports   []LostImport
 	ImportLimit   bool
+	// Moves maps current paths to unique byte-identical former paths.
+	Moves map[string]string
 }
 
 // LostImport identifies a local import or resource still present in the same
@@ -53,8 +55,45 @@ func ScanRevisions(ctx context.Context, dir, base, head string) (Revisions, erro
 		return Revisions{}, err
 	}
 	out := Revisions{Before: first, After: second}
+	out.Moves = exactMoves(old, now, first.Files, second.Files)
 	out.lostImports(ctx, old, now)
 	return out, ctx.Err()
+}
+
+// Pair only unambiguous additions and removals among visible files with
+// the same parser and role. Never expose blob IDs, or guess when several
+// identical copies move at once. Bindings are resolved before matching.
+func exactMoves(old, now *snapshot, before, after []ScanFile) map[string]string {
+	type identity struct {
+		oid, parser string
+		test        bool
+	}
+	unpaired := func(from, to *snapshot, files []ScanFile) map[identity]string {
+		paths := make(map[identity]string)
+		for _, f := range files {
+			if to.Files[f.Path] != nil {
+				continue
+			}
+			id := identity{from.Files[f.Path].OID, parserKind(f.Path), f.Test}
+			if _, found := paths[id]; found {
+				paths[id] = ""
+			} else {
+				paths[id] = f.Path
+			}
+		}
+		return paths
+	}
+	removed := unpaired(old, now, before)
+	if len(removed) == 0 {
+		return nil
+	}
+	moves := make(map[string]string)
+	for id, path := range unpaired(now, old, after) {
+		if previous := removed[id]; previous != "" && path != "" {
+			moves[path] = previous
+		}
+	}
+	return moves
 }
 
 func (g git) localScan(ctx context.Context, rev string, old *snapshot) (*snapshot, ScanReport, error) {

@@ -264,6 +264,7 @@ func TestLocalHistorySuggestsARealTestWithNoSharedSymbols(t *testing.T) {
 		}
 	}
 	assertPattern(r.report(Scan))
+	assertPattern(r.scanFrom("HEAD~5"))
 	assertPattern(r.report(Tracked))
 	assertPattern(r.report(Unstaged))
 	r.cmd("add", source)
