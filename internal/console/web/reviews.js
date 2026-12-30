@@ -459,9 +459,10 @@ function searchSummary({searchPlans:plans,searchUnavailable:failed=0,searchIssue
 // The map can include many more files and says nothing about provider input.
 function reviewSources({sources:s,number}) {
   if (!number || !s || !validCount(s.searchable)) return null;
-  const groups=[['Edited code',s.changed],['Related code',s.source],['Tests',s.tests],['Documentation',s.docs]];
-  if (groups.some(([,n])=>n!==undefined && !validCount(n))) return null;
+  if ([s.changed,s.source,s.tests,s.docs,s.guidance].some(n=>n!==undefined && !validCount(n))) return null;
+  const groups=[['Edited code',s.changed],['Related code',s.source],['Tests',s.tests],['Documentation',(s.docs||0)+(s.guidance||0)]];
   const total=groups.reduce((sum,[,n])=>sum+(n||0),0);
+  if (!validCount(total)) return null;
   return h('section',{class:'review-result panel','aria-label':'Supporting context'},
     h('div','result-heading',h('h2','','Supporting context'),
       h('span','',fmt(s.searchable)+(s.searchable===1?' searchable file':' searchable files'))),
@@ -472,6 +473,9 @@ function reviewSources({sources:s,number}) {
       'Argus prepared no extra excerpts from the PR revision.',
       s.limited===true && ' Some files exceeded search limits.',
       s.clipped===true && ' Only a selection fit alongside the changes.'),
+    s.guidance>0 && h('p','result-reasons',
+      'Documentation includes '+fmt(s.guidance)+(s.guidance===1?' excerpt':' excerpts')+
+      ' from project guidance near the edits. These describe expected behavior. They cannot change the merge rules.'),
     s.earlierEnabled===true && (s.earlier===undefined || validCount(s.earlier)) && h('p','result-reasons',
       s.earlier>0 ? 'Source history added '+fmt(s.earlier)+(s.earlier===1?' earlier excerpt.':' earlier excerpts.') :
         'Source history was on. No earlier excerpts were included.',

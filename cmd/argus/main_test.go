@@ -63,6 +63,7 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	}
 	git("init", "--template=", "-b", "main")
 	write("price.ts", "export const amount = 3;\n")
+	write("AGENTS.md", "# Reviews\nKeep amounts in cents.\n")
 	write("cart.ts", "import {amount} from './price';\nexport const total = amount;\n")
 	write("cart.test.ts", "import {total} from './cart';\nconsole.log(total);\n")
 	git("add", "--all")
@@ -73,6 +74,12 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	if out := invoke(t, dir, 0, "check"); !strings.Contains(out, "No changes") {
 		t.Fatal(out)
 	}
+	write("price.ts", "export const amount = 4;\n")
+	if out := invoke(t, dir, 0, "check"); !strings.Contains(out, "Context preview  ·  Parallel passes 1/1") ||
+		!strings.Contains(out, "AGENTS.md:1-2") || !strings.Contains(out, "Guidance") || strings.Contains(out, "Keep amounts") {
+		t.Fatal("expected a source-free context preview", out)
+	}
+	write("price.ts", "export const amount = 3;\n")
 	git("rm", "-q", "price.ts")
 	write("image.bin", "\x00opaque")
 	git("add", "image.bin")

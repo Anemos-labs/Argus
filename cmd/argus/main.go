@@ -25,8 +25,9 @@ const help = `Argus  ·  Local review tools
   argus demo                   Explore a sample review in your browser
 
 Run check and scan in a Git worktree. New files enter scope after git add.
-They use static links and the Argus planner, without running tests or editing
-the repository. Demo opens a loopback server and needs no repository.
+Check previews relevant tests, callers and project guidance. Both commands
+use static links without running tests or editing the repository.
+Demo opens a loopback server and needs no repository.
 None of these commands requires a provider.
 
   --json                       Print the complete report as JSON (check, scan)

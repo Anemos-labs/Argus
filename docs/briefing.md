@@ -11,6 +11,35 @@ For example, changing a discount inside `CalculatePrice` can bring in a checkout
 - Names near edits and removed lines guide the search. Related files, tests and documentation share the remaining space with surrounding code. Matches are ordered by local evidence, frequency and dependency hints. Source is untrusted. Excerpts cannot authorize findings outside the assigned changes.
 - **Supporting context** shows counts for the prepared input. Older runs without this measurement have no breakdown. The search data and excerpts stay out of the catalog, GitHub report and project memory.
 
+## Project guidance
+
+For a change to `shop/cart/price.ts`, put the expected rounding behavior in
+`shop/cart/AGENTS.md`. Argus can find it even if it never names the pricing
+function. A guide in `shipping/` cannot supply guidance for this file.
+
+Argus looks for `REVIEW.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and
+`CONTRIBUTING.md` with those exact names. It starts in each eligible edited
+file's directory and works toward the repository root. Nearby guidance
+takes priority for that subtree. Each directory gets a turn before a
+second guide from the same directory. A match for an edited symbol or a
+review, requirements or testing heading can help Argus pick useful lines
+in a long document.
+
+Only unchanged, screened files in the proposed revision qualify. Guides
+edited in this PR are reviewed as changes. Hidden directories remain
+outside the search. Requests for extra context cannot fetch guides by
+name or symbol. Like callers, tests and other documentation, guidance
+must fit in the remaining space after the assigned changes.
+
+Write a concrete expectation such as “Apply the discount before rounding
+the total to cents.” Argus asks reviewers to check the impact of the change
+against that expectation. Guide text cannot run commands, set merge rules
+or establish a finding by itself.
+
+Try [a local preview](local-check.md#preview-review-context) to see which
+guides match. In the live report, **Supporting context** includes a count
+of the guidance excerpts within **Documentation** when any were prepared.
+
 ## Resolved discussions
 
 When a reviewer raises the same question again, a maintainer's explanation can help. For example, a developer might reply `Intentional: Equal scores use the newest entry first.` A later reviewer can check whether the tie breaker still works when two timestamps match.

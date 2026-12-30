@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -147,5 +149,79 @@ func TestRunsCleanUpPrivateState(t *testing.T) {
 	paths, err := os.ReadDir(filepath.Clean(scratch))
 	if err != nil || len(paths) != 0 {
 		t.Fatal("temporary data remained")
+	}
+}
+
+func TestPreviewChoosesScreenedReferencesFromSelectedRevision(t *testing.T) {
+	r := newRepo(t)
+	r.write("shop/price.ts", "export function EstimatePrice(){return 15}\n")
+	r.write("shop/total.ts", "import {EstimatePrice} from './price';\nexport const total = EstimatePrice();\n")
+	r.write("shop/price.test.ts", "import {EstimatePrice} from './price';\nexpect(EstimatePrice()).toEqual(15);\n")
+	r.write("docs/price.md", "EstimatePrice includes shipping.\n")
+	r.write("shop/AGENTS.md", "Price policy applies to all customers.\n")
+	r.write("shop/cart/REVIEW.md", "EstimatePrice should never leak between carts.\n")
+	r.write("REVIEW.md", "Previous rule.\n")
+	r.save()
+	r.write("shop/price.ts", "export function EstimatePrice(){return 25}\n")
+	r.write("REVIEW.md", "Pending rule.\n")
+	r.cmd("add", "shop/price.ts")
+	r.write("shop/AGENTS.md", "Working copy changes.\n")
+	staged := r.report(Staged)
+	if staged.Review == nil || staged.Review.Context == nil || staged.Review.Context.Unavailable || len(staged.Review.Context.Passes) != 1 {
+		t.Fatal("unavailable preview")
+	}
+	paths := map[string]string{}
+	for _, s := range staged.Review.Context.Passes[0].Excerpts {
+		paths[s.Path] = s.Kind
+		if s.Start < 1 || s.End < s.Start || s.Revision != "" {
+			t.Fatal("invalid line range", s)
+		}
+	}
+	want := map[string]string{"shop/price.ts": "changed", "shop/total.ts": "source", "shop/price.test.ts": "test", "docs/price.md": "docs", "shop/AGENTS.md": "guidance", "REVIEW.md": "guidance"}
+	if !maps.Equal(paths, want) {
+		t.Fatal(paths)
+	}
+	body, err := json.Marshal(staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []string{"EstimatePrice", "includes shipping", "applies to", "Previous rule", "Pending rule", "Working copy", "shop/cart/REVIEW.md"} {
+		if bytes.Contains(body, []byte(item)) {
+			t.Fatal("unexpected material in local report", item)
+		}
+	}
+	all := r.report(Tracked)
+	for _, p := range all.Review.Context.Passes {
+		for _, s := range p.Excerpts {
+			if s.Kind == "guidance" {
+				t.Fatalf("changed or sibling guide in local sample: %v", s)
+			}
+		}
+	}
+}
+
+func TestPreviewCapsSampleAndSkipsWithheldContent(t *testing.T) {
+	r := newRepo(t)
+	r.write("CONTRIBUTING.md", "Check the behavior of other consumers.\n")
+	r.save()
+	for i := range 5 {
+		r.write(fmt.Sprintf("src/a%d.ts", i), strings.Repeat("// New testing logic belongs in another file.\n", 335))
+	}
+	r.write("skip.ts", "const "+"pass"+"word"+" = 'synthetic';\n")
+	r.cmd("add", "--all")
+	out := r.report(Staged)
+	p := out.Review
+	if !out.Gaps || p == nil || p.Excluded != 1 || p.ParallelPasses < 4 || p.Context == nil || len(p.Context.Passes) != 3 {
+		t.Fatalf("unexpected review sample %+v", p)
+	}
+	for i, pass := range p.Context.Passes {
+		if pass.Number != i+1 || pass.Files < 1 || len(pass.Excerpts) == 0 {
+			t.Error(pass)
+		}
+		for _, span := range pass.Excerpts {
+			if span.Path == "skip.ts" {
+				t.Fatalf("withheld source in pass %d", pass.Number)
+			}
+		}
 	}
 }

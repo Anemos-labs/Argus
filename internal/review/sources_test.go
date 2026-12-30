@@ -134,3 +134,55 @@ func TestTrimmedPassNeverReadsOrReusesOptionalSource(t *testing.T) {
 		t.Fatal("trimmed assignment gained optional context")
 	}
 }
+
+func TestLiveGuidanceFollowsPassScopeAndRetention(t *testing.T) {
+	t.Parallel()
+	initial := replaySnapshot{
+		"shop/price.go":          "func EstimatePrice() int { return 10 }\n",
+		"shop/REVIEW.md":         "Round monetary totals after computing tax.\n",
+		"shop/AGENTS.md":         "Calculate discounts for all users.\n",
+		"AGENTS.md":              "Preserve totals on return.\n",
+		"other/REVIEW.md":        "EstimatePrice for this package only.\n",
+		"cases/sample/GEMINI.md": "Test scenario for EstimatePrice.\n",
+	}
+	current := maps.Clone(initial)
+	current["shop/price.go"] = "func EstimatePrice() int { return 9 }\n"
+	current["shop/AGENTS.md"] = "EstimatePrice should always use the current discount.\n"
+	dir, base, head := replayHistory(t, initial, current)
+	diff, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil || len(diff.Pieces) != 2 {
+		t.Fatal(err)
+	}
+	var price changes.Diff
+	for _, d := range diff.Pieces {
+		if d.Files[0].Path == "shop/price.go" {
+			price = d
+		}
+	}
+	for _, restricted := range []bool{true, false} {
+		out := Outcome{Base: base, Head: head, Restricted: restricted}
+		cfg := Config{FileOnly: true, FixturePaths: []string{"cases/*/**"}}.forReview(&out)
+		cfg.live.scope(diff, diff.Pieces)
+		text, err := cfg.buildEvidence(t.Context(), dir, base, head, price, &out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(text, price.Context) || !strings.Contains(text, "Prefer the nearest") ||
+			!strings.Contains(text, "Round monetary totals") || !strings.Contains(text, "Preserve totals") ||
+			strings.Count(text, `"kind":"guidance"`) != 2 || len(text) > maxEvidenceSource {
+			t.Fatal("missing current guide or primary evidence", out.Sources)
+		}
+		for _, omit := range []string{"current discount", "this package only", "Test scenario", "shop/AGENTS.md"} {
+			if strings.Contains(text, omit) {
+				t.Error("guidance leaked across scope", omit)
+			}
+		}
+		if cfg.live.library.Contains("cases/sample/GEMINI.md") || out.Sources == nil || out.Sources.Guidance != 2 || out.Sources.Docs != 0 || out.Sources.Changed != 1 {
+			t.Fatal(out.Sources)
+		}
+		b, err := json.Marshal(out.Sources)
+		if err != nil || strings.Contains(string(b), "AGENTS.md") || strings.Contains(string(b), "monetary") || !strings.Contains(string(b), `"guidance":2`) {
+			t.Fatal("retained more than counts")
+		}
+	}
+}

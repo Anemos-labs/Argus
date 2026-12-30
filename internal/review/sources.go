@@ -24,6 +24,7 @@ type ReviewSources struct {
 	Source                int    `json:"source,omitempty"`
 	Tests                 int    `json:"tests,omitempty"`
 	Docs                  int    `json:"docs,omitempty"`
+	Guidance              int    `json:"guidance,omitempty"`
 	Clipped               bool   `json:"clipped,omitempty"`
 	SearchPlans           int    `json:"searchPlans,omitempty"`
 	SearchIssue           string `json:"searchIssue,omitempty"`
@@ -101,7 +102,7 @@ func (r *reviewContext) open(ctx context.Context, src, head string, fixtures []s
 }
 
 func (r *reviewContext) focus(d changes.Diff, m *codemap.Report, limit int) (briefing.Focus, string) {
-	q := briefing.Focus{Patch: d}
+	q := briefing.Focus{Patch: d, Changed: r.priority}
 	if m == nil {
 		return q, ""
 	}
@@ -142,6 +143,8 @@ func (r *reviewContext) record(s briefing.Selection) {
 			r.counts.Tests++
 		case "docs":
 			r.counts.Docs++
+		case "guidance":
+			r.counts.Guidance++
 		}
 	}
 }
