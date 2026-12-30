@@ -257,10 +257,7 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 				f.Evidence = !c.moved
 				if opts.replaced != nil && !hidden && !f.Gitlink && !c.moved {
 					for n := h.old; n < h.old+h.removed; n++ {
-						line := oldLines[n]
-						if n+1 < len(oldLines) || a[len(a)-1] == '\n' {
-							line = strings.TrimSuffix(line, "\r")
-						}
+						line := quoteLine(a, oldLines, n)
 						opts.replaced(Position{Path: c.path, Line: n + 1}, line, [2]int{start, end})
 					}
 				}
@@ -272,11 +269,7 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 			if start <= end {
 				f.anchor(start, end)
 				for n := start; n <= end; n++ {
-					line := newLines[n-1]
-					if n < len(newLines) || b[len(b)-1] == '\n' {
-						line = strings.TrimSuffix(line, "\r")
-					}
-					quotes[n] = line
+					quotes[n] = quoteLine(b, newLines, n-1)
 				}
 			}
 		}
@@ -323,6 +316,15 @@ func split(b []byte) []string {
 		return nil
 	}
 	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+}
+
+// Treat a CR as part of the line ending only when followed by LF.
+// Anchors, replacements and earlier-line matching use the same quote.
+func quoteLine(raw []byte, lines []string, i int) string {
+	if i+1 < len(lines) || raw[len(raw)-1] == '\n' {
+		return strings.TrimSuffix(lines[i], "\r")
+	}
+	return lines[i]
 }
 
 // The renderer normalizes CRLF and omits Git's missing-newline markers.

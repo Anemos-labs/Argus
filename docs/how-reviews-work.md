@@ -24,7 +24,7 @@ Suppose a PR changes a rounding rule in `CalculatePrice`. The change may be one 
 
 **[Seen before](finding-history.md#see-earlier-matches)** shows ratings on matching code in this PR. **[File history](finding-history.md#see-earlier-findings-on-a-file)** includes other PRs on that path. Both stay local.
 
-Under **Edit context → [Resolved discussions](briefing.md#resolved-discussions)**, choose whether reviewers can see short maintainer explanations from this PR or also from merged PRs that discussed the same line. For a convention that should last across private PRs, [write a project note](memory.md).
+Under **Edit context → [Resolved discussions](briefing.md#resolved-discussions)**, choose whether reviewers can see short maintainer explanations from this PR or also from merged PRs that discussed the same line. If lines were added or removed above it, Argus can follow a unique, unchanged line in the same file. A previous explanation gives the reviewer a claim to check. It never dismisses a finding on its own. For a convention that should last across private PRs, [write a project note](memory.md).
 
 ## Why eight reviewers on a project with 128 slots?
 

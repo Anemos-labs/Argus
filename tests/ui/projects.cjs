@@ -73,6 +73,7 @@ test('merged discussions have a separate saved scope with clear disclosure and a
   assert.ok(await choice('Off').isChecked());
   await choice('This PR and merged PRs').check();
   await dialog.getByText(/matching edits in merged PRs/).waitFor();
+  await dialog.getByText(/even if its line number changed/).waitFor();
   await page.evaluate(axe.source);
   for (const width of [1360,940,860,711,375,320]) {
     await page.setViewportSize({width,height:830});

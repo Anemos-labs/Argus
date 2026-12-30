@@ -29,6 +29,11 @@ type decisionHint struct {
 	path, record string
 }
 
+type mergedContext struct {
+	span    [2]int
+	shifted bool
+}
+
 func decisionText(s string) bool {
 	return briefing.SafeContextText(s) && !sensitive.MatchString(s) && !externalURL.MatchString(s) &&
 		!strings.ContainsAny(s, "\r\n\t")
@@ -133,7 +138,7 @@ func (r *reviewContext) loadDecisions(ctx context.Context, cfg Config, j webhook
 			perPath[row.Path]++
 			seen[row.Root] = true
 			if span[0] > 0 {
-				r.merged[row.Root] = span
+				r.merged[row.Root] = mergedContext{span: span, shifted: row.OriginalLine > 0 && row.OriginalLine != row.Line}
 			}
 		}
 	}
@@ -163,7 +168,8 @@ func (r *reviewContext) loadDecisions(ctx context.Context, cfg Config, j webhook
 		return nil
 	}
 	r.counts.PriorPRLimit = previous.limited
-	r.merged = make(map[int64][2]int)
+	r.counts.ShiftLimited = previous.shiftLimited
+	r.merged = make(map[int64]mergedContext)
 	for _, hint := range previous.replies {
 		add(hint.decision, hint.span)
 	}
@@ -194,7 +200,7 @@ func (r *reviewContext) decisionContext(d changes.Diff, budget int) (string, []i
 		}
 		next := guide
 		if replacement, prior := r.merged[hint.root]; prior {
-			if !overlapsEdit(f, replacement) {
+			if !overlapsEdit(f, replacement.span) {
 				continue
 			}
 			next = mergedGuide

@@ -113,15 +113,21 @@ Open the project and choose **Edit context → Resolved discussions**. Save once
 | **This PR only** | An earlier Argus title when available and a short maintainer explanation on the assigned file. Changed lines come first. Outdated threads lose their line number and carry a warning. |
 | **This PR and merged PRs** | The same context, plus explanations about lines this PR replaces. These may predate the setting. A reply goes only to reviewers assigned the replacement. |
 
-**What counts as a match?** Suppose a merged PR had a finding on line 42 of `scores.ts`. The current PR must replace the exact code at that path and line in its merge base. New lines above the replacement in the current PR are fine. A rename, a deletion alone or a line that had already moved will miss.
+**Will Argus remember a reply if the line moved?** Suppose a maintainer explained line 42 of `scores.ts` in a merged PR. Later, someone adds five lines near the top. Your PR changes the original code, now on line 47. Argus can connect the explanation to line 47 and give it to the reviewers checking your replacement.
+
+The same path, position and exact line text still count as a direct match. For a changed line number, Argus also requires the reviewed commit to be an ancestor of the current PR’s merge base in the local checkout. It checks Git’s edit ranges and requires the unchanged line to occur just once in each version. A rename, a changed line, a deletion without a replacement or an ambiguous shift won’t qualify. A squash or rebase can leave the old commit outside the available history.
+
+**How does Argus check a reply?**
 
 1. Argus looks for complete retained reviews of the same project, target branch and approval class. It compares local finding anchors before asking GitHub about at most three earlier PRs.
 2. GitHub must confirm that the earlier PR merged at the reviewed head. The original thread must still match the commit, line and title and be resolved and current. Conflicting explanations on the same matched line are skipped.
 3. Both modes require a resolved inline thread from the installed App and one [qualifying decision](review-trust.md#replying-to-a-finding) by an owner, member or collaborator. Argus skips multi-line replies, replies over 420 bytes, mentions, links, code fences and text rejected by its filters. A reply can satisfy the merge check even if it cannot serve as context.
 
-Current PR replies get the first share of two replies per file and 24 per review. Each pass spends at most one fifth of its optional excerpt budget or 2 KiB, whichever is smaller. Both lookups share eight seconds. A failed older lookup drops older replies and keeps verified current ones. A detected revision or authorization change stops the review. **Supporting context** shows the earlier PR count separately from replies included.
+Current PR replies get the first share of two replies per file and 24 per review. Each pass spends at most one fifth of its optional excerpt budget or 2 KiB, whichever is smaller. Both lookups share eight seconds. A failed older lookup drops older replies and keeps verified current ones. A detected revision or authorization change stops the review.
 
-**Privacy.** The provider can see the path, line when available, title and reply. Filters can miss personal details and models can repeat text. Argus stores counts and status, leaving the replies on GitHub. It excludes author metadata, full threads, [private ratings](feedback.md) and historical source from this lookup. [Earlier versions](#earlier-versions) has its own switch.
+**Supporting context** shows how many earlier PRs Argus checked and how many replies it included. The count for changed line numbers is part of the merged reply total. Argus gives direct matches priority. The local check for shifts uses up to one second of the same deadline, three earlier commits, 100 earlier locations and 4,096 replaced lines. It uses the Git objects already in the checkout. If a limit or missing commit prevents a check, direct matches still work.
+
+**Privacy.** The provider can see the path, line when available, title and reply. Filters can miss personal details and models can repeat text. Argus stores counts and status, leaving the replies on GitHub. This lookup sends no author metadata, full threads, [private ratings](feedback.md) or historical source to the provider. [Earlier versions](#earlier-versions) has its own switch.
 
 An explanation never waives a check. Argus asks the reviewers to verify it against the code and checks outstanding discussions on the current PR separately. For a lasting convention, [write a project note](memory.md).
 

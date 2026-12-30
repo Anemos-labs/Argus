@@ -512,6 +512,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 		}
 		if history != nil && diff.InventoryComplete {
 			run.Cfg.readMerged = func(ctx context.Context, allowed map[string]bool) (mergedResult, error) {
+				history.followShifts(ctx, src, mergeBase, allowed)
 				result, err := history.lookup(ctx, metadata, repo, allowed)
 				if err == nil && len(result.replies) > 0 {
 					err = verify(ctx)

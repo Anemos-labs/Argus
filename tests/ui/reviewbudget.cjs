@@ -86,6 +86,7 @@ test('approval explains the saved history policy without adding a per-review cho
   const dialog=await confirmReview(page);
   await dialog.getByText(/Source history is on.*deleted code/).waitFor();
   await dialog.getByText(/Discussion context is on.*short maintainer replies.*matching lines in merged PRs/).waitFor();
+  await dialog.getByText(/follow unchanged code to a new line number/).waitFor();
   assert.equal(await dialog.getByRole('checkbox').count(),1);
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
@@ -109,7 +110,9 @@ for (const on of [false,true]) test('discussion context cannot expand after open
 test('merged discussion counts distinguish no match, a successful lookup and a failed read',async t=>{
   const state=fixture();
   state.runs=[
-    ['valid',{priorPRsChecked:3,mergedDecisions:1,priorPRLimit:true}],
+    ['valid',{priorPRsChecked:3,mergedDecisions:1,priorPRLimit:true,shiftedDecisions:1}],
+    ['shifted',{priorPRsChecked:2,mergedDecisions:3,shiftedDecisions:2,shiftLimited:true}],
+    ['inconsistent',{priorPRsChecked:1,mergedDecisions:1,shiftedDecisions:2}],
     ['none',{}],
     ['unstable',{priorPRsChecked:1,mergedUnavailable:true}],
     ['bad',{priorPRsChecked:-1,mergedDecisions:7}],
@@ -122,6 +125,13 @@ test('merged discussion counts distinguish no match, a successful lookup and a f
   await navigate(page,'reviews/valid');
   assert.match(await context.innerText(),/No replies from this PR were included/);
   assert.match(await context.innerText(),/checked 3 earlier PRs.*1 reply from a merged PR was included.*reached its limit/);
+  assert.match(await context.innerText(),/One reply matched after the line number changed/);
+  await navigate(page,'reviews/shifted');
+  assert.match(await context.innerText(),/3 replies from merged PRs were included.*2 replies matched after line numbers changed.*couldn’t check every line shift/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await navigate(page,'reviews/inconsistent');
+  assert.doesNotMatch(await context.innerText(),/line number/);
   await navigate(page,'reviews/none');
   await context.getByText(/No earlier PRs were checked/).waitFor();
   await navigate(page,'reviews/unstable');
