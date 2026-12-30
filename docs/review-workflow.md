@@ -33,6 +33,10 @@ Try **Explore sample data** and open the first report from the queue. Filter by 
 
 ## Trying project settings
 
+**Add project** searches across all connected GitHub accounts. Type an owner or repository name to search every page. Open an existing project or select a new repository and check its visibility and default branch. Changing the search or page clears your selection. Each new project starts in Manual mode.
+
+If a repository is missing, [check the GitHub App’s repository access](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps#modifying-repository-access) and any pending organization approval. Archived or disabled repositories are hidden. Choose **Refresh repositories** after access changes. Your search stays in the dialog.
+
 In **Projects**, filter registered repositories by name, branch, provider or visibility. Combine terms such as `lyra private` with status, review mode and merge rule. On small screens, open **Filters**. Select **Strict mode** to find either threshold with unconfirmed concerns set to block. Returning from the project restores your filters and focuses the repository. Changing organizations clears them.
 
 **Needs attention** highlights setup or delivery problems. **Starts capped** shows projects where automatic or command starts have reached a limit or all remaining slots are reserved. A project can appear in both. **Review** opens the manual picker for the selected project. Manual reviews are outside the daily start limit and can still consume provider quota or incur charges.
@@ -57,6 +61,7 @@ Dots mark edited sections. **Save settings** applies all sections together. Clos
 These references describe other products and individual experiences. They suggest tasks to test in Argus. They do not measure success for Argus users.
 
 - [GitHub's repository dashboard](https://blog.github.com/changelog/2026-02-24-repository-dashboard-is-now-generally-available/) combines search and filters. [A report about losing list position](https://github.com/orgs/community/discussions/207613) informed the return behavior. The directory keeps the query in memory and restores focus without putting a repository search in browser history.
+- [GitLab's import list](https://docs.gitlab.com/user/project/import/github/#filter-repositories-list) supports filtering before choosing repositories. Argus searches all pages locally and renders up to 50 options at once to [limit the work on each keystroke](https://web.dev/articles/dom-size-and-interactivity).
 - [A Bugbot user saw only some repositories](https://forum.cursor.com/t/not-all-connected-github-repos-showed-on-bugbot-screen/163823), and [another saw conflicting usage signals](https://forum.cursor.com/t/bugbot-reviews-fail-with-usage-limit-reached-despite-on-demand-enabled-and-0-spent/179718). Argus counts matches against the registered projects in scope, keeps **Add project** separate and explains which starts count toward the daily limit.
 - [GitHub Copilot's review API](https://docs.github.com/en/rest/pulls/copilot-code-review) distinguishes active and completed reviews. A [report about repeat Bugbot runs](https://forum.cursor.com/t/bugbot-triggers-multiple-times-despite-once-per-pr-configuration/162801) illustrates how a changed base can surprise someone expecting a single review. Argus shows the exact revision match and the cost of starting again before approval.
 - [Qodo's PR triage](https://docs.qodo.ai/governance/pr-triage) uses priority and next actions. [GitHub dashboard feedback](https://github.com/orgs/community/discussions/197297) values time filters and flags the cost of dropping familiar context. Argus keeps the repository, PR number, revision and reason together in a compact row.
