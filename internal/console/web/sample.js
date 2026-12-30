@@ -38,11 +38,12 @@ export function sample() {
     ['medium','Consistency','Invoice total and receipt total use different rounding']
   ];
   const dayCounts = [3,5,4,2,4,1,2,5,1,3,4,5,2,3,3,4,2,3,0,2,1,3,1,2,1,3,2,1,4,2];
-  // Two fixed examples. A missing companion test blocks every threshold,
-  // while the unconfirmed low-severity concern affects only strict "all".
+  // A missing test and an earlier discussion block every threshold.
+  // The unconfirmed low-severity concern affects only strict "all".
   const comparisons = {
     2:{all:'failure',high:'failure','all-strict':'failure','high-strict':'failure'},
-    6:{all:'success',high:'success','all-strict':'action_required','high-strict':'success'}
+    6:{all:'success',high:'success','all-strict':'action_required','high-strict':'success'},
+    9:{all:'action_required',high:'action_required','all-strict':'action_required','high-strict':'action_required'}
   };
   let seq = 0;
   const runs = dayCounts.flatMap((count, day) => Array.from({length:count}, (_, index) => {
@@ -83,7 +84,8 @@ export function sample() {
       coverage:reviewed ? {paths:changed.length,verified:changed.length,planned:1,started:1,completed:1} : undefined,
       teams:reviewed ? [{model:'Example model',focus:'Code behavior',requested:p.team,responded:p.team,
         usable:p.team,nominated:findings.length,corroborated:findings.length,inputTokens:23211,outputTokens:4238}] : [],
-      gateConclusion:reviewed ? (i === 2 || findings.some(f=>f.severity==='high') ? 'failure' : 'success') : '',
+      gateConclusion:i===9?'action_required':reviewed ? (i === 2 || findings.some(f=>f.severity==='high') ? 'failure' : 'success') : '',
+      discussionGate:i===9?{total:2,open:0,missingReasons:1}:undefined,
       checkComparison:comparisons[i],
       unresolved:i===6?1:0, unconfirmed:i===6?[{path:paths[0],line:34,severity:'low',confirms:1}]:[],
       policyFailures:i === 2 ? [{name:'Require service tests', path:paths[0], reason:'No matching test change in the pull request.'}] : [],
