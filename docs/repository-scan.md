@@ -7,6 +7,8 @@ automatically trace the files you edited or `argus scan` to check the
 committed HEAD revision without connecting to the service. Use
 `argus scan --html scan.html` for an [offline report](local-check.md#open-an-offline-report)
 with searchable callers, dependencies and tests.
+Add [`--coverage cover.out`](test-coverage.md) to the local command to
+include measurements from a test run at HEAD.
 
 ## Find tests for a change
 

@@ -50,12 +50,17 @@ function indexReport(report) {
     file(pair.other.path).pairs.push(pair);
   }
 
+  for (const c of report.coverage?.files || []) {
+    const row=file(c.path);
+    row.measurement=c;
+    row.missed=c.lines.missed+c.blocks.missed>0;
+  }
   const all=[...files.values()];
   for (const f of all) {
     const route=f.source?.testRoute;
     if (route && !f.tests.some(t=>t.path===route[0])) f.tests.unshift({path:route[0],route});
-    f.needsCheck=Boolean(f.checks.length || f.requirements.length || f.gaps.length);
-    f.priority=f.gaps.length?0:f.requirements.length?1:f.checks.length?2:f.changed?3:4;
+    f.needsCheck=Boolean(f.checks.length || f.requirements.length || f.gaps.length || f.missed);
+    f.priority=f.gaps.length?0:f.requirements.length?1:f.missed?2:f.checks.length?3:f.changed?4:5;
   }
   // Do not sort the original file array. Callers are indices into it.
   const order=(a,b)=>a.path<b.path?-1:a.path>b.path?1:0;
@@ -69,6 +74,10 @@ function indexReport(report) {
   if (scan) group('all','Indexed files',all);
   else group('edited','Changed files',all.filter(f=>f.changed));
   group('checks','To check',all.filter(f=>f.needsCheck));
+  if (report.coverage) {
+    group('missed','Files with misses',all.filter(f=>f.missed));
+    group('unmeasured','Without data',all.filter(f=>f.measurement && f.measurement.state!=='measured'));
+  }
   if (scan) {
     group('shared','Shared files',all.filter(f=>f.source?.consumers).sort(shared));
     group('tests','Test files',all.filter(f=>f.source?.test));

@@ -28,6 +28,10 @@ in the working changes and stays outside the staged comparison. Files
 outside Git stay out of scope. A local branch or commit works in place of
 `origin/main`. Argus never fetches a missing or stale reference.
 
+If you have test results for the selected snapshot, add
+`--coverage coverage.xml` to either command. [Import test coverage](test-coverage.md)
+explains how to combine LCOV, Cobertura and Go reports and inspect missed lines.
+
 ## Open an offline report
 
 Run one of these commands in your project. Choose a new output filename.
@@ -202,6 +206,7 @@ Treat reports as project data. They include paths and Git IDs.
 | Field | Meaning |
 | --- | --- |
 | `version`, `scope` | Contract version 1 and the selected comparison |
+| `coverage` | Optional [imported measurements](test-coverage.md#data-and-limits), with separate counts for recorded lines and Go blocks. |
 | `head`, `mergeBase` | Real commit IDs when available |
 | `beforeTree`, `afterTree` | Compared tree IDs. Temporary trees can disappear when the command exits. |
 | `review` | Inventory, pass estimates, up to 100 named omissions and any supply checks. Absent for a scan or empty comparison. |

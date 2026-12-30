@@ -22,6 +22,7 @@ type reference struct {
 // A file records unresolved facts. Binding these to the current tree again is
 // necessary even for unchanged files: their dependencies may have moved.
 type file struct {
+	lines       int         // transient, for local measurement bounds only
 	OID         string      `json:"oid"`
 	Size        int         `json:"size"`
 	Name        string      `json:"name,omitempty"` // package, module or crate name
@@ -134,6 +135,10 @@ func parseFile(name, id string, src []byte) *file {
 		return nil
 	}
 	f := &file{OID: id, Size: len(src)}
+	f.lines = bytes.Count(src, []byte{'\n'})
+	if len(src) != 0 && src[len(src)-1] != '\n' {
+		f.lines++
+	}
 	switch parserKind(name) {
 	case "go.mod":
 		for line := range strings.SplitSeq(string(src), "\n") {

@@ -6,7 +6,7 @@ function overview(r,scan) {
   const subtitle=document.getElementById('subtitle');
   subtitle.textContent=(scan?'Committed files at HEAD. ':r.followUp?'Tracked changes since the reviewed commit. ':
     r.scope==='base'?'Committed changes since the merge base. ':'Untracked files stay outside this comparison. ')+
-    'Static analysis only. No tests or models ran.';
+    (r.coverage?'Results imported from your test runs. Argus ran no tests or models.':'Static analysis only. No tests or models ran.');
   if (r.filtered) notice('Git filters affect '+amount(r.filtered,'path')+'. Argus kept the staged versions. Stage the intended edits and check again.');
   if (v && !v.inventoryComplete) notice('The change list is incomplete. A live review would stop before the first pass.');
   if (v && v.binary+v.excluded) notice('Inspect '+amount(v.binary+v.excluded,'omitted path')+' manually.');
@@ -35,6 +35,7 @@ function checklist(data,rows,group,viewed) {
   const lines=['Argus · '+data.label,group+' · '+amount(rows.length,'path')];
   const r=data.report;
   if (r.head) lines.push('HEAD · '+r.head);
+  if (r.coverage) lines.push('Imported results · '+r.coverage.formats.join(' + ')+' · Verify the report revision.');
   if (r.scope!=='scan') lines.push('Git trees · '+r.beforeTree+' → '+r.afterTree);
   lines.push('Marks record files viewed. Verify behavior and run the relevant tests.','');
   for (const file of rows) {
@@ -43,6 +44,7 @@ function checklist(data,rows,group,viewed) {
     for (const item of file.requirements) lines.push('    Human verification · '+item.name);
     for (const item of file.findings) lines.push('    '+findingState(item));
     for (const c of file.checks) lines.push('    '+c.message);
+    if (file.measurement) lines.push(...coverageChecklist(file.measurement));
     if (file.source?.testRoute) lines.push('    Nearest test · '+file.source.testRoute.join(' → '));
     if (file.impact?.route.length>1) lines.push('    '+(file.impact.previous?'Previous route · ':'')+file.impact.route.join(' → '));
   }
@@ -79,14 +81,16 @@ function openReport(data) {
   const singular={findings:'Plan file',all:'Indexed file',edited:'Changed file',shared:'Shared file',
     tests:scan?'Test file':'Test to try',callers:'Caller'};
   const keyGroups=scan?['all','checks','shared','tests']:r.followUp?['findings','edited','tests','callers']:['edited','checks','tests','callers'];
+  function choose(id) {
+    group.value=id;
+    find.value='';
+    remaining.checked=false;
+    filter();
+  }
+  if (r.coverage) coverageOverview($('imported'),r.coverage,model,choose);
   for (const id of keyGroups) {
     const {rows:members,label}=groups.get(id);
-    const metric=button(element('b','',members.length.toLocaleString('en')),()=>{
-      group.value=id;
-      find.value='';
-      remaining.checked=false;
-      filter();
-    });
+    const metric=button(element('b','',members.length.toLocaleString('en')),()=>choose(id));
     metric.append(members.length===1 && singular[id] || label);
     metric.dataset.group=id;
     metric.disabled=!members.length;
@@ -105,7 +109,7 @@ function openReport(data) {
     $('clear').hidden=group.value==='all' && !find.value && !remaining.checked;
     $('download').disabled=!rows.length;
     $('saveCount').textContent=amount(rows.length,'path')+' in this view';
-    for (const metric of metrics.children) metric.setAttribute('aria-pressed',String(group.value===metric.dataset.group));
+    for (const metric of document.querySelectorAll('button[data-group]')) metric.setAttribute('aria-pressed',String(group.value===metric.dataset.group));
   }
   function showList(focus) {
     const start=Math.floor(index/pageSize)*pageSize;

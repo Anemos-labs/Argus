@@ -233,6 +233,7 @@ func render(r localcheck.Report) string {
 	} else {
 		fmt.Fprintf(&b, "  ·  %s  ·  %s\n", count(r.Map.Files, "file"), count(r.Map.Tests, "test file"))
 	}
+	measurements(&b, r.Coverage, r.Scope == localcheck.Scan)
 	if len(r.Checks) > 0 {
 		fmt.Fprintf(&b, "\nWhat to check (%d)\n", len(r.Checks))
 		for _, c := range r.Checks[:min(rows, len(r.Checks))] {

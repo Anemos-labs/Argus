@@ -19,6 +19,8 @@ function flagFor(f,done) {
   if (done) return 'Viewed';
   if (f.gaps.length) return 'Omitted';
   if (f.requirements.length) return 'Verify';
+  if (f.missed) return 'Missed';
+  if (f.measurement?.state==='out_of_range') return 'Out of range';
   const flag={check_tests:'No test link',test_link_lost:'Lost test link',shared_path:'Shared',removed_test:'Removed',
     lost_import:'Import',import_cycle:'Loop',identical_files:'Copy'};
   if (f.checks.length) return flag[f.checks[0].kind] || 'Check';
@@ -137,7 +139,7 @@ function details(parent,f,model,data,visit) {
   parent.append(element('p','kicker',roles.join('  ·  ')),element('h2','',f.path));
   const src=f.source;
   if (src && (model.scan || src.mapped)) {
-    const facts=[amount(src.consumers||0,'direct caller')];
+    const facts=[amount(src.consumers||0,'non-test caller')];
     if (model.scan) facts.push(amount(src.dependencies,'dependency','dependencies'));
     if (!src.test) facts.push(src.testDistance===1?'Direct test link':src.testDistance?
       'Nearest test is '+amount(src.testDistance,'link')+' away':'No static test link');
@@ -157,6 +159,7 @@ function details(parent,f,model,data,visit) {
     const section=block('Findings to recheck',element('p','','Verify the behavior. A line edit alone cannot confirm a fix.'));
     list(section,f.findings,findingState);
   }
+  if (f.measurement) coverageDetail(f.measurement,block);
   if (f.checks.length) {
     const section=block('What to check');
     list(section,f.checks,c=>element('div','',
@@ -202,6 +205,6 @@ function details(parent,f,model,data,visit) {
       'No specific checks for this path. Review its behavior and run the relevant tests.'));
   }
   parent.append(element('p','detail-help',model.scan?
-    'Test links describe imports. Run the tests to check coverage. Direct caller counts exclude tests.':
-    'Routes follow up to three static links. Run the tests to check coverage.'));
+    'Test paths follow static links. Direct caller counts exclude tests.':
+    'Routes follow up to three static links. A test link cannot establish coverage.'));
 }

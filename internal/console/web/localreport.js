@@ -28,5 +28,6 @@ export function localReport(kind='check',filename='') {
           'Find tests, callers and review gaps for tracked edits. Stage new files to include them.'),
       h('p','','Run in your checkout with the Argus CLI. No upload or model call.'),
       h('div','local-command',code,copy),status,
+      h('small','','Have test results? Add ',h('code','','--coverage coverage.xml'),' using the path to your Cobertura, LCOV or Go report for this revision.'),
       h('small','','Open ',h('code','',output),' in your browser. Use a new filename each time. Keep project paths and Git IDs private.')));
 }

@@ -7,6 +7,7 @@
 | I want to… | Where to start |
 | --- | --- |
 | Pick tests before committing | [Local CLI](local-check.md) and [Repository scan](repository-scan.md) |
+| See which edits your test run missed | [Import test coverage](test-coverage.md) |
 | Explore changes without a server | [Offline report and checklist](local-check.md#open-an-offline-report) |
 | Check which files can inform a review | [Preview context locally](local-check.md#preview-review-context) and [write project guidance](briefing.md#project-guidance) |
 | Find who calls a file | [Code map](codemap.md) and [C# projects](codemap-dotnet.md) |

@@ -36,6 +36,7 @@ None of these commands requires a provider.
 
   --json                       Print the complete report as JSON (check, scan)
   --html review.html           Save an offline report to a new file (check, scan)
+  --coverage FILE              Match LCOV, Cobertura XML or Go results (repeatable)
   --fail-on-gaps               Exit 1 for incomplete review evidence (check only)
   --help                       Show this help
 
@@ -78,6 +79,17 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 	options := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	options.SetOutput(io.Discard)
 	asJSON := options.Bool("json", false, "")
+	var reports []string
+	options.Func("coverage", "", func(name string) error {
+		if name == "" || strings.HasPrefix(name, "-") {
+			return fmt.Errorf("expected a report filename")
+		}
+		if !filepath.IsAbs(name) {
+			name = filepath.Join(dir, name)
+		}
+		reports = append(reports, name)
+		return nil
+	})
 	var htmlFile string
 	options.Func("html", "", func(s string) error {
 		if htmlFile != "" || s == "" || (strings.HasPrefix(s, "-") && s != "-") {
@@ -101,6 +113,9 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		return 0
 	}
 	if err != nil || options.NArg() > 0 {
+		if slices.Contains(args, "--coverage") && len(reports) == 0 {
+			return fail("Choose a file after --coverage, such as --coverage coverage.xml.")
+		}
 		if slices.Contains(args, "--html") {
 			return fail("Check your options. Use --html with a new filename, such as --html review.html.")
 		}
@@ -109,7 +124,7 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 	if *asJSON && htmlFile != "" {
 		return fail("Choose one output format, --html or --json.")
 	}
-	req := localcheck.Request{Dir: dir, Scope: localcheck.Tracked}
+	req := localcheck.Request{Dir: dir, Scope: localcheck.Tracked, Coverage: reports}
 	var selected int
 	options.Visit(func(f *flag.Flag) {
 		switch f.Name {

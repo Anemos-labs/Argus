@@ -38,6 +38,7 @@ func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 		{"check", "--base", ""}, {"scan", "--fail-on-gaps"}, {"check", "unexpected-path"}, {"check", "--unknown"}, {"check", "--json"},
 		{"check", "--html"}, {"check", "--html", "--staged"}, {"scan", "--html", "-", "--json"}, {"check", "--html="},
 		{"check", "--html", "one.html", "--html", "two.html"},
+		{"check", "--coverage"}, {"scan", "--coverage="}, {"check", "--coverage", "--html", "new.html"},
 		{"demo", "--json"}, {"demo", "--port", "9999"}, {"demo", "anything"},
 	} {
 		dir := t.TempDir()
@@ -94,7 +95,24 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	if out := invoke(t, dir, 1, "check", "--plan", "bad.json", "--fail-on-gaps"); !strings.Contains(out, "Could not verify") {
 		t.Fatal(out)
 	}
+	write("local.info", "TN:unpublished-run\nSF:price.ts\nDA:1,0\nend_of_record\n")
+	if out := invoke(t, dir, 0, "check", "--coverage", "local.info"); !strings.Contains(out, "No changes") || strings.Contains(out, "Review estimate") {
+		t.Fatal(out)
+	}
 	write("price.ts", "export const amount = 4;\n")
+	write("local.xml", `<coverage><packages><package><classes><class filename="price.ts"><lines><line number="1" hits="1"/></lines></class></classes></package></packages></coverage>`)
+	missed := invoke(t, dir, 0, "check", "--coverage", "local.info", "--fail-on-gaps")
+	if !strings.Contains(missed, "0 hit  ·  1 missed") || !strings.Contains(missed, "price.ts  ·  Missed line 1") {
+		t.Fatal(missed)
+	}
+	combined := invoke(t, dir, 0, "check", "--plan", "fix.json", "--coverage", "local.info", "--coverage", "local.xml", "--json")
+	var coverage localcheck.Report
+	if json.Unmarshal([]byte(combined), &coverage) != nil || coverage.Coverage == nil || coverage.Coverage.Lines.Hit != 1 || coverage.Coverage.Lines.Missed != 0 || strings.Contains(combined, "unpublished-run") || strings.Contains(combined, "local.info") {
+		t.Fatal(combined)
+	}
+	if result := invoke(t, dir, 2, "scan", "--coverage", "unpublished-input"); strings.Contains(result, "unpublished") || strings.Contains(result, dir) {
+		t.Fatal("coverage filename in error")
+	}
 	target := filepath.Join(dir, "report.html")
 	if out := invoke(t, dir, 0, "check", "--html", "report.html"); !strings.Contains(out, "Saved") || strings.Contains(out, "<!doctype") {
 		t.Fatal("the CLI should confirm the file without echoing HTML")

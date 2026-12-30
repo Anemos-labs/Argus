@@ -11,6 +11,7 @@ import (
 	"github.com/anemos-labs/argus/internal/changes"
 	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/review"
+	"github.com/anemos-labs/argus/internal/testcoverage"
 )
 
 // Report is a stable, source-free local result. Head and MergeBase identify
@@ -24,6 +25,7 @@ type Report struct {
 	AfterTree  string                  `json:"afterTree"`
 	Review     *review.ChangePreview   `json:"review,omitempty"`
 	FollowUp   *FollowUpReport         `json:"followUp,omitempty"`
+	Coverage   *testcoverage.Report    `json:"coverage,omitempty"`
 	Gaps       bool                    `json:"gaps"`
 	Filtered   int                     `json:"filtered,omitempty"`
 	Changes    []Change                `json:"changes"`
@@ -136,7 +138,8 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 	if req.Scope == Base {
 		r.MergeBase = s.base
 	}
-	if req.Scope != Scan && req.Scope != FollowUp && s.before == s.after {
+	empty := req.Scope != Scan && req.Scope != FollowUp && s.before == s.after
+	if empty && len(req.Coverage) == 0 {
 		return r, nil
 	}
 	var diff changes.Diff
@@ -166,6 +169,15 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 	edited, targets := r.targetPaths(diff)
 	if req.Scope == Scan {
 		targets = nil
+	}
+	if len(req.Coverage) != 0 {
+		r.Coverage, err = coverageReport(ctx, s.source.dir, req, maps.After.Files, diff, targets)
+		if err != nil {
+			return Report{}, err
+		}
+		if empty {
+			return r, nil
+		}
 	}
 	if anchor != "" && (targets == nil || len(targets) > 0 && diff.InventoryComplete) {
 		// Only the original checkout knows the shallow boundary. Even
