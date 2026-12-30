@@ -31,8 +31,6 @@
 .provider-dialog .text-link {white-space:normal;justify-content:start}
 .provider-dialog input[type=password] {font:15px var(--mono);letter-spacing:.08em}
 .provider-dialog input[type=password]::-ms-reveal {display:none}
-.setup-panels .console-stats {grid-template-columns:minmax(0,1fr)}
-.setup-panels .console-stats .setting {min-height:37px;padding:8px 0}
 @container (max-width:720px) {
   .provider-columns {grid-template-columns:minmax(0,1fr)}
   .provider-card+.provider-card {border-left:none;border-top:1px solid var(--border)}

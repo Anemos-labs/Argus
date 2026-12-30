@@ -95,9 +95,7 @@ export const button = (label, action, glyph, cls = '') =>
 export const iconButton = (name, label, action, cls = '') =>
   h('button', {type: 'button', class: 'icon-button ' + cls, 'aria-label': label, title: label, onclick: action}, icon(name, 18));
 export const muted = (...children) => h('span', 'muted', children);
-export const mono = (...children) => h('span', 'mono', children);
 export const actions = (...children) => h('div', 'actions', children);
-export const eyebrow = label => h('div', 'eyebrow', label);
 export const heading = (title, text, ...controls) =>
   h('div', 'heading', h('div', '', h('h1', '', title), text && h('p', '', text)), controls.some(Boolean) && actions(controls));
 export const panel = (title, control, ...content) =>

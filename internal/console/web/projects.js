@@ -22,7 +22,7 @@ const checkbox = (name, label, text, checked, required = false) =>
 const numberField = (title, name, value, min, max, step = 1) =>
   field(title, h('input', {name, type:'number', value, min, max, step, required:true, inputmode: step < 1 ? 'decimal' : 'numeric'}));
 
-export function providerHelp(ctx, provider = '', editing = false) {
+function providerHelp(ctx, provider = '', editing = false) {
   const s = ctx.system;
   const managed = managedProviders(ctx);
   const available = providerAction(ctx,provider);
@@ -316,6 +316,7 @@ export const projectSelector = (ctx, current, page) =>
     event => ctx.go(page + '/' + encodeURIComponent(event.target.value)), {class:'project-selector'}));
 
 export function connectButton(ctx, cls = 'primary') {
+  if (ctx.standalone) return button('Restart demo',ctx.toggleDemo,'refresh',cls);
   if (ctx.demo) return button('Exit sample data', ctx.toggleDemo, 'close', cls);
   if (!ctx.system.github && !ctx.system.setupLocked) return button('Connect GitHub', () => setup(ctx), 'plus', cls);
   if (ctx.system.offline || !ctx.system.github) return anchor('settings', 'View settings', 'button ' + cls, 'settings');

@@ -17,6 +17,21 @@ All long-running containers run as a non-root UID with all capabilities dropped,
 
 Use Linux, Bash, OpenSSH, Docker Engine, curl, GNU coreutils and flock. The build client also needs BuildKit and the Go toolchain specified in [go.mod](../go.mod). Use an ordinary non-root account with Docker access. These examples assume a conventional Docker Engine with direct UID mapping. For a remapped or rootless daemon, provision equivalent UID permissions on the host before deployment. Keep private directories at mode 0700 and secrets at 0600.
 
+### Install on the Docker host
+
+If the trusted checkout and Docker daemon are on the same Linux host, run the following from the checkout as a non-root user with Docker access. This creates an offline installation.
+
+```sh
+release=$(mktemp -d)
+deploy/isolated/build.sh "$release/argus.tar"
+deploy/isolated/install.sh "$release/argus.tar"
+deploy/isolated/verify.sh
+```
+
+Continue with [Connect the browser](#connect-the-browser). To build on a separate client, follow the remote procedure below.
+
+### Install from another machine
+
 Run the following from the repository root on the build client. Set `SSH_HOST` to the intended SSH destination. Verify the host key and use a trusted checkout. Set the build architecture to `arm64` for an ARM64 server.
 
 ```sh
@@ -202,3 +217,23 @@ The broker dials pinned IPv4 literals, never performs DNS at request time, and r
 Run `go test -race ./deploy/isolated/egress` for the policy, TLS forwarding and socket tests. All test traffic stays in memory or on loopback.
 
 The optional `deploy/isolated/smoke-live.sh` integration test needs Linux, Docker Compose with `!reset` support and jq. Its build phase can fetch the pinned external build dependencies. The runtime test then disables networking even for the broker, verifies the provider overlay with a synthetic key, checks the packaged fixtures and restricted client, and logs in to the actual UI API over a temporary Unix socket. It performs no GitHub or model requests and removes its disposable stack afterward.
+
+## Local development without Docker
+
+For a read-only sample, run `go run ./cmd/argus demo`. To exercise the offline admin service with temporary state instead, use a private directory and keep its token out of shell history and source control.
+
+```sh
+umask 077
+state=$(mktemp -d)
+openssl rand -hex 32 > "$state/admin.token"
+REVIEWER_STATE="$state" REVIEWER_ADMIN_TOKEN_FILE="$state/admin.token" go run ./cmd/reviewer
+```
+
+Sign in through the loopback URL shown by the service. Choose the token file in the temporary directory. Only **Sign in** submits it. Stop the server when finished and remove the temporary state when you no longer need it.
+
+## Upgrading from Reviewer
+
+- The old container mounted the host Docker socket. Start a new isolated deployment and retire that mount. The original Compose environment is incompatible.
+- `REVIEWER_LIVE` defaults to false. Use the UI for project policy, independent model selection and job management. Keep listeners, service secrets, deployment boundaries and the worker count in deployment configuration. See [the example environment](../.env.example).
+- The default mention is `@argus review`. Set `REVIEWER_BOT=reviewer` to retain the previous command. Legacy arbitrary environment forwarding, network-enabled sandboxes, retained clones and role overrides are no longer used.
+- The harness uses Sleipnir v1.22.2's supported read-only `run` command. Each PR uses an ephemeral home and an empty worker directory. The previous built-in scan and reproduction workflow has been replaced with independent policy and behavior checks.

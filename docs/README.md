@@ -1,0 +1,37 @@
+# Argus documentation
+
+[Try the demo](first-review.md) · [Check a change locally](local-check.md) · [Connect GitHub](github-registration.md) · [Back to Argus](../README.md)
+
+## Work on a change
+
+| I want to… | Where to start |
+| --- | --- |
+| Pick tests before committing | [Local CLI](local-check.md) and [Repository scan](repository-scan.md) |
+| Find who calls a file | [Code map](codemap.md) and [C# projects](codemap-dotnet.md) |
+| Review an open PR | [First review](first-review.md#review-a-real-pr) and [PR picker](github-inbox.md) |
+| Check whether a run is stuck | [Live progress](operations.md#why-is-my-review-taking-so-long) and [review history](review-workflow.md#finding-a-previous-review) |
+| Understand a failed check | [Read the report](review-workflow.md#reading-a-report) and [interpret the result](review-trust.md#reading-the-result) |
+| Respond to a comment | [GitHub discussions](review-discussions.md) and [maintainer replies](review-trust.md#replying-to-a-finding) |
+| Check whether a finding appeared before | [Revision comparison and file history](finding-history.md) |
+
+## Set up a team
+
+- [Connect a GitHub organization](github-registration.md), [add a provider](provider-setup.md) and [choose Heimdallm models](model-catalog.md).
+- [Try a policy](review-workflow.md#trying-project-settings), [require specific files](../internal/policy/README.md) and [configure merge checks](review-trust.md).
+- See [who can start a review](trust-matrix.md). For eligible private projects, choose [outbound polling](outbound-reviews.md) or [signed webhooks](webhooks.md).
+- [Rate a finding privately](feedback.md), [share a resolved explanation on this PR](briefing.md#resolved-discussions) or [keep a project note](memory.md).
+- [Verify a dependency or build change](verification-checklist.md). Check [dependency versions](dependency-delta.md), [container images](docker-declarations.md), [workflow actions](action-declarations.md) and [which paths require review](supply-chain.md).
+
+## Understand an AI review
+
+- [How reviews work](how-reviews-work.md) covers the diff, context selection, reviewer counts, evidence checks and publication.
+- [Supporting context](briefing.md) explains related code, optional earlier versions and additional lookups.
+- [Restricted evidence](evidence.md), [supporting definitions](evidence-supplement.md) and [worker tools](restricted-tools.md) explain what reviewers can read.
+- [Review measurements](../MEASUREMENTS.md) and [batch limits](batch-limits.md) cover evaluation and its limits.
+
+## Operate a deployment
+
+- [Install offline or live](isolation.md), choose [file-only workers](file-only.md) or [sandbox workers](sandbox.md), and follow the [managed provider upgrade](managed-upgrade.md) when needed.
+- [Configure the Sleipnir sign-in adapter](sleipnir-login-adapter.md) and [check provider readiness](provider-setup.md#what-readiness-means).
+- [Monitor performance and usage](operations.md), [pause model work](model-control.md) or [budget the code map](map-budget.md).
+- [Handle saved data and removals](data-lifecycle.md), [upgrade a guarded installation](guarded-upgrades.md) and [recover state](recovery.md).

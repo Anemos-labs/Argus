@@ -276,3 +276,50 @@ test('the offline console keeps a private rating on its original finding and nev
   await page.getByText('No memories yet').waitFor();
   assert.deepEqual(problems,[]);
 });
+
+test('argus demo opens a read-only workspace without any server API or repository',async t=>{
+  const cli=join(buildDir,'argus');
+  execFileSync('go',['build','-o',cli,'./cmd/argus'],{cwd:resolve(__dirname,'../..')});
+  const page=await browser.newPage();
+  page.setDefaultTimeout(10000);
+  const dir=mkdtempSync(join(tmpdir(),'argus-demo-'));
+  const demo=spawn(cli,['demo'],{cwd:dir,env:{}});
+  const reader=createInterface({input:demo.stdout});
+  t.after(async()=>{
+    reader.close();
+    await page.close();
+    if (demo.exitCode==null && demo.signalCode==null) {
+      const exited=once(demo,'exit');
+      demo.kill('SIGTERM');
+      assert.deepEqual(await exited,[0,null]);
+    }
+    rmSync(dir,{recursive:true,force:true});
+  });
+  const [line]=await once(reader,'line',{signal:AbortSignal.timeout(15000)});
+  const origin=line.match(/^Open (http:\/\/127\.0\.0\.1:\d+)\//)?.[1];
+  assert.ok(origin);
+  const problems=[];
+  page.on('pageerror',err=>problems.push(err.message));
+  page.on('console',msg=>{if(msg.type()==='error') problems.push(msg.text());});
+  await page.route('**/*',route=>{
+    const request=route.request(),url=new URL(request.url());
+    if (url.origin===origin && request.method()==='GET' &&
+        (url.pathname==='/' || /^\/[-a-z0-9]+\.(js|css|svg|woff2)$/.test(url.pathname))) return route.continue();
+    problems.push('Unexpected request '+url.pathname);
+    return route.abort();
+  });
+  await page.goto(origin);
+  const has=name=>page.getByRole('button',{name,exact:true});
+  await page.getByRole('link',{name:'Inspect the failed check'}).click();
+  await page.getByLabel('Finding severity').waitFor();
+  await page.reload();
+  await page.getByLabel('Example guide').waitFor();
+  await page.getByRole('link',{name:'What should I test?'}).click();
+  await page.getByLabel('Search depth').waitFor();
+  await has('Restart demo').click();
+  await page.getByRole('radio',{name:'What blocks this PR?',checked:true}).waitFor();
+  assert.equal(await has('Sign out').count(),0);
+  assert.equal(await has('Exit preview').count(),0);
+  assert.equal(await page.locator('input[type=password]').count(),0);
+  assert.deepEqual(problems,[]);
+});

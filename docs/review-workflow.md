@@ -1,10 +1,9 @@
-# Designing for a review in progress
+# Follow a review
 
-The dashboard should answer three questions in order.
-
-1. **What needs my attention?** Lead with the live run or latest outcome. Keep one queue entry per pull request. Link to the exact run. Separate an execution failure from a pending human decision.
-2. **Is work advancing?** Show active requests, waiting assignments and returned replies while the model runs. Verification starts after readers finish. Mark a path verified only once every piece qualifies. Keep the map optional, preserve the camera during updates and show the scope of the visible graph.
-3. **Can I rely on the result?** Show verified paths, rejected passes, independent votes and usage. Explain missing measurements on older jobs. Keep human checks for dependencies and build changes separate from the approval to run a review. Never infer an attestation from a rerun.
+1. **Find the PR.** Paste its GitHub link into **Search** (Ctrl+K or ⌘ K). **Run review** also accepts `42`, `#42` or `owner/repo#42`. [Preview the commits](review-workflow.md#finding-a-pull-request) before approving the review.
+2. **Check progress.** Open **Overview → Live activity** to see [time in the queue and time spent reviewing](operations.md#why-is-my-review-taking-so-long). Open the job for its current step, deadline and team details. You can close the dashboard while it runs.
+3. **Read the result.** The [report](review-workflow.md#reading-a-report) separates review completion from the GitHub check. A completed review can still block a merge. A failed review with zero findings can leave files unverified. Open the coverage count to inspect any recorded gaps.
+4. **Work through the queue.** Filter **Overview → Review queue** by project and category. **Previous PR** and **Next PR** keep those filters. Use **Reviews** for earlier attempts and [Performance](operations.md) for timing, outcomes and reported usage.
 
 ## Finding a pull request
 
@@ -32,6 +31,10 @@ Before starting, check the time limit, provider and GitHub audience. Heimdallm s
 **Discussions** includes PRs that needed replies or resolutions when Argus ran the check, even if the latest review posted no comments. **At check** covers the whole PR. **Last sync** covers the threads linked to that report. If every thread is resolved but a reason was missing, check [how to reply](review-trust.md#replying-to-a-finding) before rerunning. A resolved thread alone leaves the queue. The full report remains in Reviews.
 
 Try **Explore sample data → Overview → Discussions**. Open the ledger PR to see a missing reason with zero open threads. The preview uses local examples. It makes no review requests and offers no publication or rating actions.
+
+Open **Dependency map** to follow callers and dependencies. Drag to orbit, scroll to zoom, select the percentage to reset, or use **Expand** for a larger view. **Clusters** groups connected files. The map samples static links and can miss dynamic calls.
+
+**Explore sample data** opens a read-only workspace. Choose Light, Dark or System from the theme menu, inside the navigation drawer on a phone. Only your theme and sidebar choices persist in browser storage.
 
 ## Finding a previous review
 
@@ -67,6 +70,12 @@ Under **Rules**, select **Source → tests**, choose **Add rule** and expand **T
 Dots mark edited sections. **Save settings** applies all sections together. Closing the editor with pending edits offers **Keep editing** or **Discard changes**. Examples and sample paths are temporary.
 
 ## Evidence behind the layout
+
+The dashboard should answer three questions in order.
+
+1. **What needs my attention?** Lead with the live run or latest outcome. Keep one queue entry per pull request. Link to the exact run. Separate an execution failure from a pending human decision.
+2. **Is work advancing?** Show active requests, waiting assignments and returned replies while the model runs. Verification starts after readers finish. Mark a path verified only once every piece qualifies. Keep the map optional, preserve the camera during updates and show the scope of the visible graph.
+3. **Can I rely on the result?** Show verified paths, rejected passes, independent votes and usage. Explain missing measurements on older jobs. Keep human checks for dependencies and build changes separate from the approval to run a review. Never infer an attestation from a rerun.
 
 These references describe other products and individual experiences. They suggest tasks to test in Argus. They do not measure success for Argus users.
 
