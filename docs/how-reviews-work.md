@@ -20,7 +20,7 @@ Suppose a PR changes a rounding rule in `CalculatePrice`. The change may be one 
 
 ### Will Argus remember a developer's explanation?
 
-On a finding, **[File history](finding-history.md#see-earlier-findings-on-a-file)** shows earlier findings and ratings on that file across retained PRs. It stays local. To let reviewers check short maintainer explanations against the next push, enable **[Use resolved discussions on the same PR](briefing.md#resolved-discussions)** once in project settings. For a convention that should last across private PRs, [write a project note](memory.md).
+On a finding, **[File history](finding-history.md#see-earlier-findings-on-a-file)** shows earlier findings and ratings on that file across retained PRs. It stays local. Under **Edit context → [Resolved discussions](briefing.md#resolved-discussions)**, choose whether reviewers can see short maintainer explanations from this PR or also from merged PRs that discussed the same line. For a convention that should last across private PRs, [write a project note](memory.md).
 
 ## Why eight reviewers on a project with 128 slots?
 

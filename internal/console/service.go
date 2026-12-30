@@ -340,6 +340,7 @@ func (s *Service) enqueueDetail(p Project, j webhook.Job) enqueueResult {
 		Models: p.Models, Panel: j.Number > 0 && p.Panel, Team: p.Team, Depth: p.Depth,
 		EarlierCode:       j.Number > 0 && p.EarlierCode,
 		DiscussionContext: j.Number > 0 && p.DiscussionContext,
+		MergedDiscussions: j.Number > 0 && p.MergedDiscussions,
 		Outcome:           review.Outcome{Status: "queued", Head: j.Head, Message: "Waiting for an available worker.", Findings: []review.Summary{}},
 	}
 	if j.Number == 0 {
@@ -454,7 +455,8 @@ func (s *Service) currentPolicy(p Project, job string) bool {
 		(p.GitHubReports || p.DiscussionContext) && live.PolicyRevision != p.PolicyRevision {
 		return false
 	}
-	return live.DiscussionContext == p.DiscussionContext && live.EarlierCode == p.EarlierCode &&
+	return live.DiscussionContext == p.DiscussionContext && live.MergedDiscussions == p.MergedDiscussions &&
+		live.EarlierCode == p.EarlierCode &&
 		live.Gate == p.Gate && live.Depth == p.Depth && live.Team == p.Team && live.Panel == p.Panel &&
 		live.Budget == p.Budget && live.TimeoutMinutes == p.TimeoutMinutes &&
 		slices.Equal(live.Models, p.Models) && slices.Equal(live.Rules, p.Rules)
@@ -496,7 +498,9 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 	cfg.Panel = j.Number > 0 && p.Panel
 	cfg.EarlierCode = j.Number > 0 && p.EarlierCode
 	cfg.DiscussionContext = j.Number > 0 && p.DiscussionContext
+	cfg.MergedDiscussions = cfg.DiscussionContext && p.MergedDiscussions
 	run.DiscussionContext = cfg.DiscussionContext
+	run.MergedDiscussions = cfg.MergedDiscussions
 	run.Models, run.Panel, run.EarlierCode = p.Models, cfg.Panel, cfg.EarlierCode
 	cfg.Depth, cfg.Team, cfg.Budget, cfg.Timeout = p.Depth, p.Team, p.Budget, time.Duration(p.TimeoutMinutes)*time.Minute
 	now := time.Now().UTC()
@@ -531,6 +535,16 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 	runner.Stage, runner.MapProgress, runner.Targets = activity.stage, activity.graph, activity.targets
 	runner.Cfg.Activity = activity.observe
 	runner.PolicyCurrent = func() bool { return s.currentPolicy(p, j.ID) }
+	if cfg.MergedDiscussions {
+		runner.PriorReviews = func(baseRef string, restricted bool) []review.PriorReview {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if ctx.Err() != nil || s.activity[j.ID] != activity {
+				return nil
+			}
+			return priorReviews(s.db.Runs, p, j.Number, baseRef, restricted, now)
+		}
+	}
 	if j.Reason == maintenanceReason {
 		runner.MaintenanceBranch = p.Branch
 	}

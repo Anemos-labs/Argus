@@ -6,7 +6,7 @@ Every PR reviewer receives evidence in a fresh, empty workspace. The same source
 
 ## What reaches a reviewer
 
-If the project enables [discussion context](briefing.md#resolved-discussions), the provider can also receive earlier Argus titles and short explanations from maintainers about the same PR and file. This applies to both public and private repositories. The setting starts off.
+If the project enables [discussion context](briefing.md#resolved-discussions), the provider can receive Argus titles and short maintainer explanations on assigned files in this PR. The broader option also includes replies from merged PRs about the exact lines being replaced. Both public and private projects start with replies off.
 
 The service fetches the selected Git objects without materializing the pull request tree. It checks the repository against the requested HEAD and reads the comparison from immutable Git objects at the merge base and HEAD. It prepares these inputs in memory before starting the reviewer.
 

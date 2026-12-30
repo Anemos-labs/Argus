@@ -9,7 +9,7 @@ import {managedProviders, providerAction} from './providers.js';
 import {providerChanging, reviewerAvailable, automationFields, readAutomation, automaticUsage, automaticQuotaLabel, commandStatus, startUsage, mapStatus} from './automation.js';
 import {ruleEditor, readRules} from './rules.js';
 import {depthGuide, dismissPolicy, policyPreview, reviewModes, savedMode, sectionNavigation, validModelID, validRoster,
-  thresholdOf, strictGate} from './policy.js';
+  thresholdOf, strictGate, readDiscussionScope} from './policy.js';
 
 export {setup,reviewerAvailable};
 
@@ -817,6 +817,26 @@ function watchSummary(ctx, project, compact = false) {
           'See ',anchor('reviews','Reviews','text-link'),' for actual results. ',signedHelp))));
 }
 
+function discussionScope(system,project) {
+  const initial=project.mergedDiscussions?'merged':project.discussionContext?'current':'off';
+  const choices=[
+    ['off','Off','Keep replies out of the review.'],
+    ['current','This PR only','Use explanations about files changed in this PR.']
+  ];
+  if (system.mergedDiscussions) choices.push(['merged','This PR and merged PRs',
+    'Also use older explanations when this PR replaces the same code at the same line.']);
+  const options=choices.map(([value,label,description])=>{
+    const id='discussion-'+value;
+    const control=h('input',{type:'radio',name:'discussionScope',value,checked:value===initial,required:true,
+      'aria-label':label,'aria-describedby':id,autocomplete:'off'});
+    return h('label','mode-choice',control,h('span','stack',h('strong','',label),h('small',{id},description)));
+  });
+  return h('fieldset',{class:'review-mode discussion-scope','aria-describedby':'discussion-hint'},
+    h('legend','','Resolved discussions'),h('div','mode-choices',options),
+    h('p',{class:'mode-detail',id:'discussion-hint'},
+      'When enabled, the provider can see earlier Argus titles and short maintainer replies from resolved threads. A dismissal never clears a finding automatically.'));
+}
+
 function reviewMode(ctx, project) {
   const initial = savedMode(project);
   const isPrivate = project.private === true;
@@ -928,12 +948,11 @@ export function editProject(ctx, project, startAt) {
       budgetField),independent);
   const safeguards = section('shield','GitHub and checks',
     check,ctx.system.githubReports && reportSettings(project,ctx.system.githubThreads));
-  const rules = section('file','Paths and context',
-    ruleEditor(ctx,project),canSetFixtures(ctx.system) && fixtureEditor(project),
-    h('h4','','Repository context'),
+  const rules = section('file','Files and paths',
+    ruleEditor(ctx,project),canSetFixtures(ctx.system) && fixtureEditor(project));
+  const context = section('memory','Review context',
     h('small','','Every review searches the PR revision for related code, tests and documentation. Argus shares selected excerpts with the provider.'),
-    ctx.system.discussionContext && checkbox('discussionContext','Use resolved discussions on the same PR',
-      'On future reviews, the provider can see earlier Argus titles and short maintainer replies about the files it reviews. An earlier dismissal never clears a finding automatically.',Boolean(project.discussionContext)),
+    ctx.system.discussionContext && discussionScope(ctx.system,project),
     checkbox('earlierCode','Include earlier versions of changed files',
       'For every review of this project, the provider may receive excerpts from before the PR’s starting point. This can include code you deleted.',Boolean(project.earlierCode)),
     automation.map,
@@ -941,15 +960,14 @@ export function editProject(ctx, project, startAt) {
       h('small','','1–90 days. Only eligible private PRs can use project memory.')));
   const identity=h('div','policy-project',icon('projects'),h('bdi','',project.repo),
     typeof project.private==='boolean' && badge(project.private?'Private':'Public','neutral',false));
-  const layout=h('div','policy-layout',h('div','policy-fields',identity,review,limits,safeguards,rules));
+  const layout=h('div','policy-layout',h('div','policy-fields',identity,review,limits,safeguards,rules,context));
   const dialog = formDialog('Review settings', layout, 'Save settings', data => ctx.change(projectPath(project) + '/settings', {
     enabled: data.has('enabled'), ...readMode(ctx,project,data), ...readAutomation(ctx,project,data), depth: data.get('depth'),
     team: readWorkers(data,project), budget: data.has('budget') ? Number(data.get('budget')) : project.budget,
     timeoutMinutes: Number(data.get('timeoutMinutes')), memoryDays: Number(data.get('memoryDays')),
     gate: readGate(data), rules: readRules(data), models:readModels(ctx,project,data),
     ...readFixturePaths(ctx,project,data),
-    ...(ctx.system.discussionContext && (data.has('discussionContext') || project.discussionContext)
-      ? {discussionContext:data.has('discussionContext')} : {}),
+    ...readDiscussionScope(data,project),
     ...(data.has('earlierCode') || project.earlierCode ? {earlierCode:data.has('earlierCode')} : {}),
     ...(data.has('panel') || project.panel ? {panel:data.has('panel')} : {}),
     ...(ctx.system.githubReports && (data.has('githubReports') || project.githubReports)
@@ -982,7 +1000,8 @@ export function editProject(ctx, project, startAt) {
     ['Triggers',review,review.querySelector('input')],
     ['Models',limits,provider],
     ['GitHub',safeguards,check.querySelector('select')],
-    ['Rules',rules,rules.querySelector('button')]
+    ['Rules',rules,rules.querySelector('button')],
+    ['Context',context,context.querySelector('input:enabled')]
   ];
   sectionNavigation(dialog,sections,preview,startAt);
 }
@@ -1045,12 +1064,13 @@ function projectDetail(ctx, p) {
           ctx.system.githubReports && setting('PRs requiring approval', !p.githubReports ? 'Local findings' :
             ctx.system.githubThreads ? 'Summary and inline discussions' : 'GitHub report'),
           setting('Merge check', gateLabel(p.gate))),
-        group('Rules','file','Paths and context','Edit rules',
+        group('Rules','file','Files and paths','Edit rules',
           setting('Path rules',p.rules?.length ? fmt(p.rules.length) : 'None'),
           canSetFixtures(ctx.system) && p.fixturePaths?.length > 0 &&
-            setting('Fixture exclusions',fmt(p.fixturePaths.length)+(p.fixturePaths.length===1?' pattern':' patterns')),
+            setting('Fixture exclusions',fmt(p.fixturePaths.length)+(p.fixturePaths.length===1?' pattern':' patterns'))),
+        group('Context','memory','Review context','Edit context',
           setting('Source history',p.earlierCode?'Earlier versions included when available':'Current PR only'),
-          ctx.system.discussionContext && setting('Resolved discussions',p.discussionContext?'Same PR and file':'Off'),
+          ctx.system.discussionContext && setting('Resolved discussions',p.mergedDiscussions?'This PR and merged PRs':p.discussionContext?'Same PR and file':'Off'),
           setting('Daily map checks',p.mapRefresh?'On':'Off'),
           setting('Memory lifetime',p.memoryDays+' days'))),
       h('div','project-insight',preview,context)),

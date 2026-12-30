@@ -7,16 +7,19 @@ import (
 	"unicode"
 )
 
-// ReviewDecision is ephemeral input for one approved review of the same PR.
+// ReviewDecision is ephemeral input for one authorized review. Reuse across
+// PRs requires an independently verified merge and the original anchor.
 // Callers must still screen the text and bind the path to admitted evidence.
 // No raw discussion, author, identifier or explanation belongs in a run.
 type ReviewDecision struct {
-	Root     int64  `json:"-"`
-	Path     string `json:"-"`
-	Line     int    `json:"-"`
-	Outdated bool   `json:"-"`
-	Title    string `json:"-"`
-	Reply    string `json:"-"`
+	OriginalCommit string `json:"-"`
+	OriginalLine   int    `json:"-"`
+	Root           int64  `json:"-"`
+	Path           string `json:"-"`
+	Line           int    `json:"-"`
+	Outdated       bool   `json:"-"`
+	Title          string `json:"-"`
+	Reply          string `json:"-"`
 }
 
 // ReviewDecisions uses exactly the same App ownership, author association,

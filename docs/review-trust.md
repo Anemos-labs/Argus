@@ -75,7 +75,8 @@ If the project enables [earlier versions](briefing.md#earlier-versions), the pro
 stay in Argus by default. An enabled GitHub check can report a generic result.
 
 The preview also shows whether the provider can see [short explanations
-from resolved Argus discussions on this PR](briefing.md#resolved-discussions).
+from resolved Argus discussions](briefing.md#resolved-discussions) on this PR alone
+or also from merged PRs where the new change replaces the same line.
 This setting is independent of source history and permission to post results.
 
 ## GitHub reports for restricted reviews

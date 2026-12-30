@@ -149,6 +149,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 	system["activityFeed"] = true
 	system["repositoryScan"] = true
 	system["discussionContext"] = true
+	system["mergedDiscussions"] = true
 	system["rulePreview"] = true
 	system["runDeletion"] = true
 	system["pullStatus"] = s.cfg.Live && s.app != nil && !s.closing
@@ -525,6 +526,7 @@ func (s *Service) saveRegistration(w http.ResponseWriter, r *http.Request, insta
 			existing.GitHubReports = false
 			existing.EarlierCode = false
 			existing.DiscussionContext = false
+			existing.MergedDiscussions = false
 		}
 		existing.Branch, existing.Private = p.Branch, p.Private
 		if !p.Private {

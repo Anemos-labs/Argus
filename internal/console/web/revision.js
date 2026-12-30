@@ -375,6 +375,8 @@ async function requestPreview(ctx,project,number,passes = 1) {
       typeof preview.restricted !== 'boolean' || typeof preview.allowed !== 'boolean' ||
       (preview.earlierCode !== undefined && typeof preview.earlierCode !== 'boolean') ||
       (preview.discussionContext !== undefined && typeof preview.discussionContext !== 'boolean') ||
+      (preview.mergedDiscussions !== undefined && typeof preview.mergedDiscussions !== 'boolean') ||
+      (preview.mergedDiscussions && !preview.discussionContext) ||
       (preview.githubReports !== undefined && typeof preview.githubReports !== 'boolean') ||
       (preview.githubThreads !== undefined && typeof preview.githubThreads !== 'boolean') ||
       (preview.fixturePaths != null && !validFixturePaths(preview.fixturePaths)) ||
@@ -385,6 +387,7 @@ async function requestPreview(ctx,project,number,passes = 1) {
   // while this dialog holds the original project snapshot.
   if (Boolean(project.earlierCode)!==Boolean(preview.earlierCode) ||
       Boolean(project.discussionContext)!==Boolean(preview.discussionContext) ||
+      Boolean(project.mergedDiscussions)!==Boolean(preview.mergedDiscussions) ||
       (project.policyRevision !== undefined || preview.policyRevision !== undefined) &&
       (typeof preview.policyRevision !== 'string' || !preview.policyRevision.trim() ||
        preview.policyRevision !== project.policyRevision)) {
@@ -464,7 +467,8 @@ export async function previewReview(ctx,project,number,sourceDialog,previous) {
           h('strong','inline',icon('engine',16),provider+' · '+fmt(project.timeoutMinutes)+' min limit'),
           h('p','','Argus sends the changes and selected code, tests and documentation from this revision to the provider.'),
           preview.earlierCode && h('p','','Source history is on. The provider may also receive earlier versions of changed files, including deleted code.'),
-          preview.discussionContext && h('p','','Discussion context is on. The provider may receive earlier Argus titles and short maintainer replies from resolved threads on this PR.'),
+          preview.discussionContext && h('p','','Discussion context is on. The provider may receive earlier Argus titles and short maintainer replies from resolved threads on this PR',
+            preview.mergedDiscussions?' and matching lines in merged PRs in this repository.':'.'),
           paid && ctx.system.runtime === 'file-only' && reviewerPlan(project,preview),
           paid ? h('p','','Heimdallm automatically runs as many passes as needed. All passes share one budget. Requests in flight can exceed it.') :
             field('Maximum review passes',limit,h('span',{id:'revision-pass-hint'},

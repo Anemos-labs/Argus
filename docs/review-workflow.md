@@ -70,7 +70,7 @@ In **Reviews**, paste a GitHub PR link, enter `owner/repo#12` or search across p
 
 Use **Status** for job progress and **Outcome** for the result. A completed job can have a failed check. **Unconfirmed concerns** finds reports with concerns even if the check passed. A dash in the findings column means the count is unavailable or doesn’t apply. On small screens, open **Filters** to change the options. Close the controls and select a filter tag to remove it.
 
-Use **Rate finding → Follow-up** to [return to a finding](feedback.md#return-to-a-finding) after another review or a merge. The rating stays with the original revision.
+Use **Rate finding → Follow-up** to [return to a finding](feedback.md#return-to-a-finding) after another review or a merge. The rating stays with the original revision. To share an explanation with future reviewers, use a [resolved GitHub discussion](briefing.md#resolved-discussions) and choose its scope under **Edit context**.
 
 ## Trying project settings
 

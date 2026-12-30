@@ -137,6 +137,7 @@ func (c *Client) reviewChecklist(ctx context.Context, repo string, number int, d
 				line = 0
 			}
 			*decisions = append(*decisions, ReviewDecision{Root: root.id, Path: root.path, Line: line,
+				OriginalCommit: root.originalCommit, OriginalLine: root.originalLine,
 				Outdated: state.Outdated, Title: root.title, Reply: root.explanation})
 		}
 		if !state.Resolved {
@@ -170,6 +171,8 @@ type resolutionComment struct {
 	replies                        int
 	reason                         bool
 	path, side, title, explanation string
+	originalCommit                 string
+	originalLine                   int
 	line                           int
 }
 
@@ -203,6 +206,7 @@ func (p *resolutionPage) decodePage(data []byte, status int, links []string) err
 		}
 		if p.collect {
 			fields["path"], fields["line"], fields["side"] = &row.path, &row.line, &row.side
+			fields["original_commit_id"], fields["original_line"] = &row.originalCommit, &row.originalLine
 		}
 		if fields.read(d) != nil || row.id < 1 || parent != nil && *parent < 1 {
 			return errResponse
