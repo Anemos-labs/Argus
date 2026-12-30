@@ -138,6 +138,9 @@ func planTests(files []codemap.ScanFile, targets, deleted map[string]bool, depth
 		plan.First = append(plan.First, pick)
 	}
 	for _, gap := range remaining {
+		if gap.Reason == "outside_map" && codemap.FilteredSource(gap.Path) {
+			gap.Reason = "path_filter"
+		}
 		plan.Unlinked = append(plan.Unlinked, gap)
 	}
 	slices.SortFunc(plan.Unlinked, func(a, b TestGap) int { return strings.Compare(a.Path, b.Path) })

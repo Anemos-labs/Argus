@@ -51,7 +51,8 @@ type goImport struct {
 type goPackage struct {
 	module       string
 	name, first  string
-	defs         map[string]string
+	defs         map[string][]string
+	types        map[string]goResult
 	initializers []string
 }
 
@@ -85,6 +86,16 @@ func resolveProgress(ctx context.Context, files map[string]*file, progress *acti
 			r.csFile(p, kind == "csproj")
 		}
 	}
+	// Every package must be present before binding a field or result to an
+	// imported type. Bind it in the file that declared it, once per graph.
+	for _, p := range g.paths {
+		if f := files[p]; len(f.GoTypes) != 0 {
+			if err := ctx.Err(); err != nil {
+				return graph{}, err
+			}
+			r.goTypes(p, f)
+		}
+	}
 	if r.cs != nil {
 		if err := r.prepareCS(ctx); err != nil {
 			return graph{}, err
@@ -99,7 +110,12 @@ func resolveProgress(ctx context.Context, files map[string]*file, progress *acti
 			if target == "" || target == p || files[target] == nil {
 				return
 			}
-			if _, ok := deps[target]; ok {
+			if prior, ok := deps[target]; ok {
+				// An independent, unambiguous reference is stronger than a
+				// previously encountered build or import alternative.
+				if prior == "candidate" && kind != "candidate" || prior == "uses" && kind == "imports" {
+					deps[target] = kind
+				}
 				return
 			}
 			if len(deps) >= maxFileEdges {
@@ -164,7 +180,7 @@ func (r *resolver) packageFile(p string, f *file) {
 	key := dir + "\x00" + f.Name
 	pkg := r.packages[key]
 	if pkg == nil {
-		pkg = &goPackage{name: f.Name, defs: map[string]string{}}
+		pkg = &goPackage{name: f.Name, defs: map[string][]string{}}
 		r.packages[key] = pkg
 	}
 	test := strings.HasSuffix(p, "_test.go")
@@ -176,8 +192,17 @@ func (r *resolver) packageFile(p string, f *file) {
 				r.partial = true
 			}
 		}
-		if !test || pkg.defs[name] == "" {
-			pkg.defs[name] = p
+		if name == "init" {
+			continue
+		}
+		// A package can have different declarations for different build
+		// targets. Preserve the alternatives instead of picking the last
+		// filename. Production declarations take priority over test files.
+		paths := pkg.defs[name]
+		if len(paths) == 0 || !test && strings.HasSuffix(paths[0], "_test.go") {
+			pkg.defs[name] = []string{p}
+		} else if test == strings.HasSuffix(paths[0], "_test.go") && paths[len(paths)-1] != p {
+			pkg.defs[name] = append(paths, p)
 		}
 	}
 	if test || pkg.first != "" {
@@ -241,15 +266,32 @@ func (r *resolver) goEdges(p string, f *file, add func(string, string)) {
 		add(mod, "module")
 	}
 	local := r.packages[path.Dir(p)+"\x00"+f.Name]
+	emit := func(pkg *goPackage, targets []string, kind string) bool {
+		if len(targets) == 1 && kind == "imports" && path.Dir(targets[0]) != path.Dir(pkg.first) {
+			// A result can lead to a method in a third package. The caller
+			// uses that method but need not import that package itself.
+			kind = "uses"
+		}
+		if len(targets) > 1 {
+			kind = "candidate"
+			r.goAlternatives += len(targets)
+			if r.goAlternatives > maxEdges {
+				r.partial = true
+				return true
+			}
+		}
+		for _, to := range targets {
+			add(to, kind)
+		}
+		return len(targets) > 0
+	}
 	qualified := make(map[string][]string)
 	for _, use := range f.Uses {
 		alias, symbol, ok := strings.Cut(use, ".")
 		if ok {
 			qualified[alias] = append(qualified[alias], symbol)
 		} else if local != nil {
-			if to := local.defs[use]; strings.HasSuffix(p, "_test.go") || !strings.HasSuffix(to, "_test.go") {
-				add(to, "uses")
-			}
+			emit(local, local.definition(use, local, strings.HasSuffix(p, "_test.go")), "uses")
 		}
 	}
 	for _, ref := range f.Imports {
@@ -275,8 +317,7 @@ func (r *resolver) goEdges(p string, f *file, add func(string, string)) {
 				symbols = f.Uses
 			}
 			for _, sym := range symbols {
-				if to := pkg.defs[sym]; to != "" && !strings.HasSuffix(to, "_test.go") {
-					add(to, kind)
+				if emit(pkg, pkg.definition(sym, local, false), kind) {
 					found = true
 				}
 			}

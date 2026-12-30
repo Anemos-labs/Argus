@@ -25,6 +25,7 @@ function testGapReason(gap) {
   switch (gap.reason) {
     case 'removed': return 'Removed or renamed. Check the previous behavior in a surviving test.';
     case 'outside_map': return 'Outside the code map. Check this path manually.';
+    case 'path_filter': return 'Argus skips this file or folder name when looking for tests. Check which tests cover the change.';
     case 'too_far': return 'The nearest test is '+amount(gap.distance,'link')+' away. Follow it in a repository scan.';
     default: return 'No static link to a test. Check dynamic calls and external tests.';
   }

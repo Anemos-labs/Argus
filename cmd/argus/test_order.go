@@ -96,6 +96,8 @@ func testOrder(b *strings.Builder, r localcheck.Report, full bool) {
 					reason = "Nearest test is " + count(gap.Distance, "link") + " away"
 				case "outside_map":
 					reason = "Outside the map"
+				case "path_filter":
+					reason = "Skipped because of its file or folder name"
 				case "removed":
 					reason = "Removed or renamed"
 				}

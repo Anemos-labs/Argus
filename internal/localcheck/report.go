@@ -48,6 +48,7 @@ type MapStats struct {
 	Skipped         int  `json:"skipped"`
 	Excluded        int  `json:"excluded"`
 	Unresolved      int  `json:"unresolved"`
+	Tentative       int  `json:"tentative,omitempty"`
 	Partial         bool `json:"partial"`
 	PreviousPartial bool `json:"previousPartial,omitempty"`
 	ImportLimit     bool `json:"importLimit,omitempty"`

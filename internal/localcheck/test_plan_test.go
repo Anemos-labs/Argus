@@ -9,6 +9,30 @@ import (
 	"github.com/anemos-labs/argus/internal/codemap"
 )
 
+func TestGoTestRoutesAndFilteredSource(t *testing.T) {
+	r := newRepo(t)
+	r.write("reader.go", "package parse\ntype reader struct{}\n")
+	r.write("python.go", "package parse\nfunc (*reader) python() bool { return false }\n")
+	r.write("snapshot.go", "package parse\nfunc old() {}\n")
+	r.write("binary.bin", "data")
+	r.write("parse_test.go", "package parse\nfunc TestInput() { r := reader{}; r.python() }\n")
+	r.save()
+	r.write("python.go", "package parse\nfunc (*reader) python() bool { return true }\n")
+	r.write("snapshot.go", "package parse\nfunc changed() {}\n")
+	r.write("binary.bin", "changed")
+	out := r.report(Tracked)
+	want := &TestPlan{
+		First: []TestPick{{"parse_test.go", [][]string{{"parse_test.go", "python.go"}}}},
+		Unlinked: []TestGap{
+			{Path: "binary.bin", Reason: "outside_map"},
+			{Path: "snapshot.go", Reason: "path_filter"},
+		},
+	}
+	if !reflect.DeepEqual(out.TestPlan, want) {
+		t.Fatalf("lost method or wrong filter reason: %+v", out.TestPlan)
+	}
+}
+
 func TestTestsToRunFirst(t *testing.T) {
 	r := newRepo(t)
 	for _, name := range []string{"amount", "qty", "total", "unit", "unknown"} {

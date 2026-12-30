@@ -292,15 +292,15 @@ test('tentative and unmatched Go imports do not indicate a partial index',async 
   Object.assign(map,{candidate_links:2,unresolved_imports:1,paths:[source,target],links:[edge(source,target,'candidate')]});
   const {page,calls} = await session(t,{state});
   await navigate(page,'map/p1');
-  const info = page.locator('.note.blue').filter({hasText:'2 tentative Go links'});
-  assert.match(await info.innerText(),/External imports matched multiple targets/);
+  const info = page.locator('.note.blue').filter({hasText:'2 possible Go links'});
+  assert.match(await info.innerText(),/More than one file matched the same name/);
   assert.match(await info.innerText(),/1 Go import had no matching package in the same module/);
   assert.match(await info.innerText(),/no links to sibling copies/);
   assert.doesNotMatch(await info.innerText(),/partial|sample/i);
   assert.equal(await page.locator('.note.amber').filter({hasText:'dependency index'}).count(),0);
-  await region(page,'Dependencies').getByText('tentative Go import',{exact:true}).waitFor();
+  await region(page,'Dependencies').getByText('possible Go link',{exact:true}).waitFor();
   await role(page,'Inspect ' + target).click();
-  await region(page,'Direct callers').getByText('tentative Go import',{exact:true}).waitFor();
+  await region(page,'Direct callers').getByText('possible Go link',{exact:true}).waitFor();
   assert.deepEqual(calls,[]);
 });
 
@@ -333,7 +333,7 @@ test('PR impact samples use distinct file paths without comparing them to base o
   await navigate(page,'map/run%3Aimpact');
   const snapshot = region(page,'Map snapshot');
   assert.match(await snapshot.innerText(),/Saved impact sample · 9 links · 10 paths/);
-  const info = page.locator('.note.blue').filter({hasText:'PR head · 1 tentative Go link'});
+  const info = page.locator('.note.blue').filter({hasText:'PR head · 1 possible Go link'});
   assert.match(await info.innerText(),/PR head · 2 Go imports/);
   assert.doesNotMatch(await info.innerText(),/ of (42|57|52|73)|Search full index|partial/i);
   assert.equal(await link(info,'View PR review progress').getAttribute('href'),'#/reviews/impact');

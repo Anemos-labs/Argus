@@ -21,6 +21,7 @@ function overview(r,scan) {
   if (v?.trimmed) info('Reduced surrounding text for '+amount(v.trimmed,'file')+'.');
   if (m) info('Static map · '+amount(m.files,'file')+' including '+amount(m.tests,'test file')+' · '+amount(m.links,'link')+' · '+
     (m.skipped+m.excluded)+' skipped or excluded · '+amount(m.unresolved,'unresolved import')+'.');
+  if (m?.tentative) info(amount(m.tentative,'possible Go link')+' left out because multiple files matched.');
   const c=v?.context;
   if (c?.unavailable) info('Review input preview unavailable.');
   else if (c) info('Review input preview · '+(c.searchSkipped?'No excerpt search for this sample':amount(c.searchable,'searchable file'))+' · '+(c.passes?.length||0)+' of '+v.parallelPasses+

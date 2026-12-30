@@ -319,7 +319,7 @@ function neighbors(name, links, side, option, indexed) {
   const files = new Map();
   for (const link of links) {
     if (!files.has(link[side])) files.set(link[side],new Set());
-    if (link.kind) files.get(link[side]).add(link.kind === 'candidate' ? 'tentative Go import' : link.kind);
+    if (link.kind) files.get(link[side]).add(link.kind === 'candidate' ? 'possible Go link' : link.kind);
   }
   const items = [...files].map(([path,kinds]) => h('li','',option(path),h('small','',[...kinds].join(', '))));
   return h('section',{'aria-label':name},
@@ -616,8 +616,8 @@ function mapScope(report, run, canSearch, sample) {
     partial && !loss && 'Some connections may be missing. ',
     impact && loss && 'Gaps can come from either revision. ',
     partial && 'Check important connections in the source. ',
-    candidates > 0 && (impact ? 'PR head · ' : '') + quantity(candidates,'tentative Go link') +
-      '. External imports matched multiple targets. ',
+    candidates > 0 && (impact ? 'PR head · ' : '') + quantity(candidates,'possible Go link') +
+      '. More than one file matched the same name. ',
     imports > 0 && (impact ? 'PR head · ' : '') + quantity(imports,'Go import') +
       ' had no matching package in the same module. Argus made no links to sibling copies. ',
     sampled && (impact ? 'The impact view shows a sample of the change. ' : [

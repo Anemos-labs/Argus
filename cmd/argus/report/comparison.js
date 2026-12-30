@@ -76,7 +76,8 @@ function comparisonOverview(parent,r,model) {
   }
   const old=r.comparison.before;
   body.append(element('p','', 'Branch point · '+amount(old.files,'file')+' · '+amount(old.links,'link')+' · '+
-    (old.skipped+old.excluded)+' skipped or excluded · '+amount(old.unresolved,'unresolved import')+'.'));
+    (old.skipped+old.excluded)+' skipped or excluded · '+amount(old.unresolved,'unresolved import')+'.'+
+    (old.tentative?' '+amount(old.tentative,'possible Go link')+' left out because multiple files matched.':'')));
 }
 
 function comparisonDetails(f,model,block,route) {

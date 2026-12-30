@@ -83,7 +83,7 @@ Use [the map retrieval experiment](map-proof.md) for cache performance and [the 
 
 | Source | Local relationships |
 | --- | --- |
-| Go | Package declarations and references, module-qualified imports, aliases, initializers, methods on explicitly typed receivers or parameters, and [embedded files](https://pkg.go.dev/embed) |
+| Go | Package names, imports, aliases, initializers, method calls, fields, function results and [embedded files](https://pkg.go.dev/embed) |
 | TypeScript and JavaScript | Relative imports, re-exports, literal dynamic imports and CommonJS requires, index files, nested package entry points, and local `baseUrl` and `paths` rules in the nearest compiler configuration |
 | HTML | Local scripts, linked stylesheets, relative imports in inline modules and stylesheet imports in style blocks |
 | CSS | Local [`@import` rules](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/At-rules/@import) before style declarations, including quoted and `url()` forms |
@@ -93,7 +93,31 @@ Use [the map retrieval experiment](map-proof.md) for cache performance and [the 
 | Java | Top-level classes, records, enums and interfaces, same-package types, qualified references, nested and static imports, and referenced names in wildcard imports |
 | Rust | Conventional module files, `mod` declarations, grouped and aliased `use` trees, qualified calls, `crate`, `self`, `super` and explicit local Cargo dependencies |
 
-Go resolution looks in the caller’s nearest module first. Repeated copies of the same module can each have their own callers. If a local package is missing, Argus reports an unresolved import and leaves the target blank. It never borrows that package from another copy. When an outside consumer has several possible targets, each plausible link carries the `candidate` label. These links help trace possible impact and cannot qualify as direct evidence for a supporting file. The current graph reports counts of tentative links and unresolved imports separately from files lost during parsing or linking.
+**How Argus finds a Go test.** Say you edit `Save` in `save.go`.
+A test calls `store := openStore()` and then `store.Save()`. Argus can
+read the return type in `openStore` and link the test directly to
+`save.go`. It checks the type that owns the method. Another type with
+a method named `Save` does not get that link.
+
+Argus follows local variables, pointers, typed parameters, closures,
+assertions, fields and results. It can follow an item in a slice, array
+or map and members of a single embedded type. It uses the [Go scope
+rules](https://go.dev/ref/spec#Declarations_and_scope) to tell when a
+new variable hides an older one. It follows up to eight steps and
+records the first eight result positions. Interface calls, multiple
+embedded types and generic type arguments can leave gaps.
+
+Go imports use the caller's nearest module first. If a package is
+missing from that module, Argus leaves the link unresolved. A field or
+return type uses the imports in the file that declares it. Argus only
+follows these qualified types within that module.
+
+**Possible Go links** appear when several packages match an import or
+several files define the same name, as with separate Linux and Windows
+implementations. Argus maps the repository without choosing a target
+machine. The code map labels each possible link `candidate`. A reviewer
+can explore those files. The [local test plan](local-check.md#choose-tests-to-run-first)
+and repository scan leave those links out of test routes.
 
 An `embeds` link follows a `//go:embed` pattern from a package variable to a supported file in the same module. Directories, wildcards, quoted names and `all:` are supported. Embedding can connect a test to a web page. It does not count as an import loop or show which assets a test actually opens.
 

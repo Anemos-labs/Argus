@@ -188,7 +188,8 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	write("price.ts", "export const amount = 3;\n")
 	git("rm", "-q", "price.ts")
 	write("image.bin", "\x00opaque")
-	git("add", "image.bin")
+	write("snapshot.go", "package sample\n")
+	git("add", "image.bin", "snapshot.go")
 	for _, mode := range []string{"--staged", ""} {
 		args := []string{"check"}
 		if mode != "" {
@@ -202,7 +203,8 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 		}
 		raw := invoke(t, dir, 1, append(args, "--json", "--fail-on-gaps")...)
 		focused := invoke(t, dir, 1, append(args, "--tests", "--fail-on-gaps")...)
-		for _, s := range []string{"evidence is incomplete", "image.bin  ·  Outside the map", "price.ts  ·  Removed or renamed", "previous revision"} {
+		for _, s := range []string{"evidence is incomplete", "image.bin  ·  Outside the map", "price.ts  ·  Removed or renamed",
+			"snapshot.go  ·  Skipped because of its file or folder name", "previous revision"} {
 			if !strings.Contains(focused, s) || strings.Contains(focused, "Tests to run first") {
 				t.Fatal(s, focused)
 			}
@@ -276,7 +278,7 @@ func TestTextLimitsKeepFullCounts(t *testing.T) {
 func TestHistoryTextDoesNotAddStaticTests(t *testing.T) {
 	f := codemap.EditedPath{Path: "cart.ts", Edits: 6}
 	o := codemap.EditedPath{Path: "tests/order.cjs", Test: true, Edits: 5}
-	p := localcheck.Report{Scope: localcheck.Scan, Head: strings.Repeat("a", 40), Map: &localcheck.MapStats{Files: 2, Tests: 1},
+	p := localcheck.Report{Scope: localcheck.Scan, Head: strings.Repeat("a", 40), Map: &localcheck.MapStats{Files: 2, Tests: 1, Tentative: 2},
 		Patterns: &codemap.ChangePatterns{Compared: 10, Broad: 2, Often: []codemap.EditedPath{f, o},
 			Together: []codemap.EditedPair{{File: f, Other: o, Shared: 4}}}}
 	text := render(p)
@@ -284,6 +286,11 @@ func TestHistoryTextDoesNotAddStaticTests(t *testing.T) {
 		"Consider running tests/order.cjs", "4 of 6 edits to cart.ts", "0 links"} {
 		if !strings.Contains(text, part) {
 			t.Fatal(text)
+		}
+	}
+	for _, output := range []string{text, renderText(p, true)} {
+		if !strings.Contains(output, "2 possible Go links left out because multiple files matched.") || strings.Contains(output, "incomplete") {
+			t.Fatal(output)
 		}
 	}
 	if len(p.Tests) > 0 {

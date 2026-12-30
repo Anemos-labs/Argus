@@ -249,6 +249,12 @@ func render(r localcheck.Report) string {
 	return renderText(r, false)
 }
 
+func tentativeLinks(b *strings.Builder, m *localcheck.MapStats) {
+	if m != nil && m.Tentative > 0 {
+		fmt.Fprintf(b, "%s left out because multiple files matched.\n", count(m.Tentative, "possible Go link"))
+	}
+}
+
 func renderText(r localcheck.Report, testsOnly bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Argus  ·  %s", label(r))
@@ -272,6 +278,7 @@ func renderText(r localcheck.Report, testsOnly bool) string {
 			measurements(&b, r.Coverage, false)
 			testExecutions(&b, r.Coverage, false, true)
 			testOrder(&b, r, true)
+			tentativeLinks(&b, r.Map)
 			return b.String()
 		}
 		preview(&b, r)
@@ -281,6 +288,7 @@ func renderText(r localcheck.Report, testsOnly bool) string {
 			measurementTotals(&b, r.Coverage, true)
 			testExecutions(&b, r.Coverage, true, true)
 			testPriorities(&b, r, true)
+			tentativeLinks(&b, r.Map)
 			return b.String()
 		}
 		testPriorities(&b, r, false)
@@ -362,6 +370,7 @@ func renderText(r localcheck.Report, testsOnly bool) string {
 		fmt.Fprintf(&b, "  ·  %d unresolved imports", m.Unresolved)
 	}
 	b.WriteString("\n")
+	tentativeLinks(&b, m)
 	if r.Comparison == nil && (m.Partial || m.PreviousPartial || m.ImportLimit) {
 		b.WriteString("Some mapping was incomplete. Check unlisted dependencies manually.\n")
 	}

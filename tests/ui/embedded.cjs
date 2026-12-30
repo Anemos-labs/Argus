@@ -700,6 +700,33 @@ test('suggested test order explains shared changes, other tests and unmatched pa
   assert.equal(await card.count(),0);
 });
 
+test('offline test order follows Go helpers and explains skipped file names',async t=>{
+  const {page,git,open,write,button,group,details}=await reportFixture(t);
+  write('cart.go','package shop\ntype cart struct{}\nfunc build() *cart { return &cart{} }\n');
+  write('amount.go','package shop\nfunc (*cart) amount() int { return 1 }\n');
+  write('snapshot.go','package shop\nconst order = 1\n');
+  write('order_test.go','package shop\nfunc TestOrder(){ c := build(); c.amount() }\n');
+  write('total_linux.go','package shop\nfunc total() int { return 1 }\n');
+  write('total_windows.go','package shop\nfunc total() int { return 2 }\n');
+  write('sum.go','package shop\nfunc sum() int { return total() }\n');
+  git('add','.');
+  git('commit','-qm','Add cart helpers');
+  write('amount.go','package shop\nfunc (*cart) amount() int { return 2 }\n');
+  write('snapshot.go','package shop\nconst order = 2\n');
+  await open('check');
+  assert.match(await page.locator('#coverage').textContent(),/2 possible Go links left out because multiple files matched/);
+  await button('View test order').click();
+  assert.equal(await group.inputValue(),'first');
+  await details.getByRole('heading',{name:'order_test.go'}).waitFor();
+  await details.getByRole('button',{name:'amount.go',exact:true}).click();
+  await details.getByText('Suggested test 1',{exact:true}).waitFor();
+  await button('1 unmatched path').click();
+  await details.getByRole('heading',{name:'snapshot.go'}).waitFor();
+  await details.getByText(/Argus skips this file or folder name/).waitFor();
+  await page.setViewportSize({width:320,height:740});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+});
+
 test('test order distinguishes edits outside the map from old routes and supports unchanged fix plan files',async t=>{
   const {page,git,open,write,button,group,details}=await reportFixture(t);
   write('AGENTS.md','# New guidance\n');

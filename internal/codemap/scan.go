@@ -82,6 +82,18 @@ func Scan(ctx context.Context, req Request, exclude func(string) bool) (ScanRepo
 	return report, nil
 }
 
+// FilteredSource reports whether the built-in source path rules would
+// exclude an otherwise supported file. Callers supply an already-known
+// changed path. No scan or access to the file is required.
+func FilteredSource(p string) bool {
+	return scanSource(p) && !briefing.SourceCandidate(p)
+}
+
+func scanSource(p string) bool {
+	lang := language(p)
+	return lang != "" && parserKind(p) == lang
+}
+
 func scanSnapshot(ctx context.Context, base *snapshot, exclude func(string) bool) (ScanReport, error) {
 	g := base.resolved
 	out := ScanReport{
@@ -97,7 +109,7 @@ func scanSnapshot(ctx context.Context, base *snapshot, exclude func(string) bool
 			return ScanReport{}, err
 		}
 		f := base.Files[p]
-		if language(p) == "" || parserKind(p) != language(p) || !briefing.SourceCandidate(p) || exclude != nil && exclude(p) {
+		if !scanSource(p) || !briefing.SourceCandidate(p) || exclude != nil && exclude(p) {
 			out.Excluded++
 			continue
 		}
