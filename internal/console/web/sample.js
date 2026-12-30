@@ -1,7 +1,8 @@
 // A self-contained, opt-in tour. This data never crosses the network, enters
 // the live snapshot or enables a write. No real projects or reviews are shown.
 export function sample() {
-  const since = minutes => new Date(Date.now() - minutes * 60000).toISOString();
+  const sampledAt = Date.now();
+  const since = minutes => new Date(sampledAt - minutes * 60000).toISOString();
   const paths = ['src/orders/service.go','src/api/router.go','src/orders/store.go','cmd/server/main.go',
     'src/audit/events.go','src/orders/service_test.go','src/receipts/render.go','src/orders/pricing.go','go.mod'];
   const map = {
@@ -37,6 +38,16 @@ export function sample() {
     ['high','Data integrity','A retry can record an order twice'],
     ['medium','Consistency','Invoice total and receipt total use different rounding']
   ];
+  // A single changed file only uses eight of the project's available slots.
+  const model='heimdallm/example/reviewer';
+  const activeReview={
+    models:[model],team:128,providerTurns:1,inputTokens:6340,outputTokens:31,
+    coverage:{parallel:true,paths:1,verified:0,started:1,planned:1,batch:1},
+    live:{stage:'review',since:since(0.5),deadline:since(-86),lastEvent:since(0.1),
+      events:18,responses:6,inputTokens:40891,outputTokens:734,targets:[paths[7]],
+      groups:[{label:model,expected:8,started:8,active:2,workers:6,responses:6,events:18,
+        lastEvent:since(0.1),done:false}]}
+  };
   const dayCounts = [3,5,4,2,4,1,2,5,1,3,4,5,2,3,3,4,2,3,0,2,1,3,1,2,1,3,2,1,4,2];
   // A missing test and an earlier discussion block every threshold.
   // The unconfirmed low-severity concern affects only strict "all".
@@ -50,7 +61,7 @@ export function sample() {
     const i = seq++;
     const p = projects[i%4];
     const status = i === 0 ? 'running' : i === 1 ? 'queued' : i%10 === 4 ? 'partial' : i%12 === 5 ? 'failed' : 'completed';
-    const minutes = i===1 ? 6 : day*1440 + index * 61 + 5;
+    const minutes = i===1 ? 2 : day*1440 + index * 61 + 5;
     // Keep the abbreviated commits distinct when browsing the sample queue.
     const head = (0xcafe100+i).toString(16).padEnd(40,'0');
     const finding = entries[i%4];
@@ -72,7 +83,7 @@ export function sample() {
     }
     const completed = status === 'completed';
     const reviewed = completed && number>0;
-    const changed = i===2 ? [paths[0]] : [paths[0],paths[5]];
+    const changed = i===0 ? [paths[7]] : i===2 ? [paths[0]] : [paths[0],paths[5]];
     const active = p.memories.filter(item=>item.status==='active').length;
     const used = number>0 && status!=='queued' && status!=='running';
     return {
@@ -94,11 +105,15 @@ export function sample() {
       policyFailures:i === 2 ? [{name:'Require service tests', path:paths[0], reason:'No matching test change in the pull request.'}] : [],
       memory:used ? {active,included:active,stale:p.memories.length-active,pending:0,expired:0} : undefined,
       workers:used?p.team:0, inputTokens:used?23211:0, outputTokens:used?4238:0,
-      message:completed ? '' : ({running:'Reading project context.',queued:'Waiting for a worker.',partial:'Time limit reached.',failed:'Review unavailable.'})[status]
+      message:({queued:'Waiting for an available worker.',partial:'Time limit reached.',failed:'Review unavailable.'})[status] || '',
+      ...(i===0 && activeReview)
     };
   }));
+  // The latest project settings leave the older reports unchanged.
+  Object.assign(projects[0],{team:activeReview.team,models:activeReview.models});
   return {
-    system:{version:'Preview',model:'Example model',effort:'medium',runtime:'docker',workers:2,active:1,waiting:1,github:true,
+    sampledAt,
+    system:{version:'Preview',model:'Example model',effort:'medium',runtime:'file-only',heimdallm:true,workers:1,active:1,waiting:1,github:true,
       engine:true,engineStatus:'Simulated for this preview.',bot:'argus',appName:'Sample installation',webhook:true,offline:false},
     projects, runs
   };

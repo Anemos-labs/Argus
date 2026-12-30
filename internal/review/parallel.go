@@ -187,7 +187,8 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 		}
 	}
 	rn.startPass(changes.Diff{Files: files})
-	progress(fmt.Sprintf("Reviewing %d passes with %d assignments. Up to %d reviewers per file.", len(work), assignments, readersPerFile))
+	progress(fmt.Sprintf("Reviewing %d %s with %d assignments. Up to %d reviewers per file.",
+		len(work), plural(len(work), "pass", "passes"), assignments, readersPerFile))
 	balance := cfg.Budget - out.CostUSD
 	// Reserve a proportional part of the remaining cap for verification.
 	workerBudget := balance * float64(assignments) / float64(assignments+len(work)*n)

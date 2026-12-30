@@ -11,6 +11,8 @@ const progress = page => region(page,'Run progress');
 const groups = board => board.getByRole('list',{name:'Current pass groups',exact:true});
 const wave = board => board.getByRole('list',{name:'Current wave groups',exact:true});
 const metric = (board,label) => board.locator('dl.live-stats').getByText(label,{exact:true}).locator('..').locator('dd');
+const usageButton = board => board.getByRole('button',{name:/^Usage and assignments for /});
+const replies = (board,label='Reviewer replies') => board.getByRole('progressbar',{name:label,exact:true});
 const running = (p, overrides={}) => ({
   repo:p.repo,projectId:p.id,id:'active',number:13,reason:'manual',status:'running',
   depth:'standard',team:8,workers:0,inputTokens:0,outputTokens:0,posted:0,findings:[],
@@ -118,6 +120,8 @@ test('parallel waves count dispatched, active and replying workers across collap
     {label:'Verifier',expected:2,started:2,active:1,workers:1,responses:1,events:2,done:false}
   ]});
   await detail.locator('.live-stage').filter({hasText:'Checking responses'}).waitFor();
+  assert.equal(await replies(detail,'Verification replies').getAttribute('aria-valuetext'),'1 of 2');
+  await usageButton(detail).click();
   assert.equal(await metric(detail,'Worker replies').count(),0);
   assert.equal(await metric(detail,'Active leads').innerText(),'1');
   assert.equal(await metric(detail,'Leads dispatched').innerText(),'2 of 2');
@@ -127,12 +131,90 @@ test('parallel waves count dispatched, active and replying workers across collap
     {label:'Model',expected:1,started:1,active:1,workers:0,responses:0,events:1,done:false}
   ]});
   await detail.locator('.live-stage').filter({hasText:'Selecting context'}).waitFor();
+  assert.equal(await replies(detail,'Search replies').getAttribute('aria-valuetext'),'0 of 1');
+  assert.equal(await usageButton(detail).getAttribute('aria-expanded'),'true');
   assert.equal(await metric(detail,'Worker replies').count(),0);
   assert.equal(await metric(detail,'Lead replies').count(),0);
   assert.equal(await metric(detail,'Active searches').innerText(),'1');
   assert.equal(await metric(detail,'Searches dispatched').innerText(),'1 of 1');
   assert.equal(await metric(detail,'Search replies').innerText(),'0 of 1');
   assert.deepEqual(await auditLayout(page),[]);
+  assert.deepEqual(calls,[]);
+});
+
+test('live replies track the current assignments without predicting verification or losing keyboard focus',async t=>{
+  const state=fixture();
+  state.system.activityFeed=true;
+  const run=running(state.projects[0],{team:128,providerTurns:1,coverage:{parallel:true,paths:1,verified:0,batch:1,started:1,planned:1}});
+  const group={label:'First',expected:8,started:8,active:2,workers:6,responses:6,done:false};
+  const target='src/<strong>price</strong>-'+'a'.repeat(125)+'.go';
+  Object.assign(run.live,{responses:6,targets:[target],groups:[group]});
+  state.runs=[run];
+  const {page,calls}=await session(t,{state,width:320,respond:call=>{
+    assert.equal(call.target,'/api/activity');
+    return {json:{runs:{active:run.live}}};
+  }});
+  const live=activity(page), button=usageButton(live);
+  assert.equal(await replies(live).getAttribute('aria-valuetext'),'6 of 8');
+  assert.equal(await replies(live).getAttribute('max'),'8');
+  assert.equal(await live.locator('.reply-explanation bdi').innerText(),target);
+  assert.equal(await live.locator('.reply-explanation strong,.live-wave,.live-pass').count(),0);
+  assert.match(await live.innerText(),/2 active/);
+  assert.match(await live.innerText(),/7 provider turns/);
+  assert.match(await live.innerText(),/1 file unverified/);
+  assert.doesNotMatch(await live.innerText(),/Input tokens|128|Assignments returned/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await button.focus();
+  await button.press('Enter');
+  assert.equal(await button.getAttribute('aria-expanded'),'true');
+  assert.equal(await metric(live,'Paths verified').innerText(),'0 of 1');
+  Object.assign(group,{active:1,workers:7,retrying:1});
+  await live.locator('.reply-heading').getByText('1 retried').waitFor();
+  assert.equal(await replies(live).getAttribute('aria-valuetext'),'7 of 8');
+  assert.equal(await metric(live,'Worker replies').innerText(),'7 of 8');
+  assert.equal(await button.evaluate(el=>document.activeElement===el),true);
+  assert.deepEqual(await auditLayout(page),[]);
+  await button.press('Space');
+  Object.assign(group,{active:0,workers:7,done:true});
+  await live.locator('.reply-heading').getByText('1 missing').waitFor();
+  assert.equal(await button.getAttribute('aria-expanded'),'false');
+  assert.match(await live.innerText(),/1 file unverified/);
+  // An incomplete roster cannot establish the denominator. Inconsistent
+  // counters cannot either.
+  Object.assign(group,{expected:5,started:5,workers:5,retrying:0});
+  const second={label:'Second',expected:0,started:0,active:0,workers:0,done:false};
+  run.live.groups.push(second);
+  await replies(live).waitFor({state:'detached'});
+  Object.assign(second,{expected:3,started:1,active:1,workers:1});
+  await wave(live).getByText('1 of 3 replies').waitFor();
+  assert.equal(await replies(live).count(),0);
+  Object.assign(second,{active:0});
+  await live.locator('.reply-heading').getByText('2 waiting to start').waitFor();
+  assert.equal(await replies(live).getAttribute('aria-valuetext'),'6 of 8');
+  assert.ok(calls.length>0);
+});
+
+test('sample snapshot shows an eight-reader review and one job slot without simulating live events',async t=>{
+  const {page,calls}=await session(t);
+  await role(page,'Explore sample data').click();
+  const live=activity(page);
+  await live.getByText('Sample snapshot').waitFor();
+  assert.match(await live.innerText(),/Another job is using the only slot/);
+  assert.equal(await replies(live).getAttribute('aria-valuetext'),'6 of 8');
+  await page.clock.setFixedTime(new Date(Date.now()+3600000));
+  await link(live,'Open live run for Lyra-Works/orbit-api #832').click();
+  const detail=progress(page);
+  await detail.getByText('src/orders/pricing.go').waitFor();
+  assert.match(await detail.innerText(),/Last event 6s ago/);
+  assert.match(await detail.innerText(),/Elapsed 4m 0s/);
+  await page.getByText('Duration',{exact:true}).locator('..').getByText('4m 0s').waitFor();
+  await usageButton(detail).click();
+  assert.equal(await metric(detail,'Worker replies').innerText(),'6 of 8');
+  await page.getByText('Up to 8 reviewers per file · 128 total at once').waitFor();
+  assert.equal(await role(page,'Cancel run').count(),0);
+  await navigate(page,'reviews');
+  await page.locator('.runs-table tr').filter({hasText:'#832'}).getByText('4m 0s').waitFor();
   assert.deepEqual(calls,[]);
 });
 
@@ -159,6 +241,7 @@ test('dispatch before the first group is pending and explicit zeros stay distinc
     {label:'Snapshot',expected:3,started:0,active:0,workers:0,responses:0,events:0,done:false}
   ]});
   await live.locator('.live-wave').filter({hasText:'1 pass scheduled in this wave'}).waitFor();
+  await usageButton(live).click();
   assert.equal(await metric(live,'Active workers').innerText(),'0');
   assert.equal(await metric(live,'Workers dispatched').innerText(),'0 of 3');
   assert.equal(await metric(live,'Worker replies').innerText(),'0 of 3');
@@ -321,6 +404,7 @@ test('single-model waves keep previous token usage visible without duplicating t
   const {page}=await session(t,{state,width:350});
   await page.evaluate(axe.source);
   const live=activity(page);
+  await usageButton(live).click();
   assert.equal(await live.locator('.live-group').count(),0);
   assert.match(await live.locator('.pool-owner').innerText(),/All assignments dispatched/);
   assert.equal(await metric(live,'Input tokens').innerText(),'26,204');
