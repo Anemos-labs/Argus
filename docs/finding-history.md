@@ -5,6 +5,21 @@ again. **An earlier finding missing from the latest report can still matter.**
 Open the earlier review and inspect the change before closing a concern.
 Comparison never marks a finding fixed or resolves a GitHub conversation.
 
+## See earlier findings on a file
+
+Choose **File history** on a confirmed finding to see earlier reports for
+the same path in this project, including other PRs. The button appears when
+there is at least one eligible earlier finding. Filter by line number, PR or
+rated findings. Open a PR number to see the saved review, the line to see
+the file at that commit, or **Open discussion** to read a linked thread.
+
+This list uses retained reviews that finished before the selected run began,
+including partial reviews. It respects the review's restriction level.
+Ratings belong to their original findings. A thread status reflects its
+last sync. The history stays local and the same line number can refer to
+different code. Use the stricter comparison below to check for matching
+source across revisions of one PR.
+
 ## Reading the comparison
 
 | Result | Meaning |
@@ -37,7 +52,7 @@ Both reviews must meet these conditions.
 - The project ID (installation and repository IDs), repository name, PR
   number and restriction level match. [Restricted reviews](review-trust.md#restricted-reviews)
   compare only with restricted reviews.
-- Depth, reviewer count, panel and source history settings, and the
+- Depth, reviewer count, panel, source history and discussion settings, and the
   ordered list of configured models match. Reviewer wording, severity, votes and the number of comments
   published play no part in the pairing.
 

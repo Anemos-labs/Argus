@@ -121,6 +121,10 @@ func privateText(b []byte) bool {
 	return len(b) >= 8 && has("-----begin", "github_pat_", "xox", "sk_", "gh", "sk-", "bearer", "basic", "eyj", "akia", "asia") && credential.Match(b)
 }
 
+// SafeContextText screens a whole fragment before it is combined with
+// source. This does not establish the origin or authority of the text.
+func SafeContextText(s string) bool { return safeText([]byte(s)) }
+
 // Check the entire bounded blob before clipping. A secret on a later line
 // excludes the whole file. This filter deliberately favors omissions.
 func safeText(b []byte) bool {

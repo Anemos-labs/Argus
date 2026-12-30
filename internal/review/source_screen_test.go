@@ -3,6 +3,7 @@ package review
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,6 +19,9 @@ func changeHistory(t *testing.T, sources map[string]string) (changes.Diff, strin
 	run("commit", "-q", "--allow-empty", "-m", "Start")
 	base := run("rev-parse", "HEAD")
 	for file, body := range sources {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(file)), 0700); err != nil {
+			t.Fatal(err)
+		}
 		pipelineWrite(t, filepath.Join(dir, file), body, 0600)
 		run("add", "--", file)
 	}

@@ -20,6 +20,8 @@ GitHub discussion.
 
 ## Return to a finding
 
+Already reviewing another change to the same file? Choose [**File history**](finding-history.md#see-earlier-findings-on-a-file) and filter by **Rated findings** to revisit earlier decisions without opening a separate search.
+
 1. Choose **Rate finding → Follow-up → Save feedback**. This rating is shared with the other Argus administrators.
 2. In **Reviews**, choose **Follow-ups**. The tab appears when a retained finding in the selected organization has that rating. Its count is the number of matching reviews. Older revisions and closed PRs stay available while Argus retains those runs.
 3. Search by PR, repository, commit, marked title or file. The list shows the highest severity marked finding in each review. The check still describes the whole revision.

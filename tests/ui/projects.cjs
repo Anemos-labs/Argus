@@ -199,6 +199,24 @@ async function setup(t,project={},system={}) {
   return {...context,dialog,edit,watch:page.getByRole('region',{name:'Outbound PR checks'})};
 }
 
+test('discussion context is a project choice independent of earlier code and GitHub posting',async t=>{
+  const {page,edit,dialog,calls}=await setup(t,{}, {discussionContext:true});
+  const history=dialog.getByRole('checkbox',{name:/Use resolved discussions on the same PR/});
+  await edit();
+  assert.equal(await history.isChecked(),false);
+  await history.check();
+  await dialog.getByText('Discussion context on',{exact:true}).waitFor();
+  await dialog.getByText(/the provider can see earlier Argus titles/).waitFor();
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved({discussionContext:true})]);
+  await page.getByText('Same PR and file').waitFor();
+  await edit();
+  assert.equal(await history.isChecked(),true);
+  await history.uncheck();
+  await submit(page,'Save settings');
+  assert.deepEqual(calls,[saved({discussionContext:true}),saved({discussionContext:false})]);
+});
+
 test('source history is a saved choice and discloses deleted code before enabling it',async t=>{
   const {page,edit,dialog,calls}=await setup(t);
   const history=dialog.getByRole('checkbox',{name:/Include earlier versions of changed files/});

@@ -181,6 +181,7 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 	}
 	excerpts := "Optional surrounding lines and source excerpts omitted. Line numbers refer to the original revisions."
 	var selection briefing.Selection
+	var decisionIDs []int64
 	if cfg.live != nil && !d.OmitExcerpts && !borrowsExcerptSpace {
 		r := cfg.live
 		if err := r.open(ctx, src, head, cfg.FixturePaths, mapping); err != nil {
@@ -190,6 +191,12 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 		focus, impact = r.focus(d, mapping, min(3<<10, mapLimit))
 		// Reserve the complete change and its labels before optional text.
 		budget := min(briefing.MaxBytes, maxEvidenceSource-len(d.Context)-len(guide)-len(notes)-len(impact)-1400)
+		if cfg.DiscussionContext {
+			var discussion string
+			discussion, decisionIDs = r.decisionContext(d, budget/5)
+			budget -= len(discussion)
+			notes += discussion
+		}
 		if search != nil && cfg.nativeBatch() && r.library.Len() > 1 {
 			search.budget = budget / 3
 			budget -= search.budget
@@ -270,6 +277,10 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 	}
 	if cfg.live != nil {
 		cfg.live.record(selection)
+		for _, id := range decisionIDs {
+			cfg.live.included[id] = true
+		}
+		cfg.live.counts.Decisions = len(cfg.live.included)
 		cfg.live.publish(out)
 	}
 	return source, nil

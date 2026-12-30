@@ -183,3 +183,23 @@
 @media (max-width:640px) {
   .unconfirmed .revision-categories li {grid-template-columns:minmax(0,1fr)}
 }
+
+.file-history {width:650px}
+.file-history .dialog-content {gap:14px}
+.file-history code,.file-record {overflow-wrap:anywhere}
+.file-record-filter {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.file-record-filter select {width:auto;max-width:100%}
+.file-record-filter [role=status] {font-size:13px;color:var(--muted)}
+.file-records {list-style:none;margin:0;padding:0 0 0 6px}
+.file-record {position:relative;display:grid;gap:6px;border-left:1px solid var(--control);padding:0 0 20px 18px}
+.file-record:last-child {padding-bottom:2px}
+.file-record::before {content:"";position:absolute;left:-5px;top:6px;width:9px;height:9px;border-radius:50%;background:var(--blue);box-shadow:0 0 0 3px var(--panel)}
+.file-record .inline,.file-history .dialog-actions {flex-wrap:wrap}
+.file-record time {margin-left:auto;font-size:12px}
+.file-history .dialog-actions small {margin-right:auto}
+@media(max-width:525px) {
+  .file-record time {flex-basis:100%}
+  .file-history .dialog-actions small {flex-basis:100%}
+  .file-history .dialog-actions,.file-history .dialog-content {padding:14px}
+  .file-history .dialog-actions,.file-history .dialog-actions .actions {gap:6px}
+}

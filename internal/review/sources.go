@@ -11,22 +11,26 @@ import (
 // ReviewSources measures what Argus assembled. Only aggregate counts are
 // retained. An excerpt is neither proof of model attention nor coverage.
 type ReviewSources struct {
-	EarlierEnabled    bool   `json:"earlierEnabled,omitempty"`
-	Earlier           int    `json:"earlier,omitempty"`
-	EarlierLimited    bool   `json:"earlierLimited,omitempty"`
-	Searchable        int    `json:"searchable"`
-	Limited           bool   `json:"limited,omitempty"`
-	Changed           int    `json:"changed,omitempty"`
-	Source            int    `json:"source,omitempty"`
-	Tests             int    `json:"tests,omitempty"`
-	Docs              int    `json:"docs,omitempty"`
-	Clipped           bool   `json:"clipped,omitempty"`
-	SearchPlans       int    `json:"searchPlans,omitempty"`
-	SearchIssue       string `json:"searchIssue,omitempty"`
-	SearchUnavailable int    `json:"searchUnavailable,omitempty"`
-	Lookups           int    `json:"lookups,omitempty"`
-	SkippedLookups    int    `json:"skippedLookups,omitempty"`
-	Matched           int    `json:"matched,omitempty"`
+	DiscussionEnabled     bool   `json:"discussionEnabled,omitempty"`
+	Decisions             int    `json:"decisions,omitempty"`
+	DiscussionUnavailable bool   `json:"discussionUnavailable,omitempty"`
+	DiscussionLimited     bool   `json:"discussionLimited,omitempty"`
+	EarlierEnabled        bool   `json:"earlierEnabled,omitempty"`
+	Earlier               int    `json:"earlier,omitempty"`
+	EarlierLimited        bool   `json:"earlierLimited,omitempty"`
+	Searchable            int    `json:"searchable"`
+	Limited               bool   `json:"limited,omitempty"`
+	Changed               int    `json:"changed,omitempty"`
+	Source                int    `json:"source,omitempty"`
+	Tests                 int    `json:"tests,omitempty"`
+	Docs                  int    `json:"docs,omitempty"`
+	Clipped               bool   `json:"clipped,omitempty"`
+	SearchPlans           int    `json:"searchPlans,omitempty"`
+	SearchIssue           string `json:"searchIssue,omitempty"`
+	SearchUnavailable     int    `json:"searchUnavailable,omitempty"`
+	Lookups               int    `json:"lookups,omitempty"`
+	SkippedLookups        int    `json:"skippedLookups,omitempty"`
+	Matched               int    `json:"matched,omitempty"`
 }
 
 // Only fixed categories enter the report. Never retain a parser error or model text.
@@ -40,14 +44,16 @@ func (s *ReviewSources) searchFailure(issue string, n int) {
 }
 
 type reviewContext struct {
-	earlier  *briefing.Earlier
-	base     string
-	notes    string
-	priority []string
-	excluded map[string]bool
-	library  *briefing.Library
-	head     string
-	counts   ReviewSources
+	decisions []decisionHint
+	included  map[int64]bool
+	earlier   *briefing.Earlier
+	base      string
+	notes     string
+	priority  []string
+	excluded  map[string]bool
+	library   *briefing.Library
+	head      string
+	counts    ReviewSources
 }
 
 func (r *reviewContext) scope(diff changes.Diff, passes []changes.Diff) {
@@ -142,7 +148,7 @@ func (r *reviewContext) record(s briefing.Selection) {
 
 // Publish a fresh value so an in-flight console snapshot remains immutable.
 func (r *reviewContext) publish(out *Outcome) {
-	if r.library != nil && out != nil {
+	if (r.library != nil || r.counts.DiscussionEnabled) && out != nil {
 		counts := r.counts
 		out.Sources = &counts
 	}

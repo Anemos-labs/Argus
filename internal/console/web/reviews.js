@@ -1,7 +1,8 @@
 import {h, svg, icon, anchor, button, actions, heading, panel, badge, empty, note, select, table,
-  muted, hash, capitalize, date, relative, fmt, duration, formDialog, modal, sourceURL} from './ui.js';
+  muted, hash, capitalize, date, relative, fmt, duration, formDialog, modal, sourceURL, reportLink} from './ui.js';
 import {runControl, runDialog, reviewerAvailable, modelList, reviewNotice, teamSummary} from './projects.js';
 import {findingActions, followUpFindings} from './feedback.js';
+import {fileHistory} from './filehistory.js';
 import {findingFilters, findingLevel, severity} from './findings.js';
 import {discussionStatus, replyShortfall, reviewOutcome} from './outcome.js';
 import {checkThreads,replyHelp} from './threadcheck.js';
@@ -477,6 +478,12 @@ function reviewSources({sources:s,number}) {
       s.earlier>0 ? 'Source history added '+fmt(s.earlier)+(s.earlier===1?' earlier excerpt.':' earlier excerpts.') :
         'Source history was on. No earlier excerpts were included.',
       s.earlierLimited===true && ' The history search reached its limit.'),
+    s.discussionEnabled===true && (s.decisions===undefined || validCount(s.decisions)) &&
+      h('p','result-reasons',s.discussionUnavailable===true ?
+        'Argus couldn’t check previous discussions. The review continued without them.' :
+        s.decisions>0 ? 'Argus included '+fmt(s.decisions)+(s.decisions===1?' maintainer reply':' maintainer replies')+' from resolved discussions on this PR.' :
+        'Discussion context was on. No replies were included.',
+        s.discussionLimited===true && ' Some replies exceeded the context limit.'),
     searchSummary(s));
 }
 
@@ -548,15 +555,6 @@ function discussionRequirements(ctx,project,run,url) {
     blocked && h('div','panel-actions',checkThreads(ctx,project,run,url),
       url && h('a',{href:url+'/files',target:'_blank',rel:'noopener noreferrer',class:'text-link'},
         'View changed files on GitHub',icon('external',14))));
-}
-
-function reportLink(run,url,discussion=false) {
-  if (typeof url!=='string') return null;
-  const match=/^https:\/\/github\.com\/([a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+)\/pull\/([1-9][0-9]*)#(issuecomment-|discussion_r)[1-9][0-9]*$/.exec(url);
-  if (!match || match[1].toLowerCase()!==run.repo.toLowerCase() || match[2]!==String(run.number) ||
-      match[3] !== (discussion?'discussion_r':'issuecomment-') || ['.','..'].includes(match[1].split('/')[1])) return null;
-  return h('a',{href:url,target:'_blank',rel:'noopener noreferrer',class:'text-link'},
-    discussion?'Open discussion':'View GitHub comment',icon('external',14));
 }
 
 function reportCounts(report) {
@@ -798,12 +796,13 @@ export function reviewDetail(ctx, id) {
   const discussions=reportDiscussions(ctx,run);
   const active = running(run);
   const comparison = active ? null : reviewDelta(ctx,run);
+  const history = fileHistory(ctx,project,run);
   for (const item of findings) {
     const {finding:f,index}=item;
     const thread=discussions.entries.get(index)?.content;
     const title=h('strong','',f.title || f.category || 'Finding');
     const location=h('small','',f.category && f.category + ' · ', f.path && h('code','',f.path+(f.line?':'+f.line:'')));
-    const feedback=findingActions(ctx,project,run,index,!run.restricted && projectNoteButton(ctx,project,f.path));
+    const feedback=findingActions(ctx,project,run,index,!run.restricted && projectNoteButton(ctx,project,f.path),history(f));
     item.row=thread ?
       h('li','discussion-row',state(findingLevel(f)),
         h('div','stack',title,location,comparison?.markers[index],findingEvidence(f)),thread,feedback) :

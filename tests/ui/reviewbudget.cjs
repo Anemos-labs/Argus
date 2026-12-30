@@ -26,14 +26,28 @@ function previousReview(state,changes={}) {
 test('approval explains the saved history policy without adding a per-review choice',async t=>{
   const state=fixture();
   state.projects[0].earlierCode=true;
+  state.projects[0].discussionContext=true;
   const {page,calls}=await session(t,{state,width:375,respond:call=>{
-    if (call.target===preview) return {json:revision(31,{earlierCode:true})};
+    if (call.target===preview) return {json:revision(31,{earlierCode:true,discussionContext:true})};
   }});
   const dialog=await confirmReview(page);
   await dialog.getByText(/Source history is on.*deleted code/).waitFor();
+  await dialog.getByText(/Discussion context is on.*short maintainer replies/).waitFor();
   assert.equal(await dialog.getByRole('checkbox').count(),1);
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
+  assert.deepEqual(posts(calls),[[preview,{number:31}]]);
+});
+
+test('discussion context cannot change between opening and confirming a review',async t=>{
+  const {page,calls}=await session(t,{state:fixture(),respond:call=>{
+    if (call.target===preview) return {json:revision(31,{discussionContext:true})};
+  }});
+  await role(page,'Run review').click();
+  await page.getByLabel('Pull request number').fill('31');
+  await role(page,'Preview revision').click();
+  await page.getByText(/Project settings changed/).first().waitFor();
+  assert.equal(await page.getByRole('dialog',{name:'Confirm review'}).count(),0);
   assert.deepEqual(posts(calls),[[preview,{number:31}]]);
 });
 
@@ -41,11 +55,13 @@ test('supporting context counts stay separate from path coverage and never infer
   const state=fixture();
   const coverage={paths:1,verified:1,parallel:true,started:1,planned:1,completed:1};
   const sources={searchable:12000,changed:2,source:8,tests:3,docs:1,limited:true,clipped:true,searchPlans:3,searchUnavailable:1,lookups:4,matched:2,
-    earlierEnabled:true,earlier:1,earlierLimited:true,skippedLookups:1,searchIssue:'format'};
+    earlierEnabled:true,earlier:1,earlierLimited:true,skippedLookups:1,searchIssue:'format',
+    discussionEnabled:true,decisions:2,discussionLimited:true};
   const run=previousReview(state,{coverage,findings:[],sources,map:{files:5400}});
-  state.runs=[run,{...run,id:'prior',sources:undefined},{...run,id:'none',sources:{searchable:0,earlierEnabled:true}},
+  state.runs=[run,{...run,id:'prior',sources:undefined},{...run,id:'none',sources:{searchable:0,earlierEnabled:true,discussionEnabled:true}},
     {...run,id:'bad',sources:{searchable:42,docs:-7}},
-    {...run,id:'fallback',sources:{searchable:12,source:3,searchPlans:1,searchUnavailable:1,searchIssue:'synthetic-prose'}},
+    {...run,id:'fallback',sources:{searchable:12,source:3,searchPlans:1,searchUnavailable:1,searchIssue:'synthetic-prose',
+      discussionEnabled:true,discussionUnavailable:true}},
     {...run,id:'invalid',sources:{searchable:12,searchPlans:1,lookups:1,matched:2}}];
   const {page}=await session(t,{state,width:320});
   await navigate(page,'reviews/previous');
@@ -57,6 +73,7 @@ test('supporting context counts stay separate from path coverage and never infer
   assert.match(await context.innerText(),/2 of 4 lookups.*No usable search response for 1 pass/);
   assert.match(await context.innerText(),/required format or size.*skipped 1 unsupported request/);
   assert.match(await context.innerText(),/Source history added 1 earlier excerpt\. The history search reached its limit/);
+  assert.match(await context.innerText(),/2 maintainer replies.*Some replies exceeded the context limit/);
   assert.match(await context.innerText(),/exceeded search limits.*selection fit/);
   assert.deepEqual(await context.locator('dd').allTextContents(),['2','8','3','1']);
   await page.getByRole('region',{name:'Review coverage'}).getByText('1 / 1').first().waitFor();
@@ -68,10 +85,12 @@ test('supporting context counts stay separate from path coverage and never infer
     if (expected) {
       await context.getByText(/no extra excerpts from the PR revision/).waitFor();
       await context.getByText(/No earlier excerpts were included/).waitFor();
+      await context.getByText(/No replies were included/).waitFor();
     }
   }
   await navigate(page,'reviews/fallback');
   await context.getByText(/automatic selection alone/).waitFor();
+  await context.getByText(/review continued without them/).waitFor();
   assert.doesNotMatch(await context.innerText(),/synthetic-prose/);
   await navigate(page,'reviews/invalid');
   assert.doesNotMatch(await context.innerText(),/lookup|search response/);

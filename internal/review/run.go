@@ -25,13 +25,15 @@ import (
 type Config struct {
 	// Built once for a live PR. Standalone evaluations keep their own
 	// versioned input protocol and never inherit project notes.
-	live *reviewContext
+	live          *reviewContext
+	readDecisions func(context.Context, string, int) ([]github.ReviewDecision, error)
 	// Experimental evaluation profiles. Only the trusted benchmark planner
 	// selects them. Repository settings and webhook data cannot enable them.
 	Calibrated, Balanced                       bool
 	Restricted                                 bool
 	FileOnly                                   bool
 	EarlierCode                                bool
+	DiscussionContext                          bool
 	FixturePaths                               []string
 	GitHubReports, ReportPrivate               bool
 	RelatedPaths                               []string
@@ -407,7 +409,35 @@ func (rn *Runner) Run(parent context.Context, j webhook.Job) (out Outcome) {
 		}
 		return finish("partial", "Git returned incomplete change evidence. Check for unsupported paths, symlinks or oversized source. No model work started.")
 	}
-	report, err = rn.reviewPasses(ctx, src, dir, mergeBase, j, diff, &out, progress, assessInput)
+	run := *rn
+	if run.Cfg.DiscussionContext {
+		if repo.Private != run.Cfg.ReportPrivate || rn.PolicyCurrent == nil || !rn.PolicyCurrent() {
+			return finish("skipped", "Review settings or visibility changed. Refresh the project before reviewing this revision.")
+		}
+		// A push can move thread coordinates while REST and GraphQL are
+		// being reconciled. Never attach a newer PR's replies to an old
+		// approval. A failed optional read supplies no context.
+		run.Cfg.readDecisions = func(ctx context.Context, name string, number int) ([]github.ReviewDecision, error) {
+			rows, err := metadata.ReviewDecisions(ctx, name, number)
+			if err != nil || len(rows) == 0 {
+				return nil, err
+			}
+			now, err := readPR(ctx, name, number)
+			if err != nil {
+				return nil, err
+			}
+			project, err := metadata.Repository(ctx, name)
+			if err != nil {
+				return nil, err
+			}
+			if !sameRevision(pr, now) || project.ID != repo.ID || project.Private != repo.Private ||
+				project.DefaultBranch != repo.DefaultBranch || !admitted(j, now, project, rn.Cfg.FileOnly) {
+				return nil, errDiscussionRevision
+			}
+			return rows, nil
+		}
+	}
+	report, err = run.reviewPasses(ctx, src, dir, mergeBase, j, diff, &out, progress, assessInput)
 	if err != nil {
 		return fail(err.Error())
 	}

@@ -35,7 +35,8 @@ type permit struct {
 }
 
 type revisionPreview struct {
-	EarlierCode bool `json:"earlierCode,omitempty"`
+	DiscussionContext bool `json:"discussionContext,omitempty"`
+	EarlierCode       bool `json:"earlierCode,omitempty"`
 	// The dialog can predate the preview. Return the permit's settings
 	// revision so it can detect a change to the displayed provider or budget.
 	PolicyRevision string   `json:"policyRevision"`
@@ -284,11 +285,16 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	restricted := pr.NeedsApproval(meta)
+	if project.DiscussionContext && meta.Private != project.Private {
+		reject(w, 409, "Repository visibility changed. Refresh the project before sharing discussion context.")
+		return
+	}
 	if restricted && project.GitHubReports && meta.Private != project.Private {
 		reject(w, 409, "Repository visibility changed. Refresh this project before authorizing publication.")
 		return
 	}
-	out := revisionPreview{PolicyRevision: project.PolicyRevision, EarlierCode: project.EarlierCode, Number: req.number, Passes: req.passes,
+	out := revisionPreview{PolicyRevision: project.PolicyRevision, EarlierCode: project.EarlierCode,
+		DiscussionContext: project.DiscussionContext, Number: req.number, Passes: req.passes,
 		Head: pr.Head.SHA, Base: pr.Base.SHA, BaseRef: pr.Base.Ref,
 		Restricted: restricted, GitHubReports: restricted && project.GitHubReports, GitHubThreads: restricted && project.GitHubReports, Private: meta.Private, Draft: pr.Draft, Allowed: !restricted || a.fileOnly}
 	if restricted && a.fileOnly {
