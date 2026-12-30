@@ -90,7 +90,7 @@ function readWorkers(data,project) {
 }
 
 const parallelReview = (system,p) => system.runtime==='file-only' && p.models?.length>0;
-const teamSummary = (system,p) => parallelReview(system,p) ?
+export const teamSummary = (system,p) => parallelReview(system,p) ?
   'Up to 8 reviewers per file · '+fmt(p.team)+' total at once' : '8 reviewers per pass';
 const allocationLabel = (count,parallel) => fmt(count)+(parallel ? count===1?' slot':' slots' : count===1?' worker':' workers');
 

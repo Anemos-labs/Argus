@@ -28,6 +28,23 @@ export function replacementPasses(coverage) {
 const ratio = (n, total) => fmt(n) + ' of ' + fmt(total);
 const path = run => 'reviews/' + encodeURIComponent(run.id);
 
+// The queue and worker clocks start at different times. Never estimate a
+// start time from the order of the reviews list or from reviewer capacity.
+export function queueTime(run) {
+  const created=Date.parse(run.createdAt);
+  const started=Date.parse(run.startedAt);
+  if (!Number.isFinite(created) || created<=0 || !Number.isFinite(started) || started<created) return '';
+  return started-created<1000 ? 'under 1s' : duration((started-created)/1000);
+}
+
+function queueHint(ctx,run) {
+  const {active,workers}=ctx.system;
+  const full=!ctx.failure && count(workers) && workers>0 && active===workers;
+  const reason=full ? workers===1 ? 'Another job is using the only slot.' : 'All '+fmt(workers)+' job slots are busy.' :
+    'Waiting for a job slot.';
+  return reason+(run.number?' This review hasn’t started.':' Mapping hasn’t started.');
+}
+
 function clockText(at, kind, now) {
   const seconds = (now - at) / 1000;
   if (kind === 'deadline') return seconds >= 0 ? 'Deadline reached' : duration(Math.ceil(-seconds)) + ' left';
@@ -137,6 +154,7 @@ function job(ctx, run, detail, first, current) {
   const pulse = !ctx.demo && !ctx.failure && !queued;
   const pass = !queued && count(started) && count(planned) && planned > 0 && planned >= started && (parallel || started > 0);
   const elapsed = clock(queued ? run.createdAt : run.startedAt);
+  const waited = detail && !queued && queueTime(run);
   const since = clock(live.since);
   const deadline = detail && clock(live.deadline,'deadline');
   const shown = detail ? groups : groups.slice(0,4);
@@ -148,6 +166,7 @@ function job(ctx, run, detail, first, current) {
       parallel && count(batch) && batch > 0 && h('span','live-wave',
         fmt(batch)+(batch===1 ? ' pass' : ' passes')+' scheduled in this wave'),
       h('div','live-times',
+        waited && h('span','','Waited ',waited),
         since && h('span','','Stage ',since),
         elapsed && h('span','',queued ? 'Waiting ' : 'Elapsed ',elapsed),
         deadline && h('span','','Deadline · ',deadline)));
@@ -163,6 +182,7 @@ function job(ctx, run, detail, first, current) {
     outputTokens:(run.outputTokens || 0)+(live.outputTokens || 0),
     responses:(run.providerTurns || 0)+(live.responses || 0)} : live;
   const metrics = [
+    queued && h('p','live-hint',queueHint(ctx,run)),
     filling && h('div','pool-status',
       h('span','',fmt(run.team)+' concurrent slots'),
       h('progress',{max:tally.expected,value:tally.workers,'aria-label':'Assignments returned'}),

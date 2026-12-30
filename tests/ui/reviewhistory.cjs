@@ -686,6 +686,51 @@ test('the report separates execution from the check, and jumps to the evidence f
   assert.deepEqual(calls,[]);
 });
 
+test('an earlier review explains the difference between replies and usable assessments',async t=>{
+  const state=fixture();
+  const message='A model group returned too few usable independent reviews.';
+  const failed=run('short',41,10,{status:'failed',gateConclusion:'action_required',message,
+    team:16,teams:[{requested:8,responded:8,usable:8},{requested:8,responded:8,usable:1}],
+    coverage:{paths:1,verified:0,started:1,planned:1}});
+  state.runs=[failed,
+    {...failed,id:'missing',number:42,team:8,teams:[{requested:8,responded:6,usable:6}]},
+    {...failed,id:'old',number:43,pullState:'closed'},
+    {...failed,id:'counts',number:44,teams:[{requested:16,responded:7,usable:9}]},
+    {...failed,id:'different',number:45,message:'The review stopped.'},
+    {...failed,id:'parallel',number:46,coverage:{...failed.coverage,parallel:true}},
+    {...failed,id:'split',number:47,coverage:{...failed.coverage,started:2,planned:2}},
+    {...failed,id:'shortage',number:48,status:'partial',message:'Verified 0 of 1 changed paths.',
+      coverage:{...failed.coverage,parallel:true,rejected:1,ballots:{valid:6}}}];
+  const {page,calls}=await session(t,{state,width:320});
+  const summary=page.getByRole('region',{name:'Review outcome'});
+  await navigate(page,'reviews/short');
+  await heading(summary,'Too few usable reviews').waitFor();
+  assert.match(await summary.innerText(),/All 16 reviewers replied.*9 of the 16 assessments.*individual rejection reasons/);
+  await summary.getByText(/Run again to preview/).waitFor();
+  assert.equal(await page.getByText(message,{exact:true}).count(),0);
+  assert.equal(await summary.getByRole('button',{name:'1 file unverified'}).count(),1);
+  await role(summary,'GitHub · Action required').click();
+  assert.equal(await page.evaluate(()=>document.activeElement.querySelector('h2').textContent),'Merge check');
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await navigate(page,'reviews/missing');
+  assert.match(await summary.innerText(),/6 of 8 reviewers replied.*6 of the 8 assessments/);
+  assert.doesNotMatch(await summary.innerText(),/individual rejection/);
+  await navigate(page,'reviews/old');
+  await heading(summary,'Archived report').waitFor();
+  assert.match(await summary.innerText(),/All 16 reviewers replied/);
+  assert.doesNotMatch(await summary.innerText(),/Run again/);
+  for(const id of ['counts','different','parallel','split']) {
+    await navigate(page,'reviews/'+id);
+    await heading(summary,'Review failed').waitFor();
+    assert.doesNotMatch(await summary.innerText(),/reviewers replied/);
+  }
+  await navigate(page,'reviews/shortage');
+  await summary.getByText(/1 pass fell short of independent verification/).waitFor();
+  assert.doesNotMatch(await summary.innerText(),/16 assessments/);
+  assert.deepEqual(calls,[]);
+});
+
 test('a failed review without findings is not counted as a clean result and local list search survives return',async t=>{
   const state=outcomeHistory();
   Object.assign(state.runs[0],{status:'failed',findings:[],policyFailures:[],gateConclusion:'',feedback:[]});
