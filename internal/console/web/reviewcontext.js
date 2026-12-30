@@ -47,6 +47,13 @@ function searchSummary(s) {
     (failed>0 || skipped>0) && h('p','result-reasons',notes)];
 }
 
+export function discussionSummary(s) {
+  if (s?.discussionEnabled!==true || (s.decisions!==undefined && !validCount(s.decisions))) return '';
+  if (s.discussionUnavailable===true) return 'Argus couldn’t check previous discussions. The review continued without them.';
+  if (s.decisions>0) return 'Argus included '+fmt(s.decisions)+(s.decisions===1?' maintainer reply':' maintainer replies')+' from resolved discussions on this PR.';
+  return s.mergedEnabled===true ? 'No replies from this PR were included.' : 'Discussion context was on. No replies were included.';
+}
+
 function earlierDiscussions(s) {
   if (s.mergedEnabled!==true || s.discussionEnabled!==true || s.discussionUnavailable) return null;
   const {priorPRsChecked:checked=0,mergedDecisions:used=0}=s;
@@ -69,6 +76,7 @@ export function reviewSources(run) {
   const groups=[['Edited code',s.changed],['Related code',s.source],['Tests',s.tests],['Documentation',(s.docs||0)+(s.guidance||0)]];
   const total=groups.reduce((sum,[,n])=>sum+(n||0),0);
   if (!validCount(total)) return null;
+  const discussions=discussionSummary(s);
   return h('section',{class:'review-result panel review-context','aria-label':'Supporting context'},
     h('div','result-heading',h('h2','','Supporting context'),
       h('span','',fmt(s.searchable)+(s.searchable===1?' searchable file':' searchable files'))),
@@ -91,11 +99,7 @@ export function reviewSources(run) {
       s.earlier>0 ? 'Source history added '+fmt(s.earlier)+(s.earlier===1?' earlier excerpt.':' earlier excerpts.') :
         'Source history was on. No earlier excerpts were included.',
       s.earlierLimited===true && ' The history search reached its limit.'),
-    s.discussionEnabled===true && (s.decisions===undefined || validCount(s.decisions)) &&
-      h('p','result-reasons',s.discussionUnavailable===true ?
-        'Argus couldn’t check previous discussions. The review continued without them.' :
-        s.decisions>0 ? 'Argus included '+fmt(s.decisions)+(s.decisions===1?' maintainer reply':' maintainer replies')+' from resolved discussions on this PR.' :
-        s.mergedEnabled===true ? 'No replies from this PR were included.' : 'Discussion context was on. No replies were included.',
+    discussions && h('p','result-reasons',discussions,
         s.discussionLimited===true && ' Some replies exceeded the context limit.'),
     earlierDiscussions(s));
 }

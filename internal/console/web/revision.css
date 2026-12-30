@@ -185,6 +185,16 @@
 .file-history {width:650px}
 .file-history .dialog-content {gap:14px}
 .file-history code,.file-record {overflow-wrap:anywhere}
+.earlier-match {
+  display:inline-flex;align-items:center;flex-wrap:wrap;text-align:left;gap:4px 7px;
+  padding:5px 0;max-width:100%;width:fit-content;font:inherit;font-size:12.5px;line-height:1.45;
+  background:transparent;border:0;color:var(--blue);cursor:pointer
+}
+.earlier-match:hover>span:first-of-type {text-decoration:underline}
+.earlier-match .earlier-rating {
+  display:inline-flex;align-items:center;gap:5px;background:var(--hover);
+  color:var(--soft);padding:2px 7px;font-size:12px;border-radius:5px
+}
 .file-record-filter {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .file-record-filter select {width:auto;max-width:100%}
 .file-record-filter [role=status] {font-size:13px;color:var(--muted)}

@@ -18,9 +18,12 @@ const validEvidence = path => typeof path === 'string' && numBytes(path) <= 256 
 
 // Deliberately accept only a path. An operator must write a fresh note,
 // verify the file on the default branch and save it for this project.
-export function projectNoteButton(ctx, project, path) {
+export function projectNoteButton(ctx, project, path, beforeOpen) {
   if (ctx.demo || !project || !validEvidence(path)) return null;
-  return button('Write project memory', () => addMemory(ctx,project,path,true),'memory','small quiet');
+  return button('Write project memory', () => {
+    beforeOpen?.();
+    addMemory(ctx,project,path,true);
+  },'memory','small quiet');
 }
 
 function addMemory(ctx, project, path = '', projectOnly = false) {
@@ -42,7 +45,7 @@ function addMemory(ctx, project, path = '', projectOnly = false) {
   text.addEventListener('input', () => bytes.textContent = fmt(numBytes(text.value)) + ' / 1,024 bytes');
   formDialog('Add memory', [
     projectOnly ? h('div','stack',h('strong','inline',icon('projects'),project.repo),
-      h('small','','Only the file path was copied. Check the default branch and write a project note in your own words.')) :
+      h('small','','Only the file path was copied. Check the default branch and write a project note in your own words. The review provider can receive this note once verified.')) :
       field('Scope', scope),
     !projectOnly && prompt, explain,
     field('Review note', text, bytes), evidence,

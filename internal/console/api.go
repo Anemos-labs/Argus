@@ -180,6 +180,7 @@ func (s *Service) state(w http.ResponseWriter, r *http.Request) {
 		Breakdown       memory.HealthBreakdown `json:"memoryBreakdown"`
 	}
 	ratings := feedbackTotals(db.Runs)
+	linkEarlierFindings(runs)
 	// clone deliberately shares the immutable finding slices. Make private
 	// copies before removing the local comparison keys from the wire view.
 	for i := range db.Runs {

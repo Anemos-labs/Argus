@@ -77,7 +77,8 @@ export function sample() {
     // Keep the abbreviated commits distinct when browsing the sample queue.
     const head = (0xcafe100+i).toString(16).padEnd(40,'0');
     const finding = entries[i%4];
-    const number = i % 13 === 3 ? 0 : 832 - i;
+    // Two reviews of one PR demonstrate a line that moved after a rating.
+    const number = i===40 ? 824 : i % 13 === 3 ? 0 : 832 - i;
     const issue = ([severity,category,title],line) => ({severity,category,title,path:paths[0],line,
       confirms:p.depth === 'deep' ? 3 : 2,supportingModels:['Example model']});
     const findings = number && status === 'completed' && i%3 !== 0 ? [issue(finding,20+i)] : [];
@@ -119,7 +120,9 @@ export function sample() {
       memory:used ? {active,included:active,stale:p.memories.length-active,pending:0,expired:0} : undefined,
       workers:used?p.team:0, inputTokens:used?23211:0, outputTokens:used?4238:0,
       message:({queued:'Waiting for an available worker.',partial:'Time limit reached.',failed:'Review unavailable.'})[status] || '',
-      ...(i===0 && activeReview)
+      ...(i===0 && activeReview),
+      ...((i===8 || i===40) && {summaryComplete:true,baseRef:'main',base:map.base.padEnd(40,'0')}),
+      ...(i===8 && {earlierFindings:[{runId:'run-40',pairs:[[0,0]]}]})
     };
   }));
   // The latest project settings leave the older reports unchanged.
