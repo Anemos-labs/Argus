@@ -6,7 +6,8 @@ import {setup, registrationButton} from './registration.js';
 import {managedProviders, providerAction} from './providers.js';
 import {automationFields, readAutomation, automaticUsage, automaticQuotaLabel, commandStatus, startUsage, mapStatus} from './automation.js';
 import {ruleEditor, readRules} from './rules.js';
-import {depthGuide, policyPreview, reviewModes, savedMode, sectionNavigation, validModelID, validRoster} from './policy.js';
+import {depthGuide, policyPreview, reviewModes, savedMode, sectionNavigation, validModelID, validRoster,
+  thresholdOf, strictGate} from './policy.js';
 
 export {setup};
 
@@ -736,8 +737,6 @@ const gates = [
   ['all','Any confirmed finding']
 ];
 
-const thresholdOf = gate => (gate || 'off').replace(/-strict$/,'');
-const strictGate = gate => gate === 'high-strict' || gate === 'all-strict';
 function gateLabel(gate) {
   const choice = gates.find(([id]) => id === thresholdOf(gate));
   return (choice?.[1] || 'Unknown') + (strictGate(gate) ? ' · Strict' : '');

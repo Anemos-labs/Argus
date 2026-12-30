@@ -613,6 +613,7 @@ test('strict checking is explicit, survives editing and has no effect when check
   await submit(page,'Save settings');
   assert.deepEqual(calls.at(-1),saved({gate:'all-strict'}));
   await page.getByText('Any confirmed finding · Strict',{exact:true}).waitFor();
+  await page.locator('.saved-preview').getByText('Strict merge check').waitFor();
   await edit();
   assert.equal(await check.inputValue(),'all');
   assert.equal(await strict.isChecked(),true);
@@ -1289,7 +1290,9 @@ test('policy preview explains triggers, approval and publication separately with
   await postSummary(dialog).check();
   await preview.getByText(/eligible inline discussions/).waitFor();
   await mergeCheck(dialog).selectOption('high');
-  await preview.getByText(/High and critical findings/).waitFor();
+  await preview.getByText(/Confirmed high and critical findings.*Unconfirmed concerns are advisory/).waitFor();
+  await dialog.getByRole('checkbox',{name:/Also block on unconfirmed concerns/}).check();
+  await preview.getByText(/Unconfirmed concerns at that threshold also block/).waitFor();
   await dialog.getByLabel(/Enable project/).uncheck();
   await preview.getByText('Project paused').waitFor();
   await role(dialog,'Cancel').click();

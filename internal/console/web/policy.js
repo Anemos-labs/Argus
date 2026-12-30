@@ -3,6 +3,8 @@ import {automaticUsage, savedLimit} from './automation.js';
 
 export const reviewModes = {manual:'Manual', polling:'Check GitHub automatically', signed:'Signed webhooks'};
 export const savedMode = project => project.automatic ? (project.polling ? 'polling' : 'signed') : 'manual';
+export const thresholdOf = gate => (gate || 'off').replace(/-strict$/,'');
+export const strictGate = gate => gate === 'high-strict' || gate === 'all-strict';
 export const validModelID = value => typeof value === 'string' && value.length <= 200 &&
   /^heimdallm\/[a-z0-9]+([._-][a-z0-9]+)*\/[a-z0-9]+([._-][a-z0-9]+)*$/.test(value);
 export const validRoster = models => models.length >= 1 && models.length <= 8 &&
@@ -79,8 +81,10 @@ function describe(system,project,p,example) {
   const cap = result.unattended && Number.isInteger(limit) && limit>=1 && limit<=100 &&
     h('p','preview-limit',fmt(limit)+(limit===1?' start':' starts')+' per UTC day for automatic reviews and commands combined.',
       usage && ' Last reported '+fmt(usage.used)+' started and '+fmt(usage.pending)+' pending.');
-  const check = p.gate==='high' ? 'High and critical findings fail the check.' :
+  const check = p.gate==='high' ? 'Confirmed high and critical findings fail the check.' :
     p.gate==='all' ? 'Any confirmed finding fails the check.' : 'Argus sends no check result.';
+  const concerns = p.strict ? ' Unconfirmed concerns at that threshold also block.' :
+    ' Unconfirmed concerns are advisory.';
   const share = !restricted ? 'Argus can post a walkthrough and confirmed findings on GitHub.' :
     !p.githubReports ? 'Findings stay in Argus unless you approve a separate report.' :
       system.githubThreads ? 'Approval allows a summary and eligible inline discussions.' : 'Approval allows a summary on GitHub.';
@@ -92,8 +96,8 @@ function describe(system,project,p,example) {
     !result.held && h('ol','preview-steps',
       step('engine',capitalize(p.depth)+' · '+fmt(Number(p.team))+' workers · '+fmt(Number(p.timeoutMinutes))+' min',spending),
       step(restricted && !p.githubReports ? 'lock':'reviews',restricted && !p.githubReports ? 'No automatic PR comments':'GitHub comments',share),
-      step('shield',p.gate==='off'?'Merge check off':'Merge check on',check+
-        (p.gate==='off'?'':' Coverage, rules and discussion requirements also apply.'))),
+      step('shield',p.gate==='off'?'Merge check off':p.strict?'Strict merge check':'Merge check on',check+
+        (p.gate==='off'?'':concerns+' Coverage, rules and discussion requirements still apply.'))),
     h('small','',restricted?'This example uses restricted review rules.' :
       'Assumes a trusted contributor in the same private, non-fork repository.',
       ' Actual requests still require GitHub verification.')
@@ -108,7 +112,7 @@ function values(form) {
     enabled:data.has('enabled'),mode:data.get('reviewMode'),allowCommands:data.has('allowCommands'),
     dailyLimit:data.get('dailyLimit'),external,valid,depth:data.get('depth'),team:data.get('team'),
     invalidRoster:external && !validRoster(data.getAll('model').map(value=>value.trim())),
-    timeoutMinutes:data.get('timeoutMinutes'),budget:data.get('budget'),gate:data.get('gate'),
+    timeoutMinutes:data.get('timeoutMinutes'),budget:data.get('budget'),gate:data.get('gate'),strict:data.has('strictGate'),
     githubReports:data.has('githubReports')
   };
 }
@@ -134,7 +138,7 @@ export function policyPreview(ctx,project,form) {
   if (!form) panel.addEventListener('toggle',()=>{ if (panel.isConnected) ctx.view.policyOpen=panel.open; });
   function refresh() {
     const plan=form ? values(form) : {...project,mode:savedMode(project),external:Boolean(project.models?.length),
-      valid:true,dailyLimit:savedLimit(project),gate:project.gate || 'off'};
+      valid:true,dailyLimit:savedLimit(project),gate:thresholdOf(project.gate),strict:strictGate(project.gate)};
     const rows=describe(ctx.system,project,plan,example.value);
     // Keep live announcements quiet when an unrelated edit changes nothing.
     if (rows.filter(Boolean).map(el=>el.textContent).join('')!==output.textContent) output.replaceChildren(...rows.filter(Boolean));
