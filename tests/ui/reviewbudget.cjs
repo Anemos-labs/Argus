@@ -150,15 +150,15 @@ test('merged discussion counts distinguish no match, a successful lookup and a f
 test('review outcome distinguishes files outside the PR, excerpts, and search requests',async t=>{
   const state=fixture();
   const coverage={paths:2,verified:2,parallel:true,started:2,planned:2,completed:2};
-  const sources={searchable:710,changed:3,source:8,tests:2,docs:1,guidance:1,clipped:true,
+  const sources={searchable:710,changed:3,source:8,tests:2,testRoutes:2,docs:1,guidance:1,clipped:true,
     searchPlans:2,lookups:3,matched:2,includedLookups:1,earlierEnabled:true,earlier:4,
     suggestedLocations:8,chosenLocations:2,includedLocations:1,
     files:{edited:2,source:3,tests:1,docs:2,lookupOnly:2,linkedEdits:2}};
   const run=previousReview(state,{findings:[],coverage,sources});
   state.runs=[run,
-    {...run,id:'single',sources:{searchable:2,tests:2,searchPlans:1,lookups:1,matched:1,
+    {...run,id:'single',sources:{searchable:2,tests:2,testRoutes:1,searchPlans:1,lookups:1,matched:1,
       files:{edited:0,source:0,tests:1,docs:0,lookupOnly:1}}},
-    {...run,id:'edits',sources:{searchable:2100,changed:1,source:1,searchPlans:1,searchUnavailable:1,
+    {...run,id:'edits',sources:{searchable:2100,changed:1,source:1,testRoutes:-1,searchPlans:1,searchUnavailable:1,
       files:{edited:1,source:0,tests:0,docs:0,linkedEdits:5}}},
     {...run,id:'empty',sources:{searchable:0,limited:true,files:{edited:0,source:0,tests:0,docs:0}}}];
   const {page,calls}=await session(t,{state,width:320});
@@ -178,6 +178,7 @@ test('review outcome distinguishes files outside the PR, excerpts, and search re
   assert.deepEqual(await auditLayout(page),[]);
   await context.getByText('15 excerpts and search details').press('Enter');
   await context.getByText(/15 excerpts prepared/).waitFor();
+  await context.getByText(/traced 2 paths from tests to edits.*didn’t run the tests/).waitFor();
   await context.getByText(/suggested 8 locations outside this PR.*requested 2 by file and line.*included code for 1/).waitFor();
   await context.getByText(/2 of 3 lookups/).click();
   await context.getByText('Already included').waitFor();
@@ -190,11 +191,13 @@ test('review outcome distinguishes files outside the PR, excerpts, and search re
   await role(page,'Context from 1 other file').click();
   assert.match(await context.innerText(),/1 file outside this PR.*An AI follow-up search found it/);
   assert.equal(await context.getByText(/2 excerpts prepared/).isVisible(),false);
+  await context.getByText('2 excerpts and search details').click();
+  await context.getByText(/traced 1 path from a test to an edit/).waitFor();
   await navigate(page,'reviews/edits');
   await role(page,'Context from edited files only').click();
   assert.equal(await counts.count(),0);
   await context.getByText(/All extra lines came from 1 edited file/).waitFor();
-  assert.doesNotMatch(await context.innerText(),/shared changes/);
+  assert.doesNotMatch(await context.innerText(),/shared changes|Argus traced/);
   await context.getByText(/No usable search response/).waitFor();
   await navigate(page,'reviews/empty');
   await role(page,'No extra files').click();

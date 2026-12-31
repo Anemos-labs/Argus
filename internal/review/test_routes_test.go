@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/anemos-labs/argus/internal/briefing"
 	"github.com/anemos-labs/argus/internal/changes"
 	"github.com/anemos-labs/argus/internal/codemap"
 )
@@ -60,10 +61,15 @@ func TestLiveReviewFollowsTestThroughRenamedCallers(t *testing.T) {
 			t.Fatal("missing assigned diff", err)
 		}
 		if excluded != "" {
-			if cfg.live.library.Contains(excluded) || strings.Contains(packet, excluded) || strings.Contains(packet, "payment.test.ts") || out.Sources.Tests != 0 {
+			if cfg.live.library.Contains(excluded) || strings.Contains(packet, excluded) || strings.Contains(packet, "payment.test.ts") ||
+				out.Sources.Tests != 0 || out.Sources.TestRoutes != 0 || strings.Contains(packet, "test_route ") {
 				t.Error("route crossed excluded file", excluded)
 			}
 			continue
+		}
+		const route = `test_route ["checks/payment.test.ts","checkout/submit.ts","shop/cart.ts","price.ts"]`
+		if strings.Count(packet, route) != 1 || out.Sources.TestRoutes != 1 || len(packet)+search.budget+len(extraHeader) > maxEvidenceSource {
+			t.Fatal("expected a complete test path without displacing lookup space")
 		}
 		for _, want := range []string{"return EstimatePrice()", "return cartAmount()", "expect(submitOrder()).toEqual(10)"} {
 			if !strings.Contains(packet, want) {
@@ -117,7 +123,8 @@ func TestLiveReviewShowsScriptLaunchInLongTest(t *testing.T) {
 	if err != nil || len(packet) > maxEvidenceSource {
 		t.Fatal("bad packet", err, len(packet))
 	}
-	for _, want := range []string{"console.log(roundCost(11.2))", "spawnSync(process.execPath", "assert.equal(result.stdout"} {
+	for _, want := range []string{"console.log(roundCost(11.2))", "spawnSync(process.execPath", "assert.equal(result.stdout",
+		`test_route ["tests/output.test.cjs","cli/show.mjs","src/round.mjs"]`} {
 		if !strings.Contains(packet, want) {
 			t.Error("missed", want)
 		}
@@ -205,5 +212,81 @@ func TestLiveReviewTestLossNeedsAnAssignedEditAndScreenedSource(t *testing.T) {
 				t.Fatal("advisory crossed a withheld source")
 			}
 		})
+	}
+}
+
+func testFocusForPaths() briefing.Focus {
+	return briefing.Focus{
+		Patch: changes.Diff{Files: []changes.File{{Path: "price.ts"}, {Path: "gone.ts", Deleted: true}}},
+		Links: func(from, to string) bool { return to != "filtered.ts" },
+		TestRoutes: [][]string{
+			{"cart.test.ts", "cart.ts", "price.ts"},
+			{"cart.test.ts", "other.ts", "price.ts"},
+			{"cart.test.ts", "filtered.ts", "price.ts"},
+			{"cart.test.ts", "gone.ts"},
+			{"cart.test.ts", "different-assignment.ts"},
+		},
+	}
+}
+
+func TestRouteWaitsForTheMissingCaller(t *testing.T) {
+	paths := pathsForTests(testFocusForPaths())
+	if len(paths.routes) != 2 {
+		t.Fatal("unexpected links to removed, unrelated or excluded files")
+	}
+	spans := []briefing.Span{
+		{Path: "cart.test.ts", Kind: "test"},
+		{Path: "cart.ts", Kind: "earlier", Revision: "before_merge_base"},
+		{Path: "other.ts", Kind: "source", Revision: "old"},
+	}
+	if text, n := paths.explain(spans, maxEvidenceSource); text != "" || n != 0 {
+		t.Fatal("used an earlier version")
+	}
+	row := "{\"kind\":\"source\",\"path\":\"cart.ts\"}\n"
+	pack := briefing.Selection{Context: row, Spans: []briefing.Span{{Path: "cart.ts", Kind: "source"}}}
+	job := batchPass{evidence: "first", search: searchRoom{tests: paths, prior: spans, budget: 512}}
+	var r reviewContext
+	r.supplement(&job, pack, 0)
+	const route = "test_route [\"cart.test.ts\",\"cart.ts\",\"price.ts\"]\n"
+	if !strings.HasPrefix(job.evidence, "first"+extraHeader+row) || !strings.HasSuffix(job.evidence, route) || r.counts.TestRoutes != 1 {
+		t.Fatal("missing path after the final caller arrived")
+	}
+	if text, n := job.search.tests.explain([]briefing.Span{{Path: "other.ts"}}, maxEvidenceSource); text != "" || n != 0 {
+		t.Fatal("repeated an edit")
+	}
+	if text, n := pathsForIndependentReview(pack.Spans); text != "" || n != 0 {
+		t.Fatal("borrowed the test from another review")
+	}
+}
+
+func pathsForIndependentReview(spans []briefing.Span) (string, int) {
+	paths := pathsForTests(testFocusForPaths())
+	return paths.explain(spans, maxEvidenceSource)
+}
+
+func TestRouteFitsOnlyInUnusedBytes(t *testing.T) {
+	focus := testFocusForPaths()
+	given := []briefing.Span{{Path: "cart.test.ts", Kind: "test"}, {Path: "cart.ts", Kind: "source"}}
+	full, count := pathsForIndependentReview(given)
+	if count != 1 || full == "" {
+		t.Fatal("missing route")
+	}
+	for _, free := range []int{-1, 0, 1, len(full) - 1, len(full)} {
+		paths := pathsForTests(focus)
+		hint, n := paths.explain(given, free)
+		if free < len(full) && (hint != "" || n != 0) || free == len(full) && (hint != full || n != 1) {
+			t.Fatal("partial or miscounted route", free)
+		}
+	}
+	// Even a successful lookup might use all the remaining space.
+	row := "{\"path\":\"cart.ts\"}\n"
+	pack := briefing.Selection{Context: row, Spans: given[1:]}
+	paths := pathsForTests(focus)
+	paths.explain(given[:1], 0)
+	job := batchPass{evidence: strings.Repeat("x", maxEvidenceSource-len(extraHeader)-len(row)), search: searchRoom{tests: paths, budget: len(row)}}
+	r := reviewContext{}
+	r.supplement(&job, pack, 0)
+	if len(job.evidence) != maxEvidenceSource || !strings.HasSuffix(job.evidence, row) || r.counts.TestRoutes != 0 {
+		t.Fatal("displaced evidence or counted a missing hint")
 	}
 }
