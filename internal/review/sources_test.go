@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/anemos-labs/argus/internal/briefing"
 	"github.com/anemos-labs/argus/internal/changes"
 	"github.com/anemos-labs/argus/internal/codemap"
 )
@@ -124,20 +125,84 @@ func TestEarlierCodeIsSeparateFromCurrentReview(t *testing.T) {
 	}
 }
 
-func TestTrimmedPassNeverReadsOrReusesOptionalSource(t *testing.T) {
+func TestTrimmedPassUsesOtherFilesOnly(t *testing.T) {
 	t.Parallel()
-	before := screenedDeclaration(t, "token", 12) + "return 1\n"
-	diff, dir, base, head := optionalContextDiff(t, before, strings.Replace(before, "1\n", "2\n", 1))
-	passes, c := planPasses(diff, batchPathBytes)
-	if len(passes) != 1 || c.ContextTrimmed != 1 {
+	screened := screenedDeclaration(t, "token", 12)
+	const code = "export function WidgetPrice() { return 1; }\n"
+	before := replaySnapshot{
+		"widget.js":     screened + code + "const NoSecondRead = 2;\n",
+		"caller.js":     "const subtotal = WidgetPrice();\n",
+		"tests/cart.js": "expect(WidgetPrice()).toEqual(1);\n",
+		"docs/sale.md":  "WidgetPrice includes all applicable discounts.\n",
+		"other.js":      "const Indirect = WidgetPrice();\n" + screened,
+		"cases/cart.js": "const FixtureCopy = WidgetPrice();\n",
+	}
+	after := maps.Clone(before)
+	after["widget.js"] = strings.Replace(after["widget.js"], "return 1;", "return 2;", 1)
+	dir, base, head := replayHistory(t, before, after)
+	d, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passes, c := planPasses(d, batchPathBytes)
+	if len(passes) != 1 || c.ContextTrimmed != 1 || !passes[0].OmitExcerpts || !otherFilesOnly(passes[0]) {
 		t.Fatal("test setup")
 	}
-	out := Outcome{Head: head, Base: base}
-	cfg := Config{FileOnly: true}.forReview(&out)
-	cfg.live.scope(diff, passes)
-	s, err := cfg.buildEvidence(t.Context(), dir, base, head, passes[0], &out)
-	if err != nil || !strings.Contains(s, "+2|return 2") || cfg.live.library != nil || out.Sources != nil || !cfg.live.excluded["widget.js"] {
-		t.Fatal("trimmed assignment gained optional context")
+	for _, control := range []bool{false, true} {
+		for _, restricted := range []bool{false, true} {
+			out := Outcome{Head: head, Base: base, Restricted: restricted}
+			cfg := Config{FileOnly: true, Models: []string{"heimdallm/example/a"}, EarlierCode: true,
+				FixturePaths: []string{"cases/**"}, replayDiffOnly: control}.forReview(&out)
+			if cfg.live.canSupport(passes[0]) {
+				t.Fatal("unscoped pass gained source access")
+			}
+			cfg.live.scope(d, passes)
+			for range 2 {
+				var search searchRoom
+				s, err := cfg.prepareEvidence(t.Context(), dir, base, head, passes[0], &out, &search)
+				if err != nil || !strings.Contains(s, "+2|export function WidgetPrice()") || !passes[0].OmitExcerpts || !cfg.live.excluded["widget.js"] || cfg.live.earlier != nil {
+					t.Fatal("lost the exact edit or expanded access on retry", err)
+				}
+				for _, hidden := range []string{"NoSecondRead", "Indirect", "FixtureCopy", strings.TrimSpace(screened)} {
+					if strings.Contains(s, hidden) {
+						t.Fatal("removed source reappeared")
+					}
+				}
+				if control {
+					if cfg.live.library != nil || out.Sources != nil || search.budget != 0 || strings.Contains(s, "subtotal") {
+						t.Fatal("diff-only replay gained context")
+					}
+					continue
+				}
+				lib := cfg.live.library
+				if lib == nil || lib.Contains("widget.js") || lib.Contains("other.js") || !strings.Contains(s, "subtotal") ||
+					!strings.Contains(s, "expect(WidgetPrice") || !strings.Contains(s, "applicable discounts") || search.budget < 128 {
+					t.Fatal("incorrect independent source selection")
+				}
+				pack, counts, err := lib.Resolve(t.Context(), []briefing.Lookup{
+					{Path: "widget.js", Line: 3}, {Symbol: "NoSecondRead"}, {Path: "other.js", Line: 1}, {Path: "cases/cart.js", Line: 1},
+				}, briefing.LookupScope{Bytes: search.budget})
+				if err != nil || counts.Unavailable != 4 || pack.Context != "" {
+					t.Fatal("a direct lookup restored a screened or excluded file")
+				}
+			}
+		}
+	}
+	var local reviewContext
+	local.scope(d, passes)
+	sample := local.previewContext(t.Context(), dir, head, passes, codemap.ScanReport{Base: head})
+	if sample.Unavailable || sample.SearchSkipped || len(sample.Passes) != 1 || len(sample.Passes[0].Excerpts) == 0 {
+		t.Fatal("expected a sample for a trimmed pass")
+	}
+	for _, item := range sample.Passes[0].Excerpts {
+		if item.Path == "widget.js" || item.Path == "other.js" {
+			t.Fatal("the preview offered a screened file")
+		}
+	}
+	pass := passes[0]
+	pass.Files = []changes.File{{Path: "widget.js", Redacted: true}}
+	if local.canSupport(pass) {
+		t.Fatal("redacted edits must stay isolated")
 	}
 }
 

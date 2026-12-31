@@ -26,7 +26,7 @@ identity while updating those references. The commit history, the project's
 
 ### Why part of a file can be missing
 
-1. If an unchanged line looks like a credential, Argus tries the diff again without optional context. It keeps the original numbers and every required anchor. A file can still get full coverage this way.
+1. If an unchanged line looks like a credential, Argus removes surrounding lines and checks the diff again. It keeps the original numbers and every required anchor. If every edit remains visible, the file can still get full coverage. Argus can look for callers, tests and documentation in other screened files. It keeps the affected file out of those lookups, even on a retry.
 2. If a change itself triggers the filter, Argus can hide a self-contained assignment on a single line of supported source code. Reviewers see `[hidden]` in place of that row. They can still check other additions. They cannot quote the hidden line or use it to support a finding. The file stays out of source searches and earlier versions. Retries use the same screened text.
 3. If the value might span lines, looks like a provider key or leaves no usable additions, Argus withholds the file. Test files get the same treatment.
 
@@ -36,7 +36,7 @@ A hidden edit always leaves a gap. **Reviewed in part** means every remaining as
 
 Each pass gives reviewers one set of numbered changes to check. Argus starts with application code, then tests and supporting files. Parallel passes also reserve room for reviewers to list the paths they checked.
 
-1. Argus tries to separate files with reduced context so other passes can still search for supporting code. This can add **at most one initial pass** and the associated provider calls. If full separation would cost more, Argus splits the mixed pass where the most files would regain access to excerpts. Any remaining mixed pass skips optional excerpts.
+1. Argus tries to group edits with reduced context together. This can add **at most one initial pass** and the associated provider calls. If the group contains a hidden edit, the whole group skips optional source excerpts. If only unchanged lines were removed, Argus can search outside that group. A large deletion can also use any remaining space to show callers that still refer to the deleted file.
 2. Argus considers up to 512 direct imports, references and embedded resources between edited files in the proposed code map. It can move or swap whole edits when that keeps more links in the same pass. This step adds no passes. It leaves screened groups, split files, deletions and submodule pointers in place.
 3. If the original plan already exceeds the Astra pass limit, Argus keeps the original order and assignments. Any new plan must fit the approved limit. All passes share the existing time and spending limits.
 

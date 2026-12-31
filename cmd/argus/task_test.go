@@ -131,18 +131,19 @@ func TestTaskUsesOnlyEligiblePaths(t *testing.T) {
 		Changes: []localcheck.Change{
 			{Path: "mixed.ts"}, {Path: "old.ts", Deleted: true}, {Path: "omitted.ts"}, {Path: ".env"},
 			{Path: ".github/workflows/ci.yml"}, {Path: "lib/ok.ts", TestRoute: []string{"mixed.ts", "lib/ok.ts"}},
-			{Path: ".github/workflows/.hidden.yml"}, {Path: "logs/old.txt"},
+			{Path: ".github/workflows/.hidden.yml"}, {Path: "logs/old.txt"}, {Path: "trimmed.ts"},
 		},
 		Review: &review.ChangePreview{Groups: &review.GroupPreview{Passes: []review.PassPreview{
 			{Changes: []int{0}, NoExcerpts: "screened"},
 			{Changes: []int{1}, NoExcerpts: "size"},
-			{Changes: []int{0, 3, 4, 5, 6, 7}},
+			{Changes: []int{0, 3, 4, 5, 6, 7, 8}},
+			{Changes: []int{8}, OtherFilesOnly: true},
 		}}},
 		Callers: []localcheck.Impact{{Path: "omitted.ts", Route: []string{"omitted.ts", "lib/ok.ts"}}},
 	}
 	tasks := prepareTasks(r)
 	rows := readTask(t, strings.Join(tasks.Records, "\n"))
-	if tasks.Omitted != 5 || len(rows) != 3 || !rows[0].Removed || rows[0].Path != "old.ts" ||
+	if tasks.Omitted != 6 || len(rows) != 3 || !rows[0].Removed || rows[0].Path != "old.ts" ||
 		rows[1].Path != ".github/workflows/ci.yml" || rows[2].Path != "lib/ok.ts" || rows[2].Test != "" || rows[2].Caller != "" {
 		t.Fatal(tasks)
 	}

@@ -196,8 +196,47 @@ func (r *reviewContext) open(ctx context.Context, src, head string, fixtures []s
 	return nil
 }
 
+// A removed context row must never be recovered from the same file by a
+// different route. Fully visible edits can still use callers and tests in
+// other files. A redacted edit keeps the narrower diff-only behavior.
+func otherFilesOnly(d changes.Diff) bool {
+	if !d.InventoryComplete || d.Partial || d.Truncated || len(d.Files) == 0 {
+		return false
+	}
+	if len(d.Context) > maxEvidenceDiff {
+		return deletedPass(d) && len(d.Context) <= changes.MaxDeletionBytes
+	}
+	return d.OmitExcerpts && !slices.ContainsFunc(d.Files, func(f changes.File) bool { return f.Redacted })
+}
+
+// Check the admission ledger before opening the library and the actual
+// index before selecting anything. Missing scope or a stale index can
+// never expand an assignment's access.
+func (r *reviewContext) canSupport(d changes.Diff) bool {
+	if r == nil {
+		return false
+	}
+	if !d.OmitExcerpts && len(d.Context) <= maxEvidenceDiff {
+		return true
+	}
+	if !otherFilesOnly(d) {
+		return false
+	}
+	for _, f := range d.Files {
+		if !r.excluded[f.Path] || r.library != nil && r.library.Contains(f.Path) {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *reviewContext) focus(d changes.Diff, m *codemap.Report, limit int) (briefing.Focus, string) {
 	q := briefing.Focus{Patch: d, Changed: r.priority}
+	if d.OmitExcerpts && r.library != nil && r.canSupport(d) {
+		// Only the separate, screened HEAD selection gets this copy.
+		// Earlier code, replies and retries keep the original restrictions.
+		q.Patch.OmitExcerpts = false
+	}
 	if m == nil {
 		return q, ""
 	}

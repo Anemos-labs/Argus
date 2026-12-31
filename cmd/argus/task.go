@@ -255,7 +255,7 @@ func changeTargets(r localcheck.Report) (map[string]*taskTarget, int) {
 	if r.Review != nil && r.Review.Groups != nil {
 		var screened []int
 		for _, p := range r.Review.Groups.Passes {
-			if p.NoExcerpts == "screened" {
+			if p.OtherFilesOnly || p.NoExcerpts == "screened" {
 				screened = append(screened, p.Changes...)
 				continue
 			}

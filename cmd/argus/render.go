@@ -231,11 +231,15 @@ func contextPreview(b *strings.Builder, c *review.ChangePreview) {
 		}
 		skipped := 0
 		for i, pass := range g.Passes {
-			if pass.NoExcerpts == "" {
+			if pass.NoExcerpts == "" && !pass.OtherFilesOnly {
 				continue
 			}
 			skipped++
 			if skipped > rows {
+				continue
+			}
+			if pass.OtherFilesOnly {
+				fmt.Fprintf(b, "  Pass %d  ·  %s  ·  Supporting code can come from other files only.\n", i+1, count(len(pass.Changes), "file"))
 				continue
 			}
 			why := "The diff uses the available space"

@@ -272,11 +272,12 @@ test('coverage distinguishes trimmed surrounding lines from changed lines', asyn
     run('older',4,4,{coverage}));
   const {page,calls}=await session(t,{state});
   const result=page.getByRole('region',{name:'Review coverage'});
-  for (const [id,count] of [['done','1 path'],['partial','2 paths'],['full'],['older']]) {
+  for (const [id,count] of [['done','1 file'],['partial','2 files'],['full'],['older']]) {
     await navigate(page,'reviews/'+id);
     await result.waitFor();
-    const note=result.getByText(/omitted optional surrounding lines/);
-    if (count) assert.equal(await note.textContent(),'Argus omitted optional surrounding lines for '+count+'. Affected passes skipped optional excerpts. All changed lines remained required.');
+    const note=result.getByText(/left out some unchanged lines/);
+    if (count) assert.equal(await note.textContent(),'Argus left out some unchanged lines in '+count+'. Every edited line in '+
+      (id==='done'?'that file':'those files')+' still counts toward coverage.');
     else assert.equal(await note.count(),0);
   }
   assert.deepEqual(calls,[]);

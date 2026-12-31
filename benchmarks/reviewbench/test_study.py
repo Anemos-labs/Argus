@@ -6,6 +6,7 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 STUDY = runpy.run_path(str(Path(__file__).with_name("study.py")))
 
@@ -105,6 +106,100 @@ class StudyTest(unittest.TestCase):
             self.assertEqual(stats["found"], 0)
             self.assertEqual(stats["target"], 2)
             self.assertEqual(stats["inputTokens"], 100)
+
+
+class HumanFeedbackTest(unittest.TestCase):
+    def test_pins_and_mirror_names(self):
+        pins = STUDY["SWE"]["PINS"]
+        self.assertEqual(len(pins), 25)
+        self.assertEqual(len(set(pins.values())), 25)
+        for key, digest in pins.items():
+            self.assertRegex(key, r"^[\w.-]+__[0-9]+$")
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        with tempfile.TemporaryDirectory() as root:
+            for name in ("", "a", "a/b/c", "../b", "a/.git", "ssh://example.invalid", "a/b?"):
+                with self.assertRaises(ValueError):
+                    STUDY["mirror"](Path(root) / "mirror", name, "a" * 40)
+
+    def test_partial_fetch_can_be_retried(self):
+        mirror = STUDY["mirror"]
+        with tempfile.TemporaryDirectory() as root:
+            dest = Path(root) / "mirrors" / "case"
+            fetch = Mock(side_effect=[b"", OSError("interrupted")])
+            with patch.dict(mirror.__globals__, git=fetch), self.assertRaises(OSError):
+                mirror(dest, "sample/drawing", "a" * 40)
+            self.assertEqual(list(dest.parent.iterdir()), [])
+            with patch.dict(mirror.__globals__, git=Mock(return_value=b"commit\n")):
+                mirror(dest, "sample/drawing", "a" * 40)
+                self.assertTrue(dest.is_dir())
+                with self.assertRaises(ValueError):
+                    mirror(dest, "sample/drawing", "a" * 40)
+
+    def test_snapshot_checks_paths_modes_and_both_objects(self):
+        swe = STUDY["SWE"]
+        patch = ("diff --git a/lib.ts b/lib.ts\nold mode 100644\nnew mode 100755\n"
+                 "index 1234567..abcdef0\n--- a/lib.ts\n+++ b/lib.ts\n"
+                 "diff --git a/added.py b/added.py\nnew file mode 100644\n"
+                 "index 0000000..dddcccb\n--- /dev/null\n+++ b/added.py\n")
+        task = {"edits": swe["deltas"](patch, ["added.py", "lib.ts"])}
+        full = patch
+        for prefix in ("0000000", "1234567", "abcdef0", "dddcccb"):
+            full = full.replace(prefix, prefix.ljust(40, "0"))
+        swe["verify_delta"](task, full.encode())
+        for bad in (full.replace("1234567", "2234567"), full.replace("dddcccb", "dddcccc"),
+                    full.replace("755", "644"), full.replace("lib.ts", "other.ts"),
+                    full + "diff --git a/extra.py b/extra.py\n", full.split("diff --git a/added")[0]):
+            with self.assertRaises(ValueError):
+                swe["verify_delta"](task, bad.encode())
+
+    def test_manifest_read_offline_and_tamper_check(self):
+        swe = STUDY["SWE"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with self.assertRaises(FileNotFoundError):
+                swe["load_cases"](root)
+            manifest = root / "swe-reference" / swe["EVAL"]
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text("[]")
+            with self.assertRaisesRegex(ValueError, "Unexpected dataset file"):
+                swe["load_cases"](root)
+
+    def test_same_cause_across_files_without_replies_or_names(self):
+        swe = STUDY["SWE"]
+        task = {"nwo": "sample/drawing", "number": 5}
+        human = dict(file="toolbar.ts", line=None, body="Lost display", comment_id="10",
+                     reviewer="private-name")
+        meta = dict(task_id="task", repo=task["nwo"], pr_number=5, substantive_comment_ids=["10"],
+                    comments=[human, dict(human, comment_id="11", body="A reply")],
+                    substantive_comment_count=1)
+        comments = swe["comments"]("task", task, meta)
+        self.assertEqual(comments, {"0": dict(file="toolbar.ts", line=None, message="Lost display")})
+        for change in (dict(pr_number=6), dict(task_id="else"), dict(repo="other/drawing"),
+                       dict(substantive_comment_ids=["10", "10"]),
+                       dict(comments=[human, human]), dict(comments=[])):
+            with self.assertRaises(ValueError):
+                swe["comments"]("task", task, dict(meta, **change))
+        _, _, run = fixture()
+        refs = {"task": comments}
+        sheet = STUDY["blind"]({"arm1": run}, refs, human=True)
+        for term in ("private-name", "A reply", "confirmed", "votes", "arm1"):
+            self.assertNotIn(term, json.dumps(sheet))
+        for row in sheet.values():
+            self.assertEqual(row["compare"], comments)
+            row["matches"] = ["0"]
+        matches = STUDY["decisions"](STUDY["blind"]({"arm1": run}, refs, human=True), sheet)
+        for only in (True, False):
+            stats = STUDY["summarize"](run, refs, matches, only, human=True)
+            self.assertEqual(stats["humanComments"], 1)
+            self.assertEqual(stats["matchedComments"], 1)
+            self.assertEqual(stats["prsWithMatches"], 1)
+            self.assertEqual(stats["reportsMatchingHumans"], 1 if only else 2)
+            self.assertNotIn("matchesRejected", stats)
+            self.assertNotIn("foundBeyondDiff", stats)
+        run["task"].update(status="failed", claims=[], confirmed=0, unconfirmed=0)
+        misses = STUDY["summarize"](run, refs, {}, True, human=True)
+        self.assertEqual(misses["humanComments"], 1)
+        self.assertEqual(misses["matchedComments"], 0)
 
 
 if __name__ == "__main__":

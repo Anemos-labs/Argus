@@ -15,8 +15,9 @@ type GroupPreview struct {
 }
 
 type PassPreview struct {
-	Changes    []int  `json:"changes"`
-	NoExcerpts string `json:"noExcerpts,omitempty"`
+	OtherFilesOnly bool   `json:"otherFilesOnly,omitempty"`
+	Changes        []int  `json:"changes"`
+	NoExcerpts     string `json:"noExcerpts,omitempty"`
 }
 
 func previewGroups(d changes.Diff, passes []changes.Diff, links []codemap.Link, limited bool) *GroupPreview {
@@ -29,6 +30,9 @@ func previewGroups(d changes.Diff, passes []changes.Diff, links []codemap.Link, 
 	for i, p := range passes {
 		row := PassPreview{Changes: make([]int, 0, len(p.Files))}
 		switch {
+		case otherFilesOnly(p):
+			// A deletion has no current file to sample in the first place.
+			row.OtherFilesOnly = p.OmitExcerpts
 		case p.OmitExcerpts:
 			row.NoExcerpts = "screened"
 		case len(p.Context) > maxEvidenceDiff:

@@ -243,9 +243,9 @@ function reviewProgressSummary(run) {
   const c=run.coverage;
   if (!c || running(run)) return null;
   const trimmed = validCount(c.contextTrimmed) && c.contextTrimmed > 0 && ['completed','partial'].includes(run.status) &&
-    'Argus omitted optional surrounding lines for ' + fmt(c.contextTrimmed) +
-      (c.contextTrimmed === 1 ? ' path.' : ' paths.') +
-      ' Affected passes skipped optional excerpts. All changed lines remained required'+(c.redacted?' for those paths.':'.');
+    'Argus left out some unchanged lines in ' + fmt(c.contextTrimmed) +
+      (c.contextTrimmed === 1 ? ' file.' : ' files.') +
+      ' Every edited line in '+(c.contextTrimmed === 1 ? 'that file' : 'those files')+' still counts toward coverage.';
   const privacy=privacySummary(c);
   if (!c.parallel) return (trimmed || privacy) && h('p','panel panel-copy',[privacy,trimmed].filter(Boolean).join(' '));
   const teams=run.teams||[];

@@ -138,7 +138,7 @@ func (r *reviewContext) previewContext(ctx context.Context, dir, head string, pa
 	m, limited := previewLinks(after, sample)
 	for i, d := range sample {
 		pass := ContextPass{Number: i + 1, Files: len(d.Files), Excerpts: []ContextExcerpt{}}
-		if d.OmitExcerpts || len(d.Context) > maxEvidenceDiff {
+		if !r.canSupport(d) {
 			out.Passes = append(out.Passes, pass)
 			continue
 		}
