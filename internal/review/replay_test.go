@@ -139,3 +139,53 @@ func TestReplayRetainsFailureCostAndRedactsDescriptions(t *testing.T) {
 		t.Fatal("unsafe claim in export")
 	}
 }
+
+func TestReplayExplainsInterruptedStepsWithoutModelText(t *testing.T) {
+	h, _, _ := evidenceHistory(t)
+	for _, at := range []string{"worker", "search", "review", "synthesis"} {
+		t.Run(at, func(t *testing.T) {
+			o := replayCase(h)
+			o.Live = true
+			const private = "provider-private-detail"
+			turns := 0
+			launch := func(_ context.Context, _ harness.Config, _, _, _, _, _ string, tasks []string) ([]string, harness.Stats, error) {
+				stage := "review"
+				if strings.Contains(tasks[0], "evidence selection step") {
+					stage = "search"
+				}
+				if strings.HasPrefix(tasks[0], "You are the final reviewer") {
+					stage = "synthesis"
+				}
+				turns += len(tasks)
+				stats := harness.Stats{ProviderTurns: len(tasks), Workers: len(tasks)}
+				if stage == at {
+					stats.Workers = 0
+					return nil, stats, errors.New(private)
+				}
+				replies := make([]string, len(tasks))
+				for i := range replies {
+					replies[i] = `{"checked":["quota.py"],"findings":[]}`
+					if stage == "search" {
+						replies[i] = `{"lookups":[]}`
+					}
+				}
+				return replies, stats, nil
+			}
+			result, err := replay(t.Context(), o, launch, func(context.Context) (string, error) {
+				if at == "worker" {
+					return "", errors.New("worker unavailable")
+				}
+				return "", nil
+			})
+			encoded, _ := json.Marshal(result)
+			if err == nil || result.Status != "failed" || result.StoppedAt != at || result.Explanation == "" ||
+				result.Turns != turns || strings.Contains(string(encoded)+err.Error(), private) ||
+				strings.Contains(string(encoded), "quota.py") || result.Confirmed != 0 {
+				t.Fatal(result, err)
+			}
+			if at == "synthesis" && (!strings.Contains(result.Explanation, "final check") || result.Workers != 8) {
+				t.Fatal("discarded reader progress", result)
+			}
+		})
+	}
+}

@@ -344,6 +344,154 @@ class VerifiedTest(unittest.TestCase):
         self.assertEqual((missed["knownDefects"], missed["detectedDefects"]), (1, 0))
 
 
+class ValidationTest(unittest.TestCase):
+    def test_pinned_projects_and_source_totals(self):
+        cases = STUDY["load_cases"](None, "validation")
+        self.assertEqual(len(cases), 18)
+        self.assertEqual(len({t["nwo"] for t in cases.values()}), len(cases))
+        self.assertEqual([sum(t[m] for t in cases.values()) for m in ("files", "added", "removed")],
+                         [62, 1322, 268])
+        for key, task in cases.items():
+            self.assertEqual(key, task["nwo"].replace("/", "_") + "_" + str(task["number"]))
+            self.assertRegex(task["paths"], r"^[a-f0-9]{64}$")
+            for field in ("base", "head"):
+                self.assertRegex(task[field], r"^[a-f0-9]{40}$")
+            self.assertNotIn("bugs", task)
+
+    def test_data_digest_revisions_and_no_partial_download(self):
+        import hashlib
+
+        task = dict(nwo="sample/catalog", number=11, base="a" * 40, head="b" * 40, files=2)
+        key = "sample_catalog_11"
+        row = dict(repo=task["nwo"], pr=11, merge_base_sha=task["base"], head_sha=task["head"],
+                   changed_files=2, bugs=[dict(description="Wrong total", locations=[], source="later-fix")])
+        cases = {key: task}
+        adapter = STUDY["VALIDATION"]
+        check = adapter["checked"]
+        data = json.dumps(row).encode() + b"\n"
+        fingerprint = hashlib.sha256(data).hexdigest()
+        with tempfile.TemporaryDirectory() as d, patch("urllib.request.urlopen") as get, \
+                patch.dict(check.__globals__, DIGEST=fingerprint):
+            resp = get.return_value.__enter__.return_value
+            resp.read.return_value = data[:-1]
+            directory = Path(d) / "study"
+            with self.assertRaises(ValueError):
+                adapter["references"](directory, cases, download=True)
+            self.assertFalse(list(directory.iterdir()))
+            resp.read.return_value = data
+            refs = adapter["references"](directory, cases, download=True)
+            self.assertTrue(refs[key]["0"]["laterFix"])
+            get.reset_mock()
+            self.assertEqual(adapter["references"](directory, cases), refs)
+            get.assert_not_called()
+            for invalid in (dict(number=7), dict(files=1), dict(base=task["head"]),
+                            dict(head=task["base"]), dict(nwo="unrelated/catalog")):
+                with self.assertRaises(ValueError):
+                    check(data, {key: dict(task, **invalid)})
+            with self.assertRaisesRegex(ValueError, "Missing"):
+                check(data, {"unknown": task})
+            for bad in (data + data, json.dumps(dict(row, bugs=[])).encode()):
+                with patch.dict(check.__globals__, DIGEST=hashlib.sha256(bad).hexdigest()):
+                    with self.assertRaises(ValueError):
+                        check(bad, cases)
+
+    def test_matches_bugs_across_files_and_hides_provenance(self):
+        _, _, run = fixture()
+        refs = {"task": {
+            "0": dict(defect="Bad output", laterFix=True, locations=[{"file": "other.ts"}]),
+            "1": dict(defect="Bad default", laterFix=False, locations=[]),
+            "2": dict(defect="Missing field", laterFix=True, locations=[]),
+        }}
+        sheet = STUDY["blind"]({"review": run}, refs, split="validation")
+        self.assertNotIn("laterFix", json.dumps(sheet))
+        for row in sheet.values():
+            self.assertEqual(set(row["compare"]), {"0", "1", "2"})
+            self.assertEqual(row["compare"]["0"]["locations"][0]["file"], "other.ts")
+            row["matches"] = ["0"] if row["issue"]["claim"] == "Display is reset" else ["0", "1"]
+        pristine = STUDY["blind"]({"review": run}, refs, split="validation")
+        decisions = STUDY["decisions"](pristine, sheet)
+        for confirmed in (True, False):
+            stats = STUDY["summarize"](run, refs, decisions, confirmed, split="validation")
+            self.assertEqual(stats["knownDefects"], 3)
+            self.assertEqual(stats["detectedDefects"], 1 if confirmed else 2)
+            self.assertEqual((stats["laterFixed"], stats["detectedLaterFixed"]), (2, 1))
+            self.assertEqual(stats["reportsMatchingDefect"], 1 if confirmed else 2)
+        run["task"].update(status="failed", claims=[], confirmed=0, unconfirmed=0)
+        stats = STUDY["summarize"](run, refs, {}, False, split="validation")
+        self.assertEqual((stats["knownDefects"], stats["detectedDefects"]), (3, 0))
+        self.assertEqual((stats["laterFixed"], stats["detectedLaterFixed"]), (2, 0))
+
+
+class RepairTest(unittest.TestCase):
+    def test_fix_stays_in_the_index_and_is_reproducible(self):
+        git = STUDY["git"]
+        apply = STUDY["REPAIRS"]["apply_fix"]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            git(root, "init", "-qb", "main", "--template=")
+            text = git(root, "hash-object", "-w", "--stdin", payload=b"old\n")
+            tree = git(root, "mktree", payload=b"100644 blob " + text.strip() + b"\tui.js\n")
+            who = b"Test <test@example.invalid> 1600000000 +0000\n"
+            commit = b"tree " + tree + b"author " + who + b"committer " + who + b"\nTest\n"
+            head = git(root, "hash-object", "-t", "commit", "-w", "--stdin",
+                       payload=commit).strip().decode()
+            git(root, "update-ref", "--no-deref", "HEAD", head)
+            patch_text = "--- a/ui.js\n+++ b/ui.js\n@@ -1 +1 @@\n-old\n+new\n"
+            repaired = apply(git, root, head, patch_text)
+            self.assertEqual(apply(git, root, head, patch_text), repaired)
+            self.assertEqual(git(root, "cat-file", "blob", repaired + ":ui.js"), b"new\n")
+            self.assertEqual(git(root, "cat-file", "blob", "HEAD:ui.js"), b"old\n")
+            self.assertEqual(list(root.iterdir()), [root / ".git"])
+            with self.assertRaises(ValueError):
+                apply(git, root, repaired, patch_text)
+            with self.assertRaises(STUDY["subprocess"].CalledProcessError):
+                apply(git, root, head, patch_text.replace("-old", "-unknown"))
+            with self.assertRaises(ValueError):
+                apply(git, root, head, patch_text.replace("+new", "+old"))
+
+    def test_paired_outcomes_require_two_complete_visible_results(self):
+        cases = STUDY["load_cases"](None, "repairs")
+        self.assertEqual(len(cases), 14)
+        _, _, fixture_run = fixture()
+        results, refs, answers = {}, {}, {}
+        # alternate which side comes first in each consecutive pair
+        for i, (key, task) in enumerate(cases.items()):
+            original = STUDY["VERIFIED"]["PINS"][task["origin"]]
+            self.assertEqual(original["base"], task["base"])
+            self.assertEqual(original["head"] == task["head"], (i // 2) % 2 == i % 2)
+            row = dict(fixture_run["task"], base=task["base"], head=task["head"],
+                       status="complete", coverage={"paths": 1, "verified": 1})
+            if i == 8:
+                row.update(status="failed", stoppedAt="search")
+            if i == 11:
+                row.update(status="partial", stoppedAt="arbitrary message")
+            if i == 13:
+                row.update(claims=[], withheld=2)
+            results[key] = row
+            refs[key] = {"0": {"defect": "old", "laterFix": "change"}}
+            for c in row["claims"]:
+                answer = i in (0, 2, 3, 5, 8, 10, 12) or not c["confirmed"]
+                answers[STUDY["candidate"](key, c)[0]] = {"0"} if answer else set()
+        for confirmed in (True, False):
+            tally = STUDY["summarize"](results, refs, answers, confirmed, split="repairs")
+            self.assertEqual(tally["snapshots"], 14)
+            self.assertEqual(tally["pairs"], 7)
+            self.assertEqual(tally["incompletePairs"], 3)
+            self.assertEqual(tally["stoppedAtSearch"], 1)
+            self.assertNotIn("arbitrary", str(tally).lower())
+            self.assertNotIn("detectedDefects", tally)
+            self.assertEqual([tally[m] for m in ("beforeOnly", "both", "afterOnly", "neither")],
+                             [1, 1, 1, 1] if confirmed else [0, 4, 0, 0])
+        with self.assertRaises(ValueError):
+            STUDY["contrast"](cases, {"a": results, "b": results}, refs, answers, split="repairs")
+        with self.assertRaises(ValueError):
+            STUDY["repeatability"](cases, {"a": results, "b": results}, refs, answers, split="repairs")
+        rows = STUDY["blind"]({"x": results}, refs, split="repairs")
+        for row in rows.values():
+            self.assertNotIn("origin", str(row))
+            self.assertNotIn("confirmed", str(row))
+
+
 class HumanFeedbackTest(unittest.TestCase):
     def test_pins_and_mirror_names(self):
         pins = STUDY["SWE"]["PINS"]

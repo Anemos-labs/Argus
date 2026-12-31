@@ -1,0 +1,182 @@
+{
+  "BasedHardware_omi_10308": {
+    "nwo": "BasedHardware/omi",
+    "base": "7d1041762f888d02223a15185f947203ba7d5bad",
+    "head": "ceafc00701e5d76593d68f177265b054b5a01b69",
+    "files": 2,
+    "added": 64,
+    "removed": 0,
+    "number": 10308,
+    "paths": "6d7df9c833dfd21da770cccc2c99d41e45c3b0f10bfb23ad2cb5e19d3cdaf551"
+  },
+  "ClickHouse_ClickHouse_123633": {
+    "nwo": "ClickHouse/ClickHouse",
+    "base": "782be4dcec24970dad336d1af4f321c7ff53da40",
+    "head": "e97f90c52fed1240d6f56a6d6cb4d7f8b0da3387",
+    "files": 3,
+    "added": 117,
+    "removed": 4,
+    "number": 123633,
+    "paths": "20c05f620a5c236b76ab42f786ab026baa023e093c86b0d34bb0efd205e003f1"
+  },
+  "PostHog_posthog_109894": {
+    "nwo": "PostHog/posthog",
+    "base": "62dea3abf9202f7a5f47091dbbe3bbb29ebca149",
+    "head": "cc44fc9ed8ae42749617f122d99fd9aeae8e5e01",
+    "files": 5,
+    "added": 119,
+    "removed": 34,
+    "number": 109894,
+    "paths": "5d4bed9d3f73cf59c67a871d3319cb400b1202a908f93bd2f7369b56eba42229"
+  },
+  "apache_airflow_69377": {
+    "nwo": "apache/airflow",
+    "base": "154399c443e778d746997a25601ed72c30dce8c7",
+    "head": "eca477fabf96a01c40a36490e418dd3e95f26715",
+    "files": 3,
+    "added": 98,
+    "removed": 10,
+    "number": 69377,
+    "paths": "f5e6a90b226aebbff0118c40501e084902b637f7479a21b22ac6851e242828d8"
+  },
+  "apache_kafka_23258": {
+    "nwo": "apache/kafka",
+    "base": "8f4e08b5a3fc05eb65e97909572cfbb62a583f79",
+    "head": "fef8c9dcd74aed41ac04b5cfd1e4ecfc7c766bd5",
+    "files": 3,
+    "added": 42,
+    "removed": 10,
+    "number": 23258,
+    "paths": "15eff69671e275ea37117ab98d891e2153c4a95bb77bdf472f8617fae535d995"
+  },
+  "apache_nuttx_20614": {
+    "nwo": "apache/nuttx",
+    "base": "1a2d22e6089eadf3f64972629860a65e106047f5",
+    "head": "e978553685d6651320dce4b35bd9fe00ac6b5d92",
+    "files": 3,
+    "added": 93,
+    "removed": 6,
+    "number": 20614,
+    "paths": "6157f3e8bd724c52f419c17baf29bfc67832fc226dfa8f38bbedba2968a80bdb"
+  },
+  "assistant-ui_assistant-ui_9114": {
+    "nwo": "assistant-ui/assistant-ui",
+    "base": "8199e6533d23b1cb78d66a83d5ada03c6aa3e988",
+    "head": "f1298fda4b00a7beea9857cf1221b5c719fb7b5b",
+    "files": 5,
+    "added": 113,
+    "removed": 3,
+    "number": 9114,
+    "paths": "491d712515e5bde0bed5e1c38bbe29b53c9cb412119dd397915d0987dd6e86c2"
+  },
+  "expo_expo_49857": {
+    "nwo": "expo/expo",
+    "base": "6f42c131090e2a7edafaedcb47078421d50f54d7",
+    "head": "0cdf67d8083f52aef17bd05ce6e4c8f9ee0b1e5a",
+    "files": 5,
+    "added": 99,
+    "removed": 1,
+    "number": 49857,
+    "paths": "806b542dbfdad4d59ce5813a39b2053091ff1aef37e64b8536db739d618b9ecf"
+  },
+  "flutter_flutter_190595": {
+    "nwo": "flutter/flutter",
+    "base": "4c5bf76f361255b75ea7ad5b40471f188ede2905",
+    "head": "3f8eeb507b4689d148155a893a3de3330e847187",
+    "files": 2,
+    "added": 39,
+    "removed": 6,
+    "number": 190595,
+    "paths": "9387ea63d890f0548b85fec4b79ca1976f5d336bdc4df7a01c76e981ecfc80b4"
+  },
+  "grafana_grafana_132508": {
+    "nwo": "grafana/grafana",
+    "base": "fb8bd80bb80255a03b4d7ce2493f09ae133bd948",
+    "head": "4faad28d6ca435917cfbb5910c659c47aaa2200c",
+    "files": 5,
+    "added": 65,
+    "removed": 36,
+    "number": 132508,
+    "paths": "4fe07051165258267c3a1e1258755ffea42112b79d9827a2dd358f212f169efa"
+  },
+  "home-assistant_core_183923": {
+    "nwo": "home-assistant/core",
+    "base": "a9b7273df05dd2ef518093eebef96bc2be59ef61",
+    "head": "864ed9d1787917b4d7a24b871425e0c7aa4f3ceb",
+    "files": 5,
+    "added": 27,
+    "removed": 26,
+    "number": 183923,
+    "paths": "5e8dc76dfb76fc99e0d1c420977970a93fe8d4350a5d9c5e82367afc9309b3ec"
+  },
+  "huggingface_transformers_48331": {
+    "nwo": "huggingface/transformers",
+    "base": "27e7f6c81a67bae6f706098083cbe9c64aba8def",
+    "head": "2092f6cd95079e3cfe774c21d74aeb90d904048b",
+    "files": 3,
+    "added": 43,
+    "removed": 1,
+    "number": 48331,
+    "paths": "365fa8a61bd74e7cfbf3f33859a1d97901d458ad6d7364df5a466b9e87274600"
+  },
+  "jdx_mise_11801": {
+    "nwo": "jdx/mise",
+    "base": "dc0e012d022623e2f08a964e3143625121f356f6",
+    "head": "7f027c6f1c3e38f158fc7fb2a04f3a301a2fb4fc",
+    "files": 2,
+    "added": 41,
+    "removed": 1,
+    "number": 11801,
+    "paths": "b8201d613631eee17bb552ab1e43c0edd7b13be199ed4ab5a344158aa0c4e2e3"
+  },
+  "microsoft_playwright_42834": {
+    "nwo": "microsoft/playwright",
+    "base": "2a095f6fc41a861c053bcf9335b4e912d32dbbae",
+    "head": "6e7c2353a8669bc50cf54c6e99090a74936f710f",
+    "files": 2,
+    "added": 10,
+    "removed": 3,
+    "number": 42834,
+    "paths": "35959aaa7641a239bd1e7088cb1db53eeea50217a476ac6409cf981dbe91d8c9"
+  },
+  "microsoft_vscode_330142": {
+    "nwo": "microsoft/vscode",
+    "base": "0f3c3b53028901b912211a99b23232b76017bcfc",
+    "head": "1a16593bf18ee9d9fb6d4bebd53f694d5a0d380e",
+    "files": 2,
+    "added": 41,
+    "removed": 1,
+    "number": 330142,
+    "paths": "2985e414884cbe8f80d31ed7369d8c5a2fa74e4e0f4ee6fe564cefed13fd0054"
+  },
+  "quiltdata_quilt_5245": {
+    "nwo": "quiltdata/quilt",
+    "base": "f5878c24dffff50acd87679d674fbf5da0c7a1c3",
+    "head": "27650b1863080a2d79d08e6d13db293dd91380c7",
+    "files": 5,
+    "added": 125,
+    "removed": 2,
+    "number": 5245,
+    "paths": "32d5d26a618b5d85577cecc5c1b52a8470e7ae479026b450e593f3cad22bb208"
+  },
+  "servo_servo_48189": {
+    "nwo": "servo/servo",
+    "base": "02b46720aa7a2ba94862164104973a138316e339",
+    "head": "9e22c176cd1cd286557598195f6504d61ad4854b",
+    "files": 4,
+    "added": 95,
+    "removed": 81,
+    "number": 48189,
+    "paths": "4262616e9ffc7a5eeae69ecae5904f630b33f5025bbf8c8c218f9d186bfa9f6a"
+  },
+  "vllm-project_vllm_47035": {
+    "nwo": "vllm-project/vllm",
+    "base": "a14f57a3ac0f011a50b62adc410cef93de4d7854",
+    "head": "aa68d458ad9bbf30da6719a9eb8b0f40fe1c7800",
+    "files": 3,
+    "added": 91,
+    "removed": 43,
+    "number": 47035,
+    "paths": "eee74a11c1cead4d4d6f96727358747fd0f7212c4a6f43bc96d2918f0f32088b"
+  }
+}

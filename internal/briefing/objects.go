@@ -3,6 +3,7 @@ package briefing
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"maps"
 	"math/bits"
 	"path"
@@ -64,7 +65,7 @@ func (l *Library) readObjects(ctx context.Context, files []*file, use func(int, 
 		}
 		if prior := rows[f.id]; len(prior) == 0 {
 			unique = append(unique, f)
-		} else if f.size != files[prior[0]].size {
+		} else if first := files[prior[0]]; f.size != first.size || f.masked != first.masked || f.screened != first.screened {
 			return errGit
 		}
 		rows[f.id] = append(rows[f.id], i)
@@ -82,11 +83,13 @@ func (l *Library) readObjects(ctx context.Context, files []*file, use func(int, 
 		}
 		for _, f := range batch {
 			if f.masked {
-				f.data = maskedSupport(f.data)
+				f.data = maskedSource(f.name, f.data, true)
 				if f.data == nil {
 					return errGit
 				}
-			} else if !safeText(f.data) {
+			}
+			// Only return the exact text that passed the initial privacy check.
+			if sha256.Sum256(f.data) != f.screened {
 				return errGit
 			}
 			for _, i := range rows[f.id] {

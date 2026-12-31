@@ -358,6 +358,18 @@ test('current threads link only outstanding Argus work and leave the recorded ch
   assert.deepEqual(calls,Array(2).fill({method:'POST',target:'/api/runs/blocked/discussions/check',data:{}}));
 });
 
+test('partial reviews can check the remaining discussions',async t=>{
+  const gate={total:1,open:1,missingReasons:1};
+  const state=history(run('part',42,1,{status:'partial',gateConclusion:'failure',discussionGate:gate}));
+  state.system.discussionChecks=true;
+  const {page,calls}=await session(t,{state,width:375,respond:()=>({json:{total:1,open:0,missingReasons:0,pending:[]}})});
+  await navigate(page,'reviews/part');
+  await role(page,'Check current threads').click();
+  const dialog=page.getByRole('dialog',{name:'Current PR discussions'});
+  await dialog.getByText('No open threads or missing reasons found.').waitFor();
+  assert.deepEqual(calls,[{method:'POST',target:'/api/runs/part/discussions/check',data:{}}]);
+});
+
 test('thread lookup rejects inconsistent, incomplete and unsafe links without stale results',async t=>{
   const gate={total:2,open:1,missingReasons:1};
   const state=history(run('r',42,1,{gateConclusion:'action_required',discussionGate:gate}));

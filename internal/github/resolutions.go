@@ -132,7 +132,10 @@ func (c *Client) reviewChecklist(ctx context.Context, repo string, number int, d
 		}
 		status.Total++
 		if anchors != nil && state.Resolved && !state.Outdated && root.reason && root.line > 0 && root.side == "RIGHT" && root.title != "" {
-			*anchors = append(*anchors, ResolvedAnchor{root.path, root.title, root.originalCommit, root.line, root.originalLine})
+			*anchors = append(*anchors, ResolvedAnchor{
+				Path: root.path, Title: root.title, Commit: root.originalCommit, Line: root.line,
+				OriginalLine: root.originalLine, DiscussionKey: root.key,
+			})
 		}
 		if decisions != nil && state.Resolved && root.explanation != "" && root.path != "" {
 			line := root.line
@@ -141,7 +144,7 @@ func (c *Client) reviewChecklist(ctx context.Context, repo string, number int, d
 			}
 			*decisions = append(*decisions, ReviewDecision{Root: root.id, Path: root.path, Line: line,
 				OriginalCommit: root.originalCommit, OriginalLine: root.originalLine,
-				Outdated: state.Outdated, Title: root.title, Reply: root.explanation})
+				Outdated: state.Outdated, Title: decisionTitle(root.title), Reply: root.explanation})
 		}
 		if !state.Resolved {
 			status.Open++
@@ -167,16 +170,16 @@ func (c *Client) reviewChecklist(ctx context.Context, repo string, number int, d
 // No reply author survives decoding. Only the opt-in context read collects
 // short candidate explanations. Ordinary gate checks retain booleans.
 type resolutionComment struct {
-	decision                       bool
-	id, parent                     int64
-	user                           User
-	via                            *AppInfo
-	replies                        int
-	reason                         bool
-	path, side, title, explanation string
-	originalCommit                 string
-	originalLine                   int
-	line                           int
+	decision                            bool
+	id, parent                          int64
+	user                                User
+	via                                 *AppInfo
+	replies                             int
+	reason                              bool
+	path, side, title, key, explanation string
+	originalCommit                      string
+	originalLine                        int
+	line                                int
 }
 
 type resolutionPage struct {
@@ -239,7 +242,7 @@ func (p *resolutionPage) decodePage(data []byte, status int, links []string) err
 			row.user, row.via = User{}, nil
 		} else {
 			if p.collect {
-				row.title = decisionTitle(body)
+				row.title, row.key = publishedHeading(body)
 			}
 			switch row.user.Type {
 			case "Bot", "User", "Organization", "Mannequin":
@@ -343,8 +346,9 @@ func resolutionReason(body string) bool {
 // ResolvedAnchor is transient. It contains only the coordinates and
 // heading of an App-owned thread with a verified maintainer explanation.
 type ResolvedAnchor struct {
-	Path, Title, Commit string
-	Line, OriginalLine  int
+	Path, Title, Commit string `json:"-"`
+	Line, OriginalLine  int    `json:"-"`
+	DiscussionKey       string `json:"-"`
 }
 
 func (c *Client) ResolvedFindings(ctx context.Context, repo string, number int) (DiscussionStatus, []ResolvedAnchor, error) {

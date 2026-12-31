@@ -11,6 +11,8 @@ import (
 // A Lookup is a location or identifier, never a command, expression,
 // revision, or Git pathspec. It can only select already-screened bytes.
 type Lookup struct {
+	// Find optionally narrows a symbol to one kind of evidence.
+	Find   string `json:"find,omitempty"`
 	Symbol string `json:"symbol,omitempty"`
 	Path   string `json:"path,omitempty"`
 	Line   int    `json:"line,omitempty"`
@@ -37,9 +39,14 @@ func (q Lookup) AsIdentifier() (Lookup, bool) {
 
 func (q Lookup) Valid() bool {
 	if q.Symbol != "" {
-		return q.Path == "" && q.Line == 0 && validSymbol(q.Symbol)
+		switch q.Find {
+		case "", "uses", "tests", "docs", "definition":
+			return q.Path == "" && q.Line == 0 && validSymbol(q.Symbol)
+		default:
+			return false
+		}
 	}
-	return q.Line >= 1 && q.Line <= maxLibraryBlob && sourcePath(q.Path, true)
+	return q.Find == "" && q.Line >= 1 && q.Line <= maxLibraryBlob && sourcePath(q.Path, true)
 }
 
 // LookupScope limits selection to this assignment. Nearby can break ties
@@ -149,28 +156,56 @@ func lookupScore(data []byte, pos, rank int) (int, bool) {
 	return score, false
 }
 
+// Selected views only narrow the existing pool of screened matches.
+// Names and syntax suggest roles. They don't prove a binding or a call.
+func (q Lookup) eligible(kind string) bool {
+	switch q.Find {
+	case "uses", "definition":
+		return kind == "source"
+	case "tests":
+		return kind == "test"
+	case "docs":
+		return kind == "docs"
+	}
+	return q.Find == ""
+}
+
 // Keep a definition and a separate use even when both live in one file.
 // An earlier call or doc comment must not hide a later declaration.
-func (r *lookupResult) search(f *file, data []byte, name string, prior []Span, hints lookupHints) {
+func (r *lookupResult) search(f *file, data []byte, q Lookup, prior []Span, hints lookupHints) {
 	var def, ref candidate
 	kind := ""
 	boost := 0
 	line, start, seen := 1, 0, 0
-	for pos, rank := range identifiers(data, name) {
+	for pos, rank := range identifiers(data, q.Symbol) {
 		line += bytes.Count(data[start:pos], []byte{'\n'})
 		start = pos
 		if kind == "" {
 			kind = category(f.name, false)
 			boost = hints.boost(f.name, kind)
 		}
-		if includes(prior, f.name, "", line) {
-			r.included = true
-			if !r.visibleDefinition && hints.nearby[f.name] && kind != "docs" {
-				_, r.visibleDefinition = lookupScore(data, pos, rank)
+		visible := includes(prior, f.name, "", line)
+		if !visible {
+			// Bound work even on frequent names with no match for this role.
+			if seen == 64 {
+				break
 			}
+			seen++
+		} else if q.Find != "definition" && q.Find != "uses" && (r.visibleDefinition || !hints.nearby[f.name] || kind == "docs") {
+			r.included = true
 			continue
 		}
 		score, declared := lookupScore(data, pos, rank)
+		if q.Find == "definition" && !declared || q.Find == "uses" && (declared || score == 0) {
+			continue
+		}
+		if visible {
+			r.included = true
+			if !r.visibleDefinition && hints.nearby[f.name] && kind != "docs" {
+				r.visibleDefinition = declared
+			}
+			continue
+		}
 		if kind == "docs" {
 			score, declared = 0, false
 		}
@@ -182,10 +217,7 @@ func (r *lookupResult) search(f *file, data []byte, name string, prior []Span, h
 		if best.f == nil || score > best.score {
 			*best = candidate{location: location{f: f, offset: pos, kind: kind}, score: score}
 		}
-		seen++
-		if seen == 64 {
-			break
-		}
+
 	}
 	if def.f != nil {
 		r.definitions = append(r.definitions, def)
@@ -208,6 +240,11 @@ func (l *Library) find(ctx context.Context, q Lookup, prior []Span, hints lookup
 		}
 		read := func(data []byte) {
 			if pos := lineOffset(data, q.Line); pos >= 0 && pos < len(data) && data[pos] != 0 {
+				// An empty physical row in a hidden block has only a
+				// newline. It cannot carry the usual zero-byte marker.
+				if f.masked && data[pos] == '\n' {
+					return
+				}
 				if includes(prior, q.Path, "", q.Line) {
 					r.included = true
 					return
@@ -226,8 +263,10 @@ func (l *Library) find(ctx context.Context, q Lookup, prior []Span, hints lookup
 		err := l.readObjects(ctx, []*file{f}, func(_ int, data []byte) { read(data) })
 		return r, err
 	}
-	err := l.scan(ctx, func(f *file) bool { return !isGuide(f.name) && possible(f.pages, q.Symbol) }, func(_ int, f *file, data []byte) {
-		r.search(f, data, q.Symbol, prior, hints)
+	err := l.scan(ctx, func(f *file) bool {
+		return !isGuide(f.name) && possible(f.pages, q.Symbol) && (q.Find == "" || q.eligible(category(f.name, false)))
+	}, func(_ int, f *file, data []byte) {
+		r.search(f, data, q, prior, hints)
 	})
 	if err != nil {
 		return lookupResult{}, err

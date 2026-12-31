@@ -89,6 +89,8 @@ const omissionReasons = new Map([
   ['unverified','Review did not verify this path']
 ]);
 const gapReasons = new Map([
+  ['search','The review stopped while looking for supporting code'],
+  ['review','The independent review stopped before Argus could verify the answers'],
   ['panel','Too few valid independent reviews to run the final check'],
   ['final','Reviewers returned answers, but the final check failed'],
   ['readers','Too few independent reviewers checked this file'],

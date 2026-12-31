@@ -337,42 +337,63 @@ type indexed struct {
 	unavailable             bool
 }
 
+// Full trees arrive in Git path order. Diffs retain all paths for impact
+// analysis and pass through the same selector after sorting. Keep at most
+// maxFiles candidates of either kind so web assets cannot displace source.
+type mapInputs struct {
+	core, web []entry
+	omitted   int
+}
+
+func (m *mapInputs) add(e entry) {
+	if e.oid == "" || language(e.path) == "" {
+		return
+	}
+	if len(m.core) >= maxFiles || excluded(e.path) {
+		m.omitted++
+		return
+	}
+	dest := &m.core
+	if webFile(e.path) {
+		dest = &m.web
+	}
+	if len(*dest) >= maxFiles {
+		m.omitted++
+		return
+	}
+	*dest = append(*dest, e)
+}
+
+func (m *mapInputs) entries(skipped int) ([]entry, int) {
+	n := min(len(m.web), maxFiles-len(m.core))
+	return append(m.core, m.web[:n]...), skipped + m.omitted + len(m.web) - n
+}
+
+func (t tree) candidates() ([]entry, int) {
+	if t.selected {
+		return t.files, t.skipped
+	}
+	slices.SortFunc(t.files, func(a, b entry) int { return strings.Compare(a.path, b.path) })
+	var m mapInputs
+	for _, e := range t.files {
+		m.add(e)
+	}
+	return m.entries(t.skipped)
+}
+
 // index reuses a record only for an identical blob and parser, even across
 // renames or many missing pushes. Process paths in a fixed order so the index
 // remains deterministic at the resource limits.
 func (g git) index(ctx context.Context, t tree, prior *snapshot, progress *activityTracker) (indexed, error) {
-	result := indexed{files: map[string]*file{}, skipped: t.skipped}
+	result := indexed{files: map[string]*file{}}
 	prev := make(map[string]*file)
 	if prior != nil {
 		for p, f := range prior.Files {
 			prev[f.OID+parserKey(p)] = f
 		}
 	}
-	slices.SortFunc(t.files, func(a, b entry) int { return strings.Compare(a.path, b.path) })
-	// Preserve existing source coverage on large repositories. A generated
-	// HTML or CSS tree must not crowd out application code at the limits.
-	var candidates, web []entry
-	for _, e := range t.files {
-		if e.oid == "" || language(e.path) == "" {
-			continue
-		}
-		if excluded(e.path) || len(candidates) >= maxFiles {
-			result.skipped++
-			continue
-		}
-		if webFile(e.path) {
-			if len(web) < maxFiles {
-				web = append(web, e)
-			} else {
-				result.skipped++
-			}
-		} else {
-			candidates = append(candidates, e)
-		}
-	}
-	available := min(len(web), maxFiles-len(candidates))
-	result.skipped += len(web) - available
-	candidates = append(candidates, web[:available]...)
+	candidates, skipped := t.candidates()
+	result.skipped = skipped
 	var ids []string
 	sizes := make(map[string]int64)
 	for _, e := range candidates {

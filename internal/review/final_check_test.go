@@ -235,3 +235,27 @@ func TestFinalAnswerCoverage(t *testing.T) {
 		})
 	}
 }
+
+func TestInterruptedExplainsOnlyStartedAssignments(t *testing.T) {
+	t.Parallel()
+	work := []batchPass{
+		{diff: changes.Diff{Files: []changes.File{{Path: "a.go"}, {Path: "b.go"}}}, finalCheck: finalCheck{shortfall: "final"}},
+		{diff: changes.Diff{Files: []changes.File{{Path: "c.go"}}}, finalCheck: finalCheck{shortfall: "panel"}},
+		{diff: changes.Diff{Files: []changes.File{{Path: "future.go"}}}},
+	}
+	for _, tc := range []struct {
+		role          batchRole
+		first, second string
+	}{
+		{searchRole, "search", "search"}, {readerRole, "review", "review"},
+		{verificationRole, "final", "panel"}, {repairRole, "final", "panel"},
+	} {
+		c := ReviewCoverage{Verified: 1}
+		c.interrupted(work[0:1], tc.role)
+		c.causes["b.go"] = "earlier"
+		c.interrupted(work[:2], tc.role)
+		if c.Verified != 1 || len(c.causes) != 3 || c.causes["a.go"] != tc.first || c.causes["b.go"] != "earlier" || c.causes["c.go"] != tc.second {
+			t.Error(tc.role, c.causes)
+		}
+	}
+}

@@ -17,6 +17,29 @@ type finalCheck struct {
 	retried, recovered int
 }
 
+// Mark only the interrupted assignments. Future assignments haven't run
+// yet. A reader shortfall found before synthesis takes precedence over a
+// provider failure in another assignment in the same group.
+func (c *ReviewCoverage) interrupted(work []batchPass, role batchRole) {
+	if c.causes == nil {
+		c.causes = make(map[string]string)
+	}
+	for _, job := range work {
+		cause := "review"
+		switch role {
+		case searchRole:
+			cause = "search"
+		case verificationRole, repairRole:
+			cause = job.shortfall
+		}
+		for _, f := range job.diff.Files {
+			if c.causes[f.Path] == "" {
+				c.causes[f.Path] = cause
+			}
+		}
+	}
+}
+
 func (c *ReviewCoverage) recordShortfall(job *batchPass) {
 	if job.shortfall == "" {
 		return

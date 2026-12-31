@@ -3,6 +3,7 @@ package briefing
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strconv"
@@ -104,7 +105,7 @@ func openLibrary(ctx context.Context, dir, head string, priority []string, ignor
 			return nil
 		}
 		// Account for names, IDs, pointers and map overhead before allocation.
-		cost := 320 + len(name)
+		cost := 352 + len(name)
 		if cost > metadata {
 			l.limited = true
 			return nil
@@ -158,11 +159,11 @@ func openLibrary(ctx context.Context, dir, head string, priority []string, ignor
 				return nil, err
 			}
 			if !safeText(f.data) {
-				if unchanged == nil || !unchanged(f.name) || !CanMaskAssignments(f.name) {
+				if unchanged == nil {
 					f.data = nil
 					continue
 				}
-				f.data = maskedSupport(f.data)
+				f.data = maskedSource(f.name, f.data, unchanged(f.name))
 				if f.data == nil {
 					continue
 				}
@@ -174,6 +175,7 @@ func openLibrary(ctx context.Context, dir, head string, priority []string, ignor
 				cacheBytes -= f.size
 				f.data = bytes.Clone(f.data)
 			} else {
+				f.screened = sha256.Sum256(f.data)
 				f.pages = pageFilter(f.data, signatures)
 				signatures -= len(f.pages) * 8
 				f.data = nil
@@ -192,7 +194,7 @@ func openLibrary(ctx context.Context, dir, head string, priority []string, ignor
 		if f.size != ref.size {
 			return nil, errGit
 		}
-		f.pages, f.data = ref.pages, ref.data
+		f.pages, f.data, f.screened = ref.pages, ref.data, ref.screened
 		if f.data == nil {
 			l.onDemand++
 		}

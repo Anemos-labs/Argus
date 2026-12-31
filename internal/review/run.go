@@ -285,7 +285,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 			defer stop()
 			state := "The review stopped. Open Argus for details."
 			if out.Status == "partial" {
-				state = out.coverageNotice() + " See coverage in Argus."
+				state = out.walkthroughNotice() + " See coverage in Argus."
 			} else if out.Status == "canceled" || out.Status == "skipped" {
 				state = "The review was canceled or superseded."
 			}
@@ -443,7 +443,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 	}
 	mapping, err := codemap.Analyze(ctx, req)
 	if err != nil {
-		return fail("Could not build a verified dependency map.")
+		return fail(codemap.Failure(err))
 	}
 	// Analysis may be expensive. Recheck the project before applying any
 	// memory updates. No network request runs under a map or memory lock.
@@ -663,7 +663,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 		state = fmt.Sprintf("%d required project rules need attention. See Argus for details.", len(out.PolicyFailures))
 	}
 	if partial {
-		state = strings.TrimSpace(out.coverageNotice() + " " + state)
+		state = strings.TrimSpace(out.walkthroughNotice() + " " + state)
 	}
 	report.testLinkNotice = out.testLinkNotice()
 	if !rn.update(ctx, gh, j, walk, report, state) {

@@ -217,9 +217,6 @@ func githubReportLayout(b, footer *strings.Builder, repo string, number int, out
 		}
 		if why := c.inputNotice(); why != "" {
 			gap("%s", why)
-			if c.Missing > 0 {
-				gap(" A fresh review can try fetching the missing code again.")
-			}
 			gap("\n")
 		}
 		if other := c.Excluded - c.OverLimit - c.Unsupported - c.Withheld - c.Redacted - c.Missing; other > 0 {
@@ -233,8 +230,8 @@ func githubReportLayout(b, footer *strings.Builder, repo string, number int, out
 		if gaps.Len() > 0 {
 			write("> %s\n", strings.ReplaceAll(strings.TrimSpace(gaps.String()), "\n", "\n> "))
 		}
-		if c := out.Coverage; c != nil && c.desktopOnly() {
-			write("> Check whether these files belong in this PR.\n\n")
+		if action := out.Coverage.gapAction(); action != "" {
+			write("> %s\n\n", action)
 		} else {
 			write("> Check the remaining changes before merging.\n\n")
 		}

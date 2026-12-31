@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -152,11 +153,19 @@ func apiSpec(lower string) bool {
 	return false
 }
 
-const fieldName = `(?:authorization|cookie|(?:api|private|access|secret)[ _-]?key|token|secret|passwd|password|passphrase|credential|client[_ -]?id)["']?`
-
+// Each alternative starts with a fixed word. Build the search hints and
+// the case-insensitive pattern together so a new rule cannot bypass the
+// whole-file check. The original expressions also handle row masking.
 var (
-	assignment     = regexp.MustCompile(`(?i)` + fieldName + `\s*(?::=|:|=)\s*[^=\s]`)
-	credential     = regexp.MustCompile(`(?i)(?:-----BEGIN [^-\n]{0,80}(?:KEY|CERTIFICATE)|github_pat_|xox[baprs]-|sk_(?:live|test)_|gh[opusr]_[a-z0-9]{8,}|sk-[a-z0-9_-]{12,}|(?:bearer|basic)\s+[a-z0-9+/_.=-]{12,}|eyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]+|(?:akia|asia)[a-z0-9]{16})`)
+	fields = []string{"authorization", "cookie", "api[ _-]?key", "private[ _-]?key", "access[ _-]?key", "secret[ _-]?key",
+		"token", "secret", "passwd", "password", "passphrase", "credential", "client[_ -]?id"}
+	fieldName  = "(?:" + strings.Join(fields, "|") + `)["']?`
+	assignment = prefixed(fields, `["']?\s*(?::=|:|=)\s*[^=\s]`)
+	credential = prefixed([]string{
+		`-----BEGIN [^-\n]{0,80}(?:KEY|CERTIFICATE)`, `github_pat_`, `xox[baprs]-`, `sk_(?:live|test)_`, `gh[opusr]_[a-z0-9]{8,}`,
+		`sk-[a-z0-9_-]{12,}`, `bearer\s+[a-z0-9+/_.=-]{12,}`, `basic\s+[a-z0-9+/_.=-]{12,}`,
+		`eyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]+`, `akia[a-z0-9]{16}`, `asia[a-z0-9]{16}`,
+	}, "")
 	privateAddress = regexp.MustCompile(`(?i)(?:[a-z0-9_.+-]+@[a-z0-9.-]+\.[a-z]{2,}|://[^/\s]{1,200}@|://(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)|/(?:home|users)/[^/\s]+/)`)
 )
 
@@ -184,28 +193,168 @@ func opaqueValue(b []byte) bool {
 	return false
 }
 
+type prefixedRE struct {
+	*regexp.Regexp
+	at     *regexp.Regexp
+	starts []string
+}
+
+func prefixed(opts []string, suffix string) prefixedRE {
+	expr := "(?i)(?:" + strings.Join(opts, "|") + ")" + suffix
+	test := prefixedRE{Regexp: regexp.MustCompile(expr), at: regexp.MustCompile("^(?:" + expr + ")")}
+	for _, opt := range opts {
+		start, _ := regexp.MustCompile(opt).LiteralPrefix()
+		if start == "" || !asciiWord(start) {
+			test.starts = nil
+			break
+		}
+		test.starts = append(test.starts, strings.ToLower(start))
+	}
+	return test
+}
+
+func asciiWord(s string) bool {
+	for _, c := range s {
+		if c >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// Check the original bytes at every possible start, including overlaps.
+// Very dense matches switch back to the ordinary linear scan.
+func (p prefixedRE) visit(lower []byte, check func(int) bool) bool {
+	if len(p.starts) == 0 || lower == nil {
+		return false
+	}
+	checks := 0
+	for _, start := range p.starts {
+		for pos := 0; pos < len(lower); pos++ {
+			i := bytes.Index(lower[pos:], []byte(start))
+			if i < 0 {
+				break
+			}
+			pos += i
+			if checks >= 256+len(lower)/64 {
+				return false
+			}
+			checks++
+			if !check(pos) {
+				return true
+			}
+		}
+	}
+	return true
+}
+
+func (p prefixedRE) match(b, lower []byte) bool {
+	found := false
+	if !p.visit(lower, func(pos int) bool {
+		found = p.at.Match(b[pos:])
+		return !found
+	}) {
+		return p.Match(b)
+	}
+	return found
+}
+
+// Masking needs successive, non-overlapping matches. Check starts in
+// byte order and skip any consumed by the preceding match. No option
+// accepts an empty string or depends on preceding characters.
+func (p prefixedRE) hits(b, lower []byte, n int) [][]int {
+	var starts []int
+	if !p.visit(lower, func(pos int) bool {
+		starts = append(starts, pos)
+		return len(starts) < 2048
+	}) || len(starts) >= 2048 {
+		return p.FindAllIndex(b, n)
+	}
+	slices.Sort(starts)
+	var hits [][]int
+	end := 0
+	for _, pos := range starts {
+		if pos < end {
+			continue
+		}
+		if len(hits) == n {
+			break
+		}
+		if hit := p.at.FindIndex(b[pos:]); hit != nil {
+			hit[0] += pos
+			hit[1] += pos
+			end = hit[1]
+			hits = append(hits, hit)
+		}
+	}
+	return hits
+}
+
+// Keep indexes aligned to the original even in multilingual source. If a
+// non-ASCII character folds to an ASCII letter (such as the Kelvin sign),
+// run the full case-insensitive matcher instead.
+func asciiLower(b []byte) []byte {
+	lower := bytes.Clone(b)
+	for i := 0; i < len(b); {
+		c := b[i]
+		if c < utf8.RuneSelf {
+			if c >= 'A' && c <= 'Z' {
+				lower[i] = c + ('a' - 'A')
+			}
+			i++
+			continue
+		}
+		r, w := utf8.DecodeRune(b[i:])
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < utf8.RuneSelf {
+				return nil
+			}
+		}
+		i += w
+	}
+	return lower
+}
+
+// Most addresses in source are ordinary links or annotations.
+// A mail address must have at least one matching character directly
+// before @. The other formats start at a scheme delimiter or a slash.
+var addressAt = regexp.MustCompile("^(?:" + privateAddress.String() + ")")
+
+func address(b, lower []byte) bool {
+	if lower == nil {
+		return privateAddress.Match(b)
+	}
+	for _, term := range []string{"@", "://", "/home/", "/users/"} {
+		for i := 0; i < len(b); i++ {
+			next := bytes.Index(lower[i:], []byte(term))
+			if next < 0 {
+				break
+			}
+			i += next
+			start := i
+			if term == "@" {
+				start--
+			}
+			if start >= 0 && addressAt.Match(b[start:]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func privateText(b []byte) bool {
 	if opaqueValue(b) {
 		return true
 	}
-	// Most source has punctuation but no credential terms. Cheap literal
-	// prechecks avoid a case-insensitive regex pass over every large file.
-	lower := bytes.ToLower(b)
-	has := func(words ...string) bool {
-		for _, word := range words {
-			if bytes.Contains(lower, []byte(word)) {
-				return true
-			}
-		}
-		return false
-	}
-	if bytes.ContainsAny(b, ":=") && has("authorization", "cookie", "key", "token", "secret", "passwd", "password", "passphrase", "credential", "client") && assignment.Match(b) {
+	lower := asciiLower(b)
+	if bytes.ContainsAny(b, ":=") && assignment.match(b, lower) {
 		return true
 	}
-	if has("@", "://", "/home/", "/users/") && privateAddress.Match(b) {
+	if address(b, lower) {
 		return true
 	}
-	return len(b) >= 8 && has("-----begin", "github_pat_", "xox", "sk_", "gh", "sk-", "bearer", "basic", "eyj", "akia", "asia") && credential.Match(b)
+	return credential.match(b, lower)
 }
 
 // SafeContextText screens a whole fragment before it is combined with
@@ -223,6 +372,10 @@ func printableText(b []byte) bool {
 		return false
 	}
 	for i := 0; i < len(b); {
+		if b[i] >= ' ' && b[i] < 0x7f || b[i] == '\t' || b[i] == '\n' {
+			i++
+			continue
+		}
 		r, n := utf8.DecodeRune(b[i:])
 		if r != '\n' && r != '\t' && !(r == '\r' && i+1 < len(b) && b[i+1] == '\n') && !unicode.IsPrint(r) {
 			return false

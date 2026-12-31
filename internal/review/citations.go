@@ -21,7 +21,7 @@ type ContextCitations struct {
 
 type caseLocation struct {
 	Path string `json:"path"`
-	Line int    `json:"line"`
+	Line int    `json:"line,omitempty"`
 }
 
 type behaviorCase struct {

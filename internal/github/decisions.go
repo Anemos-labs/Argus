@@ -45,29 +45,39 @@ func decisionReply(body string) string {
 	return s
 }
 
-var discussionStart = regexp.MustCompile(`^<!-- argus:discussion:v1:[a-f0-9]{64} -->$`)
+var discussionStart = regexp.MustCompile(`^<!-- argus:discussion:v1:([a-f0-9]{64}) -->$`)
 
-// Only the single-line heading of a known publication format can travel
-// with the decision. Never include the old diff, claim, fix or evidence.
-func decisionTitle(body string) string {
+// GitHub's REST listing contains raw Markdown. Keep that heading separate
+// from the narrower text a model may receive. Matching it against the
+// publisher's output avoids unescaping arbitrary markup or a second entity.
+func publishedHeading(body string) (title, key string) {
 	header, rest, ok := strings.Cut(body, "\n")
 	if !ok {
-		return ""
+		return "", ""
 	}
-	switch {
-	case discussionStart.MatchString(header):
+	if match := discussionStart.FindStringSubmatch(header); match != nil {
+		key = match[1]
 		rest, _, _ = strings.Cut(rest, "\n")
+		if !strings.HasPrefix(rest, "**") {
+			return "", ""
+		}
 		_, rest, ok = strings.Cut(rest, " · ")
-	case strings.Contains(header, " · **") && strings.HasSuffix(header, "**") && strings.HasPrefix(rest, "\n**"):
+	} else if strings.Contains(header, " · **") && strings.HasSuffix(header, "**") && strings.HasPrefix(rest, "\n**") {
 		rest, _, _ = strings.Cut(strings.TrimPrefix(rest, "\n**"), "\n")
-	default:
-		return ""
+	} else {
+		return "", ""
 	}
-	if !ok || !strings.HasSuffix(rest, "**") {
-		return ""
+	title, closed := strings.CutSuffix(rest, "**")
+	if !ok || !closed || len(title) > 480 || strings.IndexFunc(title, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return "", ""
 	}
-	title := strings.TrimSuffix(rest, "**")
-	if len(title) > 240 || strings.ContainsAny(title, "*[]<>\\`@") || strings.IndexFunc(title, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+	return title, key
+}
+
+// Only this subset of the heading can travel with a decision. Never
+// include the old diff, claim, fix, discussion key or evidence.
+func decisionTitle(title string) string {
+	if len(title) > 240 || strings.ContainsAny(title, "*[]<>\\`@") {
 		return ""
 	}
 	return title

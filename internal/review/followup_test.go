@@ -3,6 +3,8 @@ package review
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,5 +99,118 @@ func TestReaderLookupsOnlyGiveScreenedCodeToLaterReaders(t *testing.T) {
 	cfg.replayDiffOnly = true
 	if cfg.allowFollowup(&job) {
 		t.Fatal("added repository requests to diff-only replay")
+	}
+}
+
+func TestDeepReviewSharesRoomAcrossBothSearches(t *testing.T) {
+	t.Parallel()
+	before := replaySnapshot{"price.go": "func CalculatePrice() int { return 4 }\n"}
+	after := replaySnapshot{"price.go": "func CalculatePrice() int { return 5 }\n"}
+	for i := range 65 {
+		path := fmt.Sprintf("handlers/cart%d.go", i)
+		body := strings.Repeat("// price in cents\n", 105) + fmt.Sprintf("var cart%d = CalculatePrice()\n", i) + strings.Repeat("// price in cents\n", 105)
+		before[path], after[path] = body, body
+	}
+	// Only the later readers should see the extra code they request.
+	before["ship.go"] = "func ShipCart() int { return 451 }\n"
+	after["ship.go"] = before["ship.go"]
+	dir, base, head := replayHistory(t, before, after)
+	ctx := t.Context()
+	d, err := changes.ReadReview(ctx, dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passes, _ := planPasses(d, batchPathBytes)
+	for _, tc := range []struct {
+		depth   string
+		readers int
+		ask     bool
+	}{
+		{"standard", 8, false}, {"deep", 4, false}, {"deep", 8, true}, {"deep", 8, false},
+	} {
+		out := &Outcome{Base: base, Head: head}
+		cfg := Config{FileOnly: true, Models: []string{"heimdallm/example/a"}, Team: 8, Budget: 4, Depth: tc.depth}.forReview(out)
+		cfg.live.scope(d, passes)
+		work := []batchPass{{diff: passes[0]}}
+		j := &work[0]
+		j.evidence, err = cfg.prepareEvidence(ctx, dir, base, head, j.diff, out, &j.search)
+		if err != nil || j.search.spare.Context == "" || strings.Contains(j.evidence, "ShipCart") {
+			t.Fatal("missing extra caller or premature answer", err, tc, len(j.search.prior), len(j.search.spare.Spans), strings.Contains(j.evidence, "ShipCart"), len(j.evidence), j.search.budget)
+		}
+		deep := tc.depth == "deep"
+		again := deep && tc.readers == 8
+		limit, prompt := maxEvidenceSource, maxEvidencePrompt
+		if deep {
+			limit, prompt = 80<<10, 124<<10
+		}
+		if cfg.promptLimit() != prompt || boundedGoal(cfg, strings.Repeat("a", prompt)) == "" || boundedGoal(cfg, strings.Repeat("a", prompt+1)) != "" {
+			t.Fatal("wrong prompt allowance")
+		}
+		launch := func(_ context.Context, _ harness.Config, _, _, _, _, _ string, tasks []string) ([]string, harness.Stats, error) {
+			if len(tasks) != 1 || len(tasks[0]) > prompt {
+				t.Fatal("unexpected search")
+			}
+			return []string{`{"lookups":[]}`}, harness.Stats{Workers: 1, CostUSD: .01}, nil
+		}
+		rn := Runner{Cfg: cfg}
+		if err := rn.prepareLookups(ctx, workerInput{}, work, tc.readers+1, out, func(string) {}, launch); err != nil {
+			t.Fatal(err)
+		}
+		if j.search.reserve != 0 || len(j.evidence) > limit || !strings.Contains(j.evidence, j.diff.Context) || (len(j.evidence) > maxEvidenceSource) != deep {
+			t.Fatalf("invalid first budget %s %d: %d bytes", tc.depth, tc.readers, len(j.evidence))
+		}
+		initial := len(j.search.added)
+		if !again {
+			if initial != len(j.search.spare.Spans) {
+				t.Fatal("held back automatic evidence in a single round")
+			}
+			continue
+		}
+		if !cfg.allowFollowup(j) || j.room() < 4<<10 || initial >= len(j.search.spare.Spans) {
+			t.Fatal("no room for a real follow-up", j.room(), initial, len(j.search.spare.Spans))
+		}
+		votes := map[string]string{"m1/w1": `{"checked":["price.go"],"findings":[]}`}
+		if tc.ask {
+			votes["m1/w1"] = `{"checked":["price.go"],"findings":[],"need":{"symbol":"ShipCart"}}`
+		}
+		j.workers = votes
+		if err := cfg.live.followup(ctx, j, votes); err != nil {
+			t.Fatal(err)
+		}
+		if (cfg.live.counts.ReaderMatches == 1) != tc.ask || strings.Contains(j.evidence, "ShipCart") != tc.ask || len(j.evidence) > limit || len(j.search.added) <= initial || j.search.before["m1/w1"] != initial {
+			t.Fatal("incorrect second-round visibility, budget or match count")
+		}
+		seen := map[string]bool{}
+		for _, span := range slices.Concat(j.search.prior, j.search.added) {
+			if seen[span.Path] {
+				t.Fatal("duplicate excerpt", span.Path)
+			}
+			seen[span.Path] = true
+		}
+		if len(seen) > maxPanelRecords || len(seen) != cfg.live.counts.Source+cfg.live.counts.Changed {
+			t.Fatal("miscounted excerpt records")
+		}
+	}
+}
+
+func TestFollowupHintsUseOnlyUnusedHostLocations(t *testing.T) {
+	t.Parallel()
+	j := batchPass{}
+	for i := range 12 {
+		v := briefing.Suggestion{Path: fmt.Sprintf("caller%d.go", i), Line: 5, Kind: "caller"}
+		j.search.suggestions = append(j.search.suggestions, v)
+		if i > 0 {
+			j.search.offered = append(j.search.offered, v.Lookup())
+		}
+	}
+	j.search.requested = j.search.offered[:1]
+	j.search.added = []briefing.Span{{Path: "caller2.go", Start: 3, End: 6}}
+	s := j.followupPrompt()
+	if !strings.HasPrefix(s, followupInstructions) || len(s) > len(followupInstructions)+1120 || strings.Count(s, `"line":5`) != 6 || !strings.Contains(s, "caller3.go") || strings.Contains(s, "caller0.go") || strings.Contains(s, "caller1.go") || strings.Contains(s, "caller2.go") {
+		t.Fatal("hint was not offered by the host or was already answered")
+	}
+	j.search.offered = nil
+	if j.followupPrompt() != followupInstructions {
+		t.Fatal("showed hints never offered to the selector")
 	}
 }

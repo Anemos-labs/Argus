@@ -77,6 +77,18 @@ func TestDiscussionChecklistReadOnly(t *testing.T) {
 	if got := f.call(path, empty, 200); strings.TrimSpace(string(got)) != want {
 		t.Fatalf("unexpected checklist %s", got)
 	}
+	update := func(state string) {
+		f.s.mu.Lock()
+		f.s.db.run(run.ID).Status = state
+		f.s.mu.Unlock()
+	}
+	update("partial")
+	if got := f.call(path, empty, 200); strings.TrimSpace(string(got)) != want {
+		t.Fatal("missing partial review checklist")
+	}
+	update("failed")
+	f.call(path, empty, 409)
+	update("completed")
 	graph(88, false)
 	f.call(path, empty, 502)
 	original := f.state().Runs[0]

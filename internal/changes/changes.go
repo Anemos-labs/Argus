@@ -28,6 +28,9 @@ type File struct {
 	// Redacted is set only on review assignments. Never credit full
 	// coverage of the file, even when every visible section passes.
 	Redacted bool `json:"-"`
+	// IsolatedRows is set only after the entire change has been screened.
+	// A visible prefix before a potentially multiline value lacks this mark.
+	IsolatedRows bool `json:"-"`
 	// DeletionAnchors lists surviving HEAD rows for pure removals. Like
 	// Lines, it is a prompt hint only. Quote remains authoritative.
 	DeletionAnchors []int `json:"-"`
@@ -65,6 +68,8 @@ type Diff struct {
 	Truncated         bool
 	Context           string
 	quotes            map[string]map[int]string
+	expanded          string // original mandatory rows for the larger single-change allowance
+	compact           string // alternate rendering of a fully read, split file
 	omittedGitlink    bool
 	listedForReview   bool
 }
@@ -99,8 +104,9 @@ func (d Diff) Quote(path string, line int) (string, bool) {
 }
 
 const (
-	maxLines  = 400_000
-	maxPrompt = 24_000
+	maxLines      = 400_000
+	maxPrompt     = 24_000
+	maxPromptLine = 512
 )
 
 // Read compares two full commit IDs. Supply the PR fork point as base.
@@ -151,6 +157,9 @@ func JoinPieces(pieces []Diff) Diff {
 		}
 	}
 	d.Context = strings.Join(excerpts, "\n")
+	if len(pieces) == 1 {
+		d.expanded = pieces[0].expanded
+	}
 	return d
 }
 
@@ -315,6 +324,9 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 			part := &d.Pieces[len(d.Pieces)-1]
 			if !full.truncated {
 				part.Segments = splitEvidence(header, full.String(), *f, quotes)
+				if len(part.Segments) > 1 && !f.Deleted && !f.Gitlink {
+					part.compact = compactContext(header, full.String(), quotes)
+				}
 			}
 			if len(part.Segments) == 0 {
 				// An optional row can be larger than a whole prompt. Render
@@ -322,10 +334,7 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 				core := prompt{unabridged: true, endings: full.endings, required: quotes}
 				core.render(oldLines, newLines, hunks)
 				if !core.truncated {
-					part.Segments = splitEvidence(header, core.String(), *f, quotes)
-					for j := range part.Segments {
-						part.Segments[j].OmitExcerpts = true
-					}
+					part.Segments = requiredSections(header, core.String(), *f, quotes)
 					part.LineTooLong = len(part.Segments) == 0
 				}
 			}
@@ -635,9 +644,9 @@ func (p *prompt) line(mark byte, n int, s string) {
 	} else {
 		s = strings.TrimSuffix(s, "\r")
 	}
-	if !p.unabridged && len(s) > 512 {
+	if !p.unabridged && len(s) > maxPromptLine {
 		p.truncated = true
-		i := 512
+		i := maxPromptLine
 		for !utf8.RuneStart(s[i]) {
 			i--
 		}

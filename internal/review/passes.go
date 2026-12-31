@@ -387,6 +387,13 @@ func screenPieces(piece changes.Diff) ([]changes.Diff, ReviewOmission) {
 	if len(admitted) == 0 {
 		return nil, ReviewOmission{Reason: "incomplete"}
 	}
+	if !trim && len(admitted) > 1 {
+		if one, ok := piece.CompactReview(); ok {
+			if blocked, _ := screenChange(one); !blocked {
+				return []changes.Diff{one}, ReviewOmission{}
+			}
+		}
+	}
 	return admitted, ReviewOmission{}
 }
 
@@ -410,7 +417,7 @@ func planWithin(diff changes.Diff, pathBudget, passLimit int, links []codemap.Li
 			if len(parts) == 0 {
 				continue
 			}
-		} else if parts[0].OmitExcerpts {
+		} else if parts[0].OmitExcerpts || len(parts) < len(piece.Segments) {
 			c.ContextTrimmed++
 		}
 		priority := passPriority(piece.Files[0].Path)

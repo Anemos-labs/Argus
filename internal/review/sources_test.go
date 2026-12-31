@@ -364,3 +364,80 @@ func TestRepeatedEditsSelectOnlyScreenedCurrentNeighbors(t *testing.T) {
 		}
 	}
 }
+
+func TestHiddenRowsUseOnlyIndependentHeadEvidence(t *testing.T) {
+	t.Parallel()
+	const path = "totals.ts"
+	const visible = "export function OrderTotal(){ return 1; }\n"
+	before := replaySnapshot{
+		path:                  "const SameFileOnly=0;\n",
+		"consumer.ts":         "const ConsumerAmount=OrderTotal();\n",
+		"tests/cart.ts":       "expect(OrderTotal()).toBe(1);\n",
+		"examples/fixture.ts": "const ExcludedCaller=OrderTotal();\n",
+	}
+	after := maps.Clone(before)
+	hidden := "const " + "token" + " = 'SyntheticHiddenValue';\n"
+	after[path] = before[path] + visible + hidden + "export const final=OrderTotal();\n"
+	after["tail.ts"] = visible + "const " + "token" + " = read(\n  'SyntheticHiddenTail');\n"
+	dir, base, head := replayHistory(t, before, after)
+	d, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passes, c := planPasses(d, batchPathBytes)
+	if len(passes) != 2 || c.Redacted != 2 || c.Verified != 0 {
+		t.Fatal("bad coverage", c)
+	}
+	for _, control := range []bool{false, true} {
+		for _, restricted := range []bool{false, true} {
+			out := Outcome{Base: base, Head: head, Restricted: restricted, Map: &codemap.Report{Base: base, Head: head}}
+			cfg := Config{FileOnly: true, Models: []string{"heimdallm/example/a"}, EarlierCode: true, DiscussionContext: true,
+				FixturePaths: []string{"examples/**"}, replayDiffOnly: control}.forReview(&out)
+			for _, pass := range passes {
+				if cfg.live.canSupport(pass) {
+					t.Fatal("unscoped access")
+				}
+			}
+			cfg.live.scope(d, passes)
+			for range 2 {
+				for _, pass := range passes {
+					if len(pass.Files) != 1 || !pass.OmitExcerpts {
+						t.Fatal("merged incompatible evidence")
+					}
+					closed := pass.Files[0].Path == path
+					if pass.Files[0].IsolatedRows != closed || cfg.live.canSupport(pass) != closed {
+						t.Fatal("wrong access")
+					}
+					var search searchRoom
+					evidence, err := cfg.prepareEvidence(t.Context(), dir, base, head, pass, &out, &search)
+					if err != nil || !strings.Contains(evidence, "Visible edits only.") || !strings.Contains(evidence, "[hidden]") {
+						t.Fatal("missing gap", err)
+					}
+					if cfg.live.earlier != nil || strings.Contains(evidence, "SyntheticHidden") || strings.Contains(evidence, "SameFileOnly") || strings.Contains(evidence, "ExcludedCaller") {
+						t.Fatal("expanded access")
+					}
+					if (strings.Contains(evidence, "ConsumerAmount") && strings.Contains(evidence, "tests/cart.ts")) != (closed && !control) {
+						t.Fatal("wrong caller or test selection")
+					}
+					if !closed || control {
+						if search.budget != 0 || strings.Contains(evidence, "ConsumerAmount") || strings.Contains(evidence, "tests/cart.ts") {
+							t.Fatal("unexpected source")
+						}
+						continue
+					}
+					if search.budget == 0 || cfg.live.library.Contains(path) || cfg.live.library.Contains("tail.ts") {
+						t.Fatal("wrong lookup scope")
+					}
+					got, stats, err := cfg.live.library.Resolve(t.Context(), []briefing.Lookup{{Path: path, Line: 3}, {Path: "tail.ts", Line: 3}}, briefing.LookupScope{Bytes: 4096})
+					if err != nil || got.Context != "" || stats.Unavailable != 2 {
+						t.Fatal("hidden row returned on request", err)
+					}
+				}
+			}
+		}
+	}
+	limited, c := planWithin(d, batchPathBytes, 1, nil)
+	if len(limited) != 1 || !limited[0].OmitExcerpts || otherFilesOnly(limited[0]) || c.Redacted != 2 {
+		t.Fatal("changed pass ceiling or expanded a hidden tail")
+	}
+}

@@ -27,9 +27,9 @@ func (s *Service) checkDiscussions(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	run := s.db.run(id)
 	if !s.cfg.Live || s.closing || s.app == nil || run == nil || run.FinishedAt == nil ||
-		run.Status != "completed" || run.Number < 1 || run.DiscussionGate == nil {
+		(run.Status != "completed" && run.Status != "partial") || run.Number < 1 || run.DiscussionGate == nil {
 		s.mu.Unlock()
-		reject(w, 409, "Open a completed review with a recorded discussion check.")
+		reject(w, 409, "Open a finished review with a recorded discussion check.")
 		return
 	}
 	project := s.db.project(run.ProjectID)

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -22,7 +21,7 @@ const (
 var errNoBatchReplies = errors.New("no usable batch responses")
 var errBatchInput = errors.New("invalid or oversized evidence batch")
 
-// Batch runs a single isolated Heimdallm session. The pinned launcher starts
+// Batch uses isolated Heimdallm sessions. The pinned launcher starts
 // one direct child per supplied task, without a coordinator or model tools.
 // Answers are private untrusted data in task order. The caller supplies the
 // deadline and validates the functional requirements of each answer.
@@ -42,7 +41,7 @@ func Batch(ctx context.Context, cfg Config, binary, keyFile, src, parent, model 
 	if _, ok := ctx.Deadline(); !ok {
 		return nil, failed, errors.New("batch requires a deadline")
 	}
-	goal, err := batchGoal(ctx, tasks, maxBatchInput, maxBatchJSON)
+	parts, err := planBatches(ctx, cfg, tasks, maxBatchInput, maxBatchJSON)
 	if err != nil {
 		return nil, failed, err
 	}
@@ -52,32 +51,31 @@ func Batch(ctx context.Context, cfg Config, binary, keyFile, src, parent, model 
 	}
 	defer clear(key)
 	return runBatchAttempts(ctx, cfg, tasks, func(c Config, pending []string) ([]string, Stats, error) {
-		if len(pending) != len(tasks) {
+		retry := len(pending) != len(tasks)
+		if retry {
 			var err error
-			goal, err = batchGoal(ctx, pending, maxBatchInput, maxBatchJSON)
+			parts, err = planBatches(ctx, c, pending, maxBatchInput, maxBatchJSON)
 			if err != nil {
 				return nil, failed, err
 			}
 		}
-		envelope := goal
-		if c.Team > c.slotCount() {
-			envelope = batchPrefix + strconv.Itoa(c.Team) + "\n" + strings.TrimPrefix(goal, batchPrefix)
-		}
-		g := group{config: c, model: model, goal: envelope, batch: newBatchEvidence(c.Team)}
-		g.batch.native = true
-		if err := g.run(ctx, path, key, src, parent); err != nil {
-			if ctx.Err() != nil {
-				return nil, g.stats, ctx.Err()
+		return sendBatches(ctx, c, parts, func(child Config, envelope string) ([]string, Stats, error) {
+			g := group{config: child, model: model, goal: envelope, batch: newBatchEvidence(child.Team)}
+			g.batch.native = true
+			if err := g.run(ctx, path, key, src, parent); err != nil {
+				if ctx.Err() != nil {
+					return nil, g.stats, ctx.Err()
+				}
+				// On retry a complete ledger can account for missing
+				// slots even if none produced a usable reply.
+				if retry && errors.Is(err, errNoBatchReplies) && g.stats.CostUSD <= child.Budget {
+					return make([]string, child.Team), g.stats, nil
+				}
+				g.stats.Error = true
+				return nil, g.stats, g.failure(err)
 			}
-			// A retry with no usable answers can still be reconciled if its
-			// terminal ledger accounted for the entire set of missing slots.
-			if len(pending) < len(tasks) && errors.Is(err, errNoBatchReplies) && g.stats.CostUSD <= c.Budget {
-				return make([]string, c.Team), g.stats, nil
-			}
-			g.stats.Error = true
-			return nil, g.stats, g.failure(err)
-		}
-		return g.batch.ordered(g.answers), g.stats, nil
+			return g.batch.ordered(g.answers), g.stats, nil
+		})
 	})
 }
 

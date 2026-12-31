@@ -58,6 +58,16 @@ func (focus Focus) linkedCall(path string, term symbol) bool {
 	return focus.Links != nil && slices.ContainsFunc(term.declarations, func(p string) bool { return focus.Links(path, p) })
 }
 
+// A popular API can have enough uses for the frequency discount to
+// remove every caller when the local dependency graph is incomplete.
+// Keep likely uses of a distinctive changed declaration in the same
+// language as weak text matches. Never claim a graph link from a spelling.
+func (term symbol) distinctiveIn(file string) bool {
+	return len(term.name) >= 8 && len(term.declarations) > 0 &&
+		(strings.Contains(term.name, "_") || strings.IndexAny(term.name[1:], "ABCDEFGHIJKLMNOPQRSTUVWXYZ") >= 0) &&
+		slices.ContainsFunc(term.declarations, func(target string) bool { return languageGroup(target) == languageGroup(file) })
+}
+
 func compareCandidates(a, b candidate) int {
 	return cmp.Or(cmp.Compare(b.score, a.score), strings.Compare(a.f.name, b.f.name))
 }
@@ -176,6 +186,7 @@ func (l *Library) editLocations(files []changes.File) []candidate {
 // helpers. Sharing the scan between all terms keeps memory independent of
 // the number of occurrences in any individual blob.
 func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candidate, error) {
+	const minTextScore = 180
 	terms := l.terms(focus.Patch)
 	group := map[string][]candidate{}
 	assigned := make(map[string]bool)
@@ -192,7 +203,7 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 	type hit struct {
 		index, offset, quality, strength int
 		code                             int
-		call                             bool
+		call, likely                     bool
 	}
 	hits := make([][]hit, len(l.files))
 	frequency := make([]int, len(terms))
@@ -216,11 +227,12 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 				continue
 			}
 			h := hit{index: j, offset: offset, quality: quality}
-			if quality == 3 && focus.linkedCall(f.name, term) {
+			linked := quality == 3 && focus.linkedCall(f.name, term)
+			if linked || quality == 3 && term.distinctiveIn(f.name) {
 				// Skip declarations and leading comments, including a
 				// commented-out call above the real one.
 				if pos, rank := useOffset(data, term.name); rank == 3 {
-					h.offset, h.call = pos, true
+					h.offset, h.call, h.likely = pos, linked, !linked
 				}
 			}
 			// Resolve code positions while the bytes are available, so
@@ -250,6 +262,9 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 			// Discount ubiquitous names. Multiple distinct matches still
 			// matter, especially for requirements prose and test suites.
 			strength := 100 * weight * (h.quality + 2) / (frequency[h.index] + 4)
+			if h.likely {
+				strength = max(strength, minTextScore)
+			}
 			if terms[h.index].subject && weight >= 6 {
 				strength *= 3
 			}
@@ -282,7 +297,7 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 		lost := slices.Contains(focus.LostTests, f.name)
 		recurring := slices.Contains(focus.Together, f.name)
 		match := links.tests[f.name]
-		if calls == 0 && !neighbor && !lost && !recurring && match == nil && !links.via[f.name] && best < 180 {
+		if calls == 0 && !neighbor && !lost && !recurring && match == nil && !links.via[f.name] && best < minTextScore {
 			continue
 		}
 		score += best
@@ -340,7 +355,10 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 
 // MaxReviewBytes is shared between current code and requested excerpts.
 // The separate Build and standalone assessment limits stay unchanged.
-const MaxReviewBytes = 40 << 10
+const (
+	MaxReviewBytes = 40 << 10
+	MaxDeepBytes   = 72 << 10
+)
 
 // Related alternates between edits, callers or dependencies, tests, local
 // guidance and docs. Many changes or callers cannot crowd out every test.
@@ -348,7 +366,7 @@ func (l *Library) Related(ctx context.Context, focus Focus, budget int) (Related
 	if err := ctx.Err(); err != nil {
 		return RelatedSelection{}, err
 	}
-	b := selectionBuilder{limit: min(MaxReviewBytes, budget)}
+	b := selectionBuilder{limit: min(MaxDeepBytes, budget)}
 	if budget <= 0 || focus.Patch.OmitExcerpts || focus.Patch.Truncated || focus.Patch.Partial || len(focus.Patch.Files) == 0 {
 		return RelatedSelection{}, nil
 	}

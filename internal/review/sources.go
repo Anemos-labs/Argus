@@ -205,16 +205,18 @@ func (r *reviewContext) open(ctx context.Context, src, head string, fixtures []s
 }
 
 // A removed context row must never be recovered from the same file by a
-// different route. Fully visible edits can still use callers and tests in
-// other files. A redacted edit keeps the narrower diff-only behavior.
+// different route. Independent callers and tests can still explain the
+// visible operations. An unknown multiline ending keeps the pass diff-only.
 func otherFilesOnly(d changes.Diff) bool {
 	if !d.InventoryComplete || d.Partial || d.Truncated || len(d.Files) == 0 {
 		return false
 	}
 	if len(d.Context) > maxEvidenceDiff {
-		return deletedPass(d) && len(d.Context) <= changes.MaxDeletionBytes
+		return (deletedPass(d) || d.WideChange()) && len(d.Context) <= changes.MaxExpandedBytes
 	}
-	return d.OmitExcerpts && !slices.ContainsFunc(d.Files, func(f changes.File) bool { return f.Redacted })
+	return d.OmitExcerpts && !slices.ContainsFunc(d.Files, func(f changes.File) bool {
+		return f.Redacted && !f.IsolatedRows
+	})
 }
 
 // Check the admission ledger before opening the library and the actual
@@ -245,7 +247,10 @@ func (r *reviewContext) focus(d changes.Diff, m *codemap.Report, limit int) (bri
 		// Earlier code, replies and retries keep the original restrictions.
 		q.Patch.OmitExcerpts = false
 	}
-	if m == nil {
+	// The map predates screening. For a partially visible change, search
+	// from visible diff terms only. Never select from its original file,
+	// unscreened links, historical text or prior discussions.
+	if m == nil || slices.ContainsFunc(d.Files, func(f changes.File) bool { return f.Redacted }) {
 		return q, ""
 	}
 	q.Tests = slices.Clone(m.TestPaths)

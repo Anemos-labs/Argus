@@ -44,17 +44,28 @@ func (g *reviewGroup) fits(item, replace *reviewPiece, pathBudget int) bool {
 	return size <= maxEvidenceDiff+1 && cost <= pathBudget
 }
 
+type packing int
+
+const (
+	inOrder packing = iota
+	byAccess
+	byContext
+)
+
 // Keep the original source, test and documentation order. Pieces of one
 // file arrive consecutively and must never share an assignment. Separate
 // screened pieces so one file cannot disable context on unrelated edits.
-func packPieces(items []reviewPiece, pathBudget int, separate bool) []*reviewGroup {
+func packPieces(items []reviewPiece, pathBudget int, mode packing) []*reviewGroup {
 	var groups []*reviewGroup
-	var pending [2]*reviewGroup
+	var pending [3]*reviewGroup
 	for i := range items {
 		item := &items[i]
 		lane := 0
-		if separate && item.diff.OmitExcerpts {
+		if mode != inOrder && item.diff.OmitExcerpts {
 			lane = 1
+			if mode == byAccess && !otherFilesOnly(item.diff) {
+				lane = 2
+			}
 		}
 		g := pending[lane]
 		if g == nil || !g.fits(item, nil, pathBudget) ||
@@ -82,15 +93,21 @@ func groupPasses(parts [3][]changes.Diff, pathBudget, passLimit int, links []cod
 			trimmed = trimmed || d.OmitExcerpts
 		}
 	}
-	groups := packPieces(items, pathBudget, false)
+	groups := packPieces(items, pathBudget, inOrder)
 	// A manual pass ceiling is a hard limit. Never displace work that
 	// would have fit in the approved prefix. For a full review, allow at
 	// most one extra pass to protect context, regardless of file count.
 	unlimited := passLimit <= 0
 	if unlimited || len(groups) <= passLimit {
 		if trimmed {
-			isolated := packPieces(items, pathBudget, true)
-			if len(isolated) <= len(groups)+1 && (unlimited || len(isolated) <= passLimit) {
+			// Keep unknown tails separate from isolated rows whenever
+			// this fits the same cap. Callers remain useful for the latter.
+			fits := func(p []*reviewGroup) bool { return len(p) <= len(groups)+1 && (unlimited || len(p) <= passLimit) }
+			isolated := packPieces(items, pathBudget, byAccess)
+			if !fits(isolated) {
+				isolated = packPieces(items, pathBudget, byContext)
+			}
+			if fits(isolated) {
 				groups = isolated
 			} else if unlimited || len(groups) < passLimit {
 				groups = splitMixedGroup(groups)

@@ -43,7 +43,7 @@ connected two lines, even when no bug was found.
 For a new feature, reviewers look for a case that breaks a specific
 promise in the code, callers, docs or tests. For a regression they
 compare what happened before and after the edit. A missing test alone
-doesn’t establish a bug. [See what these checks catch and miss](reviewbench.md).
+doesn’t establish a bug. [See what these checks catch and miss](review-results.md).
 
 ## Did Argus read the file?
 

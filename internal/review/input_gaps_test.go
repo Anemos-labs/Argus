@@ -168,8 +168,73 @@ func TestNoReadablePathStillExplainsTheGap(t *testing.T) {
 	}
 }
 
+func TestMandatoryWideRowCanBorrowExcerptSpace(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("abc ", 6750)
+	dir, base, head := replayHistory(t, replaySnapshot{
+		"anchor.go": "removed()\n" + long + "\n",
+		"update.go": "old()\n",
+		"source.go": "call()\n",
+	}, replaySnapshot{
+		"anchor.go": long + "\n",
+		"update.go": long + "\nnew()\n",
+		"source.go": "call()\n",
+		"third.go":  "changed()\n",
+		"twice.go":  long + "\n" + long + "\n",
+		"over.go":   strings.Repeat("x", changes.MaxExpandedBytes) + "\n",
+		"hidden.go": "const " + "token" + " = sample;\n" + long + "\n",
+	})
+	d, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := Outcome{Base: base, Head: head}
+	cfg := Config{FileOnly: true, Models: []string{"heimdallm/example/a"}}.forReview(&out)
+	passes, c := planPasses(d, batchPathBytes)
+	if c.OverLimit != 2 || c.Excluded != 3 || c.ContextTrimmed != 2 || len(passes) != 3 {
+		t.Fatalf("unexpected coverage %+v", c)
+	}
+	cfg.live.scope(d, passes)
+	seen := map[string]bool{}
+	for _, p := range passes {
+		if len(p.Files) != 1 {
+			t.Fatal("combined extended allowance")
+		}
+		f := p.Files[0]
+		if f.Path == "third.go" && !p.WideChange() {
+			continue
+		}
+		text, ok := p.Quote(f.Path, 1)
+		if !ok || text != long || len(p.Context) <= maxEvidenceDiff || len(p.Context) > changes.MaxExpandedBytes ||
+			!p.WideChange() || !p.OmitExcerpts || !strings.Contains(p.Context, long) || p.Truncated {
+			t.Fatal("line was altered", f.Path)
+		}
+		if _, ok := findingQuote(p, f.Path, 1); ok {
+			t.Fatal("expanded finding quote")
+		}
+		if f.Path == "update.go" && (!strings.Contains(p.Context, "-1|old()") || !strings.Contains(p.Context, "+2|new()")) {
+			t.Fatal("lost other rows")
+		}
+		if f.Path == "anchor.go" && (!strings.Contains(p.Context, "-1|removed()") || !strings.Contains(p.Context, " 1|"+long)) {
+			t.Fatal("lost deletion")
+		}
+		evidence, err := cfg.prepareEvidence(t.Context(), dir, base, head, p, &out, &searchRoom{})
+		if err != nil || len(evidence) > maxEvidenceSource || !strings.Contains(evidence, p.Context) || cfg.live.library.Contains(f.Path) {
+			t.Fatal("lost evidence or scope", err)
+		}
+		seen[f.Path] = true
+		p.Context += " "
+		if _, err := cfg.prepareEvidence(t.Context(), dir, base, head, p, &out, nil); err != ErrEvidenceDiff {
+			t.Fatal("accepted altered evidence")
+		}
+	}
+	if !seen["anchor.go"] || !seen["update.go"] {
+		t.Fatal(seen)
+	}
+}
+
 func TestLongRowOnlySkipsFilesThatRequireIt(t *testing.T) {
-	const width = 27000
+	const width = changes.MaxExpandedBytes + 1
 	large := strings.Repeat("x", width)
 	dir, base, head := replayHistory(t, replaySnapshot{
 		"optional.go": large + "\nold()\n",

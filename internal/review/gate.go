@@ -3,6 +3,8 @@ package review
 import (
 	"context"
 	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/anemos-labs/argus/internal/github"
 )
@@ -189,9 +191,32 @@ func checkRequirements(mode string, out Outcome) (github.CheckReason, string) {
 	return github.CheckPassed, "Required checks passed. No confirmed finding or unconfirmed concern met the strict threshold."
 }
 
+// Compare the exact Markdown emitted by Comment or GitHubThreadPlan.
+// For restricted threads also require the original discussion marker.
+// That marker binds the unescaped title, including literal entity text,
+// to this project, PR, path and line.
+func (o Outcome) matchesDiscussion(repo string, number int, f Summary, a github.ResolvedAnchor) bool {
+	if a.Commit != o.Head || a.Path != f.Path || a.Line != f.Line || a.OriginalLine != f.Line ||
+		f.Line <= 0 || f.Path == "" || f.Title == "" || a.Title == "" ||
+		len(f.Title) > 240-utf8.UTFMax || len(f.Path) > 320-utf8.UTFMax || f.Title == "Sensitive text omitted" {
+		return false
+	}
+	if o.Restricted {
+		return a.DiscussionKey == githubDiscussionKey(repo, number, f) && a.Title == markdown(f.Title, 480)
+	}
+	// Ordinary comments lack a title key. Reject lossy transformations
+	// such as clipping, replacing an external URL or folding mentions.
+	if a.DiscussionKey != "" || strings.HasSuffix(a.Title, "…") || f.Title != oneLine(f.Title) ||
+		strings.ContainsAny(f.Title, "@#＠＃") || strings.IndexFunc(f.Title, unsafeRune) >= 0 ||
+		sensitive.MatchString(f.Title) || externalURL.MatchString(f.Title) {
+		return false
+	}
+	return a.Title == markdown(f.Title, 220)
+}
+
 // Reconsider keeps the original findings for history. Only a resolved
 // discussion on this very revision can satisfy a finding for this check.
-func (o Outcome) Reconsider(status github.DiscussionStatus, anchors []github.ResolvedAnchor) (github.CheckReason, string, bool) {
+func (o Outcome) Reconsider(repo string, number int, status github.DiscussionStatus, anchors []github.ResolvedAnchor) (github.CheckReason, string, bool) {
 	if o.CheckDecision == nil || o.DiscussionGate == nil || o.DiscussionGate.Unavailable || o.UnsavedFindings != 0 || len(o.Findings) >= MaxFindingSummaries && !o.SummaryComplete || o.CheckProblem != "" {
 		return "", "", false
 	}
@@ -212,7 +237,7 @@ func (o Outcome) Reconsider(status github.DiscussionStatus, anchors []github.Res
 	for _, f := range findings {
 		matched := false
 		for i, a := range anchors {
-			if !used[i] && a.Commit == o.Head && a.Path == f.Path && a.Title == f.Title && a.Line == f.Line && a.OriginalLine == f.Line && f.Line > 0 {
+			if !used[i] && o.matchesDiscussion(repo, number, f, a) {
 				matched = true
 				used[i] = true
 				break
