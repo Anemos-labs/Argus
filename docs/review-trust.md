@@ -117,7 +117,11 @@ review the new revision.
 
 Each format can include a local command to identify [skipped files and
 related tests](review-discussions.md#reading-the-pr-comment). It uses
-the two commit IDs. Test suggestions share counts only.
+the two commit IDs. **What to test** can show a fixed category and
+before and after counts with a suggested check. For example, a change
+from two to three required interface properties suggests trying an
+object with the older shape. The suggestion omits file locations,
+declaration names, values and code.
 
 All three formats update the same summary comment. An earlier report with
 file links alone has no individual discussions. To add them, preview the saved

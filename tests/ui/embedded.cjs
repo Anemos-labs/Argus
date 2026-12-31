@@ -1118,6 +1118,24 @@ test('offline test order follows Go helpers and explains skipped file names',asy
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 });
 
+test('a compatibility suggestion opens the affected edit without requiring another test candidate',async t=>{
+  const {page,git,open,write,button,group,details}=await reportFixture(t);
+  write('rate.ts','export function rate(a:number) {return a;}\n');
+  write('rate.test.ts',"import './rate';\n");
+  git('add','.');
+  git('commit','-qm','Calculate rate');
+  write('rate.ts','// Daily rate\nexport function rate(a:number,days:number) {return a/days;}\n');
+  await open('check');
+  await page.locator('#test-plan').getByText(/TypeScript export 1 → 2/).first().waitFor();
+  await button('Show the edit').press('Enter');
+  assert.equal(await group.inputValue(),'idea');
+  assert.equal(await page.evaluate(()=>document.activeElement.title),'rate.ts');
+  await details.getByRole('heading',{name:'What to test · line 2'}).waitFor();
+  await details.getByText(/Try an existing caller/).waitFor();
+  await page.setViewportSize({width:320,height:740});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+});
+
 test('test order distinguishes edits outside the map from old routes and supports unchanged fix plan files',async t=>{
   const {page,git,open,write,button,group,details}=await reportFixture(t);
   write('AGENTS.md','# New guidance\n');

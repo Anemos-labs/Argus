@@ -15,6 +15,23 @@ The warning suggests a next step when Argus can identify the cause.
 A new review can fetch a missing Git object or retry a failed final check.
 If Argus hid a line, inspect it locally. A rerun applies the same filter.
 
+**What to test** suggests one compatibility check when Argus can compare
+a changed declaration on both sides of the PR. You may see this even
+when the reviewers found no confirmed issue.
+
+> [!TIP]
+> **What to test**
+>
+> Required properties on one TypeScript interface **2 → 3**
+>
+> Type-check an object built by an existing caller. Try it with and without the newly required properties.
+
+On a complete ordinary private review, the suggestion links to the
+edited line. A restricted summary shows the kind of change and the
+counts. Use the command under **Find the edit locally** or **Find tests
+to run** to see a [local suggestion](local-tests.md#what-to-test).
+The review can have different file exclusions from your local check.
+
 **Find tests to run** gives you a command for the exact commits. It
 suggests up to eight [tests to try first](local-tests.md) and shows which
 edits they reach. For the full list or an older CLI, replace `--tests=first`

@@ -77,6 +77,7 @@ func (s *ReviewSources) searchFailure(issue string, n int) {
 }
 
 type reviewContext struct {
+	contracts map[string][]codemap.ContractEdit
 	losses    *codemap.LostTestLinks
 	updated   map[string]bool
 	decisions []decisionHint

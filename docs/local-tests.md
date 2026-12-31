@@ -4,6 +4,7 @@ Use [Argus locally](local-check.md#install-once) to get a test plan.
 Argus follows links in the code. It doesn't run tests.
 
 - [Start with tests for this change](#choose-tests-to-run-first)
+- [Try a call written for the old code](#what-to-test)
 - [Check a link that disappeared](#lost-test-links)
 - [Find gaps across the project](#find-where-to-add-tests)
 - [Compare with tests you actually ran](test-coverage.md)
@@ -89,7 +90,39 @@ compile-time packaging step. For example, a Go test may load a script
 without running it. Look under **Recorded tests** for browser tests
 that reached the script, if your results identify them.
 
-### Lost test links
+### What to test
+
+Run `argus check --tests=first`. If a change could affect an existing
+caller or saved data, look for a suggestion like this.
+
+```text
+What to test  ·  delivery.ts:3
+  Required properties on one TypeScript interface 1 → 2
+  Type-check an object built by an existing caller. Try it with and without the newly required properties.
+```
+
+Start with a caller that still builds an object with one property. Check
+where it gets the new value. If old data still arrives, try reading it
+too. In an HTML check, choose **Show the edit**. When preparing a
+`--task`, Argus keeps this idea with the file it concerns.
+
+Argus compares the same declaration in two screened versions of a file
+and suggests at most one check. It looks for the following changes.
+
+| Source | What Argus counts |
+| --- | --- |
+| Go | Fixed parameters on exported functions and methods, or named JSON tags on exported struct fields |
+| Python | Fixed parameters with and without defaults, including declared method parameters |
+| JavaScript | Named parameters on simple functions and arrow functions |
+| TypeScript | Argument positions through the last required parameter on an export, or required properties declared by an interface |
+
+The counts describe source code. A wrapper can supply arguments and a
+custom encoder can change the JSON. Try a real input before concluding
+that anything broke. This comparison skips large or ambiguous declarations,
+new files, removals and restricted content. A check against a saved fix
+plan focuses on existing findings and skips this comparison.
+
+## Lost test links
 
 Run `argus check --tests` after moving a file, changing an import or
 deleting a test. An example result might look like this.

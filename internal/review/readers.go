@@ -92,6 +92,11 @@ func (cfg Config) readerPrompt(job batchPass, slot int, revisit string) string {
 	if len(goal)+len(revisit) <= cfg.promptLimit() {
 		goal += revisit
 	}
+	if !cfg.replayDiffOnly {
+		if hint := cfg.live.checkPrompt(job.diff); len(goal)+len(hint) <= cfg.promptLimit() {
+			goal += hint
+		}
+	}
 	return goal
 }
 

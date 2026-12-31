@@ -173,6 +173,7 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 	if empty && len(req.Coverage) == 0 {
 		return r, nil
 	}
+	var inputs review.PreviewEdits
 	var diff changes.Diff
 	if req.Scope == FollowUp {
 		var states []changes.LineState
@@ -180,9 +181,11 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 		if err != nil {
 			return Report{}, errGit
 		}
+		inputs.Diff = diff
 		r.recordProgress(req.Plan, states)
 	} else if req.Scope != Scan {
-		diff, err = changes.ReadReview(ctx, s.private.dir, s.base, s.target)
+		inputs, err = review.ReadPreviewEdits(ctx, s.private.dir, s.base, s.target)
+		diff = inputs.Diff
 		if err != nil {
 			return Report{}, errGit
 		}
@@ -228,7 +231,7 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 		maps.After.Patterns = r.Patterns
 	}
 	if req.Scope != Scan {
-		preview := review.PreviewChange(ctx, s.private.dir, s.base, s.target, diff, maps, !req.TestsOnly)
+		preview := review.PreviewChange(ctx, s.private.dir, s.base, s.target, inputs, maps, !req.TestsOnly)
 		r.Review = &preview
 		r.Gaps = r.Gaps || !preview.InventoryComplete || preview.Binary != 0 || preview.Excluded != 0 || preview.Paths == 0 && s.before != s.after
 	}

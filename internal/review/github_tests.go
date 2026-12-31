@@ -21,6 +21,9 @@ type TestFocus struct {
 
 func (r *reviewContext) prepareTestFocus(report *Report, out *Outcome, remaining map[string]int) {
 	out.TestFocus = nil
+	out.SuggestedCheck = nil
+	report.brief.check = nil
+	report.brief.checkAt = Cite{}
 	if r == nil || r.library == nil || r.head == "" || r.head != out.Head || report.Commit != out.Head ||
 		out.Coverage == nil || out.Coverage.Verified == 0 {
 		return
@@ -42,6 +45,7 @@ func (r *reviewContext) prepareTestFocus(report *Report, out *Outcome, remaining
 		}
 	}
 	slices.Sort(roots)
+	r.suggestCheck(report, out, roots)
 	eligible := func(name string) bool {
 		if edits[name] {
 			return true
@@ -115,6 +119,10 @@ func (f *TestFocus) section(base, head string, verified, room int, gaps bool) st
 	if label == "" {
 		return ""
 	}
+	return localTestCommand(label, detail, base, head, flags, room)
+}
+
+func localTestCommand(label, detail, base, head, flags string, room int) string {
 	body := fmt.Sprintf("\n<details>\n<summary>%s</summary>\n\n%s\n\n"+
 		"Run in a clone with both commits and their shared history.\n\n"+
 		"```sh\nargus check --base %s --head %s%s\n```\n\n</details>\n", label, detail, base, head, flags)
@@ -128,5 +136,10 @@ func (out Outcome) testSection(room int) string {
 	if out.Coverage == nil {
 		return ""
 	}
-	return out.TestFocus.section(out.Base, out.Head, out.Coverage.Verified, room, out.Coverage.localGaps())
+	hint := out.SuggestedCheck.section(out.Base, out.Head, out.Coverage.Verified, room, "")
+	local := out.TestFocus.section(out.Base, out.Head, out.Coverage.Verified, room-len(hint), out.Coverage.localGaps())
+	if hint != "" && local == "" && !out.Coverage.localGaps() {
+		local = localTestCommand("Find the edit locally", "Look for **What to test** to see a file and line. The local suggestion can differ from the review.", out.Base, out.Head, " --tests=first", room-len(hint))
+	}
+	return hint + local
 }

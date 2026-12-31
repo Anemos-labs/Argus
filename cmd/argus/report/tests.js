@@ -76,6 +76,7 @@ function testOverview(parent,r,choose,unchanged=[]) {
   }
   const plan=r.testPlan;
   const loss=r.review?.lostTests;
+  const idea=r.review?.testIdea;
   if (!plan && !loss) return;
   if (!plan) {
     parent.append(element('div','plan-copy',element('h2','','Lost test links'),
@@ -88,7 +89,7 @@ function testOverview(parent,r,choose,unchanged=[]) {
   const linked=plan.first.reduce((n,p)=>n+p.routes.length,0);
   // A single obvious test or a change entirely outside the map needs
   // no extra panel. The file picker still includes every group.
-  if (!loss && (!other && r.tests.length===1 && linked===1 && !plan.limited && !plan.viaEmbed?.length ||
+  if (!idea && !loss && (!other && r.tests.length===1 && linked===1 && !plan.limited && !plan.viaEmbed?.length ||
       !r.tests.length && plan.unlinked.every(g=>g.reason==='outside_map'))) return;
   const title=!first?'No static test path within '+amount(r.depth,'link'):
     r.coverage?.testReports || plan.viaEmbed?.length?'Static test suggestions · '+first+' of '+r.tests.length:
@@ -101,6 +102,10 @@ function testOverview(parent,r,choose,unchanged=[]) {
     amount(plan.viaEmbed.length,'file')+' linked only through Go embedding. Check runtime behavior separately.'));
   if (plan.limited) copy.append(element('small','warning','The search reached its limit. Some equally near tests were left out of the ranking.'));
   const actions=element('div','plan-actions');
+  if (idea) {
+    copy.append(element('p','',element('strong','',idea.change),document.createTextNode('. '+idea.try)));
+    actions.append(viewTests('idea','Show the edit',choose));
+  }
   if (loss) {
     copy.append(element('small','warning',amount(loss.files,'file')+' lost a test link'+
       (loss.outside?' ('+loss.outside+' outside the diff)':'')+'. Actual coverage may be unchanged.'));
@@ -117,6 +122,10 @@ function testOverview(parent,r,choose,unchanged=[]) {
 }
 
 function testDetails(f,r,block,pathList,route) {
+  const idea=r.review?.testIdea;
+  if (idea?.path===f.path) {
+    block('What to test · line '+idea.line,element('p','',idea.change+'. '+idea.try));
+  }
   if (f.testGap && !f.checks.some(c=>['check_tests','test_link_lost','removed_test'].includes(c.kind))) {
     if (f.testGap.reason!=='outside_map' || !f.gaps.length) {
       block(f.testGap.reason==='outside_map'?'Test links unavailable':'No nearby static test',element('p','',testGapReason(f.testGap)));
@@ -143,6 +152,8 @@ function testRouteText(r,paths) {
 
 function testChecklist(f,r) {
   const lines=[];
+  const idea=r.review?.testIdea;
+  if (idea?.path===f.path) lines.push('    Line '+idea.line+' · '+idea.change+'. '+idea.try);
   if (f.viaEmbed && !f.testRank) lines.push('    '+embedAdvice);
   if (f.testRank) {
     const next=testAction(f);

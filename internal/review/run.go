@@ -92,6 +92,7 @@ type Outcome struct {
 	locations      *LocationChanges       // counts for the current GitHub publication only
 	SinceReview    *ReviewUpdate          `json:"sinceReview,omitempty"`
 	LostTests      *codemap.LostTestLinks `json:"lostTests,omitempty"`
+	SuggestedCheck *SuggestedCheck        `json:"suggestedCheck,omitempty"`
 	TestFocus      *TestFocus             `json:"testFocus,omitempty"`
 	Sources        *ReviewSources         `json:"sources,omitempty"`
 	CheckDecision  *CheckDecision         `json:"checkDecision,omitempty"`
@@ -153,11 +154,12 @@ type Summary struct {
 }
 
 type Runner struct {
-	App      *github.App
-	Cfg      Config
-	Log      *slog.Logger
-	Memory   *memory.Store
-	Progress func(Outcome)
+	contracts contractIndex
+	App       *github.App
+	Cfg       Config
+	Log       *slog.Logger
+	Memory    *memory.Store
+	Progress  func(Outcome)
 	// Optional live diagnostics. Each review stage starts a new set of
 	// process counters and is followed by a fresh sample of pass paths.
 	Stage       func(string)
@@ -281,6 +283,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 			out.SinceReview = nil
 			out.LostTests = nil
 			out.TestFocus = nil
+			out.SuggestedCheck = nil
 		}
 		if walk != 0 && out.Status != "completed" {
 			notify, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -488,7 +491,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 			observe = history.replaced
 		}
 	}
-	diff, err := changes.ReadReviewEdits(ctx, src, mergeBase, out.Head, observe)
+	diff, contracts, err := rn.Cfg.readEdits(ctx, src, mergeBase, out.Head, observe)
 	if err != nil {
 		return finish("partial", "Git could not read the selected revisions. No model work started.")
 	}
@@ -500,6 +503,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 	}
 	run := *rn
 	run.Cfg.reviewLinks = reviewGraph
+	run.contracts = contracts
 	if repo.Private != rn.Cfg.ReportPrivate {
 		run.Previous = nil
 	}

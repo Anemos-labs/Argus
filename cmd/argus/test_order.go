@@ -41,6 +41,10 @@ func testOrderTitle(r localcheck.Report) string {
 }
 
 func testOrder(b *strings.Builder, r localcheck.Report, view testDisplay) {
+	if r.Review != nil && r.Review.TestIdea != nil {
+		idea := r.Review.TestIdea
+		fmt.Fprintf(b, "\nWhat to test  ·  %s:%d\n  %s\n  %s\n", idea.Path, idea.Line, idea.Change, idea.Try)
+	}
 	if r.Review != nil && r.Review.LostTests != nil {
 		loss := r.Review.LostTests
 		fmt.Fprintf(b, "\nLost test links  ·  %s", count(loss.Files, "file"))

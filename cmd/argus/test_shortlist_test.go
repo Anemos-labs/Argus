@@ -88,3 +88,27 @@ func TestFirstTestsStayShortAndSeparateCurrentRoutes(t *testing.T) {
 		t.Fatal(b.String())
 	}
 }
+
+func TestCheckPointsToOneCompatibilityTest(t *testing.T) {
+	dir, git, write := cliRepo(t)
+	write("delivery.ts", "export interface Parcel { size: number }\n")
+	git("add", ".")
+	git("commit", "-qm", "Add parcel type")
+	base := git("rev-parse", "HEAD")
+	write("delivery.ts", "export interface Parcel {\n  size:number;\n  units:string;\n}\n")
+	git("add", ".")
+	for _, option := range []string{"--tests=first", "--tests", "--task", "--json"} {
+		text := invoke(t, dir, 0, "check", "--staged", option)
+		if !strings.Contains(text, "delivery.ts") || !strings.Contains(text, "Required properties on one TypeScript interface 1 → 2") ||
+			strings.Contains(text, "Parcel") || strings.Contains(text, "units:string") {
+			t.Errorf("wrong suggestion in %s: %s", option, text)
+		}
+	}
+	git("commit", "-qm", "Add unit")
+	head := git("rev-parse", "HEAD")
+	write("delivery.ts", "export interface Parcel {}\n")
+	pinned := invoke(t, dir, 0, "check", "--base", base, "--head", head, "--tests=first")
+	if !strings.Contains(pinned, "What to test  ·  delivery.ts:3") || !strings.Contains(pinned, "1 → 2") {
+		t.Fatal(pinned)
+	}
+}
