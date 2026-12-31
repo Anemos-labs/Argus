@@ -318,11 +318,14 @@ func finishPrompt(cfg Config, d changes.Diff, goal string, final bool) string {
 	if len(goal)+len(instructions)+len(hints)+len(tail) > cfg.promptLimit() {
 		hints = ""
 	}
-	if final && cfg.investigate() && len(names) == 1 && !d.Files[0].Deleted && validCitePath(names[0]) {
+	if final && cfg.investigate() {
 		// Leave room for a retry even when an unusually long JSON string
 		// would fit in this request but not in the replacement.
-		free := cfg.promptLimit() - len(goal) - len(instructions) - len(hints) - len(tail) - len(compactFinal)
-		goal = singleFileExample(goal, string(paths), free)
+		room := cfg.promptLimit() - len(instructions) - len(hints) - len(tail) - len(compactFinal)
+		if len(names) == 1 && !d.Files[0].Deleted && validCitePath(names[0]) {
+			goal = singleFileExample(goal, string(paths), room-len(goal))
+		}
+		hints += findingLines(d, room-len(goal))
 	}
 	return boundedGoal(cfg, goal+instructions+hints+tail)
 }
@@ -338,6 +341,53 @@ func singleFileExample(goal, paths string, free int) string {
 	}
 	example := strings.Replace(finalInstructions, placeholder, `{"checked":`+paths+",", 1)
 	return prefix + example + rest
+}
+
+// Give the final reviewer a compact list of verifiable HEAD lines.
+// Line ranges alone include blanks and may extend beyond this section.
+// Derive every entry from the same Git quotes that assembly will require.
+// If the complete hint won't fit, leave the diff and retry budget intact.
+func findingLines(d changes.Diff, room int) string {
+	const intro = "\nEligible finding lines on HEAD by path (inclusive ranges). Use the exact causal line. Check that every matching proposal names that same line. If a real failure has no eligible location, leave that path unchecked.\n"
+	limit := min(1536, room) - len(intro) - 1
+	if d.Truncated || d.Partial || limit <= 0 {
+		return ""
+	}
+	targets := make(map[string][][2]int)
+	remaining := 8192
+	for _, f := range d.Files {
+		if !validCitePath(f.Path) {
+			return ""
+		}
+		var runs [][2]int
+		for _, span := range f.Lines {
+			if span[0] < 1 || span[1] < span[0] || span[1] >= 1<<30 || span[1]-span[0] >= remaining {
+				return ""
+			}
+			remaining -= span[1] - span[0] + 1
+			for n := span[0]; n <= span[1]; n++ {
+				if _, ok := findingQuote(d, f.Path, n); !ok {
+					continue
+				}
+				if last := len(runs) - 1; last >= 0 && runs[last][1]+1 == n {
+					runs[last][1] = n
+				} else {
+					runs = append(runs, [2]int{n, n})
+				}
+			}
+		}
+		if len(runs) > 0 {
+			targets[f.Path] = runs
+		}
+	}
+	if len(targets) == 0 {
+		return ""
+	}
+	data, err := json.Marshal(targets)
+	if err != nil || len(data) > limit {
+		return ""
+	}
+	return intro + string(data) + "\n"
 }
 
 // A -N row uses base coordinates. Surviving anchors look like ordinary

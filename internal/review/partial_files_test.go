@@ -33,7 +33,7 @@ func TestKeepVerifiedFilesAndOnlyRetryGaps(t *testing.T) {
 		want                int
 	}{
 		{"lead misses one", "lead", "missing", 2},
-		{"bad line", "line", "missing", 2},
+		{"bad line", "outside_edit", "missing", 2},
 		{"one reader", "readers", "missing", 2},
 		{"unusable retry", "lead", "malformed", 2},
 		{"recovered", "lead", "success", 3},
@@ -84,7 +84,7 @@ func TestKeepVerifiedFilesAndOnlyRetryGaps(t *testing.T) {
 					if tc.reason == "lead" && calls == 2 || tc.reason == "readers" && calls == 1 && i > 0 {
 						answers[i] = fileBallot(kept, issue)
 					}
-					if tc.reason == "line" && calls == 2 {
+					if tc.reason == "outside_edit" && calls == 2 {
 						answers[i] = fileBallot(all, issue, bad)
 					}
 				}
@@ -128,6 +128,42 @@ func TestKeepVerifiedFilesAndOnlyRetryGaps(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRejectedCitationsExplainTheLineWithoutKeepingIt(t *testing.T) {
+	t.Parallel()
+	const name = "note.md"
+	atLimit := strings.Repeat("é", 1024)
+	d, _, _, _ := changeHistory(t, map[string]string{
+		name: "edited\n  \n\n" + atLimit + "\n" + atLimit + "!\n",
+	})
+	for line, want := range map[int]string{
+		0: "outside_edit", 1: "", 2: "blank_quote", 3: "blank_quote",
+		4: "", 5: "long_quote", 6: "outside_edit",
+	} {
+		q, reason := checkCitation(d, name, line)
+		got, ok := findingQuote(d, name, line)
+		if reason != want || ok != (want == "") || got != q || ok != (q != "") {
+			t.Errorf("line %d got %q, usable %v", line, reason, ok)
+		}
+	}
+	// A file with normal length rows can be credited separately. Bad
+	// coordinates cannot become a finding or mark the whole file reviewed.
+	d, _, base, head := changeHistory(t, map[string]string{name: "edited\n \nmore\n"})
+	cfg := Config{Depth: "deep", Team: 3}
+	paths := []string{name}
+	for n, reason := range map[int]string{2: "blank_quote", 10: "outside_edit"} {
+		f := observation{Path: name, Line: n, Severity: "medium", Category: "correctness",
+			Title: "Failed example", Claim: "The example returns the wrong value.", Fix: "Correct the example."}
+		reviewers := map[string]string{"main": fileBallot(paths, f)}
+		for _, id := range []string{"a", "b", "c"} {
+			reviewers[id] = fileBallot(paths)
+		}
+		r, err := assemble(cfg, base, head, d, reviewers)
+		if err != nil || r == nil || r.Phase != "partial" || len(r.Findings) != 0 || r.gaps[name] != reason {
+			t.Fatal("lost the citation failure", n, err)
+		}
 	}
 }
 

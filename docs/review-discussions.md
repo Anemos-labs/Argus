@@ -32,6 +32,18 @@ counts. Use the command under **Find the edit locally** or **Find tests
 to run** to see a [local suggestion](local-tests.md#what-to-test).
 The review can have different file exclusions from your local check.
 
+When there’s no specific compatibility check, a complete review can
+highlight test files outside the PR. For example, changing a price
+calculation and updating its unit test might leave an existing checkout
+test expecting the old total.
+
+> [!TIP]
+> **Run the unchanged tests too**
+>
+> 1 unchanged test file → 1 edited file
+>
+> Tests in this PR also link to the same file. Run both sets and compare what they expect.
+
 **Find tests to run** gives you a command for the exact commits. It
 suggests up to eight [tests to try first](local-tests.md) and shows which
 edits they reach. For the full list or an older CLI, replace `--tests=first`
@@ -42,8 +54,10 @@ and a clone with the branch history. Neither runs tests or uploads code.
 
 The test counts describe a sample of links from test files to verified
 edits. Every intermediate file must have a verified edit or have supplied
-a current excerpt. The local command can find additional links. A missing
-suggestion doesn't mean there are no relevant tests.
+a current excerpt. Two tests can point to the same file and exercise
+different branches. Argus counts the file once. The local command can
+find additional links. A missing suggestion doesn't mean there are no
+relevant tests.
 
 On an ordinary private review, **Where to test** can show a path like
 `checkout.test.ts` → `cart.ts` → `price.ts`. Start with the checkout test

@@ -354,8 +354,61 @@ func TestSavedTestActionUsesOnlyCountsAndValidatedCommits(t *testing.T) {
 		}
 	}
 	f.Base, f.Head = "invalid", strings.Repeat("0", 40)
-	if f.section(f.Base, f.Head, 13, 1024, true) != "" {
+	if f.section(f.Base, f.Head, 13, 1024, true, false) != "" {
 		t.Fatal("unsafe command")
+	}
+}
+
+func TestTestSuggestionsPrioritizeSpecificChangesAndLocalCommand(t *testing.T) {
+	t.Parallel()
+	o := savedReportExample()
+	o.Status = "completed"
+	o.Coverage = &ReviewCoverage{Verified: 3, Paths: 3}
+	f := TestFocus{Base: o.Base, Head: o.Head, Tests: 2, Outside: 1, Edits: 1, OutsideEdits: 1, SharedEdits: 1}
+	o.TestFocus = &f
+	full := o.testSection(1024)
+	if !strings.Contains(full, "1 unchanged test file → 1 edited file") ||
+		!strings.Contains(full, "also link to the same file") {
+		t.Fatal("missing one shared edit", full)
+	}
+	for room := 0; room <= len(full); room++ {
+		body := o.testSection(room)
+		if len(body) > room || body != "" && (!strings.Contains(body, "--tests=first") ||
+			strings.Contains(body, "[!TIP]") && body != full) {
+			t.Fatal("partial action or lost command", room, body)
+		}
+	}
+	o.SuggestedCheck = &SuggestedCheck{Base: f.Base, Head: f.Head, Kind: codemap.GoParameters, Before: 2, After: 3}
+	if body := o.testSection(2048); strings.Count(body, "[!TIP]") != 1 ||
+		!strings.Contains(body, "**What to test**") || !strings.Contains(body, "1 test file is outside this PR") {
+		t.Fatal("duplicated or lost the more specific suggestion", body)
+	}
+	o.SuggestedCheck = nil
+	f.SharedEdits, f.Tests = 0, 1
+	if body := o.testSection(2048); !strings.Contains(body, "**Check existing behavior**") ||
+		strings.Contains(body, "Tests in this PR") {
+		t.Fatal("claimed overlap without a changed test", body)
+	}
+	o.Status = "partial"
+	if body := o.testSection(2048); strings.Contains(body, "[!TIP]") || !strings.Contains(body, "--tests=first") {
+		t.Fatal("promoted a partial review", body)
+	}
+}
+
+func TestTestFocusRejectsImpossibleRoutes(t *testing.T) {
+	t.Parallel()
+	o := savedReportExample()
+	for _, c := range [][5]int{
+		// total tests, unchanged tests, edits, edits with unchanged tests, shared
+		{1, 1, 1, -1, 0}, {2, 1, 1, 1, -1}, {2, 0, 2, 1, 0},
+		{2, 2, 2, 1, 0}, {2, 1, 2, 1, 2}, {2, 1, 1, 2, 1},
+		{2, 2, 2, 2, 1}, {2, 1, 2, 2, 0}, {2, 1, 1, 0, 1},
+		{2, 1, codemap.MaxTestRoutes, 1, 1},
+	} {
+		f := TestFocus{Base: o.Base, Head: o.Head, Tests: c[0], Outside: c[1], Edits: c[2], OutsideEdits: c[3], SharedEdits: c[4]}
+		if f.valid(o.Base, o.Head, 100) {
+			t.Error("accepted impossible counts", c)
+		}
 	}
 }
 

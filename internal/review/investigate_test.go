@@ -66,6 +66,8 @@ func TestExplicitRetractionsCannotNominateOrConfirm(t *testing.T) {
 		"Retracted as not a bug.", "This proposal is incorrect.", "This claim is incorrect.",
 		"This finding is incorrect!", "No defect.", "No defect at this line.", "No regression demonstrated.",
 		"No mismatch. Rejecting this proposal.", "I reject this proposal!", "Rejecting this finding.", "I reject this finding.",
+		"Rejecting this observation — no data is lost.", "I reject this observation.", "Rejecting this finding - the input is validated.",
+		"Retracting this finding after careful tracing.", "I withdraw this finding after further review.",
 		"No regression.", "Withdrawing this finding.", "Retracting this finding.", "I retract this proposal.",
 	} {
 		if !withdrawn(observation{Claim: f.Claim + " " + s}) {
@@ -76,6 +78,8 @@ func TestExplicitRetractionsCannotNominateOrConfirm(t *testing.T) {
 		"This proposal is incorrect for deleted users.", "This proposal is incorrect. The true trigger is a retry.",
 		"This proposal is incorrect if the queue drains first.", "The status is 'No regression'.",
 		"Rejecting this proposal breaks retries.", "The message says 'I reject this proposal'.", "I reject this finding. Retrying still fails.",
+		"Rejecting this observation — on base, but now data is lost.", "Rejecting this observation causes a crash after review.",
+		"I withdraw this finding after the patch is applied.", "The message reads 'Rejecting this observation — this is valid'.",
 		"No regression on the default path.", "The output reads: This proposal is incorrect.",
 	} {
 		if withdrawn(observation{Claim: f.Claim + " " + s}) {

@@ -582,12 +582,13 @@ func Walkthrough(repo string, number int, r *Report, state string) string {
 		}
 		if r.brief.head == r.Commit && (complete(r) || r.brief.localGaps) {
 			room -= len(plan)
+			var hint string
 			if complete(r) {
-				hint := r.brief.suggestion(repo, r.Base, r.Commit, c.Files, room)
+				hint = r.brief.suggestion(repo, r.Base, r.Commit, c.Files, room)
 				b.WriteString(hint)
 				room -= len(hint)
 			}
-			b.WriteString(r.brief.tests.section(r.Base, r.Commit, c.Files, room, r.brief.localGaps))
+			b.WriteString(r.brief.tests.section(r.Base, r.Commit, c.Files, room, r.brief.localGaps, complete(r) && hint == ""))
 		}
 		b.WriteString(plan)
 	}

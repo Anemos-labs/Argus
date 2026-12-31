@@ -96,7 +96,10 @@ const gapReasons = new Map([
   ['readers','Too few independent reviewers checked this file'],
   ['wrong_path','The final reviewer named a different file. A new review can try again.'],
   ['lead','The final reviewer didn’t confirm this file'],
-  ['line','Argus couldn’t verify a cited line']
+  ['line','Argus couldn’t verify a cited line'],
+  ['outside_edit','Argus read the change, but a reviewer cited a line outside the reviewed edits.'],
+  ['blank_quote','Argus read the change, but a reviewer cited a blank line.'],
+  ['long_quote','Argus read the change, but a reviewer cited a line too long to quote.']
 ]);
 
 export const reviewTimedOut=run=>run?.status==='partial' && run.coverage?.stop==='Argus reached the review time limit.';

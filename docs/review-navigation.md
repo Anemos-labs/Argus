@@ -65,6 +65,38 @@ The second build also changed how Argus recognizes an explicit withdrawal.
 Neither run used the new path example. We saw no bug detection gain
 in this pair.
 
+### What if the path is right but the line is wrong?
+
+A reviewer might cite the old version of a line or the blank line
+beside an edit. Argus can read the file and still reject the citation.
+We tried giving the final reviewer a short [guide to valid lines](evidence.md).
+We kept the source and reader answers fixed within each PR, alternated
+the two final checks and used the same verification rules.
+
+| ReviewBench sample | Without guide | With guide |
+| --- | ---: | ---: |
+| Held out · valid final checks | 23 / 26 | 24 / 26 |
+| Held out · confirmed reference matches | 6 / 77 | 5 / 77 |
+| Context · valid final checks | 30 / 32 | 32 / 32 |
+| Context · confirmed reference matches | 1 / 75 | 2 / 75 |
+
+**Fewer unusable answers. No clear improvement in bug detection.**
+We counted five invalid citations without the guide and one with it.
+The two settings produced 11 confirmed findings each. Seven findings
+matched a reference without the guide and six did with it. One of
+the six described two problems, stale announcements and updates after a
+component was removed. That counted as one finding and two reference
+matches. Other findings need further assessment.
+
+This comparison used Qwen in deep repository mode, diagnostic build
+`c5586f458084` and worker `a96230524720`. A check covers one group of
+edits. We counted the first final answers before any retry. The guide
+fit in 56 of the 58 checks. We kept both remaining pairs in the counts.
+One assistant [matched the claims](reviewbench.md#match-issues-then-score)
+with the setting and confirmation count hidden. We’ve used these
+projects before. A single paired run on each PR can't predict the
+result on another project.
+
 ## Repeat the check
 
 Use [uv](https://docs.astral.sh/uv/) with Python 3.12 and binary wheels. The parser
