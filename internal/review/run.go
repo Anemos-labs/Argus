@@ -486,7 +486,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 		if diff.InventoryComplete && len(diff.Files) == 0 {
 			return finish("skipped", "These revisions have no changed paths.")
 		}
-		return finish("partial", "Git returned incomplete change evidence. Check for unsupported paths, symlinks or oversized source. No model work started.")
+		return finish("partial", "Git could not list every changed path. No AI review started.")
 	}
 	run := *rn
 	run.Cfg.reviewLinks = reviewGraph

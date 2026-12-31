@@ -16,6 +16,9 @@ func TestReviewOmissionsStayLocal(t *testing.T) {
 	d := passFixture(82, 8)
 	d.Pieces = d.Pieces[:79]
 	d.BinaryFiles, d.Partial = 3, true
+	for i := 79; i < len(d.Files); i++ {
+		d.Files[i].Omission = "binary"
+	}
 	for i := range d.Pieces {
 		d.Pieces[i].Context = "token = synthetic-private-marker"
 	}
@@ -59,6 +62,7 @@ func TestReviewOmissionsSeparateFixturesFromBinaries(t *testing.T) {
 	d := passFixture(2, 16)
 	d.Pieces = d.Pieces[:1]
 	d.BinaryFiles, d.Partial = 1, true
+	d.Files[1].Omission = "binary"
 	rn := Runner{Cfg: Config{FileOnly: true, FixturePaths: []string{"src/**"}}}
 	job := webhook.Job{Reason: "manual", Approval: &webhook.Approval{Restricted: true}}
 	out := Outcome{Restricted: true}

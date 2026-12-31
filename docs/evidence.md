@@ -38,7 +38,28 @@ These links are static hints. Dynamic dispatch, missing imports and partial maps
 
 ### Large changes
 
-Argus inventories the full revision once before starting the model. It evaluates project rules and dependency categories across that inventory, including late paths. Git object, path, byte, line and process limits still protect the service. An unreadable inventory cannot authorize review. There is no fixed changed-file count limit.
+Argus lists the changed paths once and checks project rules and dependency
+categories against that list. There is no fixed file count limit. If Git
+cannot supply the list or Argus cannot safely represent a path, no AI
+review starts. A file that exceeds a content limit still counts for rules.
+It cannot prove that a required companion change was made.
+
+With the full list available, Argus reviews each file it can read and
+screen in full. For example, a 3 MiB generated file no longer prevents
+review of an adjacent one-line fix. Argus marks the larger file as
+unverified. It also leaves that file out of optional source excerpts.
+
+- Each Git blob can be at most 2 MiB. The reader reserves the old and new
+  versions together. When their combined size across paths exceeds 16 MiB,
+  smaller pairs fit first. Copies count separately.
+- The next limit is 400,000 lines across the selected text pairs. Shorter
+  pairs fit first. Ties at either limit follow Git order.
+- An unsupported object, such as a symbolic link, has no review assignment.
+  Argus never follows the link. An oversized Git diff also skips that file.
+  Git errors and an unreadable file list still stop the review.
+
+These limits apply before pass planning. The order of eligible files in
+the diff stays the same. Each worker gets only complete, screened changes.
 
 The service groups numbered changes by evidence size. Larger files can span passes at complete line boundaries. A restricted reviewer receives only the screened text for its pass, with anchors confined to those lines. Every section must pass before a path counts as verified. Binary content, unsupported encodings, an unsplittable line, hidden line endings or a mandatory text filter match leave the affected file unverified. The review remains partial even if every eligible pass succeeds. Argus saves confirmed observations from verified sections after checking the revision and policy. [One missed file](review-trust.md#if-argus-misses-a-file) can leave the other files in its group fully verified. An authorized [GitHub report](review-trust.md#github-reports-for-restricted-reviews) can share those results when at least one path was verified. It labels partial coverage explicitly. On ordinary PRs Argus also updates the walkthrough and posts supported findings from verified sections. A gap by itself leaves a [neutral merge check](review-trust.md#reading-the-result).
 

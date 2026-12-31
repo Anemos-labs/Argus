@@ -1031,7 +1031,7 @@ test('test order distinguishes edits outside the map from old routes and support
   await open('check');
   assert.equal(await page.locator('#test-plan').isVisible(),false);
   await group.selectOption('unlinked');
-  await details.getByText('Outside the code map. Check this path manually.').waitFor();
+  await details.getByText('This file is outside the code map, so Argus cannot trace its tests.').waitFor();
   const fix={format:'argus-plan-v1',repo:'team/demo',number:3,head:git('rev-parse','HEAD'),
     findings:['price.ts','cart.ts'].map(path=>({path,line:1,severity:'medium'}))};
   write('follow.json',JSON.stringify(fix));
@@ -1182,4 +1182,24 @@ test('offline checks show lost test links outside the diff without mixing old an
   const text=readFileSync(await (await download).path(),'utf8');
   assert.match(text,/\[x\] sale\.ts\n +A static test link disappeared/);
   assert.doesNotMatch(text,/cart\.test\.ts|price\.ts|export const/);
+});
+
+test('offline report keeps the usable review estimate beside an oversized file',async t=>{
+  const {page,git,open,write,group,details}=await reportFixture(t);
+  write('archive.md','x'.repeat(2097153));
+  git('add','archive.md');
+  await open('check','--staged');
+  await page.getByText('No files could be prepared for AI review.',{exact:true}).waitFor();
+  assert.equal(await page.getByText(/Estimated review size/).count(),0);
+  write('price.ts','export const price = 6;\n');
+  git('add','price.ts');
+  await open('check','--staged');
+  await page.getByText('Argus can review 1 of 2 changed files.',{exact:true}).waitFor();
+  await page.getByText('What Argus checked',{exact:true}).click();
+  await page.getByText(/Estimated review size · 1 parallel pass or 1 standard pass/).waitFor();
+  await group.selectOption('gaps');
+  await details.getByText(/exceeded the byte limit/).waitFor();
+  assert.doesNotMatch(await details.innerText(),/No nearby static test|Run the tests to check|manually/);
+  await page.setViewportSize({width:320,height:680});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 });

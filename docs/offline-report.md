@@ -203,8 +203,10 @@ project settings, a different target branch or retries. See
 
 - **Review gaps** point to binary files, unsupported types, size limits
   and changes withheld by the review filter. If you see a line number, inspect
-  that line locally before sharing anything. An incomplete inventory stops
-  a live review before model work. Some invalid paths cannot be displayed.
+  that line locally before sharing anything. The report shows how many
+  changed files Argus can review. A [file over a limit](evidence.md#large-changes)
+  leaves the other files eligible. An unreadable file list stops a live
+  review. Some invalid paths cannot be displayed.
 - **Review estimate** uses the [PR pass planner](evidence.md).
   Parallel passes account for the file list in the model response budget.
   The standard count uses the shared change size limit. Project exclusions,

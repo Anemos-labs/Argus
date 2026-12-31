@@ -91,7 +91,7 @@ func TestGitHubReportBodyPartialCoverage(t *testing.T) {
 		if err != nil || strings.Contains(body, "private") || strings.Contains(body, "27 of 28") {
 			t.Fatalf("unexpected coverage %v", err)
 		}
-		for _, want := range []string{"3 unverified paths", "19 of 24 passes verified", "1 deletion retry", "3 below the verification threshold", "Binary or non-UTF-8 files requiring manual inspection · **1**", "Changes excluded from full review · **2**"} {
+		for _, want := range []string{"3 unverified paths", "19 of 24 passes verified", "1 deletion retry", "3 below the verification threshold", "Binary or non-UTF-8 files skipped · **1**", "Changes excluded from full review · **2**"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("missing %q", want)
 			}

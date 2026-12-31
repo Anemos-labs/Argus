@@ -887,3 +887,34 @@ test('the sample follow-up shows a lost test path without requesting or publishi
   await page.locator('.lost-tests').waitFor({state:'detached'});
   assert.deepEqual(calls,[]);
 });
+
+test('large or unsupported files explain the skipped part next to the outcome with links at the right commit',async t=>{
+  const state=fixture();
+  const fork='e'.repeat(40);
+  const omissions=[
+    {path:'removed/older.ts',reason:'size',source:fork},
+    {path:'src/new file.ts',reason:'lines'},
+    {path:'assets/shortcut',reason:'unsupported'}
+  ];
+  const coverage={paths:4,verified:1,started:1,planned:1,completed:1,overLimit:2,unsupported:1,excluded:3,omissions};
+  const run=previousReview(state,{status:'partial',coverage,gateConclusion:'neutral',findings:[]});
+  state.runs=[run,{...run,id:'diff',number:33,coverage:{...coverage,paths:2,overLimit:1,unsupported:0,excluded:1,
+    omissions:[{path:'generated.ts',reason:'diff'}]}}];
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/previous');
+  const result=page.getByRole('region',{name:'Review outcome'});
+  const list=result.getByRole('list',{name:'Paths without verified coverage'});
+  await list.waitFor();
+  assert.deepEqual(await list.locator('span').allTextContents(),[
+    'File or PR exceeded the byte limit','Change exceeded the line limit','Unsupported file type, such as a symbolic link']);
+  assert.equal(await list.getByTitle('Open file before deletion').getAttribute('href'),
+    'https://github.com/Lyra/merchant/blob/'+fork+'/removed/older.ts');
+  assert.equal(await list.getByTitle('Open file in the reviewed revision').getAttribute('href'),
+    'https://github.com/Lyra/merchant/blob/'+run.head+'/src/new%20file.ts');
+  assert.equal(await list.getByRole('link').count(),2);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await navigate(page,'reviews/diff');
+  await list.getByText('Git diff exceeded the review limit').waitFor();
+  assert.deepEqual(posts(calls),[]);
+});

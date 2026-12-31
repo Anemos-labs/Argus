@@ -62,6 +62,14 @@ type Diff struct {
 	Context           string
 	quotes            map[string]map[int]string
 	omittedGitlink    bool
+	listedForReview   bool
+}
+
+// CanPlanReview allows independently complete files to be assigned when
+// Git listed every path. Only the per-file reader can establish this for
+// an incomplete diff. It never authorizes using partial aggregate text.
+func (d Diff) CanPlanReview() bool {
+	return d.InventoryComplete || d.listedForReview
 }
 
 // Gitlinks returns the changed submodule paths. One empty entry means that
@@ -155,12 +163,12 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 	if err != nil {
 		return Diff{}, err
 	}
-	blobs, err := g.blobs(edits)
+	inputs, err := g.fileInputs(edits)
 	if err != nil {
 		return Diff{}, err
 	}
 	d := Diff{Partial: skipped.partial, InventoryComplete: !skipped.partial,
-		omittedGitlink: skipped.gitlink, quotes: make(map[string]map[int]string)}
+		listedForReview: pieces && !skipped.partial, omittedGitlink: skipped.gitlink, quotes: make(map[string]map[int]string)}
 	// Render each file once. The aggregate can later share its byte budget
 	// across excerpts without shortening the independently bounded originals.
 	all := prompt{truncated: skipped.partial}
@@ -183,8 +191,7 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 		}
 		d.Pieces = append(d.Pieces, part)
 	}
-	linesLeft, bytesLeft := maxLines, maxTotal
-	for _, c := range edits {
+	for i, c := range edits {
 		if err := ctx.Err(); err != nil {
 			return Diff{}, err
 		}
@@ -200,41 +207,29 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 			p.gitlink(c)
 			c = c.source()
 		}
-		if !c.regular() {
-			f.Omission = "unsupported"
-			d.InventoryComplete = false
-			emit(*f, &p, "[unsupported file type]\n")
+		input := inputs[i]
+		if input.omission != "" {
+			f.Omission = input.omission
+			if input.omission == "binary" {
+				d.BinaryFiles++
+			} else {
+				d.InventoryComplete = false
+			}
+			switch input.omission {
+			case "unsupported":
+				emit(*f, &p, "[unsupported file type]\n")
+			case "size":
+				emit(*f, &p, "[source exceeds byte limit]\n")
+			default:
+				emit(*f, &p, "[binary, invalid text or over limit]\n")
+			}
 			continue
 		}
 		if c.old == c.new {
 			emit(*f, &p, "")
 			continue
 		}
-		a, aok := blobs[c.old]
-		b, bok := blobs[c.new]
-		// Account per path as well as per Git object. A large blob may be
-		// copied into hundreds of paths without increasing the batch size.
-		if !aok || !bok || len(a)+len(b) > bytesLeft {
-			f.Omission = "size"
-			d.InventoryComplete = false
-			emit(*f, &p, "[source exceeds byte limit]\n")
-			continue
-		}
-		bytesLeft -= len(a) + len(b)
-		if !text(a) || !text(b) {
-			f.Omission = "binary"
-			d.BinaryFiles++
-			emit(*f, &p, "[binary, invalid text or over limit]\n")
-			continue
-		}
-		needed := lineCount(a) + lineCount(b)
-		if needed > linesLeft {
-			f.Omission = "lines"
-			d.InventoryComplete = false
-			emit(*f, &p, "[binary, invalid text or over limit]\n")
-			continue
-		}
-		linesLeft -= needed
+		a, b := input.old, input.current
 		oldLines, newLines := split(a), split(b)
 		hunks, err := g.hunks(c, oldLines, newLines)
 		if errors.Is(err, errLarge) {

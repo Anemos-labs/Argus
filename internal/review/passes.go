@@ -43,6 +43,8 @@ type ReviewCoverage struct {
 	Verified        int              `json:"verified"`
 	Binary          int              `json:"binary"`
 	Excluded        int              `json:"excluded"`
+	OverLimit       int              `json:"overLimit,omitempty"`
+	Unsupported     int              `json:"unsupported,omitempty"`
 	ContextTrimmed  int              `json:"contextTrimmed,omitempty"`
 	Planned         int              `json:"planned"`
 	Started         int              `json:"started"`
@@ -62,24 +64,44 @@ func (c *ReviewCoverage) omit(path, reason string) {
 	c.Omissions = append(c.Omissions, o)
 }
 
-// ReadReview emits one piece per text file, in inventory order. Attribute
-// the difference only when the original inventory reconciles exactly.
-func (c *ReviewCoverage) recordBinaries(d changes.Diff) {
-	if !d.InventoryComplete || d.BinaryFiles <= 0 || len(d.Files)-len(d.Pieces) != d.BinaryFiles {
+// Record the reader's explicit reasons, independent of pass grouping or
+// fixture exclusions. Counts cover all paths even if names are withheld.
+func (c *ReviewCoverage) recordInputs(d changes.Diff) {
+	if !d.CanPlanReview() {
 		return
 	}
-	pieces := d.Pieces
-	var missing []string
-	for _, file := range d.Files {
-		if len(pieces) > 0 && len(pieces[0].Files) == 1 && pieces[0].Files[0].Path == file.Path {
-			pieces = pieces[1:]
-		} else {
-			missing = append(missing, file.Path)
+	for _, f := range d.Files {
+		switch f.Omission {
+		case "binary":
+			// Already counted by the reader.
+		case "size", "lines", "diff":
+			c.OverLimit++
+			c.Excluded++
+		case "unsupported":
+			c.Unsupported++
+			c.Excluded++
+		default:
+			continue
+		}
+		c.omit(f.Path, f.Omission)
+	}
+}
+
+// Deleted files only exist at the actual fork point, not necessarily the
+// current tip of the target branch. Never link an unsupported object.
+func (c *ReviewCoverage) locateRemoved(d changes.Diff, base string) {
+	if len(c.Omissions) == 0 || !objectID.MatchString(base) || strings.Trim(base, "0") == "" {
+		return
+	}
+	removed := map[string]bool{}
+	for _, f := range d.Files {
+		if f.Deleted {
+			removed[f.Path] = true
 		}
 	}
-	if len(pieces) == 0 && len(missing) == d.BinaryFiles {
-		for _, path := range missing {
-			c.omit(path, "binary")
+	for i, o := range c.Omissions {
+		if removed[o.Path] && o.Reason != "unsupported" {
+			c.Omissions[i].Source = base
 		}
 	}
 }
@@ -179,9 +201,24 @@ func (c ReviewCoverage) result(r *Report, partial bool) *Report {
 	return r
 }
 
+// Only fixed descriptions and counts may leave the console. The same
+// limits apply whether one file or the combined change used the budget.
+func (c ReviewCoverage) inputNotice() string {
+	var parts []string
+	if c.OverLimit > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s exceeded a review limit.", c.OverLimit, plural(c.OverLimit, "file", "files")))
+	}
+	if c.Unsupported > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s had an unsupported type.", c.Unsupported, plural(c.Unsupported, "file", "files")))
+	}
+	return strings.Join(parts, " ")
+}
+
 func (c ReviewCoverage) description() string {
 	msg := fmt.Sprintf("Verified %d of %d changed paths in %d of %d passes.", c.Verified, c.Paths, c.Started, c.Planned)
-	if c.PartialPasses > 0 {
+	if c.Planned == 0 && c.Paths > 0 {
+		msg = "No files could be sent for review."
+	} else if c.PartialPasses > 0 {
 		msg = fmt.Sprintf("Verified %d of %d changed paths. %s.", c.Verified, c.Paths, c.retainedDescription())
 	} else if c.Completed > 0 || c.Parallel && c.Ballots != nil {
 		msg = fmt.Sprintf("Verified %d of %d changed paths. %d of %d passes verified.", c.Verified, c.Paths, c.Completed, c.Planned-c.Repacked)
@@ -197,10 +234,13 @@ func (c ReviewCoverage) description() string {
 		msg += " " + c.Stop
 	}
 	if c.Binary > 0 {
-		msg += fmt.Sprintf(" %d binary or non-UTF-8 %s manual inspection.", c.Binary, plural(c.Binary, "file needs", "files need"))
+		msg += fmt.Sprintf(" Skipped %d binary or non-UTF-8 %s.", c.Binary, plural(c.Binary, "file", "files"))
 	}
-	if c.Excluded > 0 {
-		msg += fmt.Sprintf(" %d %s could not be supplied safely in full.", c.Excluded, plural(c.Excluded, "change", "changes"))
+	if why := c.inputNotice(); why != "" {
+		msg += " " + why
+	}
+	if other := c.Excluded - c.OverLimit - c.Unsupported; other > 0 {
+		msg += fmt.Sprintf(" %d %s could not be supplied safely in full.", other, plural(other, "change", "changes"))
 	}
 	if c.Completed > 0 && c.Completed == c.Planned-c.Repacked && c.Verified < c.Paths && c.Stop == "" {
 		return msg + " All passes finished with partial file coverage. Findings stay local."
@@ -277,7 +317,7 @@ func planPasses(diff changes.Diff, pathBudget int, links ...codemap.Link) ([]cha
 
 func planWithin(diff changes.Diff, pathBudget, passLimit int, links []codemap.Link) ([]changes.Diff, ReviewCoverage) {
 	c := ReviewCoverage{Paths: len(diff.Files), Binary: diff.BinaryFiles}
-	c.recordBinaries(diff)
+	c.recordInputs(diff)
 	groups := [3][]changes.Diff{}
 	for _, piece := range diff.Pieces {
 		parts, reason, line := screenPieces(piece)
@@ -333,10 +373,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 		}
 	}
 	passes, c := planWithin(scoped, pathBudget, limit, out.Map.EditLinks())
-	if fixtures > 0 {
-		// Scoping removes text pieces but retains the complete inventory.
-		c.recordBinaries(diff)
-	}
+	c.locateRemoved(diff, base)
 	c.Fixtures = fixtures
 	c.Paths -= fixtures
 	c.publish(out)

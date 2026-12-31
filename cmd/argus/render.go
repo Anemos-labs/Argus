@@ -121,18 +121,35 @@ func describe(o review.ReviewOmission) string {
 	case "withheld":
 		return "Withheld by the privacy filter. Inspect the change before sharing it."
 	case "binary":
-		return "Binary or invalid text. Inspect it manually."
+		return "Binary or invalid text. Argus skips the contents."
 	case "size":
-		return "Source exceeds the review byte limit. Split this change."
+		return "The file or combined change exceeded the byte limit."
 	case "lines":
-		return "The review line limit was reached. Split this change."
+		return "The change exceeded the review line limit."
 	case "unsupported":
 		return "Unsupported file type. Check for a symbolic link."
 	case "diff":
 		return "The Git diff exceeded the review limit."
 	default:
-		return "The complete change did not fit. Review it manually."
+		return "Argus could not include the full change."
 	}
+}
+
+func gapSummary(c *review.ChangePreview) string {
+	if c == nil {
+		return ""
+	}
+	if c.FileListIncomplete {
+		return "Git could not list every changed path. A live review cannot start."
+	}
+	if c.Binary+c.Excluded == 0 && c.InventoryComplete {
+		return ""
+	}
+	available := c.Paths - c.Binary - c.Excluded
+	if available <= 0 || c.ParallelPasses == 0 {
+		return "No files could be prepared for AI review."
+	}
+	return fmt.Sprintf("Argus can review %d of %d changed files.", available, c.Paths)
 }
 
 func preview(b *strings.Builder, r localcheck.Report) {
@@ -140,11 +157,9 @@ func preview(b *strings.Builder, r localcheck.Report) {
 	if c == nil {
 		return
 	}
-	if !c.InventoryComplete || c.Excluded+c.Binary > 0 {
+	if summary := gapSummary(c); summary != "" {
 		b.WriteString("\nReview gaps\n")
-		if !c.InventoryComplete {
-			b.WriteString("  Git inventory incomplete. Model work would stop before the first pass.\n")
-		}
+		fmt.Fprintf(b, "  %s\n", summary)
 		for _, o := range c.Omissions[:min(rows, len(c.Omissions))] {
 			at := o.Path
 			if o.Line > 0 {
@@ -160,7 +175,7 @@ func preview(b *strings.Builder, r localcheck.Report) {
 			fmt.Fprintf(b, "  %s  ·  %s\n", item.Path, item.Name)
 		}
 	}
-	if c.InventoryComplete && r.FollowUp == nil {
+	if c.ParallelPasses > 0 && r.FollowUp == nil {
 		fmt.Fprintf(b, "\nReview estimate  ·  Parallel passes %d  ·  Standard passes %d\n", c.ParallelPasses, c.StandardPasses)
 		if c.Trimmed > 0 {
 			fmt.Fprintf(b, "  Reduced surrounding text for %s.\n", count(c.Trimmed, "file"))

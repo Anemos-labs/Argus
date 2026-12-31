@@ -44,7 +44,7 @@ func admitted(j webhook.Job, pr *github.PullRequest, repo *github.Repository, fi
 
 // Describe dependency and build changes from the complete path list.
 // Only actual edited text can satisfy a companion rule. A missing
-// inventory stops model work without claiming a clean review.
+// path list stops the review. A missing file body only excludes that file.
 func (rn *Runner) checkRequirements(ctx context.Context, src, base string, out *Outcome, diff changes.Diff) bool {
 	var paths, evidence []string
 	for _, f := range diff.Files {
@@ -70,7 +70,7 @@ func (rn *Runner) checkRequirements(ctx context.Context, src, base string, out *
 		}
 	}
 	out.PolicyFailures = policy.EvaluateWithEvidence(rn.Cfg.Rules, paths, evidence)
-	return diff.InventoryComplete && len(paths) > 0
+	return diff.CanPlanReview() && len(paths) > 0
 }
 
 // Derive both results from the same immutable blob pairs. A zero-row version

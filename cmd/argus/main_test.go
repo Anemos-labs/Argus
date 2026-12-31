@@ -434,3 +434,42 @@ func TestReviewGroupsDistinguishFilteredAndUnsampledPasses(t *testing.T) {
 		t.Fatal("invented sample", text.String())
 	}
 }
+
+func TestLocalReviewWithOneOversizedFile(t *testing.T) {
+	dir, git, write := cliRepo(t)
+	write("sum.ts", "export const value=1\n")
+	git("add", "--all")
+	git("commit", "-m", "Start")
+	write("archive.md", strings.Repeat("x", 2<<20+1))
+	write("sum.ts", "export const value=2\n")
+	git("add", "--all")
+	text := invoke(t, dir, 0, "check", "--staged")
+	for _, want := range []string{"Argus can review 1 of 2 changed files.", "archive.md", "exceeded the byte limit", "Parallel passes 1", "Standard passes 1"} {
+		if !strings.Contains(text, want) {
+			t.Fatal(want, text)
+		}
+	}
+	report := func() *review.ChangePreview {
+		t.Helper()
+		data := invoke(t, dir, 1, "check", "--json", "--staged", "--fail-on-gaps")
+		var r localcheck.Report
+		if json.Unmarshal([]byte(data), &r) != nil || r.Review == nil || !r.Gaps || strings.Contains(data, "export const") {
+			t.Fatal("expected a source-free report with gaps")
+		}
+		return r.Review
+	}
+	p := report()
+	if p.InventoryComplete || p.FileListIncomplete || p.Excluded != 1 || p.Binary != 0 || len(p.Omissions) != 1 ||
+		p.Omissions[0].Reason != "size" || p.ParallelPasses != 1 || p.Context == nil || len(p.Context.Passes) != 1 {
+		t.Fatal(p)
+	}
+	write("hidden\nname", "unlisted")
+	git("add", "--all")
+	blocked := report()
+	if !blocked.FileListIncomplete || blocked.ParallelPasses != 0 || blocked.Context != nil {
+		t.Fatal("incomplete list was reviewed")
+	}
+	if text := invoke(t, dir, 0, "check", "--staged"); !strings.Contains(text, "could not list every changed path") || strings.Contains(text, "hidden") {
+		t.Fatal("unexpected path or missing explanation")
+	}
+}

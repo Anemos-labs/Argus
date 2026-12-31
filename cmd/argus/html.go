@@ -68,9 +68,10 @@ func writeHTML(out io.Writer, r localcheck.Report) error {
 		Report         localcheck.Report `json:"report"`
 		Label          string            `json:"label"`
 		Reasons        map[string]string `json:"reasons"`
+		GapSummary     string            `json:"gapSummary,omitempty"`
 		PreviewReasons map[string]string `json:"previewReasons"`
 		Next           *nextStep         `json:"next,omitempty"`
-	}{r, label(r), omissions, previewReasons, emptyStep(r)})
+	}{r, label(r), omissions, gapSummary(r.Review), previewReasons, emptyStep(r)})
 	if err != nil {
 		return err
 	}
