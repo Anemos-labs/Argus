@@ -128,6 +128,10 @@ func describe(o review.ReviewOmission) string {
 		return "The file or combined change exceeded the byte limit."
 	case "lines":
 		return "The change exceeded the review line limit."
+	case "wide":
+		return "One required line is too long to review in full."
+	case "missing":
+		return "Git listed this file but could not return its contents. Fetch the revision and try again."
 	case "unsupported":
 		return "Unsupported file type. Check for a symbolic link."
 	case "diff":
@@ -256,6 +260,15 @@ func contextPreview(b *strings.Builder, c *review.ChangePreview) {
 		search = "No excerpt search for these passes"
 	}
 	fmt.Fprintf(b, "\nContext preview  ·  Parallel passes %d/%d  ·  %s\n", len(p.Passes), c.ParallelPasses, search)
+	if p.OnDemand > 0 {
+		fmt.Fprintf(b, "  Search includes %s available on demand from Git.\n", count(p.OnDemand, "file"))
+	}
+	if p.Oversized > 0 {
+		fmt.Fprintf(b, "  Related code search skipped %s over 8 MiB.\n", count(p.Oversized, "file"))
+	}
+	if p.MissingObjects > 0 {
+		fmt.Fprintf(b, "  Git could not supply %s for related code search.\n", count(p.MissingObjects, "file"))
+	}
 	if f := p.Files; f != nil {
 		if f.Outside() > 0 {
 			fmt.Fprintf(b, "  %s outside your edits  ·  Code %d  ·  Tests %d  ·  Docs and guides %d\n",

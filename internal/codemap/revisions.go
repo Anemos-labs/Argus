@@ -130,6 +130,9 @@ func (g git) revisionSnapshot(ctx context.Context, rev string, old *snapshot) (*
 	if err != nil {
 		return nil, err
 	}
+	if index.unavailable {
+		return nil, errObject
+	}
 	graph, err := resolve(ctx, index.files)
 	if err != nil {
 		return nil, err

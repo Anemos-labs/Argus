@@ -243,6 +243,10 @@ func blobIDs(changes []change, snapshots bool) []string {
 }
 
 func (g git) blobSizes(ids []string) (map[string]int, error) {
+	return g.inspectSizes(ids, false)
+}
+
+func (g git) inspectSizes(ids []string, allowMissing bool) (map[string]int, error) {
 	sizes := map[string]int{"": 0}
 	if len(ids) == 0 {
 		return sizes, nil
@@ -254,6 +258,9 @@ func (g git) blobSizes(ids []string) (map[string]int, error) {
 	for _, id := range ids {
 		row, rest, ok := bytes.Cut(info, []byte{'\n'})
 		info = rest
+		if allowMissing && ok && string(row) == id+" missing" {
+			continue
+		}
 		f := strings.Fields(string(row))
 		if !ok || len(f) != 3 || f[0] != id || f[1] != "blob" {
 			return nil, errGit
@@ -271,6 +278,10 @@ func (g git) blobSizes(ids []string) (map[string]int, error) {
 }
 
 func (g git) readBlobs(ids []string, sizes map[string]int, limit, budget int) (map[string][]byte, error) {
+	return g.inspectBlobs(ids, sizes, limit, budget, false)
+}
+
+func (g git) inspectBlobs(ids []string, sizes map[string]int, limit, budget int, allowMissing bool) (map[string][]byte, error) {
 	var total int
 	var selected []string
 	for _, id := range ids {
@@ -292,6 +303,10 @@ func (g git) readBlobs(ids []string, sizes map[string]int, limit, budget int) (m
 	for _, id := range selected {
 		n := sizes[id]
 		row, rest, ok := bytes.Cut(data, []byte{'\n'})
+		if allowMissing && ok && string(row) == id+" missing" {
+			data = rest
+			continue
+		}
 		if !ok || string(row) != fmt.Sprintf("%s blob %d", id, n) || len(rest) <= n || rest[n] != '\n' {
 			return nil, errGit
 		}

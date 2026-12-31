@@ -37,6 +37,10 @@ type location struct {
 	relatedTo      string
 }
 
+func (p location) line() int {
+	return p.f.before + bytes.Count(p.f.data[:p.offset], []byte{'\n'}) + 1
+}
+
 func lineOffset(data []byte, line int) int {
 	if line < 1 {
 		return -1
@@ -93,7 +97,7 @@ func (p location) window(budget int) (Span, []byte) {
 			}
 		}
 		text := data[start:end]
-		line := bytes.Count(data[:start], []byte{'\n'}) + 1
+		line := p.f.before + bytes.Count(data[:start], []byte{'\n'}) + 1
 		span := Span{Kind: p.kind, Path: p.f.name, Start: line, End: line + bytes.Count(bytes.TrimSuffix(text, []byte{'\n'}), []byte{'\n'}), Revision: p.revision}
 		if p.relatedTo != "" {
 			span.RelatedTo = p.relatedTo
@@ -103,7 +107,7 @@ func (p location) window(budget int) (Span, []byte) {
 			Span
 			Text    string `json:"text"`
 			Clipped bool   `json:"clipped,omitempty"`
-		}{span, string(text), start != 0 || end != len(data)}
+		}{span, string(text), start != 0 || end != len(data) || p.f.size > len(data)}
 		encoded, err := json.Marshal(row)
 		if err != nil {
 			break
@@ -143,7 +147,7 @@ func (b *selectionBuilder) add(p location, allowance int) bool {
 	if p.f == nil || p.offset < 0 || p.offset >= len(p.f.data) {
 		return false
 	}
-	line := bytes.Count(p.f.data[:p.offset], []byte{'\n'}) + 1
+	line := p.line()
 	if includes(b.prior, p.f.name, p.revision, line) || includes(b.spans, p.f.name, p.revision, line) {
 		return false
 	}

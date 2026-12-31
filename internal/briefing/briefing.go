@@ -65,6 +65,10 @@ type file struct {
 	id   string
 	size int
 	data []byte
+	// The search index can keep the screened identity and a compact
+	// negative filter instead of keeping an entire Git blob in memory.
+	pages  []uint64
+	before int // complete lines preceding a retained window
 }
 
 // Build reads only the chosen paths from a standalone service checkout.

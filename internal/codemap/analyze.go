@@ -151,6 +151,7 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 	}
 	report := Report{Base: req.Base, Head: req.Head, Languages: map[string]int{}, Paths: []string{}, Links: []Link{}}
 	warm := base != nil && base.Base == req.Base
+	cacheable := true
 	previous := base
 	if warm {
 		report.Reused = len(base.Files)
@@ -162,6 +163,14 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		index, err := g.index(ctx, t, base, progress)
 		if err != nil {
 			return Report{}, err
+		}
+		// A review can still use the other files. Don't persist a hole
+		// caused by a transient Git read or replace a saved scan with it.
+		if index.unavailable {
+			if !compare {
+				return Report{}, errObject
+			}
+			cacheable = false
 		}
 		base = &snapshot{
 			Version: cacheVersion, Scope: store.key, Base: req.Base,
@@ -196,7 +205,7 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 	if enrich {
 		base.Recent = g.recent(ctx, req.Base, base.resolved.paths)
 	}
-	if !warm || tagged || enrich && base.Recent != nil {
+	if cacheable && (!warm || tagged || enrich && base.Recent != nil) {
 		if err := ctx.Err(); err != nil {
 			return Report{}, err
 		}
@@ -325,6 +334,7 @@ func sameBindings(a, b *file) bool {
 type indexed struct {
 	files                   map[string]*file
 	parsed, reused, skipped int
+	unavailable             bool
 }
 
 // index reuses a record only for an identical blob and parser, even across
@@ -375,6 +385,7 @@ func (g git) index(ctx context.Context, t tree, prior *snapshot, progress *activ
 	}
 	if err := g.batch(ctx, ids, false, func(id string, size int64, _ []byte) error {
 		sizes[id] = size
+		result.unavailable = result.unavailable || size < 0
 		return nil
 	}); err != nil {
 		return indexed{}, err
@@ -440,11 +451,16 @@ func (g git) index(ctx context.Context, t tree, prior *snapshot, progress *activ
 			return err
 		}
 		consumeReused()
-		if len(selected) == 0 || selected[0].oid != id || sizes[id] != size {
+		if len(selected) == 0 || selected[0].oid != id || size >= 0 && sizes[id] != size {
 			return errObject
 		}
 		e := selected[0]
 		selected = selected[1:]
+		if size < 0 {
+			result.unavailable = true
+			result.skipped++
+			return nil
+		}
 		add(e.path, parseFile(e.path, id, data), false)
 		return nil
 	})

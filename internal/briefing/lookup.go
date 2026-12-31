@@ -149,13 +149,13 @@ func lookupScore(data []byte, pos, rank int) (int, bool) {
 
 // Keep a definition and a separate use even when both live in one file.
 // An earlier call or doc comment must not hide a later declaration.
-func (r *lookupResult) search(f *file, name string, prior []Span, hints lookupHints) {
+func (r *lookupResult) search(f *file, data []byte, name string, prior []Span, hints lookupHints) {
 	var def, ref candidate
 	kind := ""
 	boost := 0
 	line, start, seen := 1, 0, 0
-	for pos, rank := range identifiers(f.data, name) {
-		line += bytes.Count(f.data[start:pos], []byte{'\n'})
+	for pos, rank := range identifiers(data, name) {
+		line += bytes.Count(data[start:pos], []byte{'\n'})
 		start = pos
 		if kind == "" {
 			kind = category(f.name, false)
@@ -164,11 +164,11 @@ func (r *lookupResult) search(f *file, name string, prior []Span, hints lookupHi
 		if includes(prior, f.name, "", line) {
 			r.included = true
 			if !r.visibleDefinition && hints.nearby[f.name] && kind != "docs" {
-				_, r.visibleDefinition = lookupScore(f.data, pos, rank)
+				_, r.visibleDefinition = lookupScore(data, pos, rank)
 			}
 			continue
 		}
-		score, declared := lookupScore(f.data, pos, rank)
+		score, declared := lookupScore(data, pos, rank)
 		if kind == "docs" {
 			score, declared = 0, false
 		}
@@ -204,22 +204,31 @@ func (l *Library) find(ctx context.Context, q Lookup, prior []Span, hints lookup
 		if f == nil || isGuide(f.name) {
 			return r, nil
 		}
-		if pos := lineOffset(f.data, q.Line); pos >= 0 {
-			if includes(prior, q.Path, "", q.Line) {
-				r.included = true
-			} else {
-				r.references = []candidate{{location: location{f: f, offset: pos, kind: category(f.name, false)}}}
+		read := func(data []byte) {
+			if pos := lineOffset(data, q.Line); pos >= 0 {
+				if includes(prior, q.Path, "", q.Line) {
+					r.included = true
+					return
+				}
+				p := location{f: f, offset: pos, kind: category(f.name, false)}
+				if f.data == nil {
+					p.retain(data)
+				}
+				r.references = []candidate{{location: p}}
 			}
 		}
-		return r, nil
+		if f.data != nil {
+			read(f.data)
+			return r, nil
+		}
+		err := l.readObjects(ctx, []*file{f}, func(_ int, data []byte) { read(data) })
+		return r, err
 	}
-	for _, f := range l.files {
-		if err := ctx.Err(); err != nil {
-			return lookupResult{}, err
-		}
-		if !isGuide(f.name) {
-			r.search(f, q.Symbol, prior, hints)
-		}
+	err := l.scan(ctx, func(f *file) bool { return !isGuide(f.name) && possible(f.pages, q.Symbol) }, func(_ int, f *file, data []byte) {
+		r.search(f, data, q.Symbol, prior, hints)
+	})
+	if err != nil {
+		return lookupResult{}, err
 	}
 	// Once the pass has a nearby definition and we can follow a linked
 	// call, don't spend the first slot on another package's namesake.
@@ -245,7 +254,12 @@ func (l *Library) find(ctx context.Context, q Lookup, prior []Span, hints lookup
 		}
 	}
 	slices.SortFunc(r.references, compareCandidates)
-	return r, nil
+	r.definitions, err = l.hydrate(ctx, r.definitions)
+	if err != nil {
+		return lookupResult{}, err
+	}
+	r.references, err = l.hydrate(ctx, r.references)
+	return r, err
 }
 
 func (r *lookupResult) pending() bool {
@@ -261,7 +275,13 @@ func (r *lookupResult) take(b *selectionBuilder, share, maxShare int) {
 			list = &r.references
 		}
 		p := (*list)[0].location
-		line := bytes.Count(p.f.data[:p.offset], []byte{'\n'}) + 1
+		if p.offset < 0 || p.offset >= len(p.f.data) {
+			r.tooLarge = true
+			b.limited = true
+			*list = (*list)[1:]
+			continue
+		}
+		line := p.line()
 		if includes(b.spans, p.f.name, "", line) {
 			r.included = true
 			*list = (*list)[1:]

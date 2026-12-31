@@ -49,6 +49,9 @@ function overview(r,scan,gapSummary) {
   if (c?.unavailable) info('Review input preview unavailable.');
   else if (c) info('Review input preview · '+(c.searchSkipped?'No excerpt search for this sample':amount(c.searchable,'searchable file'))+' · '+(c.passes?.length||0)+' of '+v.parallelPasses+
     ' parallel passes sampled.'+(c.limited || c.passes?.some(x=>x.limited)?' Some map, search or excerpt limits were reached.':''));
+  if (c?.onDemand) info('Search includes '+amount(c.onDemand,'file')+' available on demand from Git.');
+  if (c?.oversized) info('Related code search skipped '+amount(c.oversized,'file')+' over 8 MiB.');
+  if (c?.missingObjects) info('Git could not supply '+amount(c.missingObjects,'file')+' for related code search.');
   if (p) info('Recent edits · '+amount(p.compared,'commit comparison')+' · '+p.broad+' broad changes skipped.'+
     (p.limited?' The history sample reached a limit.':'')+' Files can change together without sharing an import.');
   if (r.followUp) info('Plan based on '+r.followUp.head+'. Test routes focus on the selected findings.');

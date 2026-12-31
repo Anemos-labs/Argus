@@ -68,19 +68,16 @@ cannot supply the list or Argus cannot safely represent a path, no AI
 review starts. A file that exceeds a content limit still counts for rules.
 It cannot prove that a required companion change was made.
 
-With the full list available, Argus reviews each file it can read and
-screen in full. For example, a 3 MiB generated file no longer prevents
-review of an adjacent one-line fix. Argus marks the larger file as
-unverified. It also leaves that file out of optional source excerpts.
+Once Argus knows which paths changed, a single missing file leaves a gap
+for that file. If [Git identifies a missing object](https://git-scm.com/docs/git-cat-file#_batch_output_format),
+Argus keeps the other changes and skips the affected file in optional
+searches. A fresh fetch may help. Argus never treats missing contents as
+an empty file or saves a code map with that temporary gap. A broken
+comparison or malformed Git response can still stop a review.
 
-- Each Git blob can be at most 2 MiB. The reader reserves the old and new
-  versions together. When their combined size across paths exceeds 16 MiB,
-  smaller pairs fit first. Copies count separately.
-- The next limit is 400,000 lines across the selected text pairs. Shorter
-  pairs fit first. Ties at either limit follow Git order.
-- An unsupported object, such as a symbolic link, has no review assignment.
-  Argus never follows the link. An oversized Git diff also skips that file.
-  Git errors and an unreadable file list still stop the review.
+- The first read allows 2 MiB per version, 16 MiB across old and new versions and 400,000 lines in total. Smaller pairs fit first. Ties follow Git order.
+- A one-line fix in a 3 MiB file gets another chance. For modified text files that didn’t fit, Argus reads one pair at a time, up to 8 MiB and 400,000 lines per version. It retains the changes and the lines needed to check findings. This step can read 128 MiB and keep 16 MiB or 400,000 lines, whichever comes first.
+- An unusually long unchanged line can be left out. If the changed line itself or a required deletion anchor cannot fit, the report explains why. An oversized diff or unsupported object also leaves a gap. Argus never follows symbolic links.
 
 These limits apply before pass planning. The order of eligible files in
 the diff stays the same. Workers get screened, numbered changes.

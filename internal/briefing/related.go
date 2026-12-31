@@ -30,7 +30,7 @@ func category(name string, test bool) string {
 	lower := strings.ToLower(name)
 	ext := path.Ext(lower)
 	switch ext {
-	case ".md", ".mdx", ".rst", ".adoc", ".txt":
+	case ".md", ".mdx", ".rst", ".adoc", ".asciidoc", ".mdoc", ".txt":
 		return "docs"
 	}
 	if documentation(path.Base(name)) {
@@ -111,24 +111,27 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 	group["guidance"] = guidance
 	type hit struct {
 		index, offset, quality, strength int
+		code                             int
 		call                             bool
 	}
 	hits := make([][]hit, len(l.files))
 	frequency := make([]int, len(terms))
-	for i, f := range l.files {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+	err = l.scan(ctx, func(f *file) bool {
 		if assigned[f.name] || isGuide(f.name) {
-			continue
+			return false
 		}
+		if f.data != nil {
+			return true
+		}
+		return slices.ContainsFunc(terms, func(term symbol) bool { return possible(f.pages, term.name) })
+	}, func(i int, f *file, data []byte) {
 		for j, term := range terms {
 			// Short names such as Run need a direct file link before
 			// they can compete with more distinctive names.
 			if len(term.name) < 4 && !focus.linkedCall(f.name, term) {
 				continue
 			}
-			offset, quality := term.find(f.data)
+			offset, quality := term.find(data)
 			if offset < 0 {
 				continue
 			}
@@ -136,13 +139,24 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 			if quality == 3 && focus.linkedCall(f.name, term) {
 				// Skip declarations and leading comments, including a
 				// commented-out call above the real one.
-				if pos, rank := useOffset(f.data, term.name); rank == 3 {
+				if pos, rank := useOffset(data, term.name); rank == 3 {
 					h.offset, h.call = pos, true
 				}
+			}
+			// Resolve code positions while the bytes are available, so
+			// a caller outside the cache doesn't point at an import.
+			h.code = h.offset
+			if !h.call && (links.tests[f.name] != nil || links.via[f.name] ||
+				slices.Contains(focus.Neighbors, f.name) || slices.Contains(focus.LostTests, f.name)) &&
+				!codeLine(data, h.offset) {
+				h.code = term.nextCode(data, h.offset)
 			}
 			hits[i] = append(hits[i], h)
 			frequency[j]++
 		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	for i, f := range l.files {
 		if assigned[f.name] || isGuide(f.name) {
@@ -181,7 +195,7 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 				calls |= 1 << h.index
 			}
 			if strength > best {
-				best, offset, anchor = strength, h.offset, h.index
+				best, offset, anchor = strength, h.offset, j
 			}
 		}
 		neighbor := slices.Contains(focus.Neighbors, f.name)
@@ -211,13 +225,13 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 		if linked && slices.Contains(focus.Changed, f.name) {
 			calls, linked = 0, false
 		}
-		if linked && calls == 0 && anchor >= 0 && k != "docs" && !codeLine(f.data, offset) {
-			if pos := terms[anchor].nextCode(f.data, offset); pos >= 0 {
+		if linked && calls == 0 && anchor >= 0 && k != "docs" {
+			if pos := hits[i][anchor].code; pos >= 0 {
 				offset = pos
 			} else {
 				strongest := 0
 				for _, h := range hits[i] {
-					if h.strength > strongest && codeLine(f.data, h.offset) {
+					if h.strength > strongest && h.code == h.offset {
 						strongest, offset = h.strength, h.offset
 					}
 				}
@@ -231,7 +245,16 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 	}
 	links.prioritize(group, focus.LaunchOffset)
 	group["related"], err = l.relatedChanges(ctx, focus, assigned, terms)
-	return group, err
+	if err != nil {
+		return nil, err
+	}
+	for k, list := range group {
+		group[k], err = l.hydrate(ctx, list)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return group, nil
 }
 
 // Related alternates between edits, callers or dependencies, tests, local
@@ -244,7 +267,11 @@ func (l *Library) Related(ctx context.Context, focus Focus, budget int) (Related
 	if budget <= 0 || focus.Patch.OmitExcerpts || focus.Patch.Truncated || focus.Patch.Partial || len(focus.Patch.Files) == 0 {
 		return RelatedSelection{}, nil
 	}
-	groups, err := l.related(ctx, focus)
+	view, err := l.forFocus(ctx, focus)
+	if err != nil {
+		return RelatedSelection{}, err
+	}
+	groups, err := view.related(ctx, focus)
 	if err != nil {
 		return RelatedSelection{}, err
 	}

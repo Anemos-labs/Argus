@@ -35,6 +35,9 @@ type ReviewSources struct {
 	Earlier               int    `json:"earlier,omitempty"`
 	EarlierLimited        bool   `json:"earlierLimited,omitempty"`
 	Searchable            int    `json:"searchable"`
+	OnDemand              int    `json:"onDemand,omitempty"`
+	Oversized             int    `json:"oversized,omitempty"`
+	MissingObjects        int    `json:"missingObjects,omitempty"`
 	Limited               bool   `json:"limited,omitempty"`
 	Changed               int    `json:"changed,omitempty"`
 	Source                int    `json:"source,omitempty"`
@@ -187,6 +190,8 @@ func (r *reviewContext) open(ctx context.Context, src, head string, fixtures []s
 	}
 	r.library, r.head = lib, head
 	r.counts.Searchable = lib.Len()
+	r.counts.OnDemand, r.counts.Oversized = lib.OnDemand(), lib.Oversized()
+	r.counts.MissingObjects = lib.Missing()
 	r.counts.Limited = lib.Limited()
 	return nil
 }

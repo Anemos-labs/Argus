@@ -2,15 +2,92 @@ package review
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/anemos-labs/argus/internal/briefing"
 	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/harness"
 	"github.com/anemos-labs/argus/internal/policy"
 	"github.com/anemos-labs/argus/internal/webhook"
 )
+
+func TestMissingGitObjectOnlySkipsAffectedReviewPaths(t *testing.T) {
+	t.Parallel()
+	for _, side := range []string{"base", "head"} {
+		t.Run(side, func(t *testing.T) {
+			dir := t.TempDir()
+			git := supplyGit(t, "git", dir)
+			git("init", "-q", "--template=")
+			add := func(name, body string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(body+"\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			add("broken.ts", "export const x=1")
+			add("ok.ts", "export const y=1")
+			git("add", ".")
+			git("commit", "-m", "base")
+			base := git("rev-parse", "HEAD")
+			add("broken.ts", "export const x=2")
+			add("ok.ts", "export const y=2")
+			git("commit", "-am", "head")
+			head := git("rev-parse", "HEAD")
+			rev := head
+			if side == "base" {
+				rev = base
+			}
+			id := git("rev-parse", rev+":broken.ts")
+			file := filepath.Join(dir, ".git", "objects", id[:2], id[2:])
+			if err := os.Rename(file, file+".held"); err != nil {
+				t.Fatal(err)
+			}
+
+			ctx := t.Context()
+			req := codemap.Request{Dir: dir, CacheDir: t.TempDir(), Installation: 1, RepositoryID: 2, Repo: "o/r", Base: base, Head: head}
+			m, err := codemap.Analyze(ctx, req)
+			if err != nil || !m.Partial || m.Skipped != 1 || m.HeadParsed < 1 {
+				t.Fatalf("map %+v, error %v", m, err)
+			}
+			if side == "base" {
+				scan := req
+				scan.Head = ""
+				if _, err := codemap.Analyze(ctx, scan); err == nil {
+					t.Fatal("saved or reused a base with a missing object")
+				}
+			} else {
+				lib, err := briefing.OpenLibrary(ctx, dir, head, nil, nil)
+				if err != nil || lib.Len() != 1 || !lib.Limited() || lib.Missing() != 1 {
+					t.Fatal("missing related source", err)
+				}
+			}
+			if _, err := changes.Read(ctx, dir, base, head); err == nil {
+				t.Fatal("standalone read accepted a missing object")
+			}
+			d, err := changes.ReadReview(ctx, dir, base, head)
+			if err != nil || !d.CanPlanReview() || d.InventoryComplete || len(d.Pieces) != 1 || d.Pieces[0].Files[0].Path != "ok.ts" {
+				t.Fatal("expected to keep only the readable assignment", err)
+			}
+			c := ReviewCoverage{Paths: 2}
+			c.recordInputs(d)
+			if c.Excluded != 1 || c.Missing != 1 || !slices.Equal(c.Omissions, []ReviewOmission{{Path: "broken.ts", Reason: "missing"}}) ||
+				!strings.Contains(c.inputNotice(), "Git could not return the contents of 1 file.") {
+				t.Fatal(c)
+			}
+			if err := os.Rename(file+".held", file); err != nil {
+				t.Fatal(err)
+			}
+			if m, err = codemap.Analyze(ctx, req); err != nil || m.Partial || m.Skipped != 0 {
+				t.Fatal("missing object persisted after a retry", err)
+			}
+		})
+	}
+}
 
 func TestReviewAroundFileLimits(t *testing.T) {
 	t.Parallel()
@@ -88,5 +165,37 @@ func TestNoReadablePathStillExplainsTheGap(t *testing.T) {
 	report, err := rn.reviewPasses(t.Context(), dir, "", base, webhook.Job{Number: 5}, d, &out, nil, nil)
 	if err != nil || report != nil || out.Coverage.Started != 0 || out.Coverage.OverLimit != 1 || !strings.Contains(out.Coverage.description(), "1 file exceeded") {
 		t.Fatal(err, out.Coverage)
+	}
+}
+
+func TestLongRowOnlySkipsFilesThatRequireIt(t *testing.T) {
+	const width = 27000
+	large := strings.Repeat("x", width)
+	dir, base, head := replayHistory(t, replaySnapshot{
+		"optional.go": large + "\nold()\n",
+		"anchor.go":   "removed()\n" + large + "\n",
+	}, replaySnapshot{
+		"optional.go": large + "\ncurrent()\n",
+		"anchor.go":   large + "\n",
+		"changed.go":  large + "\n",
+	})
+	d, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil || !d.InventoryComplete || !d.Truncated {
+		t.Fatal("expected a clipped preview", err)
+	}
+	passes, c := planPasses(d, batchPathBytes)
+	if len(passes) != 1 || c.Excluded != 2 || c.ContextTrimmed != 1 || c.OverLimit != 2 || len(c.Omissions) != 2 {
+		t.Fatal("incorrect gap attribution", c)
+	}
+	for _, o := range c.Omissions {
+		if o.Reason != "wide" || o.Path == "optional.go" {
+			t.Fatal(o)
+		}
+	}
+	p := passes[0]
+	v, ok := p.Quote("optional.go", 2)
+	if !p.OmitExcerpts || p.Truncated || !ok || v != "current()" || !strings.Contains(p.Context, "+2|current()") ||
+		!strings.Contains(p.Context, "-2|old()") || strings.Contains(p.Context, "xxxxx") {
+		t.Fatal("lost or shortened mandatory evidence")
 	}
 }

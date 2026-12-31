@@ -12,6 +12,7 @@ const (
 	maxEarlierFiles = 64
 	maxAncestors    = 64
 	maxEarlierBytes = 8 << 20
+	maxEarlierBlob  = 512 << 10
 )
 
 // Earlier contains only the closest distinct version before the merge
@@ -90,7 +91,7 @@ func (l *Library) Before(ctx context.Context, dir, base string, targets []string
 			if f.size < 1 {
 				continue
 			}
-			if f.size > maxLibraryBlob {
+			if f.size > maxEarlierBlob {
 				p.limited = true
 				continue
 			}

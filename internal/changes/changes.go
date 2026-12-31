@@ -54,6 +54,7 @@ type Diff struct {
 	// ContextOnly sections remain available for whole-file screening but
 	// contain no changes or deletion anchors requiring a review assignment.
 	ContextOnly  bool `json:"-"`
+	LineTooLong  bool `json:"-"`
 	OmitExcerpts bool `json:"-"` // keep optional source out of this packet, including retries
 	// InventoryComplete excludes unsafe paths, unsupported types and resource
 	// omissions. A fully read binary pair still counts as an inventoried path.
@@ -166,10 +167,11 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 	if err != nil {
 		return Diff{}, err
 	}
-	inputs, err := g.fileInputs(edits)
+	inputs, sizes, err := g.fileInputs(edits, pieces)
 	if err != nil {
 		return Diff{}, err
 	}
+	extra := newEditBudget()
 	d := Diff{Partial: skipped.partial, InventoryComplete: !skipped.partial,
 		listedForReview: pieces && !skipped.partial, omittedGitlink: skipped.gitlink, quotes: make(map[string]map[int]string)}
 	// Render each file once. The aggregate can later share its byte budget
@@ -211,6 +213,14 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 			c = c.source()
 		}
 		input := inputs[i]
+		recovered := false
+		if pieces && !f.Gitlink && (input.omission == "size" || input.omission == "lines") {
+			input, err = extra.recover(g, c, sizes, input)
+			if err != nil {
+				return Diff{}, err
+			}
+			recovered = input.omission == ""
+		}
 		if input.omission != "" {
 			f.Omission = input.omission
 			if input.omission == "binary" {
@@ -219,6 +229,8 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 				d.InventoryComplete = false
 			}
 			switch input.omission {
+			case "missing":
+				emit(*f, &p, "[Git could not supply the file contents]\n")
 			case "unsupported":
 				emit(*f, &p, "[unsupported file type]\n")
 			case "size":
@@ -244,6 +256,12 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 		if err != nil {
 			return Diff{}, err
 		}
+		if recovered && !extra.keep(oldLines, newLines, hunks) {
+			d.InventoryComplete = false
+			f.Omission = "diff"
+			emit(*f, &p, "[diff over limit]\n")
+			continue
+		}
 		if tracker != nil && !f.Gitlink {
 			tracker.changed(c.path, f.Deleted, len(oldLines), hunks)
 		}
@@ -267,7 +285,12 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 			if start <= end {
 				f.anchor(start, end)
 				for n := start; n <= end; n++ {
-					quotes[n] = quoteLine(b, newLines, n-1)
+					q := quoteLine(b, newLines, n-1)
+					if recovered {
+						// Do not pin the entire large source for one short citation.
+						q = strings.Clone(q)
+					}
+					quotes[n] = q
 				}
 			}
 		}
@@ -289,8 +312,22 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 				header += "[Each numbered row starts with its line ending. NONE means no final newline. The label is not code.]\n"
 			}
 			full.render(oldLines, newLines, hunks)
+			part := &d.Pieces[len(d.Pieces)-1]
 			if !full.truncated {
-				d.Pieces[len(d.Pieces)-1].Segments = splitEvidence(header, full.String(), *f, quotes)
+				part.Segments = splitEvidence(header, full.String(), *f, quotes)
+			}
+			if len(part.Segments) == 0 {
+				// An optional row can be larger than a whole prompt. Render
+				// again with only changed rows and required deletion anchors.
+				core := prompt{unabridged: true, endings: full.endings, required: quotes}
+				core.render(oldLines, newLines, hunks)
+				if !core.truncated {
+					part.Segments = splitEvidence(header, core.String(), *f, quotes)
+					for j := range part.Segments {
+						part.Segments[j].OmitExcerpts = true
+					}
+					part.LineTooLong = len(part.Segments) == 0
+				}
 			}
 		}
 	}
@@ -452,6 +489,7 @@ type prompt struct {
 	strings.Builder
 	files      []string
 	endings    *lineEndings
+	required   map[int]string
 	unabridged bool
 	clipped    bool // Current file reached the byte limit. Reset on flush.
 	truncated  bool // Any loss, including earlier files and shortened lines.
@@ -574,6 +612,11 @@ func unterminatedLine(raw []byte, lines []string) int {
 }
 
 func (p *prompt) line(mark byte, n int, s string) {
+	if p.required != nil && mark == ' ' {
+		if _, ok := p.required[n+1]; !ok {
+			return
+		}
+	}
 	label := ""
 	if p.endings != nil {
 		missing := p.endings.head

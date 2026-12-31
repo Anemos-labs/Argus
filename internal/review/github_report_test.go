@@ -80,6 +80,24 @@ func TestGitHubReportTimeLimit(t *testing.T) {
 	}
 }
 
+func TestGitHubReportMissingFile(t *testing.T) {
+	out := savedReportExample()
+	c := out.Coverage
+	c.Missing, c.OverLimit = 1, 1
+	c.Omissions = []ReviewOmission{{Reason: "missing", Path: "private-example.go"}}
+	body, _, _, err := GitHubReportBody("o/r", 3, out, "summary")
+	if err != nil || !strings.Contains(body, "Git could not return the contents of 1 file.") ||
+		strings.Contains(body, "private-example") || strings.Contains(body, "Changes excluded from full review") {
+		t.Fatal("missing, duplicate or private gap details", err)
+	}
+	for _, invalid := range []int{-1, 2} {
+		c.Missing = invalid
+		if body, _, _, err = GitHubReportBody("o/r", 3, out, "summary"); err == nil || body != "" {
+			t.Fatal("accepted bad missing count")
+		}
+	}
+}
+
 func TestGitHubReportBodyPartialCoverage(t *testing.T) {
 	out := savedReportExample()
 	c := out.Coverage
