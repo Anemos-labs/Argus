@@ -522,6 +522,7 @@ func (rn *Runner) dispatchPasses(ctx context.Context, src, dir, base string, j w
 		cfg.live.losses = cfg.live.links.LostTests(base, out.Head)
 	}
 	cfg.live.scope(diff, passes, links...)
+	cfg.live.contracts = rn.contracts.admitted(base, out.Head, passes)
 	out.LostTests = cfg.live.losses
 	if cfg.DiscussionContext && j.Number > 0 {
 		if progress != nil {

@@ -31,6 +31,8 @@ Install the CLI with `go install ./cmd/argus` from this checkout. Run `argus` fo
 
 Open the [HTML report](docs/offline-report.md) in a browser. **Staging details** flags files edited again after staging. [Compare the versions](docs/local-check.md#preview-a-branch-before-committing) before you commit. Use a new filename each time and keep reports private.
 
+When a function signature or data format changes, look for [**What to test**](docs/local-tests.md#what-to-test). It can point to the new argument or property and suggest how to check an older caller.
+
 Local checks skip untracked files and run without a model. They suggest tests to run. You can also [import coverage](docs/test-coverage.md), [check an existing PR](docs/local-check.md#check-the-commits-from-a-pr) or [follow up on findings](docs/local-check.md#follow-up-on-review-findings).
 
 ## Connect GitHub

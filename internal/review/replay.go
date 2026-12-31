@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anemos-labs/argus/internal/changes"
 	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/harness"
 	"github.com/anemos-labs/argus/internal/webhook"
@@ -125,7 +124,7 @@ func replay(ctx context.Context, o ReplayOptions, launch batchLauncher, prefligh
 			}
 		}
 	}()
-	diff, err := changes.ReadReview(ctx, o.Dir, base, head)
+	diff, contracts, err := (Config{replayDiffOnly: o.Context == "diff" || !o.Live}).readEdits(ctx, o.Dir, base, head, nil)
 	if err != nil || len(diff.Files) == 0 {
 		return r, errors.New("could not verify a changed tree")
 	}
@@ -161,7 +160,7 @@ func replay(ctx context.Context, o ReplayOptions, launch batchLauncher, prefligh
 		return r, err
 	}
 	stage = "review"
-	rn := Runner{Cfg: cfg, Stage: func(name string) {
+	rn := Runner{Cfg: cfg, contracts: contracts, Stage: func(name string) {
 		switch name {
 		case "search", "review", "synthesis":
 			stage = name

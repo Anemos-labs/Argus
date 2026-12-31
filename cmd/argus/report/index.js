@@ -100,6 +100,9 @@ function indexReport(report,unchanged=[]) {
   if (scan) group('all','Indexed files',all);
   else group('edited','Changed files',all.filter(f=>f.changed));
   group('checks','To check',all.filter(f=>f.needsCheck));
+  if (!scan && report.review?.testIdea) {
+    group('idea','What to test',all.filter(f=>f.changed && f.path===report.review.testIdea.path));
+  }
   if (!scan && report.review?.lostTests) {
     group('lost','Lost test links',all.filter(f=>f.checks.some(c=>c.kind==='test_link_lost')));
   }

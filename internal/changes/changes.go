@@ -130,13 +130,27 @@ func ReadReview(ctx context.Context, dir, base, head string) (Diff, error) {
 // observer can compare a saved anchor without retaining another copy of the
 // file. Discard all matches if the read fails or the inventory is incomplete.
 func ReadReviewEdits(ctx context.Context, dir, base, head string, replaced func(Position, string, [2]int)) (Diff, error) {
-	return read(ctx, dir, base, head, readOptions{pieces: true, replaced: replaced})
+	return ReviewObservers{Replaced: replaced}.Read(ctx, dir, base, head)
+}
+
+// ReviewObservers can compare local evidence while the diff reader has
+// both revisions in memory. Edited receives read-only text on a modified
+// regular path with added lines. Never retain these slices, including
+// subslices, after the call. They can contain unfiltered private source.
+// Discard observations if Read fails or the inventory is incomplete.
+type ReviewObservers struct {
+	Replaced func(Position, string, [2]int)
+	Edited   func(Snapshot)
+}
+
+func (o ReviewObservers) Read(ctx context.Context, dir, base, head string) (Diff, error) {
+	return read(ctx, dir, base, head, readOptions{pieces: true, ReviewObservers: o})
 }
 
 type readOptions struct {
-	pieces   bool
-	tracker  *lineTracker
-	replaced func(Position, string, [2]int)
+	pieces  bool
+	tracker *lineTracker
+	ReviewObservers
 }
 
 // JoinPieces combines a caller-sized batch without clipping its prompts.
@@ -293,10 +307,10 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 			start, end := h.new+1, h.new+h.added
 			if h.added > 0 {
 				f.Evidence = !c.moved
-				if opts.replaced != nil && !hidden && !f.Gitlink && !c.moved {
+				if opts.Replaced != nil && !hidden && !f.Gitlink && !c.moved {
 					for n := h.old; n < h.old+h.removed; n++ {
 						line := quoteLine(a, oldLines, n)
-						opts.replaced(Position{Path: c.path, Line: n + 1}, line, [2]int{start, end})
+						opts.Replaced(Position{Path: c.path, Line: n + 1}, line, [2]int{start, end})
 					}
 				}
 			} else if len(newLines) > 0 {
@@ -315,6 +329,9 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 					quotes[n] = q
 				}
 			}
+		}
+		if opts.Edited != nil && f.Evidence && !hidden && !f.Gitlink && !c.moved && c.regular() && c.old != "" && c.new != "" {
+			opts.Edited(Snapshot{Path: c.path, Before: a, After: b})
 		}
 		d.quotes[c.path] = quotes
 		header := p.String()

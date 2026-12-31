@@ -69,6 +69,18 @@ When every hidden line or block has a known end, reviewers can use visible names
 
 A hidden edit always leaves a gap. **Reviewed in part** means every remaining assignment for the file passed. Check [the affected lines](review-trust.md#what-to-do-when-the-privacy-filter-withholds-a-file) locally. Only counts for these gaps go to GitHub.
 
+### How Argus suggests a test
+
+For [compatibility suggestions](local-tests.md#what-to-test), Argus uses
+the two versions already in memory for the diff. It compares supported
+declarations in modified text files up to 256 KiB per side. It stops
+starting comparisons after one second of analysis. This optional step
+doesn’t limit which files can be reviewed. Both complete versions must
+pass the text filter. A suggestion must point to an admitted edit in
+the proposed code. Only a fully verified file can supply a PR suggestion.
+The saved suggestion contains the two revision IDs, a category and
+counts. A suggested test has no votes and cannot affect the merge rule.
+
 ### Which edits go together
 
 Each pass gives reviewers one set of numbered changes to check. Argus starts with application code, then tests and supporting files. Parallel passes also reserve room for reviewers to list the paths they checked.

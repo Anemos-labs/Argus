@@ -291,6 +291,9 @@ func changeTargets(r localcheck.Report) (map[string]*taskTarget, int) {
 			t.priority = 1
 		} else {
 			t.Callers = f.Consumers
+			if idea := r.Review.TestIdea; idea != nil && idea.Path == f.Path {
+				t.flag(fmt.Sprintf("Line %d. %s. %s", idea.Line, idea.Change, idea.Try))
+			}
 			if f.Test {
 				t.priority = 3
 			}

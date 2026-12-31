@@ -30,9 +30,23 @@ func TestObserveOnlyReplacedBaseLines(t *testing.T) {
 		span   [2]int
 	}
 	var seen []observation
-	observed, err := ReadReviewEdits(t.Context(), string(r), base, head, func(pos Position, before string, span [2]int) {
-		seen = append(seen, observation{pos, before, span})
-	})
+	var pairs int
+	o := ReviewObservers{
+		Replaced: func(pos Position, before string, span [2]int) {
+			seen = append(seen, observation{pos, before, span})
+		},
+		Edited: func(s Snapshot) {
+			pairs++
+			if s.Path != "checkout.go" || string(s.Before) != "package cart\r\nround(price)\r\ntax(amount)\r\nreturn total\r\nend\r\n" ||
+				string(s.After) != "// total\r\npackage cart\r\nconvert(price)\r\nestimate(amount)\r\nledger(amount)\r\nreturn total\r\nend\r\n" {
+				t.Error("expected the unaltered modified pair only")
+			}
+		},
+	}
+	observed, err := o.Read(t.Context(), string(r), base, head)
+	if pairs != 1 {
+		t.Fatal("wrong number of complete pairs", pairs)
+	}
 	if err != nil || !reflect.DeepEqual(normal, observed) {
 		t.Fatal("observing replacements altered the review", err)
 	}

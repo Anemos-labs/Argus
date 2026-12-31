@@ -12,6 +12,8 @@ import (
 // Built only for an ordinary PR. Never serialize supporting paths, source,
 // replies or graph data. A location points to an edit, not to a call site.
 type reviewBrief struct {
+	check     *SuggestedCheck
+	checkAt   Cite
 	tests     *TestFocus
 	localGaps bool
 	threads   walkthroughThreads
