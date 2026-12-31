@@ -24,7 +24,7 @@ edited anywhere in the PR.
 These numbers describe the input Argus prepared. They cannot tell you
 which lines a model paid attention to, or whether a test ran. Check
 **Review coverage** to see which changes passed verification. For file
-names and line numbers, [preview the selection locally](local-check.md#preview-review-context).
+names and line numbers, [preview the selection locally](offline-report.md#preview-review-context).
 
 ### How Argus finds tests
 
@@ -46,7 +46,7 @@ files included only as packaged resources and any path that crosses an
 excluded file. A large graph can reach the search limit. Argus still looks
 for matching names and words when it can't follow a link.
 
-Run `argus check --staged` to [see an example](local-check.md#preview-review-context).
+Run `argus check --staged` to [see an example](offline-report.md#preview-review-context).
 To see which lines your tests actually ran, [import coverage](test-coverage.md).
 
 ### When a test link disappears
@@ -112,7 +112,7 @@ the total to cents.” Argus asks reviewers to check the impact of the change
 against that expectation. Guide text cannot run commands, set merge rules
 or establish a finding by itself.
 
-Try [a local preview](local-check.md#preview-review-context) to see which
+Try [a local preview](offline-report.md#preview-review-context) to see which
 guides match. In the live report, **Supporting context** includes a count
 of the guidance excerpts within **Documentation** when any were prepared.
 

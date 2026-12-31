@@ -116,7 +116,7 @@ follows these qualified types within that module.
 several files define the same name, as with separate Linux and Windows
 implementations. Argus maps the repository without choosing a target
 machine. The code map labels each possible link `candidate`. A reviewer
-can explore those files. The [local test plan](local-check.md#choose-tests-to-run-first)
+can explore those files. The [local test plan](local-tests.md#choose-tests-to-run-first)
 and repository scan leave those links out of test routes.
 
 An `embeds` link follows a `//go:embed` pattern from a package variable to a supported file in the same module. Directories, wildcards, quoted names and `all:` are supported. Embedding can connect a test to a web page. It does not count as an import loop or show which assets a test actually opens.
@@ -124,7 +124,7 @@ An `embeds` link follows a `//go:embed` pattern from a package variable to a sup
 The scan marks a file `testViaEmbed` when removing all embedding links
 would disconnect it from every mapped test. Even a longer path without
 embedding prevents this label. The nearest distance still uses all links.
-The [local test plan](local-check.md#choose-tests-to-run-first) lists
+The [local test plan](local-tests.md#choose-tests-to-run-first) lists
 matching targets in `testPlan.viaEmbed`.
 
 JavaScript and TypeScript readers recognize regular expression literals at common expression boundaries. A quote, comment marker or import-like text inside a pattern does not create a dependency. Duplicate workspace names limit coverage only when a bare import actually needs the ambiguous name.

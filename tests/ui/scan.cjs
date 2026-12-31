@@ -55,6 +55,15 @@ test('repository scan plans a change across shared callers and a loop without po
   assert.equal(await page.evaluate(()=>window.copied),'argus scan --base main --html branch.html');
   await role(page,'Copy command').click();
   assert.equal(await page.evaluate(()=>window.copied),'argus scan --html scan.html');
+  const target=page.getByRole('combobox',{name:'Version to scan'});
+  await target.selectOption('staged');
+  await role(page,'Copy comparison').click();
+  assert.equal(await page.evaluate(()=>window.copied),'argus scan --base main --staged --html branch.html');
+  await target.selectOption('working');
+  await role(page,'Copy test command').click();
+  assert.equal(await page.evaluate(()=>window.copied),'argus scan --worktree --tests');
+  await role(page,'Copy command').click();
+  assert.equal(await page.evaluate(()=>window.copied),'argus scan --worktree --html scan.html');
   assert.deepEqual(calls,[{target:'/api/projects/p1/map/scan',method:'POST',data:{base,policyRevision:'policy-one'}}]);
   assert.equal(await role(page,'Change plan').isDisabled(),true);
   assert.equal((await scanPaths(page))[0],'lib/money.ts');

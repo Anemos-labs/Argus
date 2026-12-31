@@ -80,10 +80,12 @@ function locationLabel(s) {
 // A relative reference for an editor. Never open a path or construct
 // a command from a filename. File URLs may lack clipboard permission.
 function copyLocation(path,line) {
-  const value=path+':'+line;
+  return copyReference('location',path+':'+line);
+}
+function copyReference(kind,value) {
   const status=element('small');
   status.setAttribute('role','status');
-  const control=button('Copy location',async()=>{
+  const control=button('Copy '+kind,async()=>{
     status.replaceChildren();
     try {
       await navigator.clipboard.writeText(value);
@@ -91,11 +93,11 @@ function copyLocation(path,line) {
     } catch {
       if (!status.isConnected) return;
       const text=element('code','',value);
-      status.append('Copy this location manually ',text);
+      status.append('Copy this '+kind+' manually ',text);
       if (document.activeElement===control) window.getSelection()?.selectAllChildren(text);
     }
   },'text');
-  control.setAttribute('aria-label','Copy location '+value);
+  control.setAttribute('aria-label','Copy '+kind+' '+value);
   return element('span','copy-location',control,status);
 }
 function sampleLines(c) {

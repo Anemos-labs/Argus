@@ -1,0 +1,145 @@
+# Which tests should I run?
+
+Use [Argus locally](local-check.md#install-once) to get a test plan.
+Argus follows links in the code. It doesn't run tests.
+
+- [Start with tests for this change](#choose-tests-to-run-first)
+- [Check a link that disappeared](#lost-test-links)
+- [Find gaps across the project](#find-where-to-add-tests)
+- [Compare with tests you actually ran](test-coverage.md)
+
+## Choose tests to run first
+
+`argus check` suggests a starting order. For just the test plan, use
+`--tests` with any change scope. The focused view skips history and
+reviewer excerpts. It keeps the same review gap detection.
+
+```sh
+argus check --tests
+argus check --staged --tests
+argus check --plan plan.json --tests
+```
+
+Suppose you changed three checkout calculations and updated a tax test.
+The tax test reaches one calculation. The checkout test reaches both of
+the others. Start with those two, then use the remaining suggestions to
+check scenarios the first tests might miss.
+
+```text
+Tests to run first (2 of 3)
+  1. tests/tax.test.ts  ·  changed test  ·  1 linked file
+     tests/tax.test.ts → src/amount.ts
+  2. tests/checkout.test.ts  ·  2 linked files
+     tests/checkout.test.ts → src/delivery.ts
+     tests/checkout.test.ts → src/total.ts
+
+Other tests to consider (1)
+  tests/amount.test.ts → src/amount.ts
+```
+
+1. Run the suggested files with your project's test runner. Changed tests
+   come first. With `--plan`, Argus targets the selected finding locations,
+   even when the files are unchanged.
+2. Check any unmatched paths. Argus distinguishes removed files, filtered
+   paths, other files outside the map, files with no known test and files
+   more than three links from a test. For example, Argus skips files named
+   `snapshot.go` when looking for tests. You can still review the diff.
+   A previous route can still suggest a useful test after a deletion.
+   Only tests present in the current map appear in the suggested run order.
+3. Run your usual full suite before merging. Static routes cannot tell
+   whether an assertion covers the changed behavior. To see which lines
+   ran, add [your coverage report](test-coverage.md).
+
+When a test starts a [Node.js program](codemap.md#nodejs-script-launches),
+the command can show where the new process starts.
+
+```text
+  1. test/command.test.cjs  ·  1 linked file
+     test/command.test.cjs  launches → cmd/cli.mjs  imports → lib/format.mjs
+```
+
+Here a change to `format.mjs` suggests the command test. Check the
+output it asserts. The [offline report](offline-report.md#open-an-offline-report) labels
+each step in the suggested route, including imports, code references and
+embedded files. Select a filename to inspect it.
+
+For example, if a Go test calls `cart.Total()`, Argus can follow a
+helper that created `cart` to find the right `Total` method.
+[Possible Go links](codemap.md#coverage-and-limits) stay out of the
+order when several files could supply the same method.
+
+**How the order works.** Argus looks for the nearest tests within three
+static links. Among those it favors the test that reaches the most files
+still waiting for a match, breaking ties by path. Each matched file appears
+once in the first group. A test may reach other files too. This heuristic
+doesn't predict failures, runtimes or the smallest possible set. After
+100,000 link visits Argus keeps a nearest test per file and flags the
+limited search for alternatives.
+
+In an [offline report](offline-report.md#open-an-offline-report), choose **View test order**.
+Open a test to follow its links, then **Save checklist** for a copy in that
+order. The file picker keeps all candidates. **No nearby static test** shows
+unmatched paths. The order panel usually stays hidden for a single match
+with no alternatives or a change entirely outside the map.
+
+**Go embed only** means every mapped test path passes through Go's
+compile-time packaging step. For example, a Go test may load a script
+without running it. Look under **Recorded tests** for browser tests
+that reached the script, if your results identify them.
+
+### Lost test links
+
+Run `argus check --tests` after moving a file, changing an import or
+deleting a test. An example result might look like this.
+
+```text
+Lost test links  ·  2 files  ·  1 outside the diff
+  The map no longer shows a test path. Actual coverage may be unchanged.
+  Before  ·  cart.test.ts → cart.ts → price.ts
+  Before  ·  cart.test.ts → cart.ts
+```
+
+The earlier test reached two files. Check whether another test still
+exercises the price calculation. Argus can match a moved file when
+the contents are identical and there is only one possible match.
+
+In `argus check --html review.html`, choose **View lost test links**
+to filter the affected files. Short examples show the path before
+your change. The checklist keeps the current names. For longer paths
+on a committed branch, [compare the full scans](offline-report.md#compare-scans-across-a-branch).
+For scripts, filter `checks` by `kind` equal to `test_link_lost` in
+`argus check --json`.
+
+## Find where to add tests
+
+Use `argus scan --tests` to find files that deserve a closer look across
+the repository. Add a [coverage report](test-coverage.md) from the same
+commit to see where the suite missed code. Add `--base main` to include
+files that lost a test link since your branch split from main.
+
+```sh
+argus scan --tests
+argus scan --tests --base main --coverage coverage.xml
+argus scan --base main --coverage coverage.xml --html testing.html
+```
+
+For example, suppose an order test imports the tax calculation, but
+never reaches its rounding branch. A second file lost a test when the PR
+deleted a checkout test. The scan can show both.
+
+```text
+Where to check tests first (2)
+  1. tax.ts  ·  Missed line 17  ·  3 recent edits
+     Check assertions  ·  order.test.ts → tax.ts
+  2. price.ts  ·  Lost test link  ·  No matching measurement
+     Earlier test path  ·  checkout.test.ts → price.ts
+```
+
+Try the rounding case first. Then check whether a replacement test still
+exercises the price calculation. A lost link alone cannot answer that.
+
+A regular scan previews three priorities. `--tests` shows the first eight
+with suggested next steps. Open **Test priorities** in the HTML report
+to inspect the [full order](repository-scan.md#where-to-add-tests-first)
+and **Save checklist** to keep the filtered list in that order. The scan
+uses edit history when available. Neither command runs tests.

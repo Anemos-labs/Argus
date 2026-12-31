@@ -16,16 +16,17 @@ Open the local URL in the terminal. Choose **Try an example** to inspect a faile
 
 ## Before opening a PR
 
-Install the CLI with `go install ./cmd/argus` from this checkout. Run it in the project you're editing.
+Install the CLI with `go install ./cmd/argus` from this checkout. Run `argus` for a quick start. Try these commands in the project you're editing.
 
 | I want to… | Run |
 | --- | --- |
 | Find tests for my edits | `argus check --tests` |
 | Check the next commit | `argus check --staged` |
+| Review the last commit | `argus check --base HEAD~1` |
 | Preview my branch, including work in progress | `argus check --base main --worktree --html review.html` |
 | Find missing test links, copies and import loops across the project | `argus scan --worktree --html scan.html` |
 
-Open the HTML file in a browser. **Staging details** flags files edited again after staging. [Compare the versions](docs/local-check.md#preview-a-branch-before-committing) before you commit. Use a new filename each time and keep reports private.
+Open the [HTML report](docs/offline-report.md) in a browser. **Staging details** flags files edited again after staging. [Compare the versions](docs/local-check.md#preview-a-branch-before-committing) before you commit. Use a new filename each time and keep reports private.
 
 Local checks skip untracked files and run without a model. They suggest tests to run. You can also [import coverage](docs/test-coverage.md), [check an existing PR](docs/local-check.md#check-the-commits-from-a-pr) or [follow up on findings](docs/local-check.md#follow-up-on-review-findings).
 
@@ -40,7 +41,7 @@ Use a [live installation](docs/isolation.md#live-review), connect a [provider](d
 
 Argus reviews the combined changes across all commits in the PR. It looks for related code, tests and docs in the proposed version of the repository. Each AI reviewer works in isolation with the changes and selected excerpts. Public PRs, forks, bots and unverifiable origins need approval to start each revision.
 
-Open a result under **Reviews** to see [how many other files supplied extra lines](docs/briefing.md#what-did-argus-include). For a local preview with file names and line numbers, run [`argus check --html review.html`](docs/local-check.md#preview-review-context).
+Open a result under **Reviews** to see [how many other files supplied extra lines](docs/briefing.md#what-did-argus-include). For a local preview with file names and line numbers, run [`argus check --html review.html`](docs/offline-report.md#preview-review-context).
 
 <a name="will-argus-remember-a-developers-explanation"></a>
 

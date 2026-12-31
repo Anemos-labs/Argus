@@ -161,6 +161,38 @@ test('file-only runtime is visible before starting work and the license opens on
   assert.deepEqual(calls,[pullList()]);
 });
 
+test('local change commands stay separate from the review form on a phone',async t=>{
+  const {page,calls}=await session(t,{width:320});
+  await navigate(page,'reviews');
+  await role(page,'Run review').click();
+  const picker=page.getByRole('dialog',{name:'Run review'});
+  const local=picker.locator('.local-report');
+  await local.getByText('Check changes before opening a PR').press('Enter');
+  const target=local.getByRole('combobox',{name:'What to check locally'});
+  const fields=()=>target.evaluate(el=>[...new FormData(el.form)]);
+  const before=await fields();
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{
+    async writeText(value){window.copied=value;}
+  }}));
+  for (const [value,flags] of [
+    ['staged',' --staged'],['unstaged',' --unstaged'],['last',' --base HEAD~1'],
+    ['next',' --base main --staged'],['branch',' --base main'],['edits',''],['working',' --base main --worktree']
+  ]) {
+    await target.selectOption(value);
+    const cmd='argus check'+flags;
+    assert.deepEqual(await local.locator('.local-command code').allTextContents(),[cmd+' --html review.html',cmd+' --tests']);
+    assert.equal(await local.getByRole('status',{includeHidden:true}).textContent(),'');
+    await role(local,'Copy command').press('Enter');
+    assert.equal(await page.evaluate(()=>window.copied),cmd+' --html review.html');
+    assert.deepEqual(await fields(),before);
+  }
+  await local.getByText('Need the CLI?').click();
+  await local.getByText('argus help check').waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.deepEqual(calls,[pullList()]);
+});
+
 async function assertReviewNavigation(page) {
   assert.equal(await page.locator('a[href*="#/evaluations"]').count(),0);
   assert.doesNotMatch(await page.locator('body').innerText(),/\bevaluations?\b|\bbenchmarks?\b|preview plan|import report/i);
@@ -879,7 +911,7 @@ test('provider selection validates model IDs, shows the split and scopes readine
   await submit(page,'Save settings');
   assert.deepEqual(last(calls).data.models,['heimdallm/example/alpha-1','heimdallm/example/beta']);
   await role(page,'Run review').click();
-  assert.equal(await dialog.locator('option').count(),1);
+  assert.equal(await dialog.getByRole('combobox',{name:'Project',exact:true}).locator('option').count(),1);
   assert.equal(await dialog.getByText('4 on a one-pass PR',{exact:true}).count(),2);
   assert.doesNotMatch(await dialog.innerText(),/5 slots/);
   assert.match(await dialog.innerText(),/Heimdallm/);

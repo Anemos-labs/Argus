@@ -9,7 +9,7 @@ change broke a test link in another file, run the following.
 argus scan --base main --worktree --html branch.html
 ```
 
-Open the [offline report](local-check.md#compare-scans-across-a-branch)
+Open the [offline report](offline-report.md#compare-scans-across-a-branch)
 and choose **Lost test links**. The scan includes tracked edits. Use
 `--staged` in place of `--worktree` to preview your next commit, or omit
 both to compare only committed files. The saved service map stays unchanged.
@@ -30,10 +30,10 @@ Argus uses this order. Each file appears once.
 
 1. **Measured misses.** If you [open local results](#use-local-test-results),
    a missed line or block comes first even when a test imports that file.
-2. **Lost test links.** A [branch comparison](local-check.md#find-where-to-add-tests)
+2. **Lost test links.** A [branch comparison](local-tests.md#find-where-to-add-tests)
    can show a path that existed at the branch point. A lost link still
    appears when the supplied tests recorded some execution. You can also
-   check for lost links [before committing](local-check.md#lost-test-links)
+   check for lost links [before committing](local-tests.md#lost-test-links)
    and in [PR reports](review-workflow.md#lost-test-links).
 3. **No test link.** Check files with at least three recent edits or three
    direct callers outside tests.
@@ -68,7 +68,7 @@ That view uses only the graph. Return to **Priorities** for the combined list.
 
 The browser checks the full scan commit. It cannot verify which revision
 produced the original counters. Use a CLI scan up to 24 MiB. For a larger
-scan use the [offline HTML view](local-check.md#open-an-offline-report).
+scan use the [offline HTML view](offline-report.md#open-an-offline-report).
 Only measurements for visible source files can affect this list. The page
 uses its saved map and edit counts even when the CLI used a different
 history depth or included a branch comparison.

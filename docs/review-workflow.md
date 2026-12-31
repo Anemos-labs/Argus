@@ -101,7 +101,7 @@ the diff** means the PR didn't edit that file.
 A different test may still cover the behavior. This hint alone never
 blocks a merge. GitHub summaries show counts. Argus keeps up to six
 short examples in the local report. When there's more to see, use
-**Copy scan command** and open the [full comparison](local-check.md#compare-scans-across-a-branch)
+**Copy scan command** and open the [full comparison](offline-report.md#compare-scans-across-a-branch)
 in your browser. Both commits must be in your checkout.
 
 To try it, choose **Explore sample data → What changed after a push? →
@@ -133,9 +133,9 @@ changed. A line can be outdated while the issue is still open.
 - **Save plan** downloads a small JSON file for [`argus check --plan`](local-check.md#follow-up-on-review-findings).
   The file contains the repository, PR number, reviewed commit and the
   selected paths, lines and severities. Expand **Open the plan as an offline
-  report** to [recheck those locations](local-check.md#open-an-offline-report)
+  report** to [recheck those locations](offline-report.md#open-an-offline-report)
   in the browser or choose **Copy test command** to see
-  [which tests to run first](local-check.md#choose-tests-to-run-first).
+  [which tests to run first](local-tests.md#choose-tests-to-run-first).
   Adjust the plan path to match your download.
 
 Preview the text before copying it. Keep private project details with

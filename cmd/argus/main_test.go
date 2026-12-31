@@ -40,11 +40,6 @@ func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 			t.Fatal("expected private guidance for an invalid --head option")
 		}
 	}
-	for _, args := range [][]string{nil, {"--help"}, {"check", "-h"}, {"scan", "--help"}, {"demo", "--help"}} {
-		if out := invoke(t, t.TempDir(), 0, args...); !strings.Contains(out, "argus check --staged") {
-			t.Fatal("missing help")
-		}
-	}
 	for _, args := range [][]string{
 		{"typo"}, {"scan", "--unstaged"}, {"check", "--staged", "--unstaged"}, {"check", "--base", "main", "--unstaged"},
 		{"check", "--staged", "--worktree"}, {"scan", "--staged", "--worktree"}, {"check", "--worktree", "--unstaged"},

@@ -72,7 +72,7 @@ different input cannot give this test credit.
 
 ### Follow a test back to the code
 
-In the [offline report](local-check.md#open-an-offline-report), choose
+In the [offline report](offline-report.md#open-an-offline-report), choose
 **Recorded tests**. Search by test or source path. Select a test, follow
 an edited file, then check **Tests that reached this code** for other
 tests to run. **Save checklist** keeps the current selection and its
