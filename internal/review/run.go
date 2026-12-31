@@ -31,6 +31,7 @@ type Config struct {
 	readMerged    func(context.Context, map[string]bool) (mergedResult, error)
 	// Experimental evaluation profiles. Only the trusted benchmark planner
 	// selects them. Repository settings and webhook data cannot enable them.
+	replayDiffOnly                             bool
 	Calibrated, Balanced                       bool
 	Restricted                                 bool
 	FileOnly                                   bool
@@ -85,6 +86,9 @@ type GitHubReport struct {
 // Outcome contains only bounded summaries for the administrator. Raw prompts,
 // traces, command output and credentials never go into the job history.
 type Outcome struct {
+	// Raw discovery volume for paired offline trials. Never count a
+	// proposal as a finding or keep its text in project history.
+	proposals      int
 	SinceReview    *ReviewUpdate          `json:"sinceReview,omitempty"`
 	LostTests      *codemap.LostTestLinks `json:"lostTests,omitempty"`
 	Sources        *ReviewSources         `json:"sources,omitempty"`

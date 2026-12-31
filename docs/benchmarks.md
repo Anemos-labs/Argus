@@ -1,5 +1,7 @@
 # Comparing Argus review settings
 
+For real pull requests, use [Replay public PRs](reviewbench.md). It measures how many known issues Argus catches with and without repository context. The synthetic suites below let you vary one behavior at a time and check clean controls.
+
 Run `go run ./cmd/argus-bench -split dev -limit 2 -configs A,B,C` to plan six reviews offline. These two development cases pair a seeded regression with a clean refactor. The [authenticated batch API](batch-limits.md) defaults to one new attempt per launch. Add D to measure the impact map against B. Select E to test independent sessions and a short source briefing against D. Select E, F, G and H together to separate prompt wording from map presentation. Check completion and failed attempts before looking at the quality numbers.
 
 Each trial uses the same production read-only assessment path with [Sleipnir v1.22.2](https://github.com/Anemos-labs/Sleipnir/blob/v1.22.2/docs/CLI.md), with a coordinator and eight review workers on `chatgpt/gpt-6.3-astra` at medium effort. Each trial builds a synthetic change in a fresh Git repository. Docker and ordinary file-only workers receive its checkout. Restricted workers receive a bounded evidence package in an empty workspace. No GitHub token, actual pull request, labels, behavioral checks or review history enter the trial. The harness never posts the results.

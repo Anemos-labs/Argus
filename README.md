@@ -79,4 +79,4 @@ Argus automatically reviews [dependency and build changes](docs/supply-chain.md)
 <a name="measure-the-tradeoffs"></a>
 <a name="upgrading-from-reviewer"></a>
 
-[Review measurements](MEASUREMENTS.md) · [Upgrading from Reviewer](docs/isolation.md#upgrading-from-reviewer) · [Guarded upgrades](docs/guarded-upgrades.md)
+[What we caught and missed on real PRs](docs/reviewbench.md) · [Review measurements](MEASUREMENTS.md) · [Upgrading from Reviewer](docs/isolation.md#upgrading-from-reviewer) · [Guarded upgrades](docs/guarded-upgrades.md)

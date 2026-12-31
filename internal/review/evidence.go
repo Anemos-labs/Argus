@@ -149,6 +149,11 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 		strings.ContainsRune(d.Context, 0) {
 		return "", ErrEvidenceDiff
 	}
+	// The replay control keeps identical file grouping, screening, diff
+	// context and prompts. Only optional repository evidence changes.
+	if cfg.replayDiffOnly {
+		d.OmitExcerpts = true
+	}
 	var impact, notes string
 	if cfg.live != nil && cfg.live.notes != "" {
 		if out == nil || out.Restricted || cfg.live.notes != out.Memory.Context ||
