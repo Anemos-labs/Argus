@@ -76,7 +76,7 @@ func (s RelatedSelection) Suggestions(prior []Span, room int) []Suggestion {
 			if !codeLine(p.f.data, p.offset) || isGuide(p.f.name) {
 				continue
 			}
-			line := 1 + bytes.Count(p.f.data[:p.offset], []byte{'\n'})
+			line := p.line()
 			suggestion := Suggestion{Kind: p.kind, Path: p.f.name, Line: line}
 			if !suggestion.Lookup().Valid() || includes(prior, p.f.name, "", line) {
 				continue

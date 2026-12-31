@@ -240,6 +240,14 @@ func (g git) batch(ctx context.Context, ids []string, contents bool, visit func(
 			if err != nil {
 				return errObject
 			}
+			// A well-formed missing record consumes exactly one request.
+			// Short reads, wrong IDs and malformed replies still fail.
+			if string(h) == id+" missing\n" {
+				if err := visit(id, -1, nil); err != nil {
+					return err
+				}
+				continue
+			}
 			f := strings.Fields(string(h))
 			if len(f) != 3 || f[0] != id || f[1] != "blob" {
 				return errObject

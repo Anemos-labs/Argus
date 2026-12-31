@@ -44,6 +44,7 @@ type ReviewCoverage struct {
 	Binary          int           `json:"binary"`
 	Excluded        int           `json:"excluded"`
 	OverLimit       int           `json:"overLimit,omitempty"`
+	Missing         int           `json:"missing,omitempty"`
 	Unsupported     int           `json:"unsupported,omitempty"`
 	ContextTrimmed  int           `json:"contextTrimmed,omitempty"`
 	// Withheld and Redacted are subsets of Excluded. ReviewedInPart
@@ -84,6 +85,9 @@ func (c *ReviewCoverage) recordInputs(d changes.Diff) {
 			c.Excluded++
 		case "unsupported":
 			c.Unsupported++
+			c.Excluded++
+		case "missing":
+			c.Missing++
 			c.Excluded++
 		default:
 			continue
@@ -143,6 +147,8 @@ func (c *ReviewCoverage) finish(out *Outcome, remaining map[string]int, passes [
 func (c *ReviewCoverage) excludePiece(piece changes.Diff, reason string, line int) {
 	c.Excluded++
 	switch reason {
+	case "wide":
+		c.OverLimit++
 	case "withheld":
 		c.Withheld++
 	case "redacted":
@@ -227,6 +233,9 @@ func (c ReviewCoverage) result(r *Report, partial bool) *Report {
 // limits apply whether one file or the combined change used the budget.
 func (c ReviewCoverage) inputNotice() string {
 	var parts []string
+	if c.Missing > 0 {
+		parts = append(parts, fmt.Sprintf("Git could not return the contents of %d %s.", c.Missing, plural(c.Missing, "file", "files")))
+	}
 	if c.OverLimit > 0 {
 		parts = append(parts, fmt.Sprintf("%d %s exceeded a review limit.", c.OverLimit, plural(c.OverLimit, "file", "files")))
 	}
@@ -270,7 +279,7 @@ func (c ReviewCoverage) description() string {
 	if why := c.inputNotice(); why != "" {
 		msg += " " + why
 	}
-	if other := c.Excluded - c.OverLimit - c.Unsupported - c.Withheld - c.Redacted; other > 0 {
+	if other := c.Excluded - c.OverLimit - c.Unsupported - c.Withheld - c.Redacted - c.Missing; other > 0 {
 		msg += fmt.Sprintf(" %d %s could not be supplied safely in full.", other, plural(other, "change", "changes"))
 	}
 	if c.Completed > 0 && c.Completed == c.Planned-c.Repacked && c.Verified < c.Paths && c.Stop == "" {
@@ -305,6 +314,9 @@ func screenPieces(piece changes.Diff) ([]changes.Diff, string, int) {
 	parts := []changes.Diff{piece}
 	if piece.Truncated {
 		if len(piece.Segments) == 0 {
+			if piece.LineTooLong {
+				return nil, "wide", 0
+			}
 			return nil, "incomplete", 0
 		}
 		parts = piece.Segments

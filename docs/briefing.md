@@ -80,8 +80,14 @@ the path removes that example.
 
 ### Search limits
 
-- The searchable set belongs to one review. Argus checks regular, tracked source and document files at the selected commit. It skips symlinks, hidden files, generated paths, configured fixtures, withheld changes, unsupported formats and files rejected by [screening](../internal/briefing/filter.go). No additional checkout or model permission is needed.
-- Argus reads up to 20 MiB of tree metadata, 12,000 eligible files and 64 MiB of uncompressed content. Each candidate must fit in 512 KiB so Argus can check its complete contents before sharing even one line. If the tree listing exceeds the limit, only the mandatory change and any other eligible evidence remain.
+Argus searches across the proposed commit, even when the repository is
+larger than the cache. The review service reads Git objects. The model
+can ask for a symbol or a location without direct access to Git, the
+working directory or other revisions.
+
+- Source, tests and docs can include interface definitions, templates, workflows and common build manifests. Argus skips symlinks, hidden paths outside `.github/workflows`, generated paths, configured fixtures, withheld changes, unsupported formats and files rejected by [screening](../internal/briefing/filter.go).
+- Argus checks the full contents of each candidate up to 8 MiB. The console distinguishes files above that limit from files Git couldn’t return. These are limits on supporting code. [Changed lines](evidence.md#large-changes) have a separate review path.
+- The service streams the tree listing and reserves up to 96 MiB for the catalog. It caches up to 12,000 distinct file contents and 64 MiB of text. Other screened files stay searchable by their exact Git IDs. A small [three-byte substring index](https://github.blog/engineering/architecture-optimization/the-technology-behind-githubs-new-code-search/) helps skip files that cannot match. Argus reads the original lines to verify each match. Even if the index runs out of space, the remaining catalog entries are searched directly.
 - Names near edits and removed lines guide the search. Related files, tests and documentation share the remaining space with surrounding code. Matches are ordered by local evidence, frequency and dependency hints. Source is untrusted. Excerpts cannot authorize findings outside the assigned changes.
 - The catalog saves counts. The search requests, selected paths and excerpts stay out of these counts, the GitHub report and project memory.
 

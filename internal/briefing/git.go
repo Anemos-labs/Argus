@@ -1,6 +1,7 @@
 package briefing
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/hex"
@@ -37,10 +38,7 @@ type repository string
 
 // Work directly in the service clone's Git directory. Checkout files, global
 // configuration, credential helpers and external transports are unnecessary.
-func (g repository) read(ctx context.Context, input string, limit int, args ...string) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
+func (g repository) command(ctx context.Context, input string, args ...string) *exec.Cmd {
 	flags := []string{"--git-dir=.", "--literal-pathspecs", "--no-pager", "--no-replace-objects",
 		"-c", "core.bare=true", "-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-c", "protocol.allow=never"}
 	cmd := exec.CommandContext(ctx, "git", append(flags, args...)...)
@@ -49,6 +47,59 @@ func (g repository) read(ctx context.Context, input string, limit int, args ...s
 		"GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_ATTR_NOSYSTEM=1", "LC_ALL=C"}
 	cmd.Stdin = strings.NewReader(input)
 	cmd.WaitDelay = time.Second
+	return cmd
+}
+
+// Consume complete records without buffering a large tree or dropping
+// the entire index when generated assets fill the first pages.
+func (g repository) tree(ctx context.Context, head string, visit func([]byte) error) error {
+	cmd := g.command(ctx, "", "ls-tree", "-r", "--full-tree", "-l", "-z", head, "--")
+	pipe, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return errors.Join(ctx.Err(), errGit)
+	}
+	scanner := bufio.NewScanner(pipe)
+	scanner.Split(func(b []byte, eof bool) (int, []byte, error) {
+		if pos := bytes.IndexByte(b, 0); pos >= 0 {
+			return pos + 1, b[:pos], nil
+		}
+		if eof && len(b) > 0 {
+			return 0, nil, errGit
+		}
+		return 0, nil, nil
+	})
+	for scanner.Scan() {
+		if err = ctx.Err(); err != nil {
+			break
+		}
+		if err = visit(scanner.Bytes()); err != nil {
+			break
+		}
+	}
+	if scanner.Err() != nil {
+		err = errGit
+	}
+	if err != nil {
+		_ = cmd.Process.Kill()
+	}
+	waitErr := cmd.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	if waitErr != nil {
+		return errGit
+	}
+	return nil
+}
+
+func (g repository) read(ctx context.Context, input string, limit int, args ...string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cmd := g.command(ctx, input, args...)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		if ctx.Err() != nil {

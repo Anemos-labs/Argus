@@ -61,3 +61,74 @@ func TestReserveWholeChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewRecoversSmallEditsInLargeFiles(t *testing.T) {
+	r := fixture(t)
+	padding := strings.Repeat("// a normal comment about the ordering of items\n", 60000)
+	if len(padding) <= maxBlob {
+		t.Fatal("fixture under the ordinary limit")
+	}
+	many := strings.Repeat("a\n", 210000)
+	r.put(t, "large.ts", padding+"select(old);\n")
+	r.put(t, "short.ts", many+"select(old);\n")
+	r.put(t, "readonly.js", padding+"remove();\nkeep();\n")
+	r.put(t, "image.bin", padding+"\x00a")
+	base := r.commit(t)
+	r.put(t, "large.ts", padding+"select(current);\n")
+	r.put(t, "short.ts", many+"select(current);\n")
+	r.put(t, "readonly.js", padding+"keep();\n")
+	r.put(t, "image.bin", padding+"\x00b")
+	head := r.commit(t)
+	legacy := r.read(t, base, head)
+	if legacy.InventoryComplete || !legacy.Partial {
+		t.Fatal("aggregate reader changed")
+	}
+	var observed int
+	d, err := ReadReviewEdits(t.Context(), string(r), base, head, func(at Position, s string, replacement [2]int) {
+		if s != "select(old);" || at.Line != replacement[0] || replacement[0] != replacement[1] {
+			t.Fatal("wrong edit coordinates")
+		}
+		observed++
+	})
+	if err != nil || !d.InventoryComplete || !d.Partial || d.BinaryFiles != 1 || len(d.Pieces) != 3 || observed != 2 {
+		t.Fatal("lost large edit or read a binary", err)
+	}
+	for _, check := range []struct {
+		path string
+		line int
+		want string
+	}{
+		{"large.ts", 60001, "select(current);"}, {"short.ts", 210001, "select(current);"}, {"readonly.js", 60001, "keep();"},
+	} {
+		if q, ok := d.Quote(check.path, check.line); !ok || q != check.want {
+			t.Fatal("lost an exact quote", check.path)
+		}
+		if _, ok := d.Quote(check.path, check.line-1); ok {
+			t.Fatal("expanded permissions to an unchanged line")
+		}
+	}
+	if !strings.Contains(d.Context, "+60001|select(current);") || !strings.Contains(d.Context, "+210001|select(current);") || strings.Contains(d.Context, "\x00") {
+		t.Fatal("large edit missing from rendered evidence")
+	}
+}
+
+func TestRecoveryAccountingReservesWholeChanges(t *testing.T) {
+	h := []hunk{{old: 0, new: 0, removed: 1, added: 1}}
+	b := editBudget{evidence: 4, rows: 2}
+	if b.keep([]string{"old"}, []string{"a"}, h) || b.evidence != 4 || b.rows != 2 {
+		t.Fatal("a rejected edit consumed evidence")
+	}
+	if !b.keep([]string{"x"}, []string{"a"}, h) || b.evidence != 0 || b.rows != 0 {
+		t.Fatal("wrong charge")
+	}
+	b = editBudget{evidence: 10, rows: 1}
+	if b.keep([]string{"x"}, []string{"a"}, []hunk{{removed: 1}}) {
+		t.Fatal("deletion anchor was free")
+	}
+	b = newEditBudget()
+	no := fileInput{omission: "size"}
+	c := change{old: "old", new: "new", oldMode: "100644", newMode: "100644"}
+	if got, err := b.recover(git{}, c, map[string]int{"old": maxEditedBlob + 1, "new": 1}, no); err != nil || got.omission != "size" {
+		t.Fatal("unbounded expansion")
+	}
+}

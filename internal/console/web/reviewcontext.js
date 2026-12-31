@@ -124,14 +124,22 @@ export function reviewSources(run,view) {
   if (!validCount(total)) return null;
   const discussions=discussionSummary(s);
   const files=fileSummary(s,total);
+  const oversized=validCount(s.oversized) && s.oversized>0;
+  const missing=validCount(s.missingObjects) && s.missingObjects>0;
   const selection=[
     total>0 && h('dl',{'class':'result-numbers','aria-label':'Excerpts by source'},
       groups.map(([label,n])=>h('div','',h('dt','',label),h('dd','',fmt(n||0))))),
     h('p','result-reasons',total>0 ?
       fmt(total)+(total===1?' excerpt prepared':' excerpts prepared')+' from the PR revision. Counts can repeat across passes. Only verified changes count toward coverage.' :
       'Argus prepared no extra excerpts from the PR revision.',
-      s.limited===true && ' Some files exceeded search limits.',
+      s.limited===true && oversized &&
+        ' Argus skipped '+fmt(s.oversized)+(s.oversized===1?' file':' files')+' over 8 MiB in the search for related code.',
+      s.limited===true && missing &&
+        ' Git couldn’t supply '+fmt(s.missingObjects)+(s.missingObjects===1?' file':' files')+' for the search.',
+      s.limited===true && !oversized && !missing && ' Some files exceeded search limits.',
       s.clipped===true && ' Only a selection fit alongside the changes.'),
+    validCount(s.onDemand) && s.onDemand>0 && s.onDemand<=s.searchable && h('p','result-reasons',
+      'The search includes '+fmt(s.onDemand)+(s.onDemand===1?' file':' files')+' Argus can read on demand from the reviewed commit.'),
     searchSummary(s),
     validCount(s.testRoutes) && s.testRoutes>0 && total>0 && s.searchable>1 && h('p','result-reasons',
       'Argus traced '+fmt(s.testRoutes)+(s.testRoutes===1?' path from a test to an edit.':' paths from tests to edits.')+

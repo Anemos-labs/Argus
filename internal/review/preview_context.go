@@ -13,12 +13,15 @@ import (
 // automatic selector found without saving the source, asking a model for
 // more context or claiming to know what a particular provider will receive.
 type ContextPreview struct {
-	Files         *ContextFiles `json:"files,omitempty"`
-	Searchable    int           `json:"searchable"`
-	SearchSkipped bool          `json:"searchSkipped,omitempty"`
-	Limited       bool          `json:"limited,omitempty"`
-	Unavailable   bool          `json:"unavailable,omitempty"`
-	Passes        []ContextPass `json:"passes"`
+	Files          *ContextFiles `json:"files,omitempty"`
+	Searchable     int           `json:"searchable"`
+	OnDemand       int           `json:"onDemand,omitempty"`
+	Oversized      int           `json:"oversized,omitempty"`
+	MissingObjects int           `json:"missingObjects,omitempty"`
+	SearchSkipped  bool          `json:"searchSkipped,omitempty"`
+	Limited        bool          `json:"limited,omitempty"`
+	Unavailable    bool          `json:"unavailable,omitempty"`
+	Passes         []ContextPass `json:"passes"`
 }
 
 type ContextPass struct {
@@ -159,6 +162,8 @@ func (r *reviewContext) previewContext(ctx context.Context, dir, head string, pa
 	}
 	out.Limited = limited || r.counts.Limited
 	out.Searchable = r.counts.Searchable
+	out.OnDemand, out.Oversized = r.counts.OnDemand, r.counts.Oversized
+	out.MissingObjects = r.counts.MissingObjects
 	out.SearchSkipped = r.library == nil
 	if !out.SearchSkipped {
 		out.Files = r.files.snapshot()

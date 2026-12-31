@@ -40,8 +40,7 @@ func safePath(s string) bool {
 func SourceCandidate(name string) bool { return sourcePath(name, true) }
 
 // TaskPath checks the name alone. Only allow a hidden directory for a
-// workflow name. This does not expand the evidence library's file types
-// or authorize reading a file.
+// workflow name. The check does not authorize reading a file.
 func TaskPath(s string) bool {
 	if strings.HasPrefix(s, ".github/workflows/") && (strings.HasSuffix(s, ".yml") || strings.HasSuffix(s, ".yaml")) {
 		return len(s) <= maxPath && referencePath(s[1:])
@@ -50,8 +49,15 @@ func TaskPath(s string) bool {
 }
 
 func referencePath(s string) bool {
+	// Allow the conventional Gradle filename. Still reject build
+	// directories and every other reserved path component.
+	screen := s
+	switch strings.ToLower(path.Base(s)) {
+	case "build.gradle", "build.gradle.kts":
+		screen, _ = path.Split(s)
+	}
 	if len(s) > maxPath || !fs.ValidPath(s) || strings.ContainsAny(s, "\\:*?[]") ||
-		strings.TrimSpace(s) != s || blockedName.MatchString(s) {
+		strings.TrimSpace(s) != s || blockedName.MatchString(screen) {
 		return false
 	}
 	for _, r := range s {
@@ -71,7 +77,7 @@ func referencePath(s string) bool {
 // Standalone assessments retain their versioned file selection.
 func sourcePath(s string, live bool) bool {
 	if !referencePath(s) {
-		return false
+		return live && strings.HasPrefix(s, ".github/workflows/") && TaskPath(s)
 	}
 	if documentation(path.Base(s)) {
 		return true
@@ -80,12 +86,43 @@ func sourcePath(s string, live bool) bool {
 	if strings.Contains(lower, ".min.") || strings.HasSuffix(lower, ".pb.go") {
 		return false
 	}
+	if live && projectSource(lower) {
+		return true
+	}
 	switch path.Ext(lower) {
 	case ".md", ".mdx", ".rst", ".adoc", ".css", ".scss", ".less", ".html", ".htm", ".astro", ".xml", ".clj", ".fs", ".r", ".jl", ".hs", ".kts", ".groovy", ".m", ".mm":
 		return live
 	case ".go", ".py", ".pyi", ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs",
 		".c", ".cc", ".cpp", ".h", ".hpp", ".rs", ".rb", ".java", ".kt", ".cs", ".php", ".swift",
 		".scala", ".dart", ".lua", ".ex", ".exs", ".sql", ".sh", ".vue", ".svelte", ".zig":
+		return true
+	}
+	return false
+}
+
+// Include interfaces, templates, build files and additional programming
+// languages. Don't use a generic JSON, YAML, text or extensionless file
+// as evidence. Those formats frequently contain stored data and settings.
+func projectSource(lower string) bool {
+	switch path.Base(lower) {
+	case "makefile", "gnumakefile", "dockerfile", "containerfile", "cmakelists.txt", "justfile", "rakefile", "gemfile",
+		"package.json", "tsconfig.json", "jsconfig.json", "deno.json", "go.mod", "go.work", "cargo.toml", "pyproject.toml",
+		"requirements.txt", "composer.json", "build.gradle", "settings.gradle", "mix.exs", "pubspec.yaml",
+		"openapi.yaml", "openapi.yml", "openapi.json", "swagger.yaml", "swagger.yml", "swagger.json":
+		return true
+	}
+	if strings.HasSuffix(lower, ".schema.json") {
+		return true
+	}
+	switch path.Ext(lower) {
+	case ".graphql", ".graphqls", ".gql", ".proto", ".prisma", ".thrift", ".avsc", ".capnp", ".fbs", ".wit", ".xsd",
+		".hxx", ".cxx", ".hh", ".inl", ".ipp", ".cu", ".cuh", ".cljc", ".cljs", ".fsharp", ".fsx",
+		".ml", ".mli", ".elm", ".erl", ".hrl", ".eex", ".heex", ".hx", ".nim", ".cr", ".v", ".vhd", ".sv",
+		".gleam", ".pas", ".vb", ".vbs", ".cl", ".cob", ".lisp", ".scm", ".rkt", ".pl", ".pm", ".tcl",
+		".ps1", ".psm1", ".bash", ".zsh", ".fish", ".awk", ".mk", ".cmake", ".gradle", ".bazel", ".bzl", ".nix",
+		".csproj", ".fsproj", ".razor", ".cshtml", ".swiftinterface", ".sol", ".tf", ".hcl", ".dockerfile",
+		".sass", ".styl", ".pcss", ".erb", ".twig", ".jinja", ".jinja2", ".j2", ".mustache", ".hbs", ".handlebars",
+		".pug", ".ejs", ".gohtml", ".liquid", ".mdoc", ".feature", ".asciidoc":
 		return true
 	}
 	return false

@@ -951,3 +951,46 @@ test('a partially reviewed file links to the gap without implying it failed to l
   assert.doesNotMatch(await page.locator('body').innerText(),/reviewed 1 file in part/);
   assert.deepEqual(posts(calls),[]);
 });
+
+test('search includes on demand files and distinguishes oversized supporting code from review gaps',async t=>{
+  const state=fixture();
+  const coverage={paths:1,verified:1,parallel:true,started:1,completed:1,planned:1};
+  const sources={searchable:12503,onDemand:1859,source:3,limited:true,oversized:1,missingObjects:2};
+  const run=previousReview(state,{coverage,findings:[],sources});
+  state.runs=[run,{...run,id:'untrusted',sources:{...sources,onDemand:25000,oversized:'hidden text',missingObjects:-1}}];
+  const {page}=await session(t,{state,width:320});
+  const context=page.getByRole('region',{name:'Supporting context'});
+  await navigate(page,'reviews/previous');
+  await context.getByText('12,503 searchable files').waitFor();
+  assert.match(await context.innerText(),/1,859 files Argus can read on demand/);
+  assert.match(await context.innerText(),/skipped 1 file over 8 MiB/);
+  assert.match(await context.innerText(),/Git couldn’t supply 2 files for the search/);
+  await page.getByRole('region',{name:'Review coverage'}).getByText('1 / 1').first().waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await navigate(page,'reviews/untrusted');
+  await context.getByText(/Some files exceeded search limits/).waitFor();
+  assert.doesNotMatch(await context.innerText(),/on demand|hidden text/);
+});
+
+test('a missing Git object can be retried and an oversized line explains the limit',async t=>{
+  const state=fixture();
+  const run=previousReview(state,{status:'partial',gateConclusion:'neutral',findings:[]});
+  const gap={paths:2,verified:1,excluded:1,started:1,planned:1,completed:1,parallel:true};
+  const path='lib/total.ts';
+  state.runs=[{...run,coverage:{...gap,missing:1,omissions:[{path,reason:'missing'}]}},
+    {...run,number:32,id:'long',coverage:{...gap,overLimit:1,omissions:[{path,reason:'wide'}]}}];
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/previous');
+  const outcome=page.getByRole('region',{name:'Review outcome'});
+  await outcome.getByText(/retry the review to fetch the missing code/).waitFor();
+  const list=page.getByRole('list',{name:'Paths without verified coverage'});
+  await list.getByText(/Git listed this file/).first().waitFor();
+  assert.equal(await list.getByRole('link').first().getAttribute('href'),'https://github.com/Lyra/merchant/blob/'+run.head+'/'+path);
+  await navigate(page,'reviews/long');
+  await list.getByText(/One required line is too long/).first().waitFor();
+  assert.doesNotMatch(await outcome.innerText(),/fetch the missing code/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.deepEqual(posts(calls),[]);
+});

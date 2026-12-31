@@ -3,29 +3,33 @@ package briefing
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 )
 
-// Match the code map's repository budget. A single optional file can be
-// much larger than a prompt. It must still pass screening in its entirety.
+// These two values size the cache, not the searchable repository. Larger
+// trees keep screened IDs and read matching objects back in small batches.
 const (
 	maxLibraryFiles = 12_000
 	maxLibraryBytes = 64 << 20
-	maxLibraryTree  = 20 << 20
-	maxLibraryBlob  = 512 << 10
+	maxLibraryBlob  = 8 << 20
+	maxCatalogBytes = 96 << 20
+	blobBatch       = 4 << 20
 )
 
 // Library belongs to one job and one exact revision. No path or identifier
 // supplied by a model participates in a Git or filesystem operation.
 type Library struct {
-	head    string
-	files   []*file
-	byPath  map[string]*file
-	limited bool
+	head      string
+	repo      repository
+	onDemand  int
+	oversized int
+	missing   int
+	files     []*file
+	byPath    map[string]*file
+	limited   bool
 }
 
 func (l *Library) String() string            { return fmt.Sprintf("briefing: %d searchable files", len(l.files)) }
@@ -34,79 +38,92 @@ func (l *Library) Len() int                  { return len(l.files) }
 func (l *Library) Limited() bool             { return l.limited }
 func (l *Library) Contains(name string) bool { return l.byPath[name] != nil }
 
-// OpenLibrary inspects the tree at HEAD, regardless of the size of the UI
-// map sample. Priority determines which files survive resource limits, never
-// eligibility. Ignore excludes project-specific fixtures and withheld paths.
+// OnDemand counts files available by their screened Git identity outside
+// the in-memory cache. Oversized counts files too large to screen safely.
+func (l *Library) OnDemand() int  { return l.onDemand }
+func (l *Library) Oversized() int { return l.oversized }
+func (l *Library) Missing() int   { return l.missing }
+
+// OpenLibrary inspects the proposed revision. Priority controls memory
+// residency. Project exclusions and file screening control access.
 func OpenLibrary(ctx context.Context, dir, head string, priority []string, ignore func(string) bool) (*Library, error) {
+	return openLibrary(ctx, dir, head, priority, ignore, maxLibraryFiles, maxLibraryBytes)
+}
+
+func openLibrary(ctx context.Context, dir, head string, priority []string, ignore func(string) bool, cacheFiles, cacheBytes int) (*Library, error) {
 	head = strings.ToLower(head)
 	g, err := openRepository(ctx, dir, head)
 	if err != nil {
 		return nil, err
 	}
-	l := &Library{head: head, byPath: map[string]*file{}}
-	tree, err := g.read(ctx, "", maxLibraryTree, "ls-tree", "-r", "--full-tree", "-l", "-z", head, "--")
-	if errors.Is(err, errLimit) {
-		// Optional lookup cannot invalidate an otherwise complete PR diff.
-		l.limited = true
-		return l, nil
-	}
-	if err != nil {
-		return nil, err
-	}
+	l := &Library{head: head, repo: g, byPath: map[string]*file{}}
 	var candidates []*file
 	index := make(map[string]*file)
-	for len(tree) > 0 {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		entry, tail, ok := bytes.Cut(tree, []byte{0})
-		if !ok {
-			return nil, errGit
-		}
-		tree = tail
+	metadata := maxCatalogBytes
+	err = g.tree(ctx, head, func(entry []byte) error {
 		meta, raw, ok := bytes.Cut(entry, []byte{'\t'})
 		if !ok {
-			return nil, errGit
+			return errGit
 		}
 		fields := strings.Fields(string(meta))
 		if len(fields) != 4 || len(fields[2]) != len(head) || !objectID(fields[2]) {
-			return nil, errGit
+			return errGit
 		}
 		if fields[1] != "blob" || fields[0] != "100644" && fields[0] != "100755" {
-			continue
+			return nil
 		}
 		name := string(raw)
 		if !SourceCandidate(name) || ignore != nil && ignore(name) {
-			continue
+			return nil
+		}
+		// ls-tree -l marks a missing object BAD. Keep the other
+		// candidates, without falling back to a working tree.
+		if fields[3] == "BAD" {
+			l.limited = true
+			l.missing++
+			return nil
 		}
 		size, err := strconv.ParseInt(fields[3], 10, 64)
 		if err != nil || size < 0 || index[name] != nil {
-			return nil, errGit
+			return errGit
 		}
 		if size > maxLibraryBlob {
 			l.limited = true
-			continue
+			l.oversized++
+			return nil
 		}
 		if size == 0 {
-			continue
+			return nil
 		}
+		// Account for names, IDs, pointers and map overhead before allocation.
+		cost := 320 + len(name)
+		if cost > metadata {
+			l.limited = true
+			return nil
+		}
+		metadata -= cost
 		f := &file{name: name, id: fields[2], size: int(size)}
 		index[name] = f
 		candidates = append(candidates, f)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	var selected []*file
-	remaining := maxLibraryBytes
+	bodies := map[string]*file{}
+	var aliases []*file
 	selectFile := func(name string) {
 		f := index[name]
 		if f == nil {
 			return
 		}
 		delete(index, name)
-		if len(selected) >= maxLibraryFiles || f.size > remaining {
-			l.limited = true
+		if bodies[f.id] != nil {
+			aliases = append(aliases, f)
 			return
 		}
-		remaining -= f.size
+		bodies[f.id] = f
 		selected = append(selected, f)
 	}
 	for _, name := range priority {
@@ -116,11 +133,12 @@ func OpenLibrary(ctx context.Context, dir, head string, priority []string, ignor
 	for _, f := range candidates {
 		selectFile(f.name)
 	}
-	// Read in modest batches so temporary buffers stay small. Count every
-	// path, including repeated blob IDs, against the uncompressed byte cap.
+	// Paths were checked individually. Screen identical bytes once.
+	// Don't retain an entire batch for one resident file.
+	signatures := maxLibraryBytes
 	for len(selected) > 0 {
 		n, size := 0, 0
-		for n < len(selected) && size < 4<<20 {
+		for n < len(selected) && size < blobBatch && n < 4096 {
 			size += selected[n].size
 			n++
 		}
@@ -132,12 +150,38 @@ func OpenLibrary(ctx context.Context, dir, head string, priority []string, ignor
 				return nil, err
 			}
 			if !safeText(f.data) {
+				f.data = nil
 				continue
+			}
+			if cacheFiles > 0 && f.size <= cacheBytes {
+				cacheFiles--
+				cacheBytes -= f.size
+				f.data = bytes.Clone(f.data)
+			} else {
+				f.pages = pageFilter(f.data, signatures)
+				signatures -= len(f.pages) * 8
+				f.data = nil
+				l.onDemand++
 			}
 			l.files = append(l.files, f)
 			l.byPath[f.name] = f
 		}
 		selected = selected[n:]
+	}
+	for _, f := range aliases {
+		ref := bodies[f.id]
+		if l.byPath[ref.name] == nil {
+			continue
+		}
+		if f.size != ref.size {
+			return nil, errGit
+		}
+		f.pages, f.data = ref.pages, ref.data
+		if f.data == nil {
+			l.onDemand++
+		}
+		l.files = append(l.files, f)
+		l.byPath[f.name] = f
 	}
 	slices.SortFunc(l.files, func(a, b *file) int { return strings.Compare(a.name, b.name) })
 	return l, ctx.Err()

@@ -121,6 +121,7 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 			c.OverLimit < 0 || c.Unsupported < 0 || c.OverLimit > c.Excluded-c.Unsupported ||
 			c.Withheld < 0 || c.Redacted < 0 || c.Withheld > c.Excluded-c.Unsupported-c.OverLimit ||
 			c.Redacted > c.Excluded-c.Unsupported-c.OverLimit-c.Withheld || c.Redacted > c.Paths-c.Verified ||
+			c.Missing < 0 || c.Missing > c.Excluded-c.Unsupported-c.OverLimit-c.Withheld-c.Redacted || c.Missing > c.Paths-c.Verified-c.Redacted ||
 			c.ReviewedInPart < 0 || c.ReviewedInPart > c.Redacted ||
 			c.ContextTrimmed < 0 || c.ContextTrimmed > c.Paths {
 			return errGitHubReport
@@ -166,7 +167,7 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 		if why := c.inputNotice(); why != "" {
 			write("- %s\n", why)
 		}
-		if other := c.Excluded - c.OverLimit - c.Unsupported - c.Withheld - c.Redacted; other > 0 {
+		if other := c.Excluded - c.OverLimit - c.Unsupported - c.Withheld - c.Redacted - c.Missing; other > 0 {
 			write("- Changes excluded from full review · **%d**\n", other)
 		}
 	} else {
