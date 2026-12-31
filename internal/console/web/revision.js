@@ -94,6 +94,7 @@ const gapReasons = new Map([
   ['panel','Too few valid independent reviews to run the final check'],
   ['final','Reviewers returned answers, but the final check failed'],
   ['readers','Too few independent reviewers checked this file'],
+  ['wrong_path','The final reviewer named a different file. A new review can try again.'],
   ['lead','The final reviewer didn’t confirm this file'],
   ['line','Argus couldn’t verify a cited line']
 ]);
@@ -112,10 +113,14 @@ export function privacySummary(c) {
   return 'Argus reviewed '+fmt(count)+(count===1?' file':' files')+' in part. The privacy filter hid lines that may contain credentials.';
 }
 
-export function desktopSummary(c) {
-  if (!Number.isSafeInteger(c?.desktopFiles) || c.desktopFiles<=0 || c.desktopFiles!==c.binary ||
-      !Number.isSafeInteger(c.paths) || !Number.isSafeInteger(c.verified) || c.verified<0 ||
-      c.paths-c.verified!==c.binary || c.excluded!==0 || c.stop) return '';
+export function binarySummary(c) {
+  if (!Number.isSafeInteger(c?.binary) || c.binary<=0 || !Number.isSafeInteger(c.paths) ||
+      !Number.isSafeInteger(c.verified) || c.verified<0 || c.paths-c.verified!==c.binary || c.excluded!==0 || c.stop) return '';
+  if (c.previewFiles===c.binary && (c.desktopFiles??0)===0) {
+    const files=c.binary===1?'one binary file. Its name suggests an image or PDF':fmt(c.binary)+' binary files. Their names suggest images or PDFs';
+    return 'Argus skipped '+files+'. Check the previews in Files changed. A retry skips the same content.';
+  }
+  if (c.desktopFiles!==c.binary || (c.previewFiles??0)!==0) return '';
   return 'Argus skipped '+fmt(c.binary)+(c.binary===1?' binary file that looks':' binary files that look')+
     ' like desktop metadata. Check whether '+(c.binary===1?'it belongs':'they belong')+' in this PR.';
 }
@@ -134,7 +139,7 @@ export function coverageCaution(run) {
   if (run?.status!=='partial' || !Number.isSafeInteger(c?.paths) || !Number.isSafeInteger(c.verified) ||
       c.verified<0 || c.verified>=c.paths) return '';
   const reasons=new Set(Array.isArray(c.omissions)?c.omissions.map(item=>item?.reason):[]);
-  const missing=desktopSummary(c) || missingSourceSummary(c);
+  const missing=binarySummary(c) || missingSourceSummary(c);
   if (missing) return missing;
   const problem=privacySummary(c) || (reasons.has('withheld') || reasons.has('redacted') || c.withheld>0 || c.redacted>0 ?
     'Argus withheld content that looks like a credential from the model.' :
@@ -172,6 +177,8 @@ const hiddenReasons=new Map([
   ['rows','Argus hid lines that appeared to set passwords or tokens. Reviewers could still see other edits.']
 ]);
 const binaryReasons=new Map([
+  ['image','Looks like an image. Check the preview for changes to size, cropping and color.'],
+  ['pdf','Looks like a PDF. Compare the page count and layout in the previews.'],
   ['finder','This looks like macOS folder settings. Argus skipped the binary contents.'],
   ['thumbnails','This looks like a Windows thumbnail cache. Argus skipped the binary contents.']
 ]);

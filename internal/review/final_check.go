@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/anemos-labs/argus/internal/changes"
 	"github.com/anemos-labs/argus/internal/harness"
 )
 
@@ -59,11 +61,25 @@ func (c *ReviewCoverage) recordShortfall(job *batchPass) {
 	}
 }
 
-// A deliberate abstention, a bad citation and a refusal to return a
-// finding aren't format errors. Never resubmit valid answers for a
-// different verdict. Missing responses have transport-level recovery.
-func finalFormats(checks []batchResponse, pos int) []int {
-	var retry []int
+// A nonempty, clean answer that lists only unrelated paths is unusable.
+// Never infer a match from spelling, a basename or a single-file assignment.
+func wrongAssignment(v ballot, d changes.Diff) bool {
+	if len(d.Files) == 0 || len(v.Checked) == 0 || len(v.Findings) != 0 {
+		return false
+	}
+	for _, path := range v.Checked {
+		if strings.TrimSpace(path) == "" || slices.ContainsFunc(d.Files, func(f changes.File) bool { return f.Path == path }) {
+			return false
+		}
+	}
+	return true
+}
+
+// Never resubmit an abstention, a bad citation or a valid assessment for
+// a different verdict. Missing responses have transport-level recovery.
+func finalFormats(checks []batchResponse, pos int, d changes.Diff) []int {
+	var retry, wrong []int
+	haveAssessment := false
 	for m, r := range checks {
 		if r.err != nil && errors.Is(r.err, harness.ErrBatchCutoff) {
 			retry = append(retry, m)
@@ -73,9 +89,14 @@ func finalFormats(checks []batchResponse, pos int) []int {
 		if strings.TrimSpace(raw) == "" {
 			return nil
 		}
-		_, issue := decodeAnswerDetailed(raw)
+		vote, issue := decodeAnswerDetailed(raw)
 		switch issue {
 		case ballotOK:
+			if wrongAssignment(vote, d) {
+				wrong = append(wrong, m)
+			} else {
+				haveAssessment = true
+			}
 		case ballotJSON, ballotSchema, ballotFindingsMissing:
 			retry = append(retry, m)
 		default:
@@ -84,10 +105,15 @@ func finalFormats(checks []batchResponse, pos int) []int {
 			return nil
 		}
 	}
+	// A sibling can already cover the assignment. Partial assignments
+	// keep their normal per-file recovery and all recorded findings.
+	if !haveAssessment {
+		retry = append(retry, wrong...)
+	}
 	return retry
 }
 
-const compactFinal = "\nRepeat this final check once. The previous response was incomplete or incorrectly formatted. Return only the checked and findings arrays in one compact JSON object. Keep the same evidence, verification and matching rules. Use one short sentence per claim and fix. Use [] for no findings. Never mark an unassessed path as checked."
+const compactFinal = "\nRepeat this final check once. The previous response was incomplete or incorrectly formatted. Return only the checked and findings arrays in one compact JSON object. Copy names in checked exactly from Assigned paths, including all directories. Other paths are context only. Keep the same evidence, verification and matching rules. Use one short sentence per claim and fix. Use [] for no findings. Never mark an unassessed path as checked."
 
 // Retry the affected final checks once with the original evidence and
 // nominations. A replacement must pass normal validation. The rejected
@@ -102,7 +128,7 @@ func (rn *Runner) retryChecks(ctx context.Context, input workerInput, work []bat
 	positions := make([][]int, len(checks))
 	count, groups := 0, 0
 	for pos := range eligible {
-		for _, m := range finalFormats(checks, pos) {
+		for _, m := range finalFormats(checks, pos, work[eligible[pos]].diff) {
 			goal := boundedGoal(cfg, leads[m][pos]+compactFinal)
 			if goal == "" {
 				continue
@@ -143,7 +169,7 @@ func (rn *Runner) retryChecks(ctx context.Context, input workerInput, work []bat
 				continue
 			}
 			raw := replacements[m].answers[j]
-			if _, ok := decodeAnswer(raw); ok {
+			if v, ok := decodeAnswer(raw); ok && !wrongAssignment(v, job.diff) {
 				job.recovered++
 			}
 			checks[m].answers[pos] = raw

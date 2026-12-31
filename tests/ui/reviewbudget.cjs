@@ -849,9 +849,10 @@ test('partial groups put the missed files and fixed reasons beside the decision'
 
 test('a failed final answer stays distinct from missing Git content',async t=>{
   const state=fixture();
-  const coverage={parallel:true,paths:3,verified:1,planned:3,started:3,completed:1,rejected:2,
-    finalFailures:1,finalRetries:2,finalRecovered:1,ballots:{valid:12},omissions:[
+  const coverage={parallel:true,paths:4,verified:1,planned:4,started:4,completed:1,rejected:3,
+    finalFailures:1,finalRetries:2,finalRecovered:1,ballots:{valid:16},omissions:[
       {path:'src/cart.go',reason:'unverified',cause:'final',source:revision(31).head},
+      {path:'src/price.go',reason:'unverified',cause:'wrong_path',source:revision(31).head},
       {path:'src/tax.go',reason:'unverified',cause:'panel',source:revision(31).head}]};
   const run=previousReview(state,{status:'partial',gateConclusion:'neutral',coverage,findings:[]});
   state.runs=[run];
@@ -860,9 +861,10 @@ test('a failed final answer stays distinct from missing Git content',async t=>{
   const result=page.getByRole('region',{name:'Review outcome'});
   await result.getByText('Reviewers returned answers, but the final check failed',{exact:true}).waitFor();
   await result.getByText('Too few valid independent reviews to run the final check').waitFor();
+  await result.getByText('The final reviewer named a different file. A new review can try again.').waitFor();
   const report=page.getByRole('region',{name:'Review coverage'});
   await report.getByText('Retried 2 final checks. 1 returned a complete answer.').waitFor();
-  assert.match(await report.innerText(),/1 pass below requirements · 1 failed final check/);
+  assert.match(await report.innerText(),/2 passes below requirements · 1 failed final check/);
   assert.doesNotMatch(await page.locator('body').innerText(),/Git couldn’t return|fetch the missing code/);
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
@@ -1105,6 +1107,30 @@ test('a missing Git object can be retried and an oversized line explains the lim
   assert.doesNotMatch(await outcome.innerText(),/fetch the missing code/);
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
+  assert.deepEqual(posts(calls),[]);
+});
+
+test('images and PDFs point to the preview and never hide a second kind of gap',async t=>{
+  const state=fixture();
+  const {head}=revision(31);
+  const coverage={paths:3,verified:1,started:1,completed:1,planned:1,binary:2,excluded:0,previewFiles:2,
+    omissions:[{path:'ui/banner.PNG',reason:'binary',cause:'image',source:head},{path:'guide.PDF',reason:'binary',cause:'pdf',source:head}]};
+  const run=previousReview(state,{status:'partial',gateConclusion:'neutral',coverage,findings:[]});
+  state.runs=[run,{...run,id:'mixed',number:32,...revision(32),coverage:{...coverage,paths:4,excluded:1,missing:1}}];
+  const {page,calls}=await session(t,{state,width:320});
+  const outcome=page.getByRole('region',{name:'Review outcome'});
+  await navigate(page,'reviews/previous');
+  await outcome.getByText(/skipped 2 binary files.*previews in Files changed/).first().waitFor();
+  assert.doesNotMatch(await outcome.innerText(),/couldn’t verify|fetch the missing code/);
+  const list=outcome.getByRole('list',{name:'Paths without verified coverage'});
+  await list.getByText(/cropping and color/).waitFor();
+  await list.getByText(/page count and layout/).waitFor();
+  assert.equal(await list.getByRole('link').first().getAttribute('href'),'https://github.com/Lyra/merchant/blob/'+head+'/ui/banner.PNG');
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await navigate(page,'reviews/mixed');
+  await outcome.getByText(/couldn’t verify 3 files/).waitFor();
+  assert.doesNotMatch(await outcome.innerText(),/names suggest images or PDFs/);
   assert.deepEqual(posts(calls),[]);
 });
 

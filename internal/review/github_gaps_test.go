@@ -17,6 +17,7 @@ func TestReportExplainsOneGapWithoutPublishingInputs(t *testing.T) {
 		{"unverified", "panel", "Too few independent", ReviewCoverage{}},
 		{"unverified", "readers", "Too few independent", ReviewCoverage{}},
 		{"unverified", "lead", "left a file unchecked", ReviewCoverage{}},
+		{"unverified", "wrong_path", "named a different file", ReviewCoverage{}},
 		{"wide", "", "single line", ReviewCoverage{Excluded: 1, OverLimit: 1}},
 		{"size", "", "same size limits", ReviewCoverage{Excluded: 1, OverLimit: 1}},
 		{"binary", "", "original format", ReviewCoverage{Binary: 1}},

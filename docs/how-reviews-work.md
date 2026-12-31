@@ -54,6 +54,7 @@ Open **View gaps** on the review. Each gap has a reason.
 | Git couldn’t return a file | Retry once to fetch it again. |
 | A line was hidden or the file exceeded a limit | [Check the affected lines locally](evidence.md#why-part-of-a-file-can-be-missing). A retry on the same commit usually has the same gap. |
 | Too few reviewers returned usable answers | Check the file in the diff. A new review may reach agreement on coverage. |
+| The final reviewer named a different file | Argus could read the change. It [asks for the exact path again](evidence.md#when-a-final-answer-fails) when time and budget allow. Check the linked file if the gap remains. |
 | The final check failed | Reviewers returned answers. Argus couldn’t verify the result. It can [retry a broken answer once](evidence.md#when-a-final-answer-fails). |
 
 Argus keeps findings it can verify on other files. A gap alone leaves the merge check neutral.

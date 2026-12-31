@@ -355,6 +355,10 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 	assigned := make(map[string]bool, len(d.Files))
 	gaps := make(map[string]string)
 	canSeparate := !d.Partial && !d.Truncated
+	missingCheck := "lead"
+	if cfg.investigate() && wrongAssignment(main, d) {
+		missingCheck = "wrong_path"
+	}
 	for _, file := range d.Files {
 		if assigned[file.Path] || file.Path == "" {
 			canSeparate = false
@@ -373,7 +377,7 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 		} else {
 			r.Phase = "partial"
 			r.Counts.Open++
-			gaps[file.Path] = "lead"
+			gaps[file.Path] = missingCheck
 			if readers < quorum(cfg.Depth) {
 				gaps[file.Path] = "readers"
 			}

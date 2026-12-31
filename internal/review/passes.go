@@ -46,6 +46,7 @@ type ReviewCoverage struct {
 	Verified        int           `json:"verified"`
 	Binary          int           `json:"binary"`
 	DesktopFiles    int           `json:"desktopFiles,omitempty"` // subset of Binary, by filename only
+	PreviewFiles    int           `json:"previewFiles,omitempty"` // other binary paths named like images or PDFs
 	Excluded        int           `json:"excluded"`
 	OverLimit       int           `json:"overLimit,omitempty"`
 	Missing         int           `json:"missing,omitempty"`
@@ -71,26 +72,44 @@ func (c *ReviewCoverage) omit(path, reason string) {
 	if reason == "unverified" {
 		o.Cause = c.causes[path]
 	} else if reason == "binary" {
-		o.Cause = desktopFile(path)
+		o.Cause = binaryKind(path)
 	}
 	c.Omissions = append(c.Omissions, o)
 }
 
 // These names help explain skipped binary files. A name can never
 // remove a change from the inventory or count as verified coverage.
-func desktopFile(name string) string {
+func binaryKind(name string) string {
 	switch filepath.Base(name) {
 	case ".DS_Store":
 		return "finder"
 	case "Thumbs.db", "ehthumbs.db":
 		return "thumbnails"
 	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico", ".psd", ".tif", ".tiff":
+		return "image"
+	case ".pdf":
+		return "pdf"
+	}
 	return ""
 }
 
-func (c ReviewCoverage) desktopOnly() bool {
-	return c.DesktopFiles > 0 && c.DesktopFiles == c.Binary && c.Verified >= 0 && c.Paths > c.Verified &&
+func (c ReviewCoverage) binaryOnly() bool {
+	return c.Binary > 0 && c.Verified >= 0 && c.Paths > c.Verified &&
 		c.Binary == c.Paths-c.Verified && c.Excluded == 0 && c.Stop == ""
+}
+
+func (c ReviewCoverage) desktopOnly() bool {
+	return c.binaryOnly() && c.DesktopFiles == c.Binary && c.PreviewFiles == 0
+}
+
+func (c ReviewCoverage) previewOnly() bool {
+	return c.binaryOnly() && c.PreviewFiles == c.Binary && c.DesktopFiles == 0
+}
+
+func (c ReviewCoverage) knownBinaries() bool {
+	return c.desktopOnly() || c.previewOnly()
 }
 
 // Record the reader's explicit reasons, independent of pass grouping or
@@ -102,8 +121,11 @@ func (c *ReviewCoverage) recordInputs(d changes.Diff) {
 	for _, f := range d.Files {
 		switch f.Omission {
 		case "binary":
-			if desktopFile(f.Path) != "" {
+			switch binaryKind(f.Path) {
+			case "finder", "thumbnails":
 				c.DesktopFiles++
+			case "image", "pdf":
+				c.PreviewFiles++
 			}
 		case "size", "lines", "diff":
 			c.OverLimit++
@@ -260,6 +282,12 @@ func (c ReviewCoverage) result(r *Report, partial bool) *Report {
 // limits apply whether one file or the combined change used the budget.
 func (c ReviewCoverage) inputNotice() string {
 	var parts []string
+	if c.previewOnly() {
+		if c.Binary == 1 {
+			return "Argus skipped one binary file. Its name suggests an image or PDF."
+		}
+		return fmt.Sprintf("Argus skipped %d binary files. Their names suggest images or PDFs.", c.Binary)
+	}
 	if c.desktopOnly() {
 		return fmt.Sprintf("Argus skipped %d binary %s that look%s like desktop metadata.", c.Binary, plural(c.Binary, "file", "files"), plural(c.Binary, "s", ""))
 	}
@@ -306,7 +334,7 @@ func (c ReviewCoverage) description() string {
 	if c.Stop != "" {
 		msg += " " + c.Stop
 	}
-	if c.Binary > 0 && !c.desktopOnly() {
+	if c.Binary > 0 && !c.knownBinaries() {
 		msg += fmt.Sprintf(" Skipped %d binary or non-UTF-8 %s.", c.Binary, plural(c.Binary, "file", "files"))
 	}
 	if why := c.inputNotice(); why != "" {
