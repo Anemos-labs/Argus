@@ -214,7 +214,7 @@ func (rn *Runner) prepareLookups(ctx context.Context, input workerInput, work []
 	}
 	var jobs []int
 	for i, job := range work {
-		if job.diff.OmitExcerpts || len(job.diff.Context) > maxEvidenceDiff {
+		if cfg.replayDiffOnly || !r.canSupport(job.diff) {
 			continue
 		}
 		if job.room() < 128 || len(job.search.prior) >= maxPanelRecords {

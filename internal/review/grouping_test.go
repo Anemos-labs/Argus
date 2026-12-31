@@ -44,7 +44,7 @@ func TestSeparateScreenedEditWithoutExceedingApproval(t *testing.T) {
 			t.Fatal("approval changed coverage")
 		}
 		preview := previewGroups(d, passes, links, false)
-		if preview.Passes[tc.count-1].NoExcerpts != "screened" || preview.Across != tc.count-1 {
+		if !preview.Passes[tc.count-1].OtherFilesOnly || preview.Passes[tc.count-1].NoExcerpts != "" || preview.Across != tc.count-1 {
 			t.Fatal("misleading group status")
 		}
 	}

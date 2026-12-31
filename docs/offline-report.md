@@ -217,8 +217,11 @@ The link count uses up to 512 direct relationships between changed files
 in the local map. Both files must have one pass each. A file split into
 sections appears in each of its groups. Only the first three passes get
 an excerpt preview. **No excerpt preview** means no sample is available.
-The report separately flags passes that skip excerpts after screening or
-because a large deletion needs the space. Live grouping can differ with
+**Excerpts from other files only** means Argus kept the edits but removed
+surrounding lines. Check the callers and tests available in other files.
+**No optional excerpts** means the group can use only the screened changes
+for source evidence. A large deletion can still leave room for current
+callers. Live grouping can differ with
 project settings, a different target branch or retries. See
 [how Argus assigns edits](evidence.md#which-edits-go-together).
 

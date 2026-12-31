@@ -1,4 +1,4 @@
-"""Paired, local reviews on a frozen, public GitHub ReviewBench sample."""
+"""Paired reviews on frozen public ReviewBench and SWE-PRBench samples."""
 
 import argparse
 import collections
@@ -7,12 +7,14 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import statistics
 import subprocess
 import sys
+import tempfile
 
 REVISION = "5ad59ee61bcf2030fe0318090d27d31cd2d466d4"
-BASE = "https://github.com/review-bench/"
+SWE = runpy.run_path(str(Path(__file__).with_name("swe.py")))
 SUITE = json.loads(Path(__file__).with_name("cases.json").read_text(encoding="utf-8"))
 CATEGORIES = {"correctness", "reliability", "performance", "accessibility"}
 SCOPES = {"introduced-by-pr", "exacerbated-by-pr"}
@@ -37,20 +39,29 @@ def git(root, *args):
     ).stdout
 
 
-def mirror(root, name, *commits):
-    require(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", name)
+def mirror(root, repository, *commits):
+    parts = repository.split("/")
+    require(len(parts) == 2 and all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", p) for p in parts)
             and all(re.fullmatch("[a-f0-9]{40}", v) for v in commits), "Invalid mirror")
-    root.mkdir(mode=0o700, parents=True)
-    git(root, "init", "-qb", "main", "--template=")
-    git(root, "fetch", "-q", "--no-recurse-submodules", "--no-tags", "--depth=1",
-        "--no-write-fetch-head", BASE + name + ".git", *commits)
-    # Only Git objects. Never materialize, import, build or execute a PR file.
-    git(root, "update-ref", "--no-deref", "HEAD", commits[-1])
-    for commit in commits:
-        require(git(root, "cat-file", "-t", commit) == b"commit\n", "Missing snapshot")
+    require(commits and not root.exists(), "Expected a new mirror")
+    root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # If a fetch is interrupted, a retry must not pick up a partial mirror.
+    with tempfile.TemporaryDirectory(dir=root.parent) as temp:
+        stage = Path(temp) / "objects"
+        stage.mkdir(mode=0o700)
+        git(stage, "init", "-qb", "main", "--template=")
+        git(stage, "fetch", "-q", "--no-recurse-submodules", "--no-tags", "--depth=1",
+            "--no-write-fetch-head", f"https://github.com/{repository}.git", *commits)
+        # Only Git objects. Never materialize, import, build or execute a PR file.
+        git(stage, "update-ref", "--no-deref", "HEAD", commits[-1])
+        for commit in commits:
+            require(git(stage, "cat-file", "-t", commit) == b"commit\n", "Missing snapshot")
+        stage.rename(root)
 
 
 def load_cases(work, split):
+    if split == "swe":
+        return SWE["load_cases"](work)
     wanted = SUITE[split]
     manifest = json.loads(git(work / "corpus", "show", REVISION + ":corpus/manifest.json"))
     cases = {}
@@ -63,15 +74,31 @@ def load_cases(work, split):
     return {k: cases[k] for k in wanted}
 
 
+def verify_snapshot(repo, task):
+    require(git(repo, "rev-parse", "HEAD").strip().decode() == task["head"], "Wrong snapshot")
+    git(repo, "cat-file", "-e", task["base"] + "^{commit}")
+    if "edits" in task:
+        patch = git(repo, "diff", "--no-ext-diff", "--no-textconv", "-M", "--full-index",
+                    "--no-color", task["base"], task["head"])
+        SWE["verify_delta"](task, patch)
+
+
 def prepare(work, split):
-    if not (work / "corpus").exists():
-        mirror(work / "corpus", "ReviewBench", REVISION)
-    for key, task in load_cases(work, split).items():
+    if split == "swe":
+        cases = SWE["load_cases"](work, download=True)
+        SWE["references"](work, cases, download=True)
+    else:
+        if not (work / "corpus").exists():
+            mirror(work / "corpus", "review-bench/ReviewBench", REVISION)
+        cases = load_cases(work, split)
+    for key, task in cases.items():
         repo = work / "mirrors" / key
+        name = task["nwo"]
+        if split != "swe":
+            name = "review-bench/" + name.replace("/", "_")
         if not repo.exists():
-            mirror(repo, task["nwo"].replace("/", "_"), task["base"], task["head"])
-        require(git(repo, "rev-parse", "HEAD").strip().decode() == task["head"], "Wrong snapshot")
-        git(repo, "cat-file", "-e", task["base"] + "^{commit}")
+            mirror(repo, name, task["base"], task["head"])
+        verify_snapshot(repo, task)
         print("Prepared", key)
 
 
@@ -95,6 +122,9 @@ def run(args, cases):
     require(not args.live or args.models, "Supply the model ID for a live run")
     jobs = list(schedule(cases, args.name, args.context))
     root = args.work / "results" / args.split
+    for key, task in cases.items():
+        verify_snapshot(args.work / "mirrors" / key, task)
+    require(not any((root / arm).exists() for _, arm, _ in jobs), "Run name already exists")
     for arm in sorted({name for _, name, _ in jobs}):
         (root / arm).mkdir(mode=0o700, parents=True)
     for key, arm, context in jobs:
@@ -162,14 +192,19 @@ def candidate(key, claim):
     return hashlib.sha256(raw).hexdigest(), item
 
 
-def blind(runs, refs):
+def blind(runs, refs, *, human=False):
     rows = {}
     for trials_by_case in runs.values():
         for key, trial in trials_by_case.items():
             for claim in trial.get("claims", []):
                 name, item = candidate(key, claim)
-                options = {n: {k: ref[k] for k in ("start_line", "end_line", "message")}
-                           for n, ref in refs[key].items() if ref["file"] == item["file"]}
+                # ReviewBench requires the same file. SWE-PRBench allows
+                # the same functional area, even across a file boundary.
+                if human:
+                    options = refs[key]
+                else:
+                    options = {n: {k: ref[k] for k in ("start_line", "end_line", "message")}
+                               for n, ref in refs[key].items() if ref["file"] == item["file"]}
                 rows[name] = {"case": key, "issue": item, "compare": options,
                               "matches": None if options else []}
     return dict(sorted(rows.items()))
@@ -190,7 +225,7 @@ def decisions(rows, sheet):
     return result
 
 
-def summarize(results, refs, matches, confirmed_only):
+def summarize(results, refs, matches, confirmed_only, *, human=False):
     counts = collections.Counter(complete=0, partial=0, failed=0, supported=0,
                                  matchesRejected=0, unmatched=0)
     durations = []
@@ -201,10 +236,14 @@ def summarize(results, refs, matches, confirmed_only):
         durations.append(trial["durationMs"])
         for metric in ("inputTokens", "outputTokens", "providerTurns", "cutoffs"):
             counts[metric] += trial[metric]
-        eligible = {n for n, r in refs[key].items() if r["tp_fp"] == "tp"}
-        beyond = {n for n in eligible if refs[key][n]["context_required"] != "diff-only"}
-        counts["target"] += len(eligible)
-        counts["beyondDiff"] += len(beyond)
+        if human:
+            eligible = set(refs[key])
+            counts["humanComments"] += len(eligible)
+        else:
+            eligible = {n for n, r in refs[key].items() if r["tp_fp"] == "tp"}
+            beyond = {n for n in eligible if refs[key][n]["context_required"] != "diff-only"}
+            counts["target"] += len(eligible)
+            counts["beyondDiff"] += len(beyond)
         covered = set()
         claims = trial.get("claims", [])
         exported = 0
@@ -224,8 +263,15 @@ def summarize(results, refs, matches, confirmed_only):
         total = trial["confirmed"] + (0 if confirmed_only else trial["unconfirmed"])
         counts["reported"] += total
         counts["withheld"] += total - exported
-        counts["found"] += len(covered)
-        counts["foundBeyondDiff"] += len(covered & beyond)
+        if human:
+            counts["matchedComments"] += len(covered)
+            counts["prsWithMatches"] += int(bool(covered))
+        else:
+            counts["found"] += len(covered)
+            counts["foundBeyondDiff"] += len(covered & beyond)
+    if human:
+        del counts["matchesRejected"]
+        counts["reportsMatchingHumans"] = counts.pop("supported")
     counts["medianMs"] = statistics.median(durations)
     return counts
 
@@ -238,7 +284,7 @@ def label(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path, help="private workspace outside the source tree")
-    parser.add_argument("--split", choices=SUITE, default="dev")
+    parser.add_argument("--split", choices=(*SUITE, "swe"), default="dev")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("prepare", help="download pinned public mirrors without checking out code")
     review = actions.add_parser("run", help="plan offline or opt in to a live trial")
@@ -264,14 +310,15 @@ def main():
         run(args, cases)
         return
     require(len(set(args.names)) == len(args.names), "Duplicate run name")
-    refs = references(args.work, cases)
+    human = args.split == "swe"
+    refs = SWE["references"](args.work, cases) if human else references(args.work, cases)
     runs = {n: trials(args.work / "results" / args.split / n, cases) for n in args.names}
-    rows = blind(runs, refs)
+    rows = blind(runs, refs, human=human)
     if args.action == "blind":
         save(args.sheet, rows)
     else:
         matches = decisions(rows, json.loads(args.sheet.read_bytes()))
-        print(json.dumps({name: {scope: summarize(results, refs, matches, scope == "confirmed")
+        print(json.dumps({name: {scope: summarize(results, refs, matches, scope == "confirmed", human=human)
                                  for scope in ("confirmed", "all")}
                           for name, results in runs.items()}, indent=2, sort_keys=True))
 

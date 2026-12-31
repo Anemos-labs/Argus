@@ -201,17 +201,20 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 	var tests testPaths
 	var recurring []string
 	var decisionIDs []int64
-	if cfg.live != nil && !d.OmitExcerpts && !borrowsExcerptSpace {
+	if !cfg.replayDiffOnly && cfg.live.canSupport(d) {
 		r := cfg.live
 		if err := r.open(ctx, src, head, cfg.FixturePaths, mapping); err != nil {
 			return "", err
+		}
+		if !r.canSupport(d) {
+			return "", ErrEvidenceData
 		}
 		var focus briefing.Focus
 		focus, impact = r.focus(d, mapping, min(3<<10, mapLimit))
 		tests = pathsForTests(focus)
 		recurring = focus.Together
 		budget := currentBudget(d, guide, notes, impact)
-		if cfg.DiscussionContext {
+		if cfg.DiscussionContext && !otherFilesOnly(d) {
 			var discussion string
 			discussion, decisionIDs = r.decisionContext(d, budget/5)
 			budget -= len(discussion)
@@ -222,7 +225,7 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 			budget -= search.budget
 		}
 		var older briefing.Selection
-		if cfg.EarlierCode {
+		if cfg.EarlierCode && !otherFilesOnly(d) {
 			if r.earlier == nil {
 				prior, err := r.library.Before(ctx, src, base, r.priority)
 				if err != nil {

@@ -9,7 +9,7 @@ function indexPasses(report,files,groups,all) {
     const n=i+1;
     const rows=p.changes.map(index=>edits[index]);
     const {excerpts,suggestions}=samples.get(n)||{};
-    const group={id:'pass-'+n,label:'Pass '+n,rows,n,reason:p.noExcerpts,samples:excerpts?.length,
+    const group={id:'pass-'+n,label:'Pass '+n,rows,n,reason:p.noExcerpts,otherFilesOnly:p.otherFilesOnly,samples:excerpts?.length,
       suggestions,
       outside:excerpts?.filter(e=>!files.get(e.path).changed) || []};
     for (const file of rows) (file.passes??=[]).push(group);
@@ -28,6 +28,7 @@ function indexPasses(report,files,groups,all) {
 }
 
 function excerptStatus(pass) {
+  if (pass.otherFilesOnly) return 'Excerpts from other files only';
   if (pass.reason==='screened') return 'Privacy filter · No optional excerpts';
   if (pass.reason==='size') return 'Large change · No room for excerpts';
   if (pass.samples===undefined) return 'No excerpt preview';
@@ -37,7 +38,7 @@ function excerptStatus(pass) {
 function passOverview(parent,report,model,choose) {
   const {passes}=model;
   if (!passes.length) return;
-  const grouped=passes.length>1 || passes[0].reason;
+  const grouped=passes.length>1 || passes[0].reason || passes[0].otherFilesOnly;
   const outside=model.groups.get('outside').rows.length;
   const suggested=model.groups.get('suggested').rows.length;
   if (!grouped && !outside && !suggested) return;
@@ -88,7 +89,7 @@ function passOverview(parent,report,model,choose) {
 
 function passDetails(file,model,block,visit,selection) {
   const passes=file.passes;
-  if (!passes || model.passes.length===1 && !passes[0].reason && !file.relatedEdits?.length) return;
+  if (!passes || model.passes.length===1 && !passes[0].reason && !passes[0].otherFilesOnly && !file.relatedEdits?.length) return;
   const section=block('Review group');
   if (passes.length>1) section.append(element('p','','This file spans '+amount(passes.length,'pass','passes')+'. Check every section.'));
   list(section,passes,pass=>element('div','pass-summary',

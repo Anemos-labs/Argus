@@ -108,6 +108,17 @@ func TestWholeDeletionTradesOnlyOptionalExcerpts(t *testing.T) {
 		!strings.Contains(context, `{"file":"ui/link.js","side":"added"}`) || strings.Contains(context, "active();") {
 		t.Fatal("missing reference direction or leaked caller source")
 	}
+	// Live review still has room for current consumers. Its support
+	// search never gains a deleted blob, history or a usable anchor.
+	out := Outcome{Base: base, Head: head}
+	live := Config{FileOnly: true, EarlierCode: true, Models: []string{"heimdallm/example/a"}}.forReview(&out)
+	live.live.scope(d, passes)
+	var search searchRoom
+	withCallers, err := live.prepareEvidence(t.Context(), dir, base, head, del, &out, &search)
+	if err != nil || !strings.Contains(withCallers, del.Context) || !strings.Contains(withCallers, "ui/link.js") ||
+		search.budget < 128 || len(withCallers) > maxEvidenceSource || live.live.earlier != nil || live.live.library.Contains(path) {
+		t.Fatal("live deletion lost callers, gained prior source or exceeded its allowance", err)
+	}
 	if _, ok := del.Quote(path, 1); ok {
 		t.Fatal("deletion gained a HEAD anchor")
 	}

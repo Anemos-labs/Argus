@@ -4,6 +4,8 @@ Use this study to answer a practical question. **Does access to the rest of the 
 
 [GitHub ReviewBench](https://github.com/review-bench/ReviewBench/tree/5ad59ee61bcf2030fe0318090d27d31cd2d466d4) supplies the snapshots and findings. The [32 selected PRs](../benchmarks/reviewbench/cases.json) come from different projects. They range from a single command to a multi-file UI change. The first 16 are for tuning. Reserve the other 16 for evaluating a change after tuning. The sample focuses on functional behavior. It excludes tasks with security labels.
 
+[SWE-PRBench](#compare-with-human-review-feedback) asks a different question. Do reviewers catch the issues people raised on real PRs? Its 25 cases cover another 13 projects. Keep the two scores separate.
+
 ## First comparison
 
 On the development set, repository context helped Argus find one confirmed reference issue. **It missed most of the known problems.** More input on its own proved insufficient.
@@ -61,6 +63,23 @@ For an isolated worker, mount only one prepared mirror at `/input`. Get the comm
 argus-replay -repo /input -base "$base" -head "$head" \
   -models "$model" -context repository -depth deep -team 32 -live -claims
 ```
+
+## Compare with human review feedback
+
+The second sample uses [SWE-PRBench by Deepak Kumar](https://arxiv.org/abs/2603.26130) and the [Foundry AI dataset](https://huggingface.co/datasets/foundry-ai/swe-prbench/tree/b87f5797aef3ed2c3153bb1304ea4d801d36ba6e/dataset), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Argus selects [25 public PRs](../benchmarks/reviewbench/swe_cases.json) from the 100-case evaluation split and adapts the reference data for local matching. The list contains task IDs and checksums. Original PR code keeps its upstream license.
+
+The sample favors small functional changes with at most 12 files and 390 lines added or removed. We excluded three candidates where the selected commits contained other edits. The preparation step checks each file path, old and new Git object IDs against the published prefixes, and any mode change. An unrelated commit in either direction can change the outcome.
+
+```sh
+python3 -ISB "$study" "$work" --split swe prepare
+python3 -ISB "$study" "$work" --split swe run sample --binary "$work/argus-replay"
+```
+
+This downloads public snapshots and annotations, then plans each review offline. Keep `swe-reference` on the grading machine. Even the split index contains human feedback. Give the worker access to one Git mirror at a time. Use the same live review command above with `--split swe` before `run` and a fresh name. A paired trial starts **50 paid reviews**.
+
+Use `--split swe` before `blind` and `score` too. This sheet presents the initiating comments selected by the [upstream loader](https://github.com/FoundryHQ-AI/swe-prbench/blob/main/eval_harness/loader.py). The split index lists 124 substantive comments for these PRs. Its counts differ from the annotations on 16 PRs. The per-PR files select **110 comments**, including 11 outside the changed files. Follow the [matching rubric](https://github.com/FoundryHQ-AI/swe-prbench/blob/main/RUBRIC.md). A match needs the same problem and a comparable fix in the same file or part of the feature. A shared topic alone is insufficient.
+
+`matchedComments` counts distinct human comments, `prsWithMatches` counts PRs and `reportsMatchingHumans` counts reports with at least one match. Human feedback includes requests for changes in design, tests and style. It can also miss a real defect. These local overlap counts do not measure precision or reproduce the paper’s official judge.
 
 ## Match issues, then score
 
