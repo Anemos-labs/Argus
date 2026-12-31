@@ -123,6 +123,10 @@ from two to three required interface properties suggests trying an
 object with the older shape. The suggestion omits file locations,
 declaration names, values and code.
 
+When an unchanged test links to a verified edit, the comment can show
+how many edits also have tests in the PR. Only counts go into this tip.
+Argus keeps test paths and the links between files out of it.
+
 All three formats update the same summary comment. An earlier report with
 file links alone has no individual discussions. To add them, preview the saved
 run with **Inline discussions** and approve that publication. Argus reuses

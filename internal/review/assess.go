@@ -304,12 +304,34 @@ func quorum(depth string) int {
 // Keep prompt hints, worker eligibility and final evidence on the same
 // HEAD quote rules. An unchanged row is valid only when Git anchored it.
 func findingQuote(d changes.Diff, path string, line int) (string, bool) {
-	q, ok := d.Quote(path, line)
-	return q, ok && usableFindingLine(q)
+	q, reason := checkCitation(d, path, line)
+	return q, reason == ""
 }
 
 func usableFindingLine(q string) bool {
-	return len(q) <= 2048 && strings.TrimSpace(q) != ""
+	return quoteIssue(q) == ""
+}
+
+func quoteIssue(q string) string {
+	switch {
+	case len(q) > 2048:
+		return "long_quote"
+	case strings.TrimSpace(q) == "":
+		return "blank_quote"
+	}
+	return ""
+}
+
+// Keep the reason, never an invalid quote or a model's line number.
+func checkCitation(d changes.Diff, path string, line int) (string, string) {
+	q, ok := d.Quote(path, line)
+	if !ok {
+		return "", "outside_edit"
+	}
+	if reason := quoteIssue(q); reason != "" {
+		return "", reason
+	}
+	return q, ""
 }
 
 func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]string) (*Report, error) {
@@ -389,12 +411,12 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 		proposals = proposalsFrom(workers)
 	}
 	for i, v := range main.Findings {
-		quote, ok := findingQuote(d, v.Path, v.Line)
-		if !ok || !assigned[v.Path] {
+		quote, reason := checkCitation(d, v.Path, v.Line)
+		if reason != "" || !assigned[v.Path] {
 			r.Phase = "partial"
 			r.Counts.Open++
 			if assigned[v.Path] {
-				gaps[v.Path] = "line"
+				gaps[v.Path] = reason
 			} else {
 				canSeparate = false
 			}

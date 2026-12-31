@@ -17,6 +17,15 @@ import (
 // graph, worker evidence and coverage ledger used when reviewing a PR.
 func exampleImpact(t *testing.T, restricted bool) *Report {
 	t.Helper()
+	r, out := shopReview(t, restricted, nil)
+	if out.TestFocus == nil || out.TestFocus.Tests != 1 || out.TestFocus.Edits != 2 || out.TestFocus.Outside != 0 {
+		t.Fatal("expected one edited test with two verified links", out.TestFocus)
+	}
+	return r
+}
+
+func shopReview(t *testing.T, restricted bool, unchanged replaySnapshot) (*Report, Outcome) {
+	t.Helper()
 	prior := replaySnapshot{
 		"price.ts":         "export function Price(n) { return n }\n",
 		"cart.ts":          "import {Price} from './price';\nexport function Cart(n) { return Price(n) }\n",
@@ -24,6 +33,7 @@ func exampleImpact(t *testing.T, restricted bool) *Report {
 		"tax.ts":           "import {Price} from './price';\nexport function Tax(n) { return Price(n)/10 }\n",
 		"previous.ts":      "import {Price} from './price';\nexport const Previous=Price(1)\n",
 	}
+	maps.Copy(prior, unchanged)
 	next := maps.Clone(prior)
 	next["price.ts"] = "export function Price(n) { return n*2 }\n"
 	next["cart.ts"] = "import {Price} from './price';\nexport function Cart(n) { return Price(n)+1 }\n"
@@ -57,10 +67,50 @@ func exampleImpact(t *testing.T, restricted bool) *Report {
 	if err != nil || !complete(r) || out.Coverage.Verified != 4 {
 		t.Fatal("invalid example", err)
 	}
-	if out.TestFocus == nil || out.TestFocus.Tests != 1 || out.TestFocus.Edits != 2 || out.TestFocus.Outside != 0 {
-		t.Fatal("expected one edited test with two verified links", out.TestFocus)
+	out.Status = "completed"
+	return r, out
+}
+
+func TestGitHubShowsWhyToRunExistingTests(t *testing.T) {
+	t.Parallel()
+	files := replaySnapshot{
+		"shipping.test.ts": "import {Cart} from './cart';\nexpect(Cart(2)).toBe(2)\n",
+		"cost.test.ts":     "import {Price} from './price';\nexpect(Price(1)).toBe(1)\n",
 	}
-	return r
+	report, out := shopReview(t, false, files)
+	// The shipping test links to both edits, and the cost test to one.
+	// Neither the three paths nor the edited test increase the count of
+	// distinct endpoints that have an unchanged test.
+	want := TestFocus{Head: out.Head, Base: out.Base, Tests: 3, Edits: 2, Outside: 2, OutsideEdits: 2, SharedEdits: 2}
+	if out.TestFocus == nil || *out.TestFocus != want {
+		t.Fatal("incorrect test or edit counts", out.TestFocus)
+	}
+	check := func(body string, ordinary bool) {
+		t.Helper()
+		tip := strings.Index(body, "**Run the unchanged tests too**")
+		if tip < 0 || tip >= strings.Index(body, "<summary>Find tests to run") ||
+			strings.Count(body, "[!TIP]") != 1 || !strings.Contains(body, "2 unchanged test files → 2 edited files") ||
+			!strings.Contains(body, "Tests in this PR also link to **2** of those edited files.") ||
+			!strings.Contains(body, "didn’t run tests") || strings.Contains(body, "shipping.test.ts") ||
+			strings.Contains(body, "cost.test.ts") || !ordinary && strings.Contains(body, ".ts") {
+			t.Fatal("expected a single visible action with no extra paths", body)
+		}
+	}
+	check(Walkthrough("sample/shop", 2, report, ""), true)
+	_, out = shopReview(t, true, files)
+	for _, mode := range []string{"summary", "findings"} {
+		body, _, _, err := GitHubReportBody("sample/shop", 2, out, mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(body, false)
+	}
+	plan, err := GitHubThreadPlan("sample/shop", 2, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(plan.Body, false)
+	check(plan.linkedBody(nil), false)
 }
 
 func TestGitHubShowsConnectedEditsOnly(t *testing.T) {

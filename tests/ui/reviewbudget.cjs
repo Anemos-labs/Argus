@@ -872,8 +872,11 @@ test('a failed final answer stays distinct from missing Git content',async t=>{
 
 for (const [cause,message] of [
   ['search','The review stopped while looking for supporting code'],
-  ['review','The independent review stopped before Argus could verify the answers']
-]) test('an interruption identifies the affected step · '+cause,async t=>{
+  ['review','The independent review stopped before Argus could verify the answers'],
+  ['outside_edit','Argus read the change, but a reviewer cited a line outside the reviewed edits.'],
+  ['blank_quote','Argus read the change, but a reviewer cited a blank line.'],
+  ['long_quote','Argus read the change, but a reviewer cited a line too long to quote.']
+]) test('review gaps distinguish interruptions and citation errors · '+cause,async t=>{
   const state=fixture();
   const coverage={parallel:true,paths:2,verified:1,planned:2,started:2,completed:1,
     stop:'No further work was started.',

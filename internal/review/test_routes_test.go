@@ -96,7 +96,7 @@ func TestLiveReviewFollowsTestThroughRenamedCallers(t *testing.T) {
 		}
 		verified := map[string]int{"price.ts": 0}
 		cfg.live.prepareTestFocus(report, &out, verified)
-		if out.TestFocus == nil || *out.TestFocus != (TestFocus{Head: head, Base: base, Tests: 1, Outside: 1, Edits: 1}) {
+		if out.TestFocus == nil || *out.TestFocus != (TestFocus{Head: head, Base: base, Tests: 1, Outside: 1, Edits: 1, OutsideEdits: 1}) {
 			t.Fatal("missing restricted test action", out.TestFocus)
 		}
 		thread, e := GitHubThreadPlan("org/shop", 1, out)

@@ -100,6 +100,14 @@ func withdrawn(o observation) bool {
 	if start >= 0 {
 		claim = claim[start+2:]
 	}
+	// A reviewer can state what it checked before withdrawing. Only
+	// remove a trailing description of that check, never a condition.
+	for _, suffix := range []string{" after review", " after further review", " after closer inspection", " after careful tracing"} {
+		if before, ok := strings.CutSuffix(claim, suffix); ok {
+			claim = before
+			break
+		}
+	}
 	switch claim {
 	case "not a bug", "this is not a bug", "no bug", "no bug here", "no bug found",
 		"no defect", "no defect found", "no defect here", "no defect at this line", "no issue found",
@@ -107,7 +115,8 @@ func withdrawn(o observation) bool {
 		"the claim is incorrect", "this claim is incorrect", "this proposal is incorrect", "this finding is incorrect",
 		"retracted as not a bug", "i retract this finding", "i withdraw this finding", "i retract the original claim",
 		"withdrawing this finding", "retracting this finding", "i retract this proposal",
-		"rejecting this proposal", "i reject this proposal", "rejecting this finding", "i reject this finding":
+		"rejecting this proposal", "i reject this proposal", "rejecting this finding", "i reject this finding",
+		"rejecting this observation", "i reject this observation":
 		return true
 	}
 	// A reason can follow a final dismissal. Keep a mixed verdict such
@@ -121,7 +130,8 @@ func withdrawn(o observation) bool {
 		(strings.HasPrefix(claim, "this is intended ") || strings.Contains(claim, "this is the intended ")) {
 		return true
 	}
-	for _, start := range []string{"no bug", "no bug here", "no defect found", "no issue found", "retracting the original claim"} {
+	for _, start := range []string{"no bug", "no bug here", "no defect found", "no issue found", "retracting the original claim",
+		"rejecting this observation", "rejecting this proposal", "rejecting this finding"} {
 		if strings.HasPrefix(claim, start+" - ") || strings.HasPrefix(claim, start+" — ") {
 			return true
 		}

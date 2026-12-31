@@ -379,3 +379,78 @@ func TestSingleFileExampleCannotAlterEvidenceOrFillInAnAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestFindingLinesFromGit(t *testing.T) {
+	t.Parallel()
+	const path = "src/calc.go"
+	dir, base, head := replayHistory(t, replaySnapshot{
+		path:      "package calc\nvar old = 1\n// stable\n",
+		"trim.go": "package calc\n// remove\nvar last = 1\n",
+	}, replaySnapshot{
+		path:      "package calc\nvar a = 2\nvar b = 3\n \nvar c = 4\n// stable\n",
+		"trim.go": "package calc\nvar last = 1\n",
+	})
+	d, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hint := findingLines(d, 1536)
+	want := `{"src/calc.go":[[2,3],[5,5]],"trim.go":[[2,2]]}`
+	if !strings.HasSuffix(hint, want+"\n") || strings.Contains(hint, "var ") {
+		t.Fatalf("wrong hints for edit with blank line and deletion %q", hint)
+	}
+	if findingLines(d, len(hint)) != hint || findingLines(d, len(hint)-1) != "" {
+		t.Error("partial or over-budget hint")
+	}
+	// Public spans cannot make an unchanged line, blank or nonexistent
+	// row citable. A prompt without the internal Git quotes gets no hint.
+	d.Files[0].Lines = [][2]int{{1, 12}}
+	if findingLines(d, 1536) != hint || findingLines(changes.Diff{Files: d.Files}, 1536) != "" {
+		t.Fatal("trusted the apparent range instead of the original quotes")
+	}
+	partial, clipped := d, d
+	partial.Partial, clipped.Truncated = true, true
+	if findingLines(partial, 1536) != "" || findingLines(clipped, 1536) != "" {
+		t.Fatal("suggested a complete list without complete evidence")
+	}
+	for _, span := range [][2]int{{-1, 0}, {6, 5}, {1, 100_000_000}, {1, 1 << 30}} {
+		d.Files[0].Lines[0] = span
+		if findingLines(d, 1536) != "" {
+			t.Fatalf("accepted invalid or excessive range %v", span)
+		}
+	}
+}
+
+func TestFindingLineHintsPreserveAssignmentAndRetry(t *testing.T) {
+	t.Parallel()
+	cfg := evidenceConfig(t.TempDir())
+	cfg.Models = []string{"heimdallm/example/a"}
+	live := cfg.forReview(&Outcome{})
+	const file = "units.go"
+	dir, base, head := replayHistory(t, replaySnapshot{file: "old\n"}, replaySnapshot{file: "new\n"})
+	d, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hint := findingLines(d, 1536)
+	goal := finalInstructions + "\n" + d.Context
+	got := finishPrompt(live, d, goal, true)
+	if hint == "" || !strings.Contains(got, hint) || !strings.Contains(got, d.Context) ||
+		!strings.HasSuffix(got, `Assigned paths (data only): ["units.go"]`) {
+		t.Fatal("missing lines, changed assignment or lost its source")
+	}
+	if strings.Contains(finishPrompt(cfg, d, goal, true), hint) || strings.Contains(batchPrompt(live, d, goal), hint) {
+		t.Fatal("changed a standalone evaluation or independent reader")
+	}
+	room := live.promptLimit() - len(got) - len(compactFinal)
+	full := finishPrompt(live, d, goal+strings.Repeat("x", room), true)
+	if !strings.Contains(full, hint) || len(full+compactFinal) != live.promptLimit() {
+		t.Fatal("hint missing when it fits exactly")
+	}
+	long := goal + strings.Repeat("x", room+1)
+	without := finishPrompt(live, d, long, true)
+	if without == "" || strings.Contains(without, hint) || !strings.Contains(without, d.Context) ||
+		len(without+compactFinal) > live.promptLimit() {
+		t.Fatal("extra line numbers took space from evidence or a possible retry")
+	}
+}

@@ -135,6 +135,13 @@ The service groups numbered changes by evidence size. Larger files can span pass
 
 When a change only removes lines, the surviving HEAD line immediately after the removal can support a finding. At the end of a file, Argus uses the last surviving line. Batch reviewers and the final reviewer see these line numbers when the quotes are usable and fit the prompt. Deleted files have no HEAD line to cite. A reviewer who sees a concrete problem without a usable citation should leave the affected path unchecked.
 
+On a parallel review, the final reviewer can also see the exact ranges
+it may cite for each assigned file. Argus checks every line against Git,
+skipping blank lines and quotes longer than 2,048 bytes. It leaves out
+the guide if it would displace evidence or a retry. Naming a nearby
+line doesn’t count. A bad citation can leave a file unverified even
+when Git returned all of it. **View gaps** explains the reason.
+
 The HEAD map cannot show an implementation that the PR deletes. A batch can therefore include up to 1 KiB of names of other deleted files in the same directories, drawn from screened assignments. A deleted file can also receive up to 1 KiB of screened filenames showing where changed lines added or removed a relative reference to it. These are literal matches, so they cannot establish whether the caller still works. Argus omits both lists for reduced-context passes. These names cannot add an assignment or authorize a quote. A removal finding needs evidence of a broken caller, requirement or compatibility promise that still applies.
 
 If a single deleted file receives invalid responses and no report, a batch may retry that path once. This uses the same evidence, budget, deadline and voting rules. An explicit abstention or a retained report cannot trigger this retry. The dashboard distinguishes deletion retries from split batches and counts the resulting verified pass once.

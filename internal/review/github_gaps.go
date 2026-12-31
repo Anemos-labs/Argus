@@ -39,6 +39,12 @@ func (c *ReviewCoverage) gapAction() string {
 		switch item.Cause {
 		case "line":
 			return "Argus couldn’t verify a cited line. Compare the remaining changes with the reviewed commit."
+		case "outside_edit":
+			return "Argus read the change, but a reviewer cited a line outside the reviewed edits. Check the remaining changes."
+		case "blank_quote":
+			return "Argus read the change, but a reviewer cited a blank line. Check the remaining changes."
+		case "long_quote":
+			return "Argus read the change, but a reviewer cited a line too long to quote. Check the remaining changes."
 		case "wrong_path":
 			return "The final reviewer named a different file. A new review can try again."
 		case "lead":
