@@ -53,10 +53,11 @@ func (l *Library) testLinks(focus Focus, assigned map[string]bool) testLinks {
 
 // Pick a use in the body of a caller rather than the first mention in
 // its imports. This only ranks a window inside an already selected file.
-func useOffset(data []byte, name string) (int, int) {
+func useOffset(file string, data []byte, name string) (int, int) {
 	if !validSymbol(name) {
 		return -1, 0
 	}
+	lang := languageGroup(file)
 	best, quality, seen := -1, 0, 0
 	for pos, rank := range identifiers(data, name) {
 		if seen == 32 {
@@ -66,7 +67,7 @@ func useOffset(data []byte, name string) (int, int) {
 		if rank <= quality {
 			continue
 		}
-		if score, def := lookupScore(data, pos, rank); score == 0 || def {
+		if score, def := lookupScore(lang, data, pos, rank); score == 0 || def {
 			continue
 		}
 		start := bytes.LastIndexByte(data[:pos], '\n') + 1
@@ -149,7 +150,7 @@ func traceTest(group map[string][]candidate, route []string, launch func(string,
 		}
 		c := &list[j]
 		if c.kind == "changed" || c.calls > 0 {
-			symbol = declarationNear(c.f.data, c.offset)
+			symbol = declarationNear(languageGroup(c.f.name), c.f.data, c.offset)
 			continue
 		}
 		// A child process starts by filename and may have no common
@@ -161,14 +162,14 @@ func traceTest(group map[string][]candidate, route []string, launch func(string,
 			}
 		}
 		if pos < 0 {
-			pos, _ = useOffset(c.f.data, symbol)
+			pos, _ = useOffset(c.f.name, c.f.data, symbol)
 		}
 		if pos < 0 {
 			symbol = ""
 			continue
 		}
 		c.offset = pos
-		symbol = declarationNear(c.f.data, pos)
+		symbol = declarationNear(languageGroup(c.f.name), c.f.data, pos)
 		// Keep intermediate callers ahead of ordinary word
 		// matches, after direct uses of changed functions.
 		if c.kind == "source" && j >= next {

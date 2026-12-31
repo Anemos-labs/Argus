@@ -31,6 +31,41 @@ def fixture():
     return {"task": task}, refs, {"task": result}
 
 
+class NavigationTest(unittest.TestCase):
+    def setUp(self):
+        self.nav = runpy.run_path(str(Path(__file__).with_name("navigation.py")))
+
+    def test_selection_from_pinned_blobs_only(self):
+        # Repeat a blob with a new name, then try a symlink and a large file.
+        study = self.nav["STUDY"]
+        first, large = b"a" * 40, b"b" * 40
+        def git(repo, cmd, *args):
+            if cmd == "diff-tree":
+                return b"".join(b":100644 " + mode + b" " + first + b" " + oid + b" M\0" + path + b"\0"
+                                for mode, oid, path in [
+                                    (b"100644", first, b"menu.ts"), (b"100755", first, b"copied.ts"),
+                                    (b"120000", b"c" * 40, b"link.py"), (b"100644", large, b"big.ts"),
+                                    (b"100644", b"d" * 40, b"data.txt")])
+            self.assertEqual(cmd, "cat-file")
+            if args == ("-s", large):
+                return b"300001"
+            self.assertEqual(args[1], first)
+            return b"4" if args[0] == "-s" else b"text"
+        cases = {"example": {"base": "1" * 40, "head": "2" * 40}}
+        verify = Mock()
+        with patch.dict(study, git=git, verify_snapshot=verify, load_cases=lambda *_: cases):
+            self.assertEqual(list(self.nav["blobs"](Path("study"), ["dev"])), [("ts", b"text")])
+        verify.assert_called_once_with(Path("study/mirrors/example"), cases["example"])
+
+    def test_names_and_calls_are_different_labels(self):
+        def node(kind, start, end, children=(), **fields):
+            return SimpleNamespace(type=kind, start_byte=start, end_byte=end, text=b"openMenu",
+                                   child_by_field_name=fields.get, named_children=children)
+        call = node("call_expression", 49, 59, function=node("identifier", 49, 57))
+        func = node("method_definition", 10, 70, [call], name=node("property_identifier", 10, 18))
+        self.assertEqual(self.nav["positions"](func, "typescript"), ([(10, 18, 70)], [(49, 57)]))
+
+
 class StudyTest(unittest.TestCase):
     def test_suite(self):
         suite = STUDY["SUITE"]

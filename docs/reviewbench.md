@@ -55,6 +55,13 @@ python3 -ISB "$study" "$work" run plan --binary "$work/argus-replay"
 
 A plan checks the commits, changed files, dependency map and review grouping. It spends no credits. Run `"$work/argus-replay" -help` to try a single pinned pair. The normal output has counts only. The optional `-claims` export can include file names and code in descriptions. Store it privately.
 
+## Check navigation without a model
+
+[Run the navigation study](review-navigation.md) on the same prepared
+Git objects to check three things before spending provider credits.
+Can Argus locate definitions, distinguish calls from definitions and
+identify the surrounding function on a line inside it?
+
 ## Compare live reviews
 
 Use the [file-only worker](isolation.md) with its existing provider configuration and the compiled `argus-replay` binary. Make the prepared mirrors available read-only and give the benchmark process a separate writable results directory. Only the trusted process needs Git objects. The model gets screened text in an empty workspace. Keep the reference files on the scoring machine.

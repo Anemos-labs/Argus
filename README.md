@@ -42,7 +42,7 @@ Use a [live installation](docs/isolation.md#live-review), connect a [provider](d
 
 ## How a review works
 
-Argus checks the combined changes across all commits in the PR. A one-line change to a price calculation can affect checkout. Argus [searches the reviewed commit](docs/briefing.md#search-limits) for callers, tests and docs, including eligible files that didn’t fit in the cache. Each isolated reviewer gets the assigned edits and selected supporting lines.
+Argus reviews the combined changes across all commits in the PR. A change to `return 42` can affect checkout even if the diff never mentions the pricing method. Argus looks for the surrounding method, then [searches the reviewed commit](docs/briefing.md#search-limits) for callers, tests and docs. That includes eligible files outside the cache. Each isolated reviewer gets the assigned edits and selected supporting lines.
 
 On parallel Heimdallm reviews, Argus asks reviewers to follow changes through the code and predict what happens for specific inputs. Open **Supporting context** to see [how many outside files they cited](docs/briefing.md#what-did-argus-include). Argus checks that the lines exist. Run your tests to verify the behavior.
 
