@@ -129,16 +129,17 @@ func TestOptionalContextScreensEverySegment(t *testing.T) {
 			t.Fatal("planning modified the original segment")
 		}
 		if blocked {
-			if len(passes) != 0 || c.ContextTrimmed != 0 || c.Excluded != 1 {
-				t.Fatal("a screened addition in a later section did not withhold the entire path")
+			if len(passes) < 2 || c.ContextTrimmed != 0 || c.Excluded != 1 || c.Redacted != 1 {
+				t.Fatal("expected one partial file with all visible sections")
 			}
-			continue
-		}
-		if c.ContextTrimmed != 1 || c.Excluded != 0 || len(passes) < 2 {
+		} else if c.ContextTrimmed != 1 || c.Excluded != 0 || len(passes) < 2 {
 			t.Fatalf("expected one trimmed path across multiple passes, got %+v", c)
 		}
 		seen := make(map[int]int)
 		for _, p := range passes {
+			if _, ok := p.Quote("widget.js", count+2); ok || p.Files[0].Redacted != blocked {
+				t.Fatal("a private row can be cited or an earlier section can claim full coverage")
+			}
 			if !p.OmitExcerpts || sensitive.MatchString(p.Context) || strings.Contains(p.Context, "unchanged tail") || !strings.Contains(p.Context, "+++ b/widget.js\n") {
 				t.Fatal("optional context leaked or section lost its header")
 			}

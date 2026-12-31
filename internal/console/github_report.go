@@ -40,7 +40,7 @@ func (s *Service) reportsAvailable() bool {
 func (s *Service) savedReport(id, mode string) (reportPermit, reportPreview, bool) {
 	r := s.db.run(id)
 	if !s.reportsAvailable() || r == nil || r.Reason != "manual" || !r.Restricted || r.FinishedAt == nil ||
-		r.BaseRef == "" || r.Coverage == nil || r.Coverage.Verified < 1 {
+		r.BaseRef == "" || !r.Coverage.HasReviewedFiles() {
 		return reportPermit{}, reportPreview{}, false
 	}
 	p := s.db.project(r.ProjectID)

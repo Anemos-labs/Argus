@@ -25,6 +25,9 @@ type File struct {
 	// Unrepresentable paths stay anonymous. The inventory can be incomplete
 	// even when no file has a recorded omission.
 	Omission string `json:"-"`
+	// Redacted is set only on review assignments. Never credit full
+	// coverage of the file, even when every visible section passes.
+	Redacted bool `json:"-"`
 	// DeletionAnchors lists surviving HEAD rows for pure removals. Like
 	// Lines, it is a prompt hint only. Quote remains authoritative.
 	DeletionAnchors []int `json:"-"`
@@ -275,8 +278,16 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 		}
 		p.render(oldLines, newLines, hunks)
 		emit(*f, &p, "")
-		if pieces && p.truncated && !hidden {
+		if pieces && p.truncated {
 			full := prompt{unabridged: true}
+			if hidden {
+				// The compact diff still tells callers it lost information.
+				// Recover exact endings for the independently reviewed rows.
+				// Keep the label on its row so splitting a large file cannot
+				// separate a missing newline from the line it describes.
+				full.endings = &lineEndings{old: unterminatedLine(a, oldLines), head: unterminatedLine(b, newLines)}
+				header += "[Each numbered row starts with its line ending. NONE means no final newline. The label is not code.]\n"
+			}
 			full.render(oldLines, newLines, hunks)
 			if !full.truncated {
 				d.Pieces[len(d.Pieces)-1].Segments = splitEvidence(header, full.String(), *f, quotes)
@@ -440,6 +451,7 @@ func (g git) hunks(c change, old, new []string) ([]hunk, error) {
 type prompt struct {
 	strings.Builder
 	files      []string
+	endings    *lineEndings
 	unabridged bool
 	clipped    bool // Current file reached the byte limit. Reset on flush.
 	truncated  bool // Any loss, including earlier files and shortened lines.
@@ -550,8 +562,36 @@ func (p *prompt) gitlink(c change) {
 	}
 }
 
+// A zero index here means there is no unterminated row. Other indexes
+// use the same one-based numbering as the prompt.
+type lineEndings struct{ old, head int }
+
+func unterminatedLine(raw []byte, lines []string) int {
+	if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+		return len(lines)
+	}
+	return 0
+}
+
 func (p *prompt) line(mark byte, n int, s string) {
-	s = strings.TrimSuffix(s, "\r")
+	label := ""
+	if p.endings != nil {
+		missing := p.endings.head
+		if mark == '-' {
+			missing = p.endings.old
+		}
+		switch {
+		case n+1 == missing:
+			// Keep a final bare CR as data. It will be quoted below.
+			label = "[NONE] "
+		case strings.HasSuffix(s, "\r"):
+			s, label = strings.TrimSuffix(s, "\r"), "[CRLF] "
+		default:
+			label = "[LF] "
+		}
+	} else {
+		s = strings.TrimSuffix(s, "\r")
+	}
 	if !p.unabridged && len(s) > 512 {
 		p.truncated = true
 		i := 512
@@ -563,7 +603,7 @@ func (p *prompt) line(mark byte, n int, s string) {
 	if strings.IndexFunc(s, func(r rune) bool { return r != '\t' && !unicode.IsPrint(r) }) >= 0 {
 		s = strconv.Quote(s)
 	}
-	p.add(fmt.Sprintf("%c%d|%s\n", mark, n+1, s))
+	p.add(fmt.Sprintf("%c%d|%s%s\n", mark, n+1, label, s))
 }
 
 func (p *prompt) render(old, new []string, hunks []hunk) {

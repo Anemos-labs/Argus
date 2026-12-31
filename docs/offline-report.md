@@ -227,7 +227,8 @@ project settings, a different target branch or retries. See
 - **Review gaps** point to binary files, unsupported types, size limits
   and changes withheld by the review filter. If you see a line number, inspect
   that line locally before sharing anything. The report shows how many
-  changed files Argus can review. A [file over a limit](evidence.md#large-changes)
+  changed files Argus can review in full or in part. A hidden edit still
+  counts as a gap for `--fail-on-gaps`. A [file over a limit](evidence.md#large-changes)
   leaves the other files eligible. An unreadable file list stops a live
   review. Some invalid paths cannot be displayed.
 - **Review estimate** uses the [PR pass planner](evidence.md).

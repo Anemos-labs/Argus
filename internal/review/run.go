@@ -623,7 +623,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 			out.Findings[i].AnchorKey = ""
 		}
 		finish("partial", out.Coverage.description())
-		if out.Coverage.Verified == 0 && len(items) == 0 {
+		if !out.Coverage.HasReviewedFiles() && len(items) == 0 {
 			return out
 		}
 	} else if out.Restricted {
@@ -681,7 +681,7 @@ func (rn *Runner) publishRestrictedReport(ctx context.Context, j webhook.Job, pr
 	if !rn.Cfg.GitHubReports || repo == nil || repo.Private != rn.Cfg.ReportPrivate || !rn.Cfg.FileOnly || !out.Restricted || j.Reason != "manual" ||
 		j.Approval == nil || !j.Approval.Restricted || !admitted(j, pr, repo, rn.Cfg.FileOnly) ||
 		out.Head != pr.Head.SHA || out.Base != pr.Base.SHA || out.BaseRef != pr.Base.Ref ||
-		(out.Status != "completed" && out.Status != "partial") || out.Coverage == nil || out.Coverage.Verified < 1 ||
+		(out.Status != "completed" && out.Status != "partial") || !out.Coverage.HasReviewedFiles() ||
 		ctx.Err() != nil || rn.PolicyCurrent == nil || !rn.PolicyCurrent() {
 		return
 	}

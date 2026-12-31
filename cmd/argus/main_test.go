@@ -498,3 +498,17 @@ func TestLocalReviewWithOneOversizedFile(t *testing.T) {
 		t.Fatal("unexpected path or missing explanation")
 	}
 }
+
+func TestPreviewRedactedFileIsStillReviewable(t *testing.T) {
+	p := &review.ChangePreview{Paths: 1, Excluded: 1, Redacted: 1, ParallelPasses: 1}
+	if got := gapSummary(p); !strings.Contains(got, "1 file in part") {
+		t.Fatalf("partial file hidden: %s", got)
+	}
+	if got := describe(review.ReviewOmission{Reason: "redacted"}); !strings.Contains(got, "visible edits") {
+		t.Fatal(got)
+	}
+	p.Redacted = 0
+	if !strings.Contains(gapSummary(p), "No files") {
+		t.Fatal("suggested reviewing a withheld file")
+	}
+}

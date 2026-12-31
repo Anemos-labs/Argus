@@ -105,7 +105,7 @@ under **Files changed**. **Anyone can read both on a public PR.**
   setting unchanged and starts no model work.
 
 Both paths require an enabled project and a completed or partial manual
-restricted review with at least one verified path. The open PR, repository,
+restricted review with at least one file verified in full or reviewed in part. The open PR, repository,
 target branch, head and base must still match. If either commit changes,
 review the new revision.
 
@@ -337,8 +337,11 @@ Starting another review begins from scratch and can use more credits.
 
 ### What to do when the privacy filter withholds a file
 
-1. Open **View gaps** in the local report. Look for **Withheld by the privacy
-   filter**. When Argus can verify the location, the path links to a line at
+1. Open **View gaps** in the local report. **Possible credential hidden**
+   means Argus could send the other edits. **Withheld by the privacy filter**
+   means the whole file stayed out of the review. The report counts a file
+   as reviewed in part once all its visible sections pass.
+   When Argus can verify the location, the path links to a line at
    the reviewed commit. Older reports or matches in removed text can show a
    path alone.
 2. Check the complete diff locally. An assignment that resembles a credential

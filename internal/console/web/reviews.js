@@ -12,7 +12,7 @@ import {discussionStatus, replyShortfall, reviewOutcome} from './outcome.js';
 import {checkThreads, replyHelp} from './threadcheck.js';
 import {reviewDelta} from './reviewdelta.js';
 import {projectNoteButton} from './knowledge.js';
-import {reviewSafety, recordedCheck, oldBuildCheck, finishedWithGaps, coverageOmissions, checkProblem} from './revision.js';
+import {reviewSafety, recordedCheck, oldBuildCheck, finishedWithGaps, coverageOmissions, checkProblem, partlyReviewed, privacySummary} from './revision.js';
 import {latestReviews, queueNavigation} from './triage.js';
 import {queueTime, replacementPasses, runProgress} from './live.js';
 import {stageBreakdown} from './stagetimes.js';
@@ -245,8 +245,9 @@ function reviewProgressSummary(run) {
   const trimmed = validCount(c.contextTrimmed) && c.contextTrimmed > 0 && ['completed','partial'].includes(run.status) &&
     'Argus omitted optional surrounding lines for ' + fmt(c.contextTrimmed) +
       (c.contextTrimmed === 1 ? ' path.' : ' paths.') +
-      ' Affected passes skipped optional excerpts. All changed lines remained required.';
-  if (!c.parallel) return trimmed && h('p','panel panel-copy',trimmed);
+      ' Affected passes skipped optional excerpts. All changed lines remained required'+(c.redacted?' for those paths.':'.');
+  const privacy=privacySummary(c);
+  if (!c.parallel) return (trimmed || privacy) && h('p','panel panel-copy',[privacy,trimmed].filter(Boolean).join(' '));
   const teams=run.teams||[];
   const sum=key=>teams.reduce((n,t)=>n+(t[key]||0),0);
   const b=c.ballots;
@@ -270,6 +271,7 @@ function reviewProgressSummary(run) {
     h('progress',{'aria-label':'Verified paths',value:c.verified,max:c.paths||1}),
     kept && h('p','result-reasons','Kept verified results from '+fmt(c.partialPasses)+(c.partialPasses===1?' partial pass.':' partial passes.')),
     trimmed && h('p','result-reasons',trimmed),
+    privacy && h('p','result-reasons',privacy),
     c.fixtures>0 && h('p','result-reasons',fmt(c.paths+c.fixtures)+' changed paths · '+fmt(c.fixtures)+' fixture paths outside model scope'),
     (splits>0 || deletionLabel) && h('p','result-reasons',
       [splits>0 && fmt(splits)+(splits===1?' pass split':' passes split')+' for a second review',deletionLabel].filter(Boolean).join(' · ')),
@@ -277,7 +279,7 @@ function reviewProgressSummary(run) {
       [c.rejected && fmt(c.rejected)+(c.rejected===1?' pass':' passes')+' below requirements', b.missing && fmt(b.missing)+' missing answers',
         b.malformed && fmt(b.malformed)+' invalid formats',b.unanchored && fmt(b.unanchored)+' invalid line references',
         b.incomplete && fmt(b.incomplete)+' without assigned paths', c.binary && fmt(c.binary)+' binary paths',
-        c.excluded && fmt(c.excluded)+' excluded changes'].filter(Boolean).join(' · ')),
+        c.excluded && fmt(c.excluded)+(c.redacted?' outside full coverage':' excluded changes')].filter(Boolean).join(' · ')),
     blocked && !b && sum('usable')>0 && h('p','result-reasons','Parsed answers still need independent reviewers and valid changed lines. This earlier run did not record individual rejection reasons.'));
 }
 
@@ -526,8 +528,9 @@ export function reviewDetail(ctx, id, query) {
   if (!run) return [back, empty('search', 'Run unavailable', 'Check the selected organization and refresh the review list.')];
   const project = ctx.projects.find(p => p.id === run.projectId);
   const canRerun = !closedPR(run) && !ctx.demo && ctx.system.github && !ctx.system.offline && project?.enabled && (!run.number || reviewerAvailable(ctx.system,project));
+  const reviewed=run.coverage?.verified>0 || partlyReviewed(run.coverage)>0;
   const canReport=!archived(run) && !ctx.demo && ctx.system.github && ctx.system.githubReports && !ctx.system.offline && project?.enabled &&
-    run.restricted && run.number>0 && run.coverage?.verified>0 && run.reason==='manual' && ['completed','partial'].includes(run.status);
+    run.restricted && run.number>0 && reviewed && run.reason==='manual' && ['completed','partial'].includes(run.status);
   const url = !ctx.demo && pullURL(run);
   const openChecks = url && checkProblem(run) && !archived(run) && current.some(item=>item.run===run);
   const gitLink = url && h('a', {href:openChecks?url+'/checks':url, target:'_blank', rel:'noopener noreferrer',
@@ -642,7 +645,7 @@ export function reviewDetail(ctx, id, query) {
     run.number > 0 && teams(run),
   ];
   const unknownCount=!findings.length && (run.status!=='completed' || !Array.isArray(run.findings));
-  const partial=run.status==='partial' && Array.isArray(run.findings) && run.coverage?.verified>0;
+  const partial=run.status==='partial' && Array.isArray(run.findings) && reviewed;
   const findingCount=muted(waiting?'Pending':partial?fmt(findings.length)+' saved':unknownCount?'Unknown':fmt(findings.length));
   const findingList=run.number > 0 && panel('Findings', plan || comparison && !waiting ?
       h('div','delta-toolbar',findingCount,plan?.button,comparison && !waiting && comparison.toggle) : findingCount,
