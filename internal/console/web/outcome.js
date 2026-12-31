@@ -49,15 +49,16 @@ function decisionAdvice(run,check) {
   const advisory=run.unresolved>0 && !strict ? ' Unconfirmed concerns didn’t block this check.' : '';
   switch (reason) {
     case 'rules': return 'A project rule failed. Check the required file changes.'+also;
-    case 'finding': return 'A confirmed finding blocked this check. Review the flagged code, then rerun after any fixes.'+also;
+    case 'finding': return 'A confirmed finding blocked this check. Explain and resolve the matching GitHub thread. Argus rechecks automatically.'+also;
     case 'strict': {
       const n=check.mode==='high-strict'?run.unresolvedHigh:run.unresolved;
       return 'Strict mode blocked this check on '+(Number.isSafeInteger(n) && n>0 ? count(n,'unconfirmed concern') :
         'unconfirmed concerns')+'. Inspect the lines and rerun.'+also;
     }
     case 'discussion_access': return 'Argus couldn’t check all discussions. Check GitHub access and report delivery, then rerun.'+advisory;
-    case 'discussions': return next+' Then rerun the review.'+advisory;
+    case 'discussions': return next+' Argus rechecks automatically.'+advisory;
     case 'passed':
+      if (run.checkDecision?.refreshed) return 'The blocking discussions were explained and resolved. Argus updated this check automatically.';
       if (run.unresolved>0 && !strict) return 'No confirmed finding met the rule. Unconfirmed concerns were advisory for this check.';
       if (run.unresolved>0 || run.findings?.length || run.unsavedFindings) return 'The reported issues fell below the selected severity.';
       return 'Argus found no blockers in this revision. Other GitHub checks may still apply.';

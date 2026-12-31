@@ -84,7 +84,7 @@ function showThreads(ctx,run,url) {
       summary.textContent=n ? fmt(n)+' of '+total+(n===1?' needs':' need')+' attention' :
         'No open threads or missing reasons found.';
       const detail=n ? 'Open a thread on GitHub to reply or resolve it. This lookup leaves the saved check unchanged.' :
-        'Run a new review to update the check. Other requirements still apply.';
+        'Argus rechecks automatically. Other requirements still apply.';
       results.append(ctx.demo ? muted('A resolved thread can still need an explanation.') :
         muted(relative(new Date().toISOString()),' · ',detail));
       if (data.missingReasons) results.append(h('details','thread-help',h('summary','','How to write a valid reply'),replyHelp()));

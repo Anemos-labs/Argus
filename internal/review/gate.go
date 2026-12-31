@@ -10,8 +10,10 @@ import (
 // CheckDecision records the rule and reason sent to GitHub. A later
 // settings change or thread sync cannot change an earlier decision.
 type CheckDecision struct {
-	Mode   string             `json:"mode"`
-	Reason github.CheckReason `json:"reason"`
+	ID        int64              `json:"id,string,omitempty"`
+	Refreshed bool               `json:"refreshed,omitempty"`
+	Mode      string             `json:"mode"`
+	Reason    github.CheckReason `json:"reason"`
 }
 
 // DiscussionGate is the whole-PR snapshot at check time. Syncing just the
@@ -169,7 +171,7 @@ func checkRequirements(mode string, out Outcome) (github.CheckReason, string) {
 			return github.CheckDiscussionAccess, "Argus could not verify all review discussions. Check GitHub access and publication, then rerun the review."
 		}
 		if g.Open > 0 || g.MissingReasons > 0 {
-			return github.CheckDiscussions, fmt.Sprintf("Argus threads across all revisions. %d open, %d missing a reason. A maintainer must reply with Fixed, Intentional, False positive or Not applicable followed by a colon and an explanation. Resolve each thread and rerun the review.", g.Open, g.MissingReasons)
+			return github.CheckDiscussions, fmt.Sprintf("Argus threads across all revisions. %d open, %d missing a reason. A maintainer must reply with Fixed, Intentional, False positive or Not applicable followed by a colon and an explanation. Resolve each thread. Argus rechecks automatically.", g.Open, g.MissingReasons)
 		}
 	}
 	switch out.Status {
@@ -182,4 +184,55 @@ func checkRequirements(mode string, out Outcome) (github.CheckReason, string) {
 		return github.CheckPassed, "Required checks passed. No confirmed finding met the threshold. Unconfirmed concerns are advisory."
 	}
 	return github.CheckPassed, "Required checks passed. No confirmed finding or unconfirmed concern met the strict threshold."
+}
+
+// Reconsider keeps the original findings for history. Only a resolved
+// discussion on this very revision can satisfy a finding for this check.
+func (o Outcome) Reconsider(status github.DiscussionStatus, anchors []github.ResolvedAnchor) (github.CheckReason, string, bool) {
+	if o.CheckDecision == nil || o.DiscussionGate == nil || o.DiscussionGate.Unavailable || o.UnsavedFindings != 0 || len(o.Findings) >= MaxFindingSummaries && !o.SummaryComplete || o.CheckProblem != "" {
+		return "", "", false
+	}
+	if report := o.GitHubReport; report != nil && (report.Failed || report.ThreadFailure || report.Shown > status.Total) {
+		return "", "", false
+	}
+	previous := o.CheckDecision
+	if status.Total < max(o.Posted, o.DiscussionGate.Total) && !previous.Refreshed {
+		return "", "", false
+	}
+	o.DiscussionGate = &DiscussionGate{DiscussionStatus: status}
+	if status.Total < o.Posted {
+		o.DiscussionGate.Unavailable = true
+	}
+	findings := o.Findings
+	o.Findings = nil
+	used := map[int]bool{}
+	for _, f := range findings {
+		matched := false
+		for i, a := range anchors {
+			if !used[i] && a.Commit == o.Head && a.Path == f.Path && a.Title == f.Title && a.Line == f.Line && a.OriginalLine == f.Line && f.Line > 0 {
+				matched = true
+				used[i] = true
+				break
+			}
+		}
+		if !matched {
+			o.Findings = append(o.Findings, f)
+		}
+	}
+	reason, summary := gateDecision(previous.Mode, o)
+	if reason == previous.Reason {
+		return "", "", false
+	}
+	if reason == github.CheckPassed || reason == github.CheckIncomplete {
+		if status.Total == 0 || status.Total < o.Posted || status.Open != 0 || status.MissingReasons != 0 {
+			return "", "", false
+		}
+		summary = "Maintainers explained and resolved the blocking discussions. No other merge requirement failed."
+		if reason == github.CheckIncomplete {
+			summary = o.coverageNotice() + " Resolved discussions no longer block merging."
+		}
+	} else if !previous.Refreshed || reason != github.CheckFinding && reason != github.CheckDiscussions {
+		return "", "", false
+	}
+	return reason, summary, true
 }

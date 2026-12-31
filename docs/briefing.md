@@ -134,13 +134,15 @@ of the guidance excerpts within **Documentation** when any were prepared.
 
 When a reviewer raises the same question again, a maintainer's explanation can help. For example, a developer might reply `Intentional: Equal scores use the newest entry first.` A later reviewer can check whether the tie breaker still works when two timestamps match.
 
+Argus uses relevant explanations from this PR and merged PRs by default. On the first upgrade, existing projects with learning off get this default too. Earlier versions didn’t distinguish the old default from an explicit opt-out. Projects already using this PR alone keep that choice.
+
 Open the project and choose **Edit context → Resolved discussions**. Save once for future reviews, including automatic runs and approved public PRs. Refreshing a project after its visibility changes resets the choice to **Off**.
 
 | Setting | What the provider can receive |
 |---|---|
-| **Off** (default) | No discussion replies. The merge check still checks outstanding conversations. |
+| **Off** | No discussion replies. The merge check still checks outstanding conversations. |
 | **This PR only** | An earlier Argus title when available and a short maintainer explanation on the assigned file. Changed lines come first. Outdated threads lose their line number and carry a warning. |
-| **This PR and merged PRs** | The same context, plus explanations about lines this PR replaces. These may predate the setting. A reply goes only to reviewers assigned the replacement. |
+| **This PR and merged PRs** (default) | The same context, plus explanations about lines this PR replaces. These may predate the setting. A reply goes only to reviewers assigned the replacement. |
 
 **Will Argus remember a reply if the line moved?** Suppose a maintainer explained line 42 of `scores.ts` in a merged PR. Later, someone adds five lines near the top. Your PR changes the original code, now on line 47. Argus can connect the explanation to line 47 and give it to the reviewers checking your replacement.
 
@@ -150,7 +152,7 @@ The same path, position and exact line text still count as a direct match. For a
 
 1. Argus looks for complete retained reviews of the same project, target branch and approval class. It compares local finding anchors before asking GitHub about at most three earlier PRs.
 2. GitHub must confirm that the earlier PR merged at the reviewed head. The original thread must still match the commit, line and title and be resolved and current. Conflicting explanations on the same matched line are skipped.
-3. Both modes require a resolved inline thread from the installed App and one [qualifying decision](review-trust.md#replying-to-a-finding) by an owner, member or collaborator. Argus skips multi-line replies, replies over 420 bytes, mentions, links, code fences and text rejected by its filters. A reply can satisfy the merge check even if it cannot serve as context.
+3. Both modes require a resolved inline thread from the installed App and one [qualifying decision](review-trust.md#replying-to-a-finding) by an owner, member or collaborator. Argus skips multi-line replies, replies over 1,024 bytes, mentions, links, code fences and text rejected by its filters. A reply can satisfy the merge check even if it cannot serve as context.
 
 Current PR replies get the first share of two replies per file and 24 per review. Each pass spends at most one fifth of its optional excerpt budget or 2 KiB, whichever is smaller. Both lookups share eight seconds. A failed older lookup drops older replies and keeps verified current ones. A detected revision or authorization change stops the review.
 
@@ -158,7 +160,7 @@ Current PR replies get the first share of two replies per file and 24 per review
 
 **Privacy.** The provider can see the path, line when available, title and reply. Filters can miss personal details and models can repeat text. Argus stores counts and status, leaving the replies on GitHub. This lookup sends no author metadata, full threads, [private ratings](feedback.md) or historical source to the provider. [Earlier versions](#earlier-versions) has its own switch.
 
-An explanation never waives a check. Argus asks the reviewers to verify it against the code and checks outstanding discussions on the current PR separately. For a lasting convention, [write a project note](memory.md).
+Argus asks reviewers to verify each explanation against the code. [Rechecking the merge status](review-trust.md#replying-to-a-finding) works even with learning turned off. For a lasting convention, [write a project note](memory.md).
 
 ## Earlier versions
 

@@ -48,10 +48,10 @@ type DiscussionTask struct {
 // ReviewChecklist uses the same reconciliation for the saved check and the
 // operator's read-only preview. No partial list escapes on error.
 func (c *Client) ReviewChecklist(ctx context.Context, repo string, number int) (DiscussionChecklist, error) {
-	return c.reviewChecklist(ctx, repo, number, nil)
+	return c.reviewChecklist(ctx, repo, number, nil, nil)
 }
 
-func (c *Client) reviewChecklist(ctx context.Context, repo string, number int, decisions *[]ReviewDecision) (DiscussionChecklist, error) {
+func (c *Client) reviewChecklist(ctx context.Context, repo string, number int, decisions *[]ReviewDecision, anchors *[]ResolvedAnchor) (DiscussionChecklist, error) {
 	if !c.allows(inbox) || !ValidRepo(repo) || !strings.EqualFold(c.scope.repo, repo) {
 		return DiscussionChecklist{}, errScope
 	}
@@ -64,7 +64,7 @@ func (c *Client) reviewChecklist(ctx context.Context, repo string, number int, d
 	suffix := fmt.Sprintf("/pulls/%d/comments", number)
 	remaining, more := 16<<20, false
 	comments, err := pages(ctx, func(ctx context.Context, page int) ([]resolutionComment, error) {
-		p := resolutionPage{remaining: remaining, collect: decisions != nil}
+		p := resolutionPage{remaining: remaining, collect: decisions != nil || anchors != nil}
 		if err := c.request(ctx, repo, inbox, http.MethodGet, suffix+query(page), nil, &p); err != nil {
 			return nil, err
 		}
@@ -131,6 +131,9 @@ func (c *Client) reviewChecklist(ctx context.Context, repo string, number int, d
 			continue
 		}
 		status.Total++
+		if anchors != nil && state.Resolved && !state.Outdated && root.reason && root.line > 0 && root.side == "RIGHT" && root.title != "" {
+			*anchors = append(*anchors, ResolvedAnchor{root.path, root.title, root.originalCommit, root.line, root.originalLine})
+		}
 		if decisions != nil && state.Resolved && root.explanation != "" && root.path != "" {
 			line := root.line
 			if state.Outdated || root.side != "RIGHT" || line < 1 {
@@ -335,4 +338,20 @@ func resolutionReason(body string) bool {
 		}
 	}
 	return false
+}
+
+// ResolvedAnchor is transient. It contains only the coordinates and
+// heading of an App-owned thread with a verified maintainer explanation.
+type ResolvedAnchor struct {
+	Path, Title, Commit string
+	Line, OriginalLine  int
+}
+
+func (c *Client) ResolvedFindings(ctx context.Context, repo string, number int) (DiscussionStatus, []ResolvedAnchor, error) {
+	var roots []ResolvedAnchor
+	list, err := c.reviewChecklist(ctx, repo, number, nil, &roots)
+	if err != nil {
+		return DiscussionStatus{}, nil, err
+	}
+	return list.DiscussionStatus, roots, nil
 }

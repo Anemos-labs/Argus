@@ -70,7 +70,7 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 	runs := []Run{feedbackReview(a, "current"), feedbackReview(a, "older"), feedbackReview(b, "sibling"), feedbackReview(c, "foreign")}
 	runs[1].Depth, runs[1].Status = "deep", "partial"
 	f.service.mu.Lock()
-	committed := f.service.commit(catalog{Version: 1, Projects: []Project{a, b, c}, Runs: runs})
+	committed := f.service.commit(catalog{DiscussionDefaults: true, Version: 1, Projects: []Project{a, b, c}, Runs: runs})
 	f.service.mu.Unlock()
 	if !committed {
 		t.Fatal("could not initialize offline history")

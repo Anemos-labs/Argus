@@ -98,6 +98,10 @@ func TestTrustMatrixManualConsent(t *testing.T) {
 		t.Run(runtime.name, func(t *testing.T) {
 			t.Parallel()
 			f := trustConsole(t, runtime.fileOnly, false)
+			// Exercise stale visibility with discussion sharing explicitly off.
+			cfg := f.state().project(t, "71-701").Policy
+			cfg.DiscussionContext, cfg.MergedDiscussions = false, false
+			f.call(atlasSettings, cfg, 200)
 			count := 0
 			for i, c := range trustCases {
 				c.live(f)

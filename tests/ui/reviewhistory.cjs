@@ -349,7 +349,7 @@ test('current threads link only outstanding Argus work and leave the recorded ch
   await role(dialog,'Check again').click();
   await dialog.getByText(/No open threads or missing reasons/).waitFor();
   assert.equal(await list.count(),0);
-  await dialog.getByText(/new review.*update the check/i).waitFor();
+  await dialog.getByText(/rechecks automatically.*requirements/i).waitFor();
   await page.keyboard.press('Escape');
   await dialog.waitFor({state:'hidden'});
   await panel.getByText('Blocked',{exact:true}).waitFor();

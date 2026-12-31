@@ -246,7 +246,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 		}
 		out.GateConclusion = reason.Conclusion()
 		if notice := policyNotice(rn.Cfg.Gate); deliver && notice != "" {
-			out.CheckDecision = &CheckDecision{Mode: rn.Cfg.Gate, Reason: reason}
+			out.CheckDecision = &CheckDecision{ID: check.ID(), Mode: rn.Cfg.Gate, Reason: reason}
 			if out.Status == "completed" {
 				out.Message = strings.TrimSpace(notice + " " + out.Message)
 			}

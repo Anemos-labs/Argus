@@ -83,9 +83,9 @@ function discussionRequirement(gate) {
   if (unavailable) return {label:'Threads unverified',action:'Check GitHub access and report delivery, then rerun the review.'};
   const {open,missingReasons:n}=gate;
   const counts=[open && fmt(open)+' open',n && fmt(n)+(n===1?' missing reason':' missing reasons')];
-  let action='Resolve open threads across all revisions, then rerun the review.';
-  if (n && open) action='Reply with a reason, resolve open threads and rerun the review.';
-  else if (n) action='Reply in each thread with a reason, then rerun.';
+  let action='Resolve open threads. Argus rechecks automatically.';
+  if (n && open) action='Reply with a reason and resolve open threads. Argus rechecks automatically.';
+  else if (n) action='Reply in each thread with a reason. Argus rechecks automatically.';
   return {label:'At check · '+counts.filter(Boolean).join(' · '),action};
 }
 

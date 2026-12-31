@@ -139,7 +139,7 @@ test('queue separates PR-wide requirements at check time from the last sync of t
   const first=await reports(page).first().innerText();
   assert.match(first,/At check · 1 missing reason/);
   assert.match(first,/Last sync · 1 resolved/);
-  assert.match(first,/Reply.*reason.*rerun/i);
+  assert.match(first,/Reply.*reason.*rechecks automatically/i);
   assert.match(await reports(page).nth(1).innerText(),/At check · 2 open · 1 missing reason/);
   assert.match(await reports(page).nth(2).innerText(),/Threads unverified/);
   assert.match(await reports(page).nth(3).innerText(),/10 unconfirmed.*\n.*Resolving discussions alone/);

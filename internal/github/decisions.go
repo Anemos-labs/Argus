@@ -27,7 +27,7 @@ type ReviewDecision struct {
 // cannot supply even an apparently valid subset of the decisions.
 func (c *Client) ReviewDecisions(ctx context.Context, repo string, number int) ([]ReviewDecision, error) {
 	var result []ReviewDecision
-	if _, err := c.reviewChecklist(ctx, repo, number, &result); err != nil {
+	if _, err := c.reviewChecklist(ctx, repo, number, &result, nil); err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -38,7 +38,7 @@ func (c *Client) ReviewDecisions(ctx context.Context, repo string, number int) (
 // qualification or truncating it into a different claim.
 func decisionReply(body string) string {
 	s := strings.TrimSpace(body)
-	if len(s) > 420 || strings.ContainsAny(s, "<>[]{}@\\`\r\n") || strings.Contains(s, "://") ||
+	if len(s) > 1024 || strings.ContainsAny(s, "<>[]{}@\\`\r\n") || strings.Contains(s, "://") ||
 		strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
 		return ""
 	}
