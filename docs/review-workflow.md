@@ -134,8 +134,9 @@ changed. A line can be outdated while the issue is still open.
   The file contains the repository, PR number, reviewed commit and the
   selected paths, lines and severities. Expand **Open the plan as an offline
   report** to [recheck those locations](offline-report.md#open-an-offline-report)
-  in the browser or choose **Copy test command** to see
-  [which tests to run first](local-tests.md#choose-tests-to-run-first).
+  in the browser. Choose **Test list** to see
+  [which tests to run first](local-tests.md#choose-tests-to-run-first)
+  or **Agent task** to [prepare a fresh review of those lines](local-check.md#prepare-a-review-for-your-coding-agent).
   Adjust the plan path to match your download.
 
 Preview the text before copying it. Keep private project details with

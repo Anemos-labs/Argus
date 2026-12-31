@@ -154,9 +154,14 @@ test('file-only runtime is visible before starting work and the license opens on
   await role(picker,'Copy command').click();
   await picker.getByText(/Command selected/).waitFor();
   assert.equal(await page.evaluate(()=>getSelection().toString()),'argus check --html review.html');
+  await role(picker,'Test list').press('Enter');
   await role(picker,'Copy test command').click();
   await picker.getByText(/Command selected/).waitFor();
   assert.equal(await page.evaluate(()=>getSelection().toString()),'argus check --tests');
+  await role(picker,'Agent task').press('Space');
+  await role(picker,'Copy task command').click();
+  await picker.getByText(/Command selected/).waitFor();
+  assert.equal(await page.evaluate(()=>getSelection().toString()),'argus check --task');
   await role(page,'Cancel').click();
   assert.deepEqual(calls,[pullList()]);
 });
@@ -180,10 +185,21 @@ test('local change commands stay separate from the review form on a phone',async
   ]) {
     await target.selectOption(value);
     const cmd='argus check'+flags;
-    assert.deepEqual(await local.locator('.local-command code').allTextContents(),[cmd+' --html review.html',cmd+' --tests']);
+    const output=local.locator('.local-command code');
+    assert.deepEqual(await output.allTextContents(),[cmd+(value==='staged'?' --html review.html':' --task')]);
+    await role(local,'Offline report').click();
     assert.equal(await local.getByRole('status',{includeHidden:true}).textContent(),'');
     await role(local,'Copy command').press('Enter');
     assert.equal(await page.evaluate(()=>window.copied),cmd+' --html review.html');
+    await role(local,'Test list').click();
+    assert.deepEqual(await output.allTextContents(),[cmd+' --tests']);
+    await role(local,'Copy test command').click();
+    assert.equal(await page.evaluate(()=>window.copied),cmd+' --tests');
+    await role(local,'Agent task').click();
+    assert.deepEqual(await output.allTextContents(),[cmd+' --task']);
+    assert.equal(await role(local,'Agent task').getAttribute('aria-pressed'),'true');
+    await role(local,'Copy task command').click();
+    assert.equal(await page.evaluate(()=>window.copied),cmd+' --task');
     assert.deepEqual(await fields(),before);
   }
   await local.getByText('Need the CLI?').click();

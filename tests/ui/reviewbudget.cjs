@@ -41,6 +41,10 @@ test('a local check copies the displayed pair without approval, paths, extra req
   await role(local,'Copy local check').click();
   await local.getByText('Command copied.').waitFor();
   assert.equal(await page.evaluate(()=>window.copied),'argus check --base '+base+' --head '+head);
+  await role(local,'Agent task').press('Space');
+  await role(local,'Copy task command').click();
+  assert.equal(await page.evaluate(()=>window.copied),'argus check --base '+base+' --head '+head+' --task');
+  assert.equal(await local.locator('.local-command').count(),1);
   assert.deepEqual(calls,[]);
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);

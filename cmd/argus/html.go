@@ -41,6 +41,9 @@ var testsJS string
 //go:embed report/workspace.js
 var workspaceJS string
 
+//go:embed report/tasks.js
+var tasksJS string
+
 //go:embed report/style.css
 var style string
 
@@ -53,7 +56,7 @@ func inlineAsset(s string) (content, digest string) {
 }
 
 func writeHTML(out io.Writer, r localcheck.Report) error {
-	js, scriptHash := inlineAsset(strings.Join([]string{indexJS, detailsJS, coverageJS, groupsJS, comparisonJS, testsJS, workspaceJS, app}, "\n"))
+	js, scriptHash := inlineAsset(strings.Join([]string{indexJS, detailsJS, coverageJS, groupsJS, comparisonJS, testsJS, workspaceJS, tasksJS, app}, "\n"))
 	css, styleHash := inlineAsset(style)
 	omissions := map[string]string{}
 	if r.Review != nil {
@@ -71,7 +74,8 @@ func writeHTML(out io.Writer, r localcheck.Report) error {
 		GapSummary     string            `json:"gapSummary,omitempty"`
 		PreviewReasons map[string]string `json:"previewReasons"`
 		Next           *nextStep         `json:"next,omitempty"`
-	}{r, label(r), omissions, gapSummary(r.Review), previewReasons, emptyStep(r)})
+		Tasks          reviewTasks       `json:"tasks"`
+	}{r, label(r), omissions, gapSummary(r.Review), previewReasons, emptyStep(r), prepareTasks(r)})
 	if err != nil {
 		return err
 	}

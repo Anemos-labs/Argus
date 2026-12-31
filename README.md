@@ -24,6 +24,7 @@ Install the CLI with `go install ./cmd/argus` from this checkout. Run `argus` fo
 | --- | --- |
 | Find tests for my edits | `argus check --tests` |
 | Check the next commit | `argus check --staged` |
+| [Prepare a review for my coding agent](docs/local-check.md#prepare-a-review-for-your-coding-agent) | `argus check --staged --task` |
 | Review the last commit | `argus check --base HEAD~1` |
 | Preview my branch, including work in progress | `argus check --base main --worktree --html review.html` |
 | Find missing test links, copies and import loops across the project | `argus scan --worktree --html scan.html` |

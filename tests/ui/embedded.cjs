@@ -377,9 +377,91 @@ async function reportFixture(t) {
   write('AGENTS.md','# Guidelines\nkeep this sample out\n');
   git('add','.');
   git('commit','-qm','Example');
-  return {page,git,open,write,group:page.getByLabel('Show files'),details:page.getByRole('region',{name:'File details'}),
+  const task=(...args)=>execFileSync(cli,[...args,'--task'],{cwd:dir,env,encoding:'utf8'});
+  return {page,git,open,write,task,group:page.getByLabel('Show files'),details:page.getByRole('region',{name:'File details'}),
     button:name=>page.getByRole('button',{name,exact:true})};
 }
+
+test('agent task preview follows the current view and shares only the selected edits',async t=>{
+  const {page,open,write,git,task,button,details}=await reportFixture(t);
+  write('price.ts','export const price = 10;\n');
+  write('transport.ts','export const route = "keep this sample out";\n');
+  git('add','price.ts','transport.ts');
+  write('price.ts','export const price = 15;\n');
+  await open('check','--staged');
+  await button('2 Changed files').click();
+  const dialog=page.getByRole('dialog',{name:'Agent review task'});
+  const trigger=button('Prepare agent task');
+  const preview=dialog.getByRole('textbox',{name:'Review task'});
+  await trigger.press('Enter');
+  await dialog.getByText('2 files to review').waitFor();
+  await dialog.getByText('Caller · cart.ts').waitFor();
+  await dialog.getByText('Test · cart.test.ts').waitFor();
+  await dialog.getByText('Preview text to copy').click();
+  assert.equal(await preview.inputValue(),task('check','--staged'));
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.ok(await trigger.evaluate(el=>el===document.activeElement));
+  await page.getByLabel('Filter paths').fill('price');
+  await page.setViewportSize({width:320,height:720});
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{
+    async writeText(text) { window.copied=text; }
+  }}));
+  await trigger.click();
+  await dialog.getByText('Current view includes 1 of 2 eligible files.').waitFor();
+  assert.equal(await preview.isVisible(),false);
+  await button('Copy task').press('Enter');
+  await dialog.getByText('Task copied.').waitFor();
+  const value=await page.evaluate(()=>window.copied);
+  assert.match(value,/argus check --staged --json/);
+  assert.match(value,/"path":"price\.ts"/);
+  assert.doesNotMatch(value,/transport|sample out|export const/);
+  assert.equal(await dialog.evaluate(el=>el.scrollWidth>el.clientWidth),false);
+  await button('Close').click();
+  await details.getByLabel('Viewed').check();
+  await page.getByLabel('Hide viewed').check();
+  assert.ok(await trigger.isDisabled());
+});
+
+test('agent tasks page through an offline scan with manual copy and no hidden paths',async t=>{
+  const {page,open,write,git,button,task}=await reportFixture(t);
+  for (let i=0;i<33;i++) write('area '+String(i).padStart(2,'0')+'.ts','export const value = '+i+';\n');
+  git('add','--all');
+  await open('scan','--staged');
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}));
+  const dialog=page.getByRole('dialog',{name:'Agent review task'});
+  const preview=dialog.getByRole('textbox',{name:'Review task'});
+  await button('Prepare agent task').click();
+  const parts=task('scan','--staged').trimEnd().split('\n\n');
+  assert.equal(parts.length,3);
+  assert.match(parts.join(''),/"path":"price.ts".+"test":"cart.test.ts"/);
+  for (let i=0;i<parts.length;i++) {
+    if (i>0) await button('Next task').click();
+    await dialog.getByText('Task '+(i+1)+' of 3').waitFor();
+    await button('Copy task').click();
+    await dialog.getByText('Text selected. Copy it manually.').waitFor();
+    assert.equal(await preview.inputValue(),parts[i]+'\n');
+    assert.ok(await preview.evaluate(el=>el.selectionEnd===el.value.length && el.selectionStart===0));
+  }
+  assert.ok(await button('Next task').isDisabled());
+  await button('Previous task').click();
+  assert.equal(await preview.inputValue(),parts[1]+'\n');
+  await button('Close').click();
+  await page.getByLabel('Filter paths').fill('price.ts');
+  await button('Prepare agent task').click();
+  await dialog.getByText('Preview text to copy').click();
+  assert.match(await preview.inputValue(),/"path":"price.ts"/);
+  assert.doesNotMatch(await preview.inputValue(),/cart/);
+  await button('Close').click();
+  await page.getByLabel('Filter paths').fill('area 1');
+  await page.setViewportSize({width:320,height:660});
+  await button('Prepare agent task').click();
+  await dialog.getByText('10 files to review').waitFor();
+  await dialog.getByText('Preview text to copy').click();
+  assert.doesNotMatch(await preview.inputValue(),/area [02]|cart|price/);
+  assert.equal(await dialog.evaluate(el=>el.scrollWidth>el.clientWidth),false);
+});
 
 test('offline checks, scans and checklists identify the selected commits after a branch switch',async t=>{
   const {page,open,git,write,button}=await reportFixture(t);

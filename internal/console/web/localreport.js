@@ -9,7 +9,7 @@ export function commandLine(command,label,status,showLabel='') {
     status.textContent='';
     try {
       await navigator.clipboard.writeText(command);
-      status.textContent='Command copied.';
+      if (code.isConnected) status.textContent='Command copied.';
     } catch {
       if (!code.isConnected) return;
       if (disclosure) disclosure.open=true;
@@ -33,12 +33,9 @@ function commitCommand({base,head},scan=false) {
 function localSteps(pair) {
   const command=commitCommand(pair);
   if (!command) return null;
-  const status=h('small',{role:'status'});
   return h('div','stack',
-    h('p','','Find tests, callers and files Argus may skip. No upload or model credits.'),
-    commandLine(command,'Copy local check',status),status,
-    h('small','','Run with the Argus CLI in a checkout that has both commits. Your branch and edits stay untouched. Add ',
-      h('code','','--tests'),' for the test plan only.'));
+    h('p','','Run in a checkout with both commits. Your branch and edits stay untouched.'),
+    localOutput({command}).view);
 }
 
 // Only the review service compares history. Check that the exact earlier
@@ -166,22 +163,58 @@ const scanTargets=[
   ['working','All tracked edits',' --worktree','Include staged and unstaged edits. Stage new files to include them.']
 ];
 
-function instructions(scan,filename,choice) {
-  const [,,flags,info]=choice;
-  const output=filename?filename.replace(/\.json$/,'.html'):scan?'scan.html':'review.html';
-  const command='argus '+(filename?'check --plan '+filename:scan?'scan':'check')+flags;
-  const status=h('small',{role:'status'});
-  return h('div','stack local-options',
-    h('p','',info,(scan || flags.startsWith(' --base main')) && ' Replace main with your local base branch if needed.'),
-    commandLine(command+' --html '+output,'Copy command',status),
-    scan && [
-      h('p','','Compare checks and test links since your branch split from the base branch.'),
-      commandLine('argus scan --base main'+flags+' --html branch.html','Copy comparison',status)
-    ],
-    h('p','',scan?'See where to add tests':'See which tests to run first'),
-    commandLine(command+' --tests','Copy test command',status),status,
-    h('small','','Open ',h('code','',output),scan && [' or ',h('code','','branch.html')],' in a browser. Use a new filename each time and keep reports private.'),
-    h('small','','Have test results? Add ',h('code','','--coverage coverage.xml'),' using your report for this version.'));
+// Keep the format selection independent of the local Git scope. Only
+// render one command, including during manual clipboard fallback.
+function localOutput({scan=false,filename='',command=''}) {
+  const target=h('p'), controls=h('div',{class:scan?'local-output scan-output':'local-output',role:'group','aria-label':'Local output'});
+  const result=h('div','stack local-options');
+  const view=h('div','stack local-options',target,controls,result);
+  const formats=[command?'Summary':'Offline report','Test list','Agent task'];
+  if (scan) formats.push('Compare branch');
+  let flags='', selected=formats[0];
+  const buttons=formats.map(name=>h('button',{type:'button',onclick:()=>{
+    selected=name;
+    render();
+  }},name));
+  controls.append(...buttons);
+  function render() {
+    buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(formats[i]===selected)));
+    const status=h('small',{role:'status'});
+    const prefix=command || 'argus '+(filename?'check --plan '+filename:scan?'scan':'check')+flags;
+    let value=prefix, label='Copy local check', note;
+    switch (selected) {
+    case 'Summary':
+      note='Find tests, callers and files Argus may skip. No upload or model call.';
+      break;
+    case 'Test list':
+      value+=' --tests';
+      label='Copy test command';
+      note=scan?'See where to add tests.':'See which tests to run first.';
+      break;
+    case 'Agent task':
+      value+=' --task';
+      label='Copy task command';
+      note='Run locally, then paste the result into your coding agent. It includes paths and Git IDs. Argus sends nothing.';
+      break;
+    default: {
+      const compare=selected==='Compare branch';
+      const output=compare?'branch.html':filename?filename.replace(/\.json$/,'.html'):scan?'scan.html':'review.html';
+      value=(compare?'argus scan --base main'+flags:prefix)+' --html '+output;
+      label=compare?'Copy comparison':'Copy command';
+      note=[compare && 'Replace main with your local base branch if needed. ', 'Open ',h('code','',output),
+        ' in a browser. Use a new filename each time and keep reports private.'];
+    }
+    }
+    result.replaceChildren(commandLine(value,label,status),status,h('small','',note));
+  }
+  target.hidden=!!command;
+  render();
+  return {view,setTarget(choice) {
+    if (!choice) return;
+    flags=choice[2];
+    target.textContent=choice[3]+(flags.startsWith(' --base main')?' Replace main with your local base branch if needed.':'');
+    render();
+  }};
 }
 
 // The console only describes offline commands. Keep shell text independent
@@ -190,19 +223,19 @@ export function localReport(kind='check',filename='') {
   const plan=kind==='plan', scan=kind==='scan';
   if (plan && !/^argus-[1-9][0-9]*-[a-f0-9]{8}\.json$/.test(filename)) return null;
   const targets=scan?scanTargets:changeTargets;
-  const commands=h('div','',instructions(scan,plan?filename:'',plan?
-    ['plan','','', 'Save the plan first. Use its actual path to check the selected lines and find nearby tests.']:targets[0]));
+  const commands=localOutput({scan,filename:plan?filename:''});
+  commands.setTarget(plan?['plan','','','Save the plan first. Use its actual path to check the selected lines.']:targets[0]);
   const title=scan?'Version to scan':'What to check locally';
   const picker=!plan && select(title,targets,targets[0][0],event=>{
-    const target=targets.find(([id])=>id===event.target.value);
-    commands.replaceChildren(...(target?[instructions(scan,'',target)]:[]));
+    commands.setTarget(targets.find(([id])=>id===event.target.value));
   });
   return h('details','local-report',
     h('summary','',plan?'Open the plan as an offline report':scan?'Scan a local checkout':'Check changes before opening a PR'),
     h('div','stack',
-      h('p','','Run these commands in your project. Argus keeps the code local and suggests tests without running them.'),
+      h('p','','Run in your project. Argus keeps the code local. No tests or models run.'),
       picker && field(title,picker),
-      commands,
+      commands.view,
+      h('small','','Have test results? Add ',h('code','','--coverage coverage.xml'),' using your report for this version.'),
       h('details','cli-help',h('summary','','Need the CLI?'),
         h('p','','In a trusted Argus checkout, run ',h('code','','go install ./cmd/argus'),
           '. Then run ',h('code','',scan?'argus help scan':'argus help check'),' in your project.'))));

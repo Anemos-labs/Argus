@@ -52,12 +52,13 @@ Replace main with a local branch or commit. Add --base to any version.
 const outputHelp = `
 Results
   --tests               Focus on tests in the terminal
+  --task                Prepare a read-only review for your coding agent
   --html review.html    Save a new offline report or use --html - for stdout
   --json                Print the full report as JSON
   --coverage FILE       Read LCOV, Cobertura, coverage.py JSON or Go results
   --test-coverage T=F   Match a tracked test path T to its own coverage file F
 
-Use --tests, --html or --json separately. Keep reports private.
+Use --tests, --task, --html or --json separately. Keep reports private.
 Run in a Git checkout. Untracked files stay out. No tests or model calls run.
 By default, exit 0 for a report or 2 for an error. Use -h or --help for help.
 `

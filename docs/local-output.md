@@ -16,6 +16,9 @@ standard error. The default text view limits long sections to eight entries.
 `check --tests` shows the complete candidate test list. `scan --tests`
 focuses on the first eight files to check. Use these options separately
 from `--html` or `--json`, which include the full suggested order.
+Use [`--task`](local-check.md#prepare-a-review-for-your-coding-agent)
+on its own for text you can paste into a coding agent. Use `--json` for
+automation.
 JSON includes all results within the [analysis limits](briefing.md).
 Treat reports as project data. They include paths and Git IDs.
 
@@ -68,6 +71,7 @@ exit code of Argus itself when using a pipeline.
 | Field | Meaning |
 | --- | --- |
 | `changes` | Edited paths. For mapped files, `consumers` counts direct callers outside tests. `testDistance` counts links to the nearest test. Absent values mean zero or no known link. Deleted paths use the earlier map. |
+| `changes[].afterLines` | Up to four starting lines in the resulting file. A removal can point to a surviving line beside the deletion. This sample can be absent. |
 | `changes[].testRoute` | One current route from a test to that edit within three links, when available. In plan mode, only selected targets qualify. A test may reach multiple edits. |
 | `tests`, `callers`, `checks` | Each test or caller appears once with one route. A route marked `previous` comes from the earlier tree. Checks identify paths that need attention. |
 | `testPlan.first` | Ordered subset of current tests. Each entry has a `path` and one of the shortest `routes` to each assigned file. A one-element route marks a targeted test itself. |
@@ -92,7 +96,7 @@ exit code of Argus itself when using a pipeline.
 | Code | Meaning |
 | --- | --- |
 | `0` | Argus produced a report. Read `gaps` before treating a change as fully checked. |
-| `1` | Only with `check --fail-on-gaps`. The inventory was incomplete, a file was binary, withheld or filtered, or a fix plan line could not be checked. |
+| `1` | Only with `check --fail-on-gaps`. The inventory was incomplete, a file was binary, withheld or filtered, or a fix plan line could not be checked. With `--task` this also includes paths excluded from the tasks. |
 | `2` | Invalid arguments or a failed command. |
 
 History hints, test suggestions and dependency or build labels stay advisory.

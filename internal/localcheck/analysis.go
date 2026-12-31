@@ -9,6 +9,8 @@ import (
 	"github.com/anemos-labs/argus/internal/codemap"
 )
 
+const impactDepth = 3
+
 func index(scan codemap.ScanReport) map[string]codemap.ScanFile {
 	m := make(map[string]codemap.ScanFile, len(scan.Files))
 	for _, f := range scan.Files {
@@ -52,15 +54,21 @@ func (r *Report) populate(maps codemap.Revisions, diff changes.Diff, changeset, 
 	deleted := make(map[string]bool)
 	r.Map.ImportLimit = maps.ImportLimit
 	r.Map.PreviousPartial = before.Partial
-	r.Depth = 3
+	r.Depth = impactDepth
 	for _, f := range diff.Files {
 		file, ok := now[f.Path]
 		if f.Deleted {
 			file, ok = old[f.Path]
 			deleted[f.Path] = true
 		}
+		var lines []int
+		if !f.Deleted && !f.Gitlink && f.Omission == "" {
+			for _, span := range f.Lines[:min(4, len(f.Lines))] {
+				lines = append(lines, span[0])
+			}
+		}
 		r.Changes = append(r.Changes, Change{
-			Path: f.Path, Deleted: f.Deleted, Test: file.Test, Mapped: ok,
+			Path: f.Path, Deleted: f.Deleted, Test: file.Test, Mapped: ok, AfterLines: lines,
 			TestDistance: file.TestDistance, TestViaEmbed: file.TestViaEmbed, Consumers: file.Consumers,
 		})
 	}
@@ -136,6 +144,23 @@ func (r *Report) ScanTestRoute(path string) []string {
 		return nil
 	}
 	return nearestTest(r.Files, r.Files[i], len(r.Files), nil)
+}
+
+// NearbyTests finds one test per file within the same distance used by
+// change checks. A scan can contain long chains, so avoid expanding every
+// complete route or rescanning the same callers for shared dependencies.
+func (r *Report) NearbyTests() map[string]string {
+	names := make(map[string]string)
+	steps := make(map[string]int)
+	for _, f := range r.Files {
+		if f.TestViaEmbed {
+			continue
+		}
+		if route := nearestTest(r.Files, f, impactDepth, steps); route != nil {
+			names[f.Path] = route[0]
+		}
+	}
+	return names
 }
 
 // Follow the scan's shortest distances uphill to one current test. Require
