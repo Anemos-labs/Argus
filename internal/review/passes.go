@@ -368,7 +368,15 @@ func screenPieces(piece changes.Diff) ([]changes.Diff, ReviewOmission) {
 		if trim {
 			part, _ = part.WithoutSurrounding()
 			if blocked, line := screenChange(part); blocked {
-				if visible, gap := redactAssignments(parts); len(visible) > 0 {
+				visible, gap := redactAssignments(parts)
+				if len(visible) == 0 || gap.Cause == "tail" {
+					// A declaration or fenced example can have a known
+					// end even when an individual row does not.
+					if blocks, omission := redactBlocks(parts); len(blocks) > 0 && preferBlocks(visible, blocks) {
+						return blocks, omission
+					}
+				}
+				if len(visible) > 0 {
 					// A hidden suffix always starts at the first hidden
 					// line, even if the blocking match was much later.
 					if gap.Cause == "rows" && line > 0 {
@@ -376,7 +384,11 @@ func screenPieces(piece changes.Diff) ([]changes.Diff, ReviewOmission) {
 					}
 					return visible, gap
 				}
-				return nil, withheldChange(part, line)
+				why := withheldChange(part, line)
+				if why.Cause == "assignment" && gap.Cause != "" {
+					why.Cause = gap.Cause
+				}
+				return nil, why
 			}
 			part.OmitExcerpts = true
 		}

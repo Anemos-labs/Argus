@@ -167,6 +167,16 @@ update it through your normal trusted workflow. Argus never fetches them
 or substitutes your current branch. Reinstall the CLI if it predates
 `--head`.
 
+### Understand a skipped file
+
+Use **Summary** for the reviewed commits. Look for the path and the
+reason beside it. The CLI can identify an unavailable file or a
+[privacy check](evidence.md#why-part-of-a-file-can-be-missing). The
+number after a path can point to the beginning of a hidden block.
+Read that section in your local diff. Keep private values out of PR
+comments. A missing reviewer response only appears in the online
+report, since the local command never calls the review service.
+
 ### Test the latest push
 
 Open [**Since the previous review**](review-workflow.md#after-another-push)

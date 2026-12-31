@@ -10,10 +10,11 @@ import (
 // policy checks. Rebuild the model's citation set from visible rows only,
 // including when the section is later split out for another attempt.
 //
-// hide receives the rendered row text without its line marker or number.
+// hide receives the physical line number on its own side of the diff
+// and the rendered text without its line marker or number.
 // A caller must screen the result again before sending it anywhere.
-func (d Diff) RedactRows(hide func(string) bool) (Diff, int, bool) {
-	if !d.InventoryComplete || d.Truncated || d.Partial || len(d.Files) != 1 ||
+func (d Diff) RedactRows(hide func(int, string) bool) (Diff, int, bool) {
+	if hide == nil || !d.InventoryComplete || d.Truncated || d.Partial || len(d.Files) != 1 ||
 		len(d.Pieces) != 0 || len(d.Segments) != 0 || d.quotes == nil || d.Files[0].Gitlink {
 		return Diff{}, 0, false
 	}
@@ -44,7 +45,7 @@ func (d Diff) RedactRows(hide func(string) bool) (Diff, int, bool) {
 		if row[0] != '-' && anchored && strings.TrimSuffix(body, "\n") != quote {
 			return Diff{}, 0, false
 		}
-		if hide(strings.TrimSuffix(body, "\n")) {
+		if hide(n, strings.TrimSuffix(body, "\n")) {
 			if first == 0 && row[0] == '+' {
 				first = n
 			}

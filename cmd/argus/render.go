@@ -124,12 +124,24 @@ func describe(o review.ReviewOmission) string {
 			return "A value matches a credential format. Argus skips this file."
 		case "assignment":
 			return "A field appears to set a password or token. Argus skips this file."
+		case "boundary":
+			return "Argus cannot tell where a private value ends. It skips this file."
+		case "private_path":
+			return "A privacy rule matched. Argus cannot review just part of a file at this path."
+		case "file_type":
+			return "A privacy rule matched. Argus cannot review just part of this file type."
+		case "example":
+			return "Argus can only hide whole code examples in new Markdown files. It skips this file."
+		case "additional_match":
+			return "Other text still matches a privacy rule after the flagged lines are hidden. Argus skips this file."
 		case "removed":
 			return "A removed line may contain a credential. Argus skips this file."
 		}
 		return "Withheld by the privacy filter. Inspect the change before sharing it."
 	case "redacted":
 		switch o.Cause {
+		case "blocks":
+			return "Argus hides a whole declaration or code example starting here. It can review other edits."
 		case "tail":
 			return "Argus cannot tell where a private value ends. It stops before this line."
 		case "rows":

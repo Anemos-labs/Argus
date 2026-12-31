@@ -19,8 +19,12 @@ import (
 // File uses inclusive, one-based line ranges on the head side. A deletion
 // anchors to the next surviving line, or the last line at end of file.
 type File struct {
-	Path  string
-	Lines [][2]int
+	// addedLines binds a complete addition to the original Git object.
+	addedLines int
+	// True only for C# pairs without possible multiline strings or block comments.
+	plainCS bool
+	Path    string
+	Lines   [][2]int
 	// Omission identifies the first failed inventory step for a named path.
 	// Unrepresentable paths stay anonymous. The inventory can be incomplete
 	// even when no file has a recorded omission.
@@ -28,8 +32,9 @@ type File struct {
 	// Redacted is set only on review assignments. Never credit full
 	// coverage of the file, even when every visible section passes.
 	Redacted bool `json:"-"`
-	// IsolatedRows is set only after the entire change has been screened.
-	// A visible prefix before a potentially multiline value lacks this mark.
+	// IsolatedRows means every hidden line or block has a known end.
+	// Reviewers can follow visible names into other screened files.
+	// A prefix before a potentially multiline value lacks this mark.
 	IsolatedRows bool `json:"-"`
 	// DeletionAnchors lists surviving HEAD rows for pure removals. Like
 	// Lines, it is a prompt hint only. Quote remains authoritative.
@@ -255,6 +260,14 @@ func read(ctx context.Context, dir, base, head string, opts readOptions) (Diff, 
 		}
 		a, b := input.old, input.current
 		oldLines, newLines := split(a), split(b)
+		if pieces && !f.Gitlink && !c.moved && c.regular() && c.new != "" {
+			if c.old == "" {
+				f.addedLines = len(newLines)
+			}
+			if strings.HasSuffix(f.Path, ".cs") {
+				f.plainCS = plainQuotes(a) && plainQuotes(b)
+			}
+		}
 		hunks, err := g.hunks(c, oldLines, newLines)
 		if errors.Is(err, errLarge) {
 			d.InventoryComplete = false
@@ -691,3 +704,18 @@ func (p *prompt) render(old, new []string, hunks []hunk) {
 		i = end
 	}
 }
+
+// A simple line scan cannot identify the end of a value after a block
+// comment, a conditional directive, or a verbatim, interpolated or raw
+// string. Inspect both complete blobs. False negatives only reduce coverage.
+func plainQuotes(b []byte) bool {
+	return len(b) <= 512<<10 && !bytes.ContainsAny(b, "#") && !bytes.Contains(b, []byte("/*")) &&
+		!bytes.Contains(b, []byte(`"""`)) && !bytes.Contains(b, []byte(`@"`)) && !bytes.Contains(b, []byte(`$"`))
+}
+
+// AddedLines is nonzero only for a new text file. Callers still have to
+// require an exact quote for each physical line of that file.
+func (f File) AddedLines() int { return f.addedLines }
+
+// PlainCS reports whether both original C# blobs passed the simple syntax check.
+func (f File) PlainCS() bool { return f.plainCS }

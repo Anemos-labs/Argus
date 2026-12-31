@@ -158,10 +158,16 @@ export function omittedPaths(coverage) {
 }
 const screeningReasons=new Map([
   ['assignment','A field appeared to set a password or token. The AI skipped this file.'],
+  ['boundary','Argus couldn’t tell where a private value ended. The AI skipped this file.'],
+  ['private_path','A privacy rule matched. Argus can’t review just part of a file at this path.'],
+  ['file_type','A privacy rule matched. Argus can’t review just part of this file type.'],
+  ['example','Argus can only hide whole code examples in new Markdown files. The AI skipped this file.'],
+  ['additional_match','Other text still matched a privacy rule after Argus hid the flagged lines. The AI skipped this file.'],
   ['format','A value matched a credential format. The AI skipped this file.'],
   ['removed','A removed line may contain a credential. The AI skipped this file.']
 ]);
 const hiddenReasons=new Map([
+  ['blocks','Argus hid a whole declaration or code example starting here. Other edits were available for review.'],
   ['tail','Argus couldn’t tell where a private value ended. It hid this line and everything after it.'],
   ['rows','Argus hid lines that appeared to set passwords or tokens. Reviewers could still see other edits.']
 ]);
@@ -205,8 +211,8 @@ export function coverageOmissions(run) {
   return {details:h('details','coverage-omissions discussion-details',
     h('summary','','Paths without verified coverage · ' + shown + ' shown'),
     withheld && h('p','result-reasons',
-      'The privacy filter found a possible credential. Inspect the diff locally. Argus could read the file. It kept the flagged text away from the AI. ',
-      'Check test data and variable names as well as real values. Keep any sensitive text out of comments.'),
+      'Argus could read the file. The privacy filter kept a possible credential away from the AI. ',
+      'Check the diff locally. Variable names and test data can also trigger this rule. Retrying the same change won’t reveal hidden text.'),
     list)};
 }
 

@@ -155,6 +155,8 @@ func TestSourceScreenKeepsAmbiguousChangesPrivate(t *testing.T) {
 		switch item.Path {
 		case "prefix.ts":
 			cause = "format"
+		case "notes.md":
+			cause = "example"
 		case "split.ts":
 			cause = "rows"
 		}
