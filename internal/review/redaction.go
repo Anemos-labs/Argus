@@ -10,44 +10,56 @@ import (
 
 // This also catches an assignment split at a section boundary, where
 // the first byte of the value is absent from the current prompt.
-var openAssignment = regexp.MustCompile(`(?im)` + privateField + `[ \t]*[:=][ \t]*$`)
+var openAssignment = regexp.MustCompile(`(?im)` + privateField + `[ \t]*(?::=|[:=])[ \t]*$`)
 
 func redactAssignments(parts []changes.Diff) ([]changes.Diff, ReviewOmission) {
 	if len(parts) == 0 || len(parts[0].Files) != 1 {
 		return nil, ReviewOmission{}
 	}
 	file := parts[0].Files[0]
-	if !briefing.SourceCandidate(file.Path) || file.Deleted || file.Gitlink {
+	if !briefing.TaskPath(file.Path) {
+		return nil, ReviewOmission{Cause: "private_path"}
+	}
+	if file.Deleted || file.Gitlink {
 		return nil, ReviewOmission{}
 	}
-	if !briefing.CanMaskAssignments(file.Path) {
-		return nil, ReviewOmission{}
+	if strings.HasSuffix(file.Path, ".md") && briefing.SourceCandidate(file.Path) {
+		return nil, ReviewOmission{Cause: "example"}
+	}
+	if !briefing.SourceCandidate(file.Path) || !briefing.CanMaskAssignments(file.Path) {
+		return nil, ReviewOmission{Cause: "file_type"}
 	}
 	var admitted []changes.Diff
 	hidden := false
 	closed := true
 	line := 0
 	for _, part := range parts {
-		if len(part.Files) != 1 || part.Files[0].Path != file.Path || sensitive.prefixed.MatchString(part.Context) || sensitive.long.MatchString(part.Context) || openAssignment.MatchString(part.Context) {
+		if len(part.Files) != 1 || part.Files[0].Path != file.Path || sensitive.prefixed.MatchString(part.Context) || sensitive.long.MatchString(part.Context) {
 			return nil, ReviewOmission{}
+		}
+		if openAssignment.MatchString(part.Context) {
+			return nil, ReviewOmission{Cause: "boundary"}
 		}
 		for _, hit := range sensitive.assignment.FindAllString(part.Context, -1) {
 			if strings.ContainsAny(hit, "\r\n") {
-				return nil, ReviewOmission{}
+				return nil, ReviewOmission{Cause: "boundary"}
 			}
 		}
 		part, _ = part.WithoutSurrounding()
-		masked, n, ok := part.RedactRows(func(text string) bool {
+		masked, n, ok := part.RedactRows(func(_ int, text string) bool {
 			if !sensitive.assignment.MatchString(text) {
 				return false
 			}
 			hidden = true
-			closed = closed && briefing.ClosedAssignment(text)
+			closed = closed && (briefing.ClosedAssignment(text) || file.PlainCS() && privateStringDefault(text))
 			return true
 		})
 		// The larger allowance only applies to a complete change.
-		if !ok || len(masked.Context) > maxEvidenceDiff || !briefing.SafeContextText(masked.Context) {
+		if !ok || len(masked.Context) > maxEvidenceDiff {
 			return nil, ReviewOmission{}
+		}
+		if !briefing.SafeContextText(masked.Context) {
+			return nil, ReviewOmission{Cause: "additional_match"}
 		}
 		if blocked, _ := screenChange(masked); blocked {
 			return nil, ReviewOmission{}
@@ -60,7 +72,11 @@ func redactAssignments(parts []changes.Diff) ([]changes.Diff, ReviewOmission) {
 		}
 	}
 	if !closed {
-		return beforeAssignment(parts, file.Path, line)
+		visible, gap := beforeAssignment(parts, file.Path, line)
+		if len(visible) == 0 {
+			gap.Cause = "boundary"
+		}
+		return visible, gap
 	}
 	if !hidden || len(admitted) == 0 {
 		return nil, ReviewOmission{}
@@ -88,7 +104,7 @@ func beforeAssignment(parts []changes.Diff, path string, first int) ([]changes.D
 			return nil, ReviewOmission{}
 		}
 		hidden := false
-		masked, n, ok := part.RedactRows(func(text string) bool {
+		masked, n, ok := part.RedactRows(func(_ int, text string) bool {
 			hidden = hidden || sensitive.assignment.MatchString(text)
 			return hidden
 		})

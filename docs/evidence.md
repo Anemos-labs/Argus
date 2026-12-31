@@ -26,16 +26,36 @@ identity while updating those references. The commit history, the project's
 
 ### Why part of a file can be missing
 
-1. If an unchanged line looks like a credential, Argus removes surrounding lines and checks the diff again. It keeps the original numbers and every required anchor. If every edit remains visible, the file can still get full coverage. Argus can look for callers, tests and documentation in other screened files. It keeps the affected file out of those lookups, even on a retry.
-2. If a change itself triggers the filter, Argus can hide a self-contained assignment on a single line of supported source code. Reviewers see `[hidden]` in place of that row. They can still check other additions. They cannot quote the hidden line or use it to support a finding. The file stays out of source searches and earlier versions. Retries use the same screened text.
-3. If the value might continue onto another line in a new source file, Argus can check the beginning of the file. It stops before the first possible assignment and hides everything that follows, even in later sections. A modified file can start partway through a value, so Argus withholds it in this case.
-4. If the file contains a recognizable provider key, fails another privacy check or has no usable additions left, Argus withholds the file. Test files get the same treatment.
+Open **View gaps** in the console. Start with the reason for the gap.
+A privacy warning means Git supplied the text. A variable name or a
+sample value can trigger the same rule as a real credential.
 
-Open **View gaps** to see why a file was skipped. Argus distinguishes files Git couldn’t return from files it read and withheld. The local report can also tell you whether the filter hid individual lines or everything after a specific point. A match can come from an example or a variable name. It does not prove that the code contains a real credential.
+| What happened | What reviewers can check |
+| --- | --- |
+| Git couldn’t return a file | Other files. Fetching the missing revision may help. |
+| Only nearby, unchanged text triggered the filter | All edits, with the surrounding text removed. The file can still get full coverage. |
+| The value fits on a single line in supported source | Other edits in the file. The entire line is hidden, including any comment. |
+| Argus found both ends of a larger block | Edits before and after that block. The location points to the start of the hidden block. |
+| The value might continue onto another line | Sometimes the beginning of a new file. A modified file may start halfway through a value. |
+| The path or file type prevents partial review, another check failed, or no usable additions remain | Other files. Inspect the complete diff locally. Repeating the same review won’t restore that text. |
+
+For example, a new guide can contain a setup command that looks like
+it sets a password. Argus can hide the fenced code example and still
+review the installation steps below it. The review shows `[hidden]`
+where text was removed. Reviewers cannot cite those lines.
+
+Block detection requires a complete new file of at most 16,384 lines
+and 512 KiB of numbered source text before redaction. It recognizes
+plain triple-backtick examples in Markdown, Go declarations and some
+TypeScript functions and tests. In TypeScript, a slash that could start
+a regular expression prevents this recovery. Simple C# parameter
+defaults can qualify for single-line hiding after checking the syntax
+of both file versions. Recognizable provider keys still stop a file.
+Test files have the same checks as application code.
 
 If the only gaps are binary files named like macOS folder settings or Windows thumbnail caches, Argus says so. A retry will skip those files again. Their names never give them credit as reviewed files.
 
-If every hidden edit fits on its own line, reviewers can use visible names to look for callers and tests in other screened files. Argus leaves out the affected file, dependency hints, earlier code and discussion history for that pass. If the hidden part may continue across lines, the whole group skips optional source searches.
+When every hidden line or block has a known end, reviewers can use visible names to look for callers and tests in other screened files. Argus leaves out the affected file, dependency hints, earlier code and discussion history for that pass. If Argus can’t tell where a value ends, the whole group skips optional source searches.
 
 A hidden edit always leaves a gap. **Reviewed in part** means every remaining assignment for the file passed. Check [the affected lines](review-trust.md#what-to-do-when-the-privacy-filter-withholds-a-file) locally. Only counts for these gaps go to GitHub.
 

@@ -367,6 +367,12 @@ func TestRepeatedEditsSelectOnlyScreenedCurrentNeighbors(t *testing.T) {
 
 func TestHiddenRowsUseOnlyIndependentHeadEvidence(t *testing.T) {
 	t.Parallel()
+	t.Run("assignment", func(t *testing.T) { checkHiddenSources(t, false) })
+	t.Run("function", func(t *testing.T) { checkHiddenSources(t, true) })
+}
+
+func checkHiddenSources(t *testing.T, wholeFunction bool) {
+	t.Helper()
 	const path = "totals.ts"
 	const visible = "export function OrderTotal(){ return 1; }\n"
 	before := replaySnapshot{
@@ -378,6 +384,10 @@ func TestHiddenRowsUseOnlyIndependentHeadEvidence(t *testing.T) {
 	after := maps.Clone(before)
 	hidden := "const " + "token" + " = 'SyntheticHiddenValue';\n"
 	after[path] = before[path] + visible + hidden + "export const final=OrderTotal();\n"
+	if wholeFunction {
+		delete(before, path)
+		after[path] = "function SameFileOnly(){\n const " + "token" + " = read(\n 'SyntheticHiddenValue');\n}\n" + visible + "export const final=OrderTotal();\n"
+	}
 	after["tail.ts"] = visible + "const " + "token" + " = read(\n  'SyntheticHiddenTail');\n"
 	dir, base, head := replayHistory(t, before, after)
 	d, err := changes.ReadReview(t.Context(), dir, base, head)

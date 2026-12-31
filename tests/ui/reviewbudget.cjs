@@ -577,6 +577,33 @@ test('Heimdallm manages passes automatically within a single project budget', as
   assert.deepEqual(posts(calls),[[preview,{number:31}],[run,{number:31,permit:revision(31).permit}]]);
 });
 
+test('privacy gaps explain which rule stopped the review without echoing input',async t=>{
+  const state=fixture();
+  const cases=[
+    ['private_path','private/module.ts',/at this path/],
+    ['file_type','schema.sql',/this file type/],
+    ['boundary','src/widgets.ts',/where a private value ended/],
+    ['additional_match','src/items.ts',/Other text still matched/],
+    ['example','guide.md',/new Markdown files/],
+  ];
+  const omissions=cases.map(([cause,path])=>({path,cause,reason:'withheld',line:3,detail:'do not render'}));
+  const coverage={paths:6,verified:1,started:1,planned:1,completed:1,excluded:5,withheld:5,omissions};
+  state.runs=[previousReview(state,{status:'partial',gateConclusion:'neutral',coverage,findings:[]})];
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/previous');
+  await page.getByRole('button',{name:/1 of 6 paths verified.*View gaps/}).click();
+  const list=page.getByRole('list',{name:'Paths without verified coverage'});
+  for (const [,path,message] of cases) {
+    const item=list.getByRole('listitem').filter({hasText:path});
+    await item.getByText(message).waitFor();
+  }
+  await page.getByText(/Retrying the same change won’t reveal hidden text/).waitFor();
+  assert.doesNotMatch(await list.innerText(),/do not render/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.deepEqual(posts(calls),[]);
+});
+
 test('a withheld assignment links only a verified line on the reviewed commit',async t=>{
   const state=fixture();
   const name='sample/part #2/'+'a'.repeat(130)+'.ts';
@@ -593,7 +620,7 @@ test('a withheld assignment links only a verified line on the reviewed commit',a
   const list=page.getByRole('list',{name:'Paths without verified coverage'});
   await navigate(page,'reviews/previous');
   await page.getByRole('button',{name:/1 of 5 paths verified.*View gaps/}).click();
-  await page.getByText(/possible credential.*Inspect the diff locally.*could read the file/).waitFor();
+  await page.getByText(/could read the file.*possible credential.*Check the diff locally.*Retrying/).waitFor();
   await list.getByText(/field appeared to set a password or token.*AI skipped this file/).waitFor();
   await list.getByText('Withheld by the privacy filter').waitFor();
   assert.doesNotMatch(await list.innerText(),/do not render/);
@@ -1011,7 +1038,7 @@ test('a partially reviewed file links to the gap without implying it failed to l
     parallel:true,omissions:[{path:'lib/sample.ts',reason:'redacted',line:21,detail:'do not render'}]};
   const run=previousReview(state,{status:'partial',gateConclusion:'neutral',coverage,findings:[]});
   const scoped=(id,cause)=>({...run,id,coverage:{...coverage,omissions:[{...coverage.omissions[0],cause}]}});
-  state.runs=[run,{...run,id:'early',coverage:{...coverage,reviewedInPart:0}},scoped('tail','tail'),scoped('rows','rows')];
+  state.runs=[run,{...run,id:'early',coverage:{...coverage,reviewedInPart:0}},scoped('tail','tail'),scoped('rows','rows'),scoped('blocks','blocks')];
   const {page,calls}=await session(t,{state,width:320});
   await navigate(page,'reviews/previous');
   const outcome=page.getByRole('region',{name:'Review outcome'});
@@ -1024,7 +1051,7 @@ test('a partially reviewed file links to the gap without implying it failed to l
   assert.doesNotMatch(await page.locator('body').innerText(),/do not render|couldn’t verify 1 file|1 file unverified/);
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
-  for (const [id,message] of [['tail',/hid this line and everything after it/],['rows',/still see other edits/]]) {
+  for (const [id,message] of [['tail',/hid this line and everything after it/],['rows',/still see other edits/],['blocks',/whole declaration or code example starting here/]]) {
     await navigate(page,'reviews/'+id);
     await outcome.getByRole('button',{name:/1 file reviewed in part.*View gaps/}).click();
     await list.getByText(message).waitFor();
