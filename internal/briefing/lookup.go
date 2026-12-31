@@ -62,6 +62,7 @@ type LookupCounts struct {
 type lookupResult struct {
 	definitions, references   []candidate
 	included, added, tooLarge bool
+	visibleDefinition         bool
 }
 
 // Each signal outweighs all weaker tie breakers combined. Keep syntax
@@ -127,7 +128,12 @@ func lookupScore(data []byte, pos, rank int) (int, bool) {
 	}
 	// Only a name preceded by horizontal space can match the declaration
 	// grammar. Anchor at this line to avoid scanning the rest of the window.
-	if pos == begin || data[pos-1] != ' ' && data[pos-1] != '\t' {
+	if len(prefix) == 0 || data[pos-1] != ' ' && data[pos-1] != '\t' {
+		return score, false
+	}
+	// A declaration here follows a keyword or a Go receiver. Avoid
+	// matching the whole line for each argument after a comma.
+	if end := prefix[len(prefix)-1]; end != ')' && (end < 'a' || end > 'z') {
 		return score, false
 	}
 	line, _, _ := bytes.Cut(data[begin:min(len(data), begin+1024)], []byte{'\n'})
@@ -151,13 +157,16 @@ func (r *lookupResult) search(f *file, name string, prior []Span, hints lookupHi
 	for pos, rank := range identifiers(f.data, name) {
 		line += bytes.Count(f.data[start:pos], []byte{'\n'})
 		start = pos
-		if includes(prior, f.name, "", line) {
-			r.included = true
-			continue
-		}
 		if kind == "" {
 			kind = category(f.name, false)
 			boost = hints.boost(f.name, kind)
+		}
+		if includes(prior, f.name, "", line) {
+			r.included = true
+			if !r.visibleDefinition && hints.nearby[f.name] && kind != "docs" {
+				_, r.visibleDefinition = lookupScore(f.data, pos, rank)
+			}
+			continue
 		}
 		score, declared := lookupScore(f.data, pos, rank)
 		if kind == "docs" {
@@ -211,6 +220,17 @@ func (l *Library) find(ctx context.Context, q Lookup, prior []Span, hints lookup
 		if !isGuide(f.name) {
 			r.search(f, q.Symbol, prior, hints)
 		}
+	}
+	// Once the pass has a nearby definition and we can follow a linked
+	// call, don't spend the first slot on another package's namesake.
+	// Keep other linked implementations and the usual fallback when we
+	// have no such call. An earlier revision doesn't count as visible.
+	if r.visibleDefinition && slices.ContainsFunc(r.references, func(c candidate) bool {
+		return hints.nearby[c.f.name] && c.score >= 3*syntaxWeight
+	}) {
+		r.definitions = slices.DeleteFunc(r.definitions, func(c candidate) bool {
+			return !hints.nearby[c.f.name]
+		})
 	}
 	slices.SortFunc(r.definitions, compareCandidates)
 	// Prefer a caller in another linked file. Without a direct link,

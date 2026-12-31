@@ -415,6 +415,15 @@ line ranges, or follow a test link. **Back** restores your filters.
 **Save checklist** includes the ranges and links for visible files.
 The report contains no source text.
 
+**More places to inspect** suggests related code and tests beyond the
+sample for each pass. Choose **Show more locations** in the HTML report
+to browse them. These suggestions don't count as excerpts or coverage.
+They can include unrelated code with a similar name.
+
+Choose **Copy location** on a suggestion or excerpt to copy a reference
+such as `shop/checkout.ts:86`. For a range, this uses its first line.
+If the browser blocks copying, the report shows the reference to copy by hand.
+
 Check the listed ranges if a requirement seems easy to miss. Keep
 [project guidance](briefing.md#project-guidance) near the code it describes
 and use the names of affected functions in relevant docs. A newly edited
@@ -506,6 +515,7 @@ Treat reports as project data. They include paths and Git IDs.
 | `review` | Inventory, pass estimates, up to 100 named omissions and examples of dependency or build changes. The `requirements` key keeps its existing name for compatibility. Absent for a scan or empty comparison. |
 | `review.groups` | Optional parallel plan. Each `passes[].changes` list contains zero-based indices into `changes`. The optional `noExcerpts` reason is `screened` or `size`. Each `links` pair gives caller and dependency indices. `across` counts links crossing passes. `limited` flags an incomplete map or link sample. |
 | `review.context` | Optional search count, limits and sampled passes. Each `excerpts` entry contains a kind, path and line range. An optional `reason` gives one match (`linked`, `between`, `test_link`, `together` or `text`). A `testRoute` lists the files from a selected test to one edit. Source text stays out of the report. |
+| `review.context.passes[].suggestions` | Up to 12 optional places to check beyond this pass's sample. Each has a `kind` (`source`, `caller` or `test`), a `path` and a one-based `line`. |
 | `review.context.files` | Distinct paths in the sample. `edited` counts changed paths with extra lines. `source`, `tests` and `docs` count other files. Absent if there was no search. |
 | `followUp` | For `--plan`, the reviewed commit and findings in plan order. The `current` line appears only for `unchanged` and `shifted`. Other states are `edited`, `line_removed`, `path_removed` and `unknown`. |
 | `changes` | Edited paths. For mapped files, `consumers` counts direct callers outside tests. `testDistance` counts links to the nearest test. Absent values mean zero or no known link. Deleted paths use the earlier map. |

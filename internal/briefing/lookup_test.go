@@ -108,6 +108,44 @@ func TestLookupUsesLocalLinksBeforeNamesakes(t *testing.T) {
 	}
 }
 
+// If this assignment already includes the definition, follow the caller
+// and nearby test before opening a second package with the same name.
+func TestLookupFollowsVisibleDefinition(t *testing.T) {
+	t.Parallel()
+	lib := lookupLibrary(map[string]string{
+		"analytics/totals.go": "func ItemTotal() int { return impressions }\n",
+		"shop/prices.go":      "func ItemTotal() int { return price * units }\n",
+		"shop/cart.go":        "return prices.ItemTotal()\n",
+		"shop/cart_test.go":   "if prices.ItemTotal() != 80 { t.Fail() }\n",
+	})
+	q := []Lookup{{Symbol: "ItemTotal"}}
+	nearby := []string{"shop/prices.go", "shop/cart.go", "shop/cart_test.go"}
+	for _, rev := range []string{"", "earlier"} {
+		scope := LookupScope{Bytes: 8192, Nearby: nearby, Prior: []Span{{Path: nearby[0], Start: 1, End: 1, Revision: rev}}}
+		got, n, err := lib.Resolve(t.Context(), q, scope)
+		if err != nil || n.Matched != 1 || len(got.Spans) != 2 || strings.Contains(got.Context, "impressions") {
+			t.Fatalf("requested ItemTotal from shop, got %v", got.Spans)
+		}
+		if rev == "" && (got.Spans[0].Path != nearby[1] || got.Spans[1].Path != nearby[2]) ||
+			rev != "" && (got.Spans[0].Path != nearby[0] || got.Spans[1].Path != nearby[1]) {
+			t.Fatal("lost current definition or uses", got.Spans)
+		}
+	}
+}
+
+func TestLookupDeclarationPositions(t *testing.T) {
+	for _, line := range []string{"func (s Shop) PlaceOrder()", "func (s *Store) \tPlaceOrder(order Order)", "export const PlaceOrder = async () => {}", "  class PlaceOrder {}", "pub fn PlaceOrder()", "let PlaceOrder = 8", "func PlaceOrder()"} {
+		if _, declared := lookupScore([]byte(line), strings.Index(line, "PlaceOrder"), 3); !declared {
+			t.Errorf("lost definition in %q", line)
+		}
+	}
+	for _, line := range []string{"PlaceOrder", "  PlaceOrder", "send(x, PlaceOrder)", "let a = PlaceOrder()", "x := PlaceOrder()", "call( PlaceOrder )"} {
+		if _, declared := lookupScore([]byte(line), strings.Index(line, "PlaceOrder"), 1); declared {
+			t.Errorf("mistook a use in %q for a definition", line)
+		}
+	}
+}
+
 func TestLookupSharesSpaceForFourQuestions(t *testing.T) {
 	t.Parallel()
 	files := map[string]string{}

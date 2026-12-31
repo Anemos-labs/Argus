@@ -73,7 +73,31 @@ function nearestTestPath(files,source) {
   return paths.reverse();
 }
 
-const sampleKinds={changed:'Edited code',source:'Related code',test:'Test',docs:'Documentation',guidance:'Guidance'};
+const sampleKinds={changed:'Edited code',source:'Related code',test:'Test',caller:'Caller',docs:'Documentation',guidance:'Guidance'};
+function locationLabel(s) {
+  return 'Pass '+s.pass+' · '+sampleKinds[s.kind]+' · Line '+s.line;
+}
+// A relative reference for an editor. Never open a path or construct
+// a command from a filename. File URLs may lack clipboard permission.
+function copyLocation(path,line) {
+  const value=path+':'+line;
+  const status=element('small');
+  status.setAttribute('role','status');
+  const control=button('Copy location',async()=>{
+    status.replaceChildren();
+    try {
+      await navigator.clipboard.writeText(value);
+      status.textContent='Copied';
+    } catch {
+      if (!status.isConnected) return;
+      const text=element('code','',value);
+      status.append('Copy this location manually ',text);
+      if (document.activeElement===control) window.getSelection()?.selectAllChildren(text);
+    }
+  },'text');
+  control.setAttribute('aria-label','Copy location '+value);
+  return element('span','copy-location',control,status);
+}
 function sampleLines(c) {
   return c.end>c.start?'Lines '+c.start+'–'+c.end:'Line '+c.start;
 }
@@ -161,6 +185,12 @@ function details(parent,f,model,data,visit,selection) {
   if (!roles.length) roles.push('Related path');
   parent.append(element('p','kicker',roles.join('  ·  ')),element('h2','',f.path));
   if (f.workspace) parent.append(element('p','stage-label',stageLabel(f.workspace)));
+  if (f.suggestions) {
+    const section=block('Where to look next');
+    for (const spot of f.suggestions) section.append(element('div','line-item',
+      element('p','',locationLabel(spot)),copyLocation(spot.path,spot.line)));
+    section.append(element('small','','These lines fall outside the preview for the listed pass. Inspect them in your editor.'));
+  }
   const src=f.source;
   if (src && (model.scan || src.mapped)) {
     const facts=src.test && !src.consumers?[]:[amount(src.consumers||0,'non-test caller')];
@@ -241,6 +271,20 @@ function details(parent,f,model,data,visit,selection) {
   // Share a preview only with the edits actually assigned to its pass.
   // An excerpt is a candidate for the group, not a dependency claim.
   const others=f.passes?.flatMap(p=>p.outside.map(c=>({...c,pass:p.n}))) || [];
+  const more=f.passes?.flatMap(p=>(p.suggestions||[]).map(s=>({...s,pass:p.n}))) || [];
+  if (more.length) {
+    const section=element('details','context-paths block',
+      element('summary','',amount(more.length,'more location','more locations')+' to inspect'));
+    section.open=!!f.showSuggestions;
+    section.addEventListener('toggle',()=>{ if (section.isConnected) f.showSuggestions=section.open; });
+    parent.append(section);
+    section.append(element('p','','These links suggest where to look beyond the sample for this group of edits.'));
+    list(section,more,s=>{
+      const jump=button(s.path,()=>visit(model.files.get(s.path),'suggested'),'text path-link');
+      jump.setAttribute('aria-label','Inspect '+s.path+' at line '+s.line+' in pass '+s.pass);
+      return element('div','line-item',jump,element('small','',locationLabel(s)));
+    });
+  }
   if (f.context.length || others.length) {
     const section=block('Review input preview',element('p','',f.passes?.length && f.context.length?
       'Reviewers may also read this file when checking other edits.':'The live review may use different lines.'));
@@ -250,7 +294,8 @@ function details(parent,f,model,data,visit,selection) {
       const detail=sampleLines(c)+(reason?' · '+reason:'');
       const paths=jump?c.testRoute:previewRoute(f,c);
       const link=paths && route(paths,'→',p=>p===c.path && jump?jump:path(p));
-      return element('div','line-item',link || jump || label,element('small','',(link || jump?label+' · ':'')+detail));
+      return element('div','line-item',link || jump || label,element('small','',(link || jump?label+' · ':'')+detail),
+        jump?null:copyLocation(c.path,c.start));
     }
     if (f.context.length) list(section,f.context,c=>preview(c));
     if (others.length) {

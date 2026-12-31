@@ -230,7 +230,7 @@ func contextPreview(b *strings.Builder, c *review.ChangePreview) {
 		b.WriteString("\nContext preview unavailable. The pass estimate still applies.\n")
 		return
 	}
-	labels := map[string]string{"changed": "Edited code", "source": "Related code", "test": "Test", "docs": "Documentation", "guidance": "Guidance"}
+	labels := map[string]string{"changed": "Edited code", "source": "Related code", "test": "Test", "caller": "Caller", "docs": "Documentation", "guidance": "Guidance"}
 	search := count(p.Searchable, "searchable file")
 	if p.SearchSkipped {
 		search = "No excerpt search for these passes"
@@ -277,6 +277,20 @@ func contextPreview(b *strings.Builder, c *review.ChangePreview) {
 		b.WriteString("  Map, search or excerpt limits affected this sample.\n")
 	}
 	b.WriteString("  Local selection only. Project settings and model requests can change it.\n")
+	next := 0
+	for _, pass := range p.Passes {
+		for _, place := range pass.Suggestions {
+			if next == 0 {
+				b.WriteString("\nMore places to inspect  ·  Outside the sample for each pass\n")
+			}
+			next++
+			if next > rows {
+				continue
+			}
+			fmt.Fprintf(b, "  Pass %d  ·  %-13s  %s:%d\n", pass.Number, labels[place.Kind], place.Path, place.Line)
+		}
+	}
+	more(b, next)
 }
 
 func impacts(b *strings.Builder, title string, items []localcheck.Impact, full bool) {

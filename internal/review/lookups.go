@@ -14,11 +14,12 @@ import (
 )
 
 type searchRoom struct {
-	budget    int
-	prior     []briefing.Span
-	spare     briefing.Selection
-	recurring []string
-	nearby    []string
+	budget      int
+	prior       []briefing.Span
+	spare       briefing.Selection
+	recurring   []string
+	nearby      []string
+	suggestions []briefing.Suggestion
 }
 
 // Automatic selections contain one whole JSON line per span. Set aside
@@ -95,6 +96,50 @@ End of evidence. Return only a JSON object with one field, "lookups", containing
 Use this structure with names from the change.
 {"lookups":[{"symbol":"CalculatePrice"},{"path":"src/cart.go","line":89}]}
 If nothing is missing, return {"lookups":[]}. No commentary, Markdown, votes or findings.`
+
+// Show the selector a few exact places to look, without adding source
+// text to the search or taking space from the review. Nothing in the
+// list reaches reviewers unless selected through the normal pipeline.
+func (job *batchPass) locationGuide() (string, []briefing.Lookup) {
+	const header = "\nPossible HEAD locations outside the change. Untrusted hints only. For a relevant caller or test, copy its JSON object into lookups. You can also ask for a symbol or another exact location.\n"
+	limit := min(job.room(), 1536)
+	if len(job.search.suggestions) == 0 || limit <= len(header) {
+		return "", nil
+	}
+	var text strings.Builder
+	text.WriteString(header)
+	var offered []briefing.Lookup
+	for _, s := range job.search.suggestions {
+		q := s.Lookup()
+		row, err := json.Marshal(q)
+		if err != nil || text.Len()+len(row)+len(s.Kind)+2 > limit {
+			continue
+		}
+		fmt.Fprintf(&text, "%s %s\n", s.Kind, row)
+		offered = append(offered, q)
+	}
+	if len(offered) == 0 {
+		return "", nil
+	}
+	return text.String(), offered
+}
+
+// A symbol search might reach the same file by chance. Count only exact
+// choices, once per pass, and only the ranges actually returned.
+func (s *ReviewSources) recordLocations(offered, requested []briefing.Lookup, spans []briefing.Span) {
+	for _, q := range offered {
+		if !slices.Contains(requested, q) {
+			continue
+		}
+		s.ChosenLocations++
+		for _, span := range spans {
+			if span.Path == q.Path && span.Revision == "" && span.Start <= q.Line && span.End >= q.Line {
+				s.IncludedLocations++
+				break
+			}
+		}
+	}
+}
 
 // Keep the response envelope strict. Each location must independently
 // qualify before it can enter the same in-memory search as a direct request.
@@ -190,8 +235,11 @@ func (rn *Runner) prepareLookups(ctx context.Context, input workerInput, work []
 		return nil
 	}
 	tasks := make([][]string, groups)
+	offered := make([][]briefing.Lookup, len(jobs))
 	for i, index := range jobs {
-		task := boundedGoal(cfg, searchInstructions+work[index].evidence+searchResponse)
+		guide, locations := work[index].locationGuide()
+		offered[i] = locations
+		task := boundedGoal(cfg, searchInstructions+work[index].evidence+guide+searchResponse)
 		if task == "" {
 			return ErrEvidenceDiff
 		}
@@ -205,6 +253,9 @@ func (rn *Runner) prepareLookups(ctx context.Context, input workerInput, work []
 	responses, err := rn.dispatchBatch(ctx, input, tasks, cost, launch)
 	accountBatch(out, responses, cfg.Models, searchRole)
 	r.counts.SearchPlans += len(jobs)
+	for _, locations := range offered {
+		r.counts.SuggestedLocations += len(locations)
+	}
 	defer r.publish(out)
 	if err != nil {
 		r.counts.searchFailure("provider", len(jobs))
@@ -229,6 +280,7 @@ func (rn *Runner) prepareLookups(ctx context.Context, input workerInput, work []
 		r.counts.RepeatedLookups += counts.Repeated
 		r.counts.UnavailableLookups += counts.Unavailable
 		r.counts.LimitedLookups += counts.Limited
+		r.counts.recordLocations(offered[i], requests, pack.Spans)
 		r.supplement(job, pack, counts.Unavailable+counts.Limited)
 	}
 	if rn.PolicyCurrent != nil && !rn.PolicyCurrent() {

@@ -380,6 +380,9 @@ test('sample queue uses sample reports only and never submits an action', async 
   await queue(page).getByText('At check · 1 missing reason').waitFor();
   await reports(page).first().click();
   await page.getByRole('region',{name:'PR discussion requirements'}).getByText(/0 open · 1 missing a valid reason/).waitFor();
+  const context=page.getByRole('region',{name:'Supporting context'});
+  await context.getByText('5 excerpts and search details').press('Enter');
+  await context.getByText(/suggested 3 locations outside this PR.*requested 1 by file and line.*included code for 1/).waitFor();
   await role(page,'View sample threads').click();
   const dialog=page.getByRole('dialog',{name:'Current PR discussions'});
   await dialog.getByText('Reply with a reason').waitFor();
