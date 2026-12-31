@@ -85,7 +85,9 @@ function checklist(data,rows,group,viewed) {
     if (file.measurement) lines.push(...coverageChecklist(file.measurement));
     for (const spot of file.suggestions||[]) lines.push('    Inspect next · '+locationLabel(spot));
     for (const c of file.context) {
-      const why=previewRoute(file,c)?.join(' → ') || data.previewReasons[c.reason];
+      // The related path might be hidden by the current filter.
+      const why=c.relatedTo?'Edit at line '+c.changedLine+' shared across passes':
+        previewRoute(file,c)?.join(' → ') || data.previewReasons[c.reason];
       lines.push('    Preview · Pass '+c.pass+' · '+sampleKinds[c.kind]+' · '+sampleLines(c)+(why?' · '+why:''));
     }
     for (const item of file.recordedTests||[]) lines.push('    Recorded test · '+item.path+' · '+hitSummary(item.hit));

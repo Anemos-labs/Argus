@@ -78,7 +78,7 @@ func PreviewChange(ctx context.Context, dir, base, head string, d changes.Diff, 
 	p.Omissions = append(p.Omissions, parallel.Omissions...)
 	r := reviewContext{links: after.ReviewLinks, losses: p.LostTests}
 	if p.LostTests != nil || withContext {
-		r.scope(d, passes)
+		r.scope(d, passes, links...)
 		p.LostTests = r.losses
 	}
 	if withContext && len(passes) > 0 {

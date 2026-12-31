@@ -828,6 +828,9 @@ test('review groups follow split edits and preserve checklist filters on a phone
   assert.equal(await group.inputValue(),'pass-1');
   assert.equal(await page.locator('#list .file').count(),1);
   await details.getByRole('heading',{name:'cart.ts',exact:true}).waitFor();
+  await details.getByText(/Depends on · Pass 2 · Line 1 in this preview/).waitFor();
+  await details.getByText(/Edit at line 2 linked to price\.ts/).waitFor();
+  await button('Copy location cart.ts:2').waitFor();
   await button('Depends on price.ts in pass 2').click();
   assert.equal(await group.inputValue(),'pass-2');
   await details.getByRole('heading',{name:'price.ts',exact:true}).waitFor();
@@ -852,6 +855,7 @@ test('review groups follow split edits and preserve checklist filters on a phone
   const saved=readFileSync(await (await download).path(),'utf8');
   assert.match(saved,/Estimated pass 1/);
   assert.match(saved,/Check 1 direct link to edits in other passes/);
+  assert.match(saved,/Edit at line 2 shared across passes/);
   assert.doesNotMatch(saved,/price\.ts|export const/);
 });
 

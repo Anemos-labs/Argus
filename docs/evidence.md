@@ -36,6 +36,24 @@ Each pass gives reviewers one set of numbered changes to check. Argus starts wit
 
 These links are static hints. Dynamic dispatch, missing imports and partial maps can obscure a relationship. Use the [local group preview](offline-report.md#see-which-edits-reviewers-read-together) to find dependencies that still cross passes.
 
+### When linked edits land in different passes
+
+Suppose one pass changes how a price is calculated and another changes
+the checkout total. Both reviewers may need the new amounts to tell if
+a discount now applies twice. Argus can give each pass the relevant
+lines from the other edit, without another AI request.
+
+Both files must have a single assignment, pass screening and have new
+text. Argus checks the direct link again in the proposed revision.
+Packaging a file by itself doesn't qualify. Argus prefers a changed
+line that mentions a name from the assigned changes. It skips surviving
+lines that only mark a deletion.
+
+Up to six such excerpts can use at most a quarter of the current source
+allowance. The rest stays available for surrounding code, tests, guides
+and other evidence. Only the assigned changes can receive findings or
+count toward verification in that pass.
+
 ### Large changes
 
 Argus lists the changed paths once and checks project rules and dependency

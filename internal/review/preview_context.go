@@ -39,7 +39,7 @@ type ContextExcerpt struct {
 
 func previewExcerpt(span briefing.Span, focus briefing.Focus) ContextExcerpt {
 	excerpt := ContextExcerpt{Span: span}
-	if span.Kind == "changed" || span.Kind == "guidance" {
+	if span.RelatedTo != "" || span.Kind == "changed" || span.Kind == "guidance" {
 		return excerpt
 	}
 	// A direct match can be selected for its call site even when a

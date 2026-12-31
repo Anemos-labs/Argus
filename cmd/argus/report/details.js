@@ -292,12 +292,12 @@ function details(parent,f,model,data,visit,selection) {
       'Reviewers may also read this file when checking other edits.':'The live review may use different lines.'));
     function preview(c,jump) {
       const label='Pass '+c.pass+' · '+(sampleKinds[c.kind]||'Excerpt');
-      const reason=data.previewReasons[c.reason];
+      const reason=c.relatedTo?'Edit at line '+c.changedLine+' linked to '+c.relatedTo:data.previewReasons[c.reason];
       const detail=sampleLines(c)+(reason?' · '+reason:'');
       const paths=jump?c.testRoute:previewRoute(f,c);
       const link=paths && route(paths,'→',p=>p===c.path && jump?jump:path(p));
       return element('div','line-item',link || jump || label,element('small','',(link || jump?label+' · ':'')+detail),
-        jump?null:copyLocation(c.path,c.start));
+        jump?null:copyLocation(c.path,c.changedLine || c.start));
     }
     if (f.context.length) list(section,f.context,c=>preview(c));
     if (others.length) {

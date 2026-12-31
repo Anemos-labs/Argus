@@ -9,25 +9,26 @@ import (
 // excerpts. An edited file stays in Edited even if it supplies context for
 // a different pass. None of these counts establish review coverage.
 type ContextFiles struct {
-	Edited     int `json:"edited"`
-	Source     int `json:"source"`
-	Tests      int `json:"tests"`
-	Docs       int `json:"docs"`
-	LookupOnly int `json:"lookupOnly,omitempty"`
+	Edited      int `json:"edited"`
+	LinkedEdits int `json:"linkedEdits,omitempty"` // subset of Edited shown across passes
+	Source      int `json:"source"`
+	Tests       int `json:"tests"`
+	Docs        int `json:"docs"`
+	LookupOnly  int `json:"lookupOnly,omitempty"`
 }
 
 func (f ContextFiles) Outside() int { return f.Source + f.Tests + f.Docs }
 
-// Keep names in the transient review only. A progress update copies five
-// counters regardless of how many files, passes or retries have occurred.
+// Keep names in the transient review only. A progress update copies the
+// totals regardless of how many files, passes or retries have occurred.
 type contextTally struct {
 	paths  map[string]contextPath
 	counts ContextFiles
 }
 
 type contextPath struct {
-	edited, lookupOnly bool
-	kind               string
+	edited, lookupOnly, linked bool
+	kind                       string
 }
 
 func newContextTally(diff changes.Diff) contextTally {
@@ -53,6 +54,10 @@ func (t *contextTally) add(spans []briefing.Span, requested int) {
 			continue
 		}
 		f := t.paths[s.Path]
+		if f.edited && !f.linked && s.RelatedTo != "" && s.ChangedLine > 0 {
+			f.linked = true
+			t.counts.LinkedEdits++
+		}
 		if f.kind == "" {
 			switch {
 			case f.edited:

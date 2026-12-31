@@ -86,7 +86,7 @@ function earlierDiscussions(s) {
 // Neither old excerpt counts nor the dependency map can recover this split.
 function fileSummary(s,total) {
   if (!s.files) return null;
-  const {edited,source,tests,docs,lookupOnly=0}=s.files;
+  const {edited,source,tests,docs,lookupOnly=0,linkedEdits=0}=s.files;
   if (![edited,source,tests,docs,lookupOnly].every(validCount)) return null;
   const outside=source+tests+docs;
   const count=edited+outside;
@@ -107,6 +107,8 @@ function fileSummary(s,total) {
       groups.map(([name,n])=>h('div','',h('dt','',name),h('dd','',fmt(n))))),
     h('p','result-reasons',
       outside>0 && edited>0 && 'Argus also included extra lines from '+edits+'. ',
+      validCount(linkedEdits) && linkedEdits>0 && linkedEdits<=edited &&
+        'Argus shared changes from '+fmt(linkedEdits)+(linkedEdits===1?' file':' files')+' across review groups. ',
       'Each file counts once.')
   ];
   return {body,label};

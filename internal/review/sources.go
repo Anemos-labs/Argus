@@ -79,6 +79,7 @@ type reviewContext struct {
 	notes     string
 	priority  []string
 	excluded  map[string]bool
+	related   map[string][]changes.File
 	library   *briefing.Library
 	links     codemap.ReviewLinks
 	head      string
@@ -86,8 +87,9 @@ type reviewContext struct {
 	files     contextTally
 }
 
-func (r *reviewContext) scope(diff changes.Diff, passes []changes.Diff) {
+func (r *reviewContext) scope(diff changes.Diff, passes []changes.Diff, links ...codemap.Link) {
 	r.files = newContextTally(diff)
+	r.related = relatedEdits(passes, links)
 	// Start with every changed path excluded. Only fully admitted changes
 	// may supply optional source, even for an entirely different pass.
 	r.excluded = make(map[string]bool, len(diff.Files))
@@ -115,6 +117,40 @@ func (r *reviewContext) scope(diff changes.Diff, passes []changes.Diff) {
 		}
 		r.losses = &loss
 	}
+}
+
+// An edit split into several assignments can have different restrictions
+// in each one. Only pair whole, singly assigned changes with new HEAD text.
+// Recheck both ends against the screened HEAD index when selecting lines.
+func relatedEdits(passes []changes.Diff, links []codemap.Link) map[string][]changes.File {
+	if len(passes) < 2 || len(links) == 0 {
+		return nil
+	}
+	type edit struct {
+		file changes.File
+		pass int
+	}
+	byPath := make(map[string]edit)
+	for i, d := range passes {
+		for _, f := range d.Files {
+			if _, seen := byPath[f.Path]; seen || d.OmitExcerpts || len(d.Context) > maxEvidenceDiff ||
+				!f.Evidence || f.Gitlink || f.Deleted || len(f.Lines) == 0 {
+				byPath[f.Path] = edit{pass: -1}
+			} else {
+				byPath[f.Path] = edit{file: f, pass: i}
+			}
+		}
+	}
+	out := make(map[string][]changes.File)
+	for _, l := range links {
+		a, okA := byPath[l.From]
+		b, okB := byPath[l.To]
+		if okA && okB && a.pass >= 0 && b.pass >= 0 && a.pass != b.pass {
+			out[l.From] = append(out[l.From], b.file)
+			out[l.To] = append(out[l.To], a.file)
+		}
+	}
+	return out
 }
 
 func (r *reviewContext) open(ctx context.Context, src, head string, fixtures []string, m *codemap.Report) error {
@@ -165,6 +201,9 @@ func (r *reviewContext) focus(d changes.Diff, m *codemap.Report, limit int) (bri
 	for _, f := range d.Files {
 		assigned[f.Path] = true
 		paths = append(paths, f.Path)
+		for _, other := range r.related[f.Path] {
+			q.RelatedEdits = append(q.RelatedEdits, briefing.RelatedEdit{Assigned: f.Path, Other: other})
+		}
 	}
 	q.TestRoutes = r.links.Routes(r.head, paths, r.library.Contains)
 	q.LaunchOffset = func(from, to string) (int, bool) {

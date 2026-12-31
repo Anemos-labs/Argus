@@ -41,7 +41,9 @@ Use a [live installation](docs/isolation.md#live-review), connect a [provider](d
 
 ## How a review works
 
-Argus reviews the combined changes across all commits in the PR. It looks for related code, tests and docs in the proposed version of the repository. Each AI reviewer works in isolation with the changes and selected excerpts. Public PRs, forks, bots and unverifiable origins need approval to start each revision.
+Argus reviews the combined changes across all commits in the PR. It looks for related code, tests and docs in the proposed version of the repository. When a large change splits across reviewers, Argus can [show both sides of a change](docs/offline-report.md#see-which-edits-reviewers-read-together), such as a price calculation and the checkout code that uses it.
+
+Each AI reviewer works in isolation with the assigned changes and selected excerpts. Public PRs, forks, bots and unverifiable origins need approval to start each revision.
 
 Open a result under **Reviews** to see [how many other files supplied extra lines](docs/briefing.md#what-did-argus-include). For a local preview with file names and line numbers, run [`argus check --html review.html`](docs/offline-report.md#preview-review-context).
 

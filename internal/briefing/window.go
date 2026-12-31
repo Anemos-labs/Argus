@@ -10,11 +10,13 @@ import (
 // Span identifies whole lines of one verified object. It is transient. The
 // review report only retains aggregate counts, never the path or contents.
 type Span struct {
-	Kind     string `json:"kind"`
-	Path     string `json:"path"`
-	Start    int    `json:"start"`
-	End      int    `json:"end"`
-	Revision string `json:"revision,omitempty"`
+	Kind        string `json:"kind"`
+	Path        string `json:"path"`
+	Start       int    `json:"start"`
+	End         int    `json:"end"`
+	Revision    string `json:"revision,omitempty"`
+	RelatedTo   string `json:"relatedTo,omitempty"`
+	ChangedLine int    `json:"changedLine,omitempty"`
 }
 
 type Selection struct {
@@ -32,6 +34,7 @@ type location struct {
 	f              *file
 	offset         int
 	kind, revision string
+	relatedTo      string
 }
 
 func lineOffset(data []byte, line int) int {
@@ -92,6 +95,10 @@ func (p location) window(budget int) (Span, []byte) {
 		text := data[start:end]
 		line := bytes.Count(data[:start], []byte{'\n'}) + 1
 		span := Span{Kind: p.kind, Path: p.f.name, Start: line, End: line + bytes.Count(bytes.TrimSuffix(text, []byte{'\n'}), []byte{'\n'}), Revision: p.revision}
+		if p.relatedTo != "" {
+			span.RelatedTo = p.relatedTo
+			span.ChangedLine = line + bytes.Count(data[start:p.offset], []byte{'\n'})
+		}
 		row := struct {
 			Span
 			Text    string `json:"text"`

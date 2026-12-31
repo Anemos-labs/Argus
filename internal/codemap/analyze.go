@@ -258,7 +258,14 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		}
 		report.Skipped += newFiles.skipped
 		report.Partial = report.Partial || after.partial || report.ParseGaps != 0 || report.Skipped != 0
-		callers := report.impact(delta, before, after)
+		// The first graph visited by impact supplies the planner's HEAD
+		// links. With unchanged bindings the one traversal is still of
+		// the current revision. An empty rebuilt graph means deletions.
+		previous := before
+		if overlay == nil {
+			previous = graph{}
+		}
+		callers := report.impact(delta, previous, current)
 		report.selectTests(delta, callers, base.Files, newFiles.files)
 		if req.CaptureReviewLinks != nil && delta.skipped == 0 {
 			if fork == req.Base {
