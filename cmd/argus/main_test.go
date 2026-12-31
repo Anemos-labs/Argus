@@ -435,6 +435,31 @@ func TestReviewGroupsDistinguishFilteredAndUnsampledPasses(t *testing.T) {
 	}
 }
 
+func TestLocalCheckShowsSharedLocationsWithoutSource(t *testing.T) {
+	dir, git, write := cliRepo(t)
+	write("lib.ts", "export const price = 4\n")
+	write("cart.ts", "import {price} from './lib';\nexport const total = price\n")
+	git("add", "--all")
+	git("commit", "-m", "Start")
+	lines := strings.Repeat("// details of this calculation\n", 490)
+	write("lib.ts", lines+"export const price = 8\n")
+	write("cart.ts", "import {price} from './lib';\n"+lines+"export const total = price * 2\n")
+	git("add", "--all")
+	text := invoke(t, dir, 0, "check", "--staged")
+	for _, want := range []string{"Changes from 2 files shared across passes", "Edit at line 491 linked to cart.ts", "Edit at line 492 linked to lib.ts"} {
+		if !strings.Contains(text, want) {
+			t.Error("missing", want)
+		}
+	}
+	data := invoke(t, dir, 0, "check", "--staged", "--json")
+	var report localcheck.Report
+	if json.Unmarshal([]byte(data), &report) != nil || report.Review == nil || report.Review.Context == nil ||
+		report.Review.Context.Files == nil || report.Review.Context.Files.LinkedEdits != 2 ||
+		strings.Contains(data, "export const") || strings.Contains(data, "details of this calculation") {
+		t.Fatal("invalid context summary")
+	}
+}
+
 func TestLocalReviewWithOneOversizedFile(t *testing.T) {
 	dir, git, write := cliRepo(t)
 	write("sum.ts", "export const value=1\n")

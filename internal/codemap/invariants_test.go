@@ -12,6 +12,31 @@ import (
 	"testing"
 )
 
+func TestEditedLinksSurviveReusedBindingsButNotDeletedFiles(t *testing.T) {
+	t.Parallel()
+	r := synthetic(t)
+	revision := func(n int) string {
+		return r.commit(map[string]string{
+			"caller.ts": fmt.Sprintf("import {read} from './lib';\nexport const x = read(%d)\n", n),
+			"lib.ts":    fmt.Sprintf("export function read(n) { return n * %d }\n", n),
+		})
+	}
+	r.req.Base, r.req.Head = revision(1), revision(2)
+	link := Link{From: "caller.ts", To: "lib.ts", Kind: "imports"}
+	for range 2 {
+		m := readReport(t, r.req)
+		if !slices.Equal(m.EditLinks(), []Link{link}) || !slices.Contains(m.Links, link) {
+			t.Error("reused graph lost a current link")
+		}
+	}
+	r.git("rm", "caller.ts", "lib.ts")
+	r.req.Head = r.commit(nil)
+	m := readReport(t, r.req)
+	if len(m.EditLinks()) != 0 || !slices.Contains(m.Links, link) {
+		t.Error("old link should appear only in the impact report")
+	}
+}
+
 func TestChangedPairsSurviveCallerSamplingOnlyInMemory(t *testing.T) {
 	delta := tree{files: []entry{{path: "src.ts"}, {path: "api.ts"}, {path: "old.ts"}}, total: 3}
 	var before, after graph

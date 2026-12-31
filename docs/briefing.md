@@ -16,7 +16,10 @@ edited anywhere in the PR.
 - **Supporting context** counts files that supplied extra lines from
   the proposed revision. It separates code, tests and docs. A project
   guide counts as a doc. A file found only through an AI follow-up
-  search also appears in its usual category.
+  search also appears in its usual category. When a review splits into
+  groups, the report counts how many edited files supplied changed
+  lines to another group through a direct link. These files still
+  count as edited files.
 - **Excerpts and search details** shows how many passages Argus selected
   and what happened when the AI asked for more. Older reviews can show
   passage counts alone. Argus counts earlier code and replies separately.

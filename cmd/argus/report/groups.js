@@ -98,9 +98,11 @@ function passDetails(file,model,block,visit,selection) {
     const links=file.relatedEdits.toSorted((a,b)=>Number(b.across)-Number(a.across));
     list(section,links,({peer,direction,across})=>{
       const group=peer.passes[0];
+      const sample=across && peer.context.find(c=>c.pass===passes[0].n && c.relatedTo===file.path);
       const jump=button(peer.path,()=>visit(peer,model.passes.length>1?group.id:null),'text path-link');
       jump.setAttribute('aria-label',direction+' '+peer.path+' in pass '+group.n);
-      return element('div','line-item',jump,element('small','',direction+' · '+(across?'Pass '+group.n:'Same pass')));
+      return element('div','line-item',jump,element('small','',direction+' · '+(across?'Pass '+group.n:'Same pass')+
+        (sample?' · Line '+sample.changedLine+' in this preview':'')));
     });
   }
 }

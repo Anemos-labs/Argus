@@ -258,6 +258,9 @@ func contextPreview(b *strings.Builder, c *review.ChangePreview) {
 		} else if f.Edited > 0 {
 			fmt.Fprintf(b, "  Extra lines only from %s in this sample.\n", count(f.Edited, "edited file"))
 		}
+		if f.LinkedEdits > 0 {
+			fmt.Fprintf(b, "  Changes from %s shared across passes.\n", count(f.LinkedEdits, "file"))
+		}
 	}
 	n := 0
 	limited := p.Limited
@@ -276,7 +279,9 @@ func contextPreview(b *strings.Builder, c *review.ChangePreview) {
 			if len(p.Passes) > 1 {
 				prefix = fmt.Sprintf("Pass %d  ·  ", pass.Number)
 			}
-			if len(excerpt.TestRoute) > 1 {
+			if excerpt.RelatedTo != "" {
+				where += fmt.Sprintf("  ·  Edit at line %d linked to %s", excerpt.ChangedLine, excerpt.RelatedTo)
+			} else if len(excerpt.TestRoute) > 1 {
 				where += " → " + strings.Join(excerpt.TestRoute[1:], " → ")
 			} else if hint := previewReasons[excerpt.Reason]; hint != "" {
 				where += "  ·  " + hint

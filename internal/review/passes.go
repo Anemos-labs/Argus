@@ -372,7 +372,8 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 			limit = max(1, j.Approval.Passes)
 		}
 	}
-	passes, c := planWithin(scoped, pathBudget, limit, out.Map.EditLinks())
+	links := out.Map.EditLinks()
+	passes, c := planWithin(scoped, pathBudget, limit, links)
 	c.locateRemoved(diff, base)
 	c.Fixtures = fixtures
 	c.Paths -= fixtures
@@ -384,7 +385,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 	if diff.InventoryComplete {
 		cfg.live.losses = cfg.live.links.LostTests(base, out.Head)
 	}
-	cfg.live.scope(diff, passes)
+	cfg.live.scope(diff, passes, links...)
 	out.LostTests = cfg.live.losses
 	if cfg.DiscussionContext && j.Number > 0 {
 		if progress != nil {

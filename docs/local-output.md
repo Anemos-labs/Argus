@@ -57,9 +57,10 @@ exit code of Argus itself when using a pipeline.
 | `review.inventoryComplete` | False if a path, file type or resource limit prevented a full read. Check the pass estimates for the files Argus can still review. A binary file can be fully read and still have no text to review. |
 | `review.fileListIncomplete` | True when Argus could not account for every changed path. No passes can start. Absent otherwise. `--fail-on-gaps` still exits 1 for a single skipped file. |
 | `review.groups` | Optional parallel plan. Each `passes[].changes` list contains zero-based indices into `changes`. The optional `noExcerpts` reason is `screened` or `size`. Each `links` pair gives caller and dependency indices. `across` counts links crossing passes. `limited` flags an incomplete map or link sample. |
-| `review.context` | Optional search count, limits and sampled passes. Each `excerpts` entry contains a kind, path and line range. An optional `reason` gives one match (`linked`, `between`, `test_link`, `together` or `text`). A `testRoute` lists the files from a selected test to one edit. Source text stays out of the report. |
+| `review.context` | Optional search count, limits and sampled passes. Each `excerpts` entry contains a kind, path and line range. An optional `reason` gives one match (`linked`, `between`, `test_link`, `lost_test`, `together` or `text`). A `testRoute` lists the files from a selected test to one edit. Source text stays out of the report. |
+| `review.context.passes[].excerpts[]` | For edits shared across passes, `changedLine` identifies an edited line in this excerpt's file and `relatedTo` names a linked file assigned to this pass. Both fields are optional. |
 | `review.context.passes[].suggestions` | Up to 12 optional places to check beyond this pass's sample. Each has a `kind` (`source`, `caller` or `test`), a `path` and a one-based `line`. |
-| `review.context.files` | Distinct paths in the sample. `edited` counts changed paths with extra lines. `source`, `tests` and `docs` count other files. Absent if there was no search. |
+| `review.context.files` | Distinct paths in the sample. `edited` counts changed paths with extra lines, including `linkedEdits` shared across passes. `source`, `tests` and `docs` count other files. Absent if there was no search. |
 | `followUp` | For `--plan`, the reviewed commit and findings in plan order. The `current` line appears only for `unchanged` and `shifted`. Other states are `edited`, `line_removed`, `path_removed` and `unknown`. |
 
 ### Changes and tests

@@ -15,7 +15,8 @@ import (
 // improve ranking but cannot add a file to the screened revision.
 type Focus struct {
 	Patch        changes.Diff
-	Changed      []string // admitted edits across all passes, including this assignment
+	Changed      []string      // admitted edits across all passes, including this assignment
+	RelatedEdits []RelatedEdit // whole edits assigned to another pass
 	Neighbors    []string
 	LostTests    []string // current files where an assigned edit may affect a test path
 	Tests        []string
@@ -229,7 +230,8 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 		distinctCalls(group[k])
 	}
 	links.prioritize(group, focus.LaunchOffset)
-	return group, ctx.Err()
+	group["related"], err = l.relatedChanges(ctx, focus, assigned, terms)
+	return group, err
 }
 
 // Related alternates between edits, callers or dependencies, tests, local
@@ -248,11 +250,23 @@ func (l *Library) Related(ctx context.Context, focus Focus, budget int) (Related
 	}
 	result := RelatedSelection{source: groups["source"], tests: groups["test"]}
 	share := min(2800, max(768, b.limit/6))
+	shown := b.addRelated(groups["related"])
+	normal := share
+	if len(shown) > 0 {
+		// A live search can reserve a third for follow-up requests.
+		// Aim for two rounds of edit, code, test and documentation
+		// excerpts in the initial selection even with many peers.
+		normal = min(share, max(768, (b.limit*2/3-b.body.Len())/8))
+	}
 fill:
 	for more := true; more; {
 		more = false
 		for _, k := range []string{"changed", "source", "test", "guidance", "docs"} {
 			list := groups[k]
+			for len(list) > 0 && shown[list[0].f.name] {
+				list = list[1:]
+			}
+			groups[k] = list
 			if len(list) == 0 {
 				continue
 			}
@@ -263,7 +277,7 @@ fill:
 			// Leave space for another caller or test when a chain is
 			// competing with other files. Keep more lines around multiple
 			// calls and let a single long line use its original allowance.
-			room := share
+			room := normal
 			if len(focus.TestRoutes) > 0 && len(list) > 1 {
 				switch {
 				case k == "changed":

@@ -186,9 +186,14 @@ optional excerpts. A pass is the set of edits assigned to reviewers together.
 Suppose a PR changes `price.ts` and the checkout code that imports it.
 If the edits fit together, Argus tries to keep them in the same pass.
 If they split, choose **Show across passes**. Open the checkout file and
-follow **Depends on** to `price.ts`. **Back** restores your previous list
-and filters. Saving the checklist includes estimated pass numbers for the
-visible files.
+follow **Depends on** to `price.ts`. If the preview includes the edited
+price, it shows the line number beside that link. Under **Review input
+preview**, **Copy location** copies the changed line, even if the excerpt
+starts earlier. **Back** restores your previous list and filters.
+
+Saving the checklist includes estimated pass numbers and shared line
+numbers for the visible files. A preview shows possible supporting
+context. The live review may use different lines.
 
 The link count uses up to 512 direct relationships between changed files
 in the local map. Both files must have one pass each. A file split into
