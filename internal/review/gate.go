@@ -129,6 +129,9 @@ func (o Outcome) coverageNotice() string {
 	missed := c.Paths - c.Verified
 	notice := fmt.Sprintf("Argus verified %d of %d %s %s. It could not verify %d %s.",
 		c.Verified, c.Paths, scope, plural(c.Paths, "file", "files"), missed, plural(missed, "file", "files"))
+	if c.Redacted > 0 || c.Withheld > 0 {
+		notice = fmt.Sprintf("Argus fully verified %d of %d %s %s.", c.Verified, c.Paths, scope, plural(c.Paths, "file", "files"))
+	}
 	if why := c.inputNotice(); why != "" {
 		notice += " " + why
 	}

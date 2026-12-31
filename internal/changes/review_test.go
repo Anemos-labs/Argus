@@ -156,3 +156,47 @@ func TestSplitIdentifiesOnlyUnchangedContext(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewPreservesChangedLineEndingsAndQuotes(t *testing.T) {
+	r := fixture(t)
+	wide := strings.Repeat("q", 800)
+	cases := []struct {
+		before, after         string
+		removed, added, quote string
+	}{
+		{"title\n", "title", "[LF] title", "[NONE] title", "title"},
+		{"title", "title\n", "[NONE] title", "[LF] title", "title"},
+		{"a\r\nb\n", "a\nb\r\n", "[CRLF] a", "[LF] a", "a"},
+		{"before\n", "after\r", "[LF] before", `[NONE] "after\r"`, "after\r"},
+		{"short\r\n", wide, "[CRLF] short", "[NONE] " + wide, wide},
+	}
+	path := func(i int) string { return strconv.Itoa(i) + ".txt" }
+	for i, c := range cases {
+		r.put(t, path(i), c.before)
+	}
+	base := r.commit(t)
+	for i, c := range cases {
+		r.put(t, path(i), c.after)
+	}
+	d, err := ReadReview(t.Context(), string(r), base, r.commit(t))
+	if err != nil || d.Partial || !d.Truncated || len(d.Pieces) != len(cases) {
+		t.Fatal("missing line-ending changes", err)
+	}
+	for i, c := range cases {
+		p := d.Pieces[i]
+		if !p.Truncated || len(p.Segments) != 1 {
+			t.Fatalf("case %d has no complete fallback", i)
+		}
+		s := p.Segments[0]
+		if s.Partial || s.Truncated || !s.InventoryComplete || s.ContextOnly ||
+			!strings.Contains(s.Context, "-1|"+c.removed+"\n") || !strings.Contains(s.Context, "+1|"+c.added+"\n") {
+			t.Fatalf("wrong ending label for case %d", i)
+		}
+		if v, ok := s.Quote(path(i), 1); !ok || v != c.quote {
+			t.Fatal("line-ending labels contaminated a citeable quote")
+		}
+		if _, ok := s.Quote(path(i), 3); ok {
+			t.Fatal("invented anchor")
+		}
+	}
+}

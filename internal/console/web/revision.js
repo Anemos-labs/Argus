@@ -82,6 +82,7 @@ const omissionReasons = new Map([
   ['diff','Git diff exceeded the review limit'],
   ['unsupported','Unsupported file type, such as a symbolic link'],
   ['withheld','Withheld by the privacy filter'],
+  ['redacted','Possible credential hidden. Only visible edits were eligible for review.'],
   ['incomplete','Incomplete change evidence'],
   ['unverified','Review did not verify this path']
 ]);
@@ -93,6 +94,18 @@ const gapReasons = new Map([
 
 export const reviewTimedOut=run=>run?.status==='partial' && run.coverage?.stop==='Argus reached the review time limit.';
 
+export function partlyReviewed(c) {
+  return Number.isSafeInteger(c?.reviewedInPart) && c.reviewedInPart>0 &&
+    Number.isSafeInteger(c.redacted) && c.reviewedInPart<=c.redacted &&
+    c.redacted<=c.paths-c.verified ? c.reviewedInPart : 0;
+}
+
+export function privacySummary(c) {
+  const count=partlyReviewed(c);
+  if (!count) return '';
+  return 'Argus reviewed '+fmt(count)+(count===1?' file':' files')+' in part. The privacy filter hid lines that may contain credentials.';
+}
+
 // A fresh approval never transfers coverage from the previous run. Only
 // describe gaps supported by a partial report's own evidence.
 export function coverageCaution(run) {
@@ -100,11 +113,12 @@ export function coverageCaution(run) {
   if (run?.status!=='partial' || !Number.isSafeInteger(c?.paths) || !Number.isSafeInteger(c.verified) ||
       c.verified<0 || c.verified>=c.paths) return '';
   const reasons=new Set(Array.isArray(c.omissions)?c.omissions.map(item=>item?.reason):[]);
-  const problem=reasons.has('withheld') ? 'Argus withheld content that looks like a credential from the model.' :
+  const problem=privacySummary(c) || (reasons.has('withheld') || reasons.has('redacted') || c.withheld>0 || c.redacted>0 ?
+    'Argus withheld content that looks like a credential from the model.' :
     c.overLimit>0 || ['size','lines','diff'].some(reason=>reasons.has(reason)) ? 'Part of the change exceeded a review limit.' :
     c.unsupported>0 || reasons.has('unsupported') ? 'Argus skipped unsupported file types.' :
     c.binary>0 || reasons.has('binary') ? 'Argus skipped binary or non-UTF-8 files.' :
-    c.excluded>0 || reasons.has('incomplete') ? 'Some changes could not be supplied in full.' : '';
+    c.excluded>0 || reasons.has('incomplete') ? 'Some changes could not be supplied in full.' : '');
   if (problem) return problem+' Check the diff. A retry on the same revision may leave the same gaps.';
   return reviewTimedOut(run) ? 'Argus ran out of time. A new review starts over.' : '';
 }
@@ -126,9 +140,10 @@ export function coverageOmissions(run) {
   if (!items.length) return null;
   const total = coverage.paths - coverage.verified;
   const shown = fmt(items.length) + (total > items.length ? ' of ' + fmt(total) : '');
-  const withheld=items.some(item=>item.reason==='withheld');
+  const screened=item=>item.reason==='withheld' || item.reason==='redacted';
+  const withheld=items.some(screened);
   function location(item) {
-    const line=item.reason==='withheld' && Number.isSafeInteger(item.line) && item.line>0 && item.line<=400000 ? item.line : 0;
+    const line=screened(item) && Number.isSafeInteger(item.line) && item.line>0 && item.line<=400000 ? item.line : 0;
     const path=h('code','',item.path+(line?':'+line:''));
     if (item.reason==='unsupported') return path;
     const limit=['size','lines','diff'].includes(item.reason);

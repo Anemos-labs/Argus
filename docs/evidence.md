@@ -18,13 +18,19 @@ identity while updating those references. The commit history, the project's
 
 | Input | Limit | Handling |
 | --- | --- | --- |
-| Numbered change | 24,000 bytes per pass, plus up to 8 KiB in place of optional excerpts for a complete single-file deletion | All changed text is required. The formatter normally includes up to two surrounding lines. |
+| Numbered change | 24,000 bytes per pass, plus up to 8 KiB in place of optional excerpts for a complete single-file deletion | Full coverage requires every changed line. The formatter normally includes up to two surrounding lines. |
 | Dependency map and eligible notes | 3 KiB of map hints, 12 KiB combined | Argus reserves space for verified notes first. Optional path and edge hints come from the typed map for this HEAD. The target tip can be newer than the merge base. |
 | Source excerpts | Up to 24 KiB | Filtered ranges from the PR revision and, only when [enabled for the project](briefing.md#earlier-versions), earlier versions of edited files. Each record includes the path and inclusive start and end lines. Up to 48 records, each at most 4 KiB. |
 | Combined evidence | 48 KiB | Includes revision IDs and explanatory text. |
 | Each prompt built by Argus | 96 KiB | Includes instructions, evidence and any proposed observations sent for independent checking. |
 
-When the filter matches a diff, Argus removes optional unchanged lines from the affected file, then screens every section again. It keeps additions, removals, headers and surviving deletion anchors. If any required evidence still matches, Argus withholds the entire file. Passes containing reduced context omit optional source excerpts, including on retries. The run details and GitHub summary count paths that used reduced context separately from excluded changes.
+### Why part of a file can be missing
+
+1. If an unchanged line looks like a credential, Argus tries the diff again without optional context. It keeps the original numbers and every required anchor. A file can still get full coverage this way.
+2. If a change itself triggers the filter, Argus can hide a self-contained assignment on a single line of supported source code. Reviewers see `[hidden]` in place of that row. They can still check other additions. They cannot quote the hidden line or use it to support a finding. The file stays out of source searches and earlier versions. Retries use the same screened text.
+3. If the value might span lines, looks like a provider key or leaves no usable additions, Argus withholds the file. Test files get the same treatment.
+
+A hidden edit always leaves a gap. **Reviewed in part** means every remaining assignment for the file passed. Check [the affected lines](review-trust.md#what-to-do-when-the-privacy-filter-withholds-a-file) locally. Only counts for these gaps go to GitHub.
 
 ### Which edits go together
 
@@ -77,9 +83,9 @@ unverified. It also leaves that file out of optional source excerpts.
   Git errors and an unreadable file list still stop the review.
 
 These limits apply before pass planning. The order of eligible files in
-the diff stays the same. Each worker gets only complete, screened changes.
+the diff stays the same. Workers get screened, numbered changes.
 
-The service groups numbered changes by evidence size. Larger files can span passes at complete line boundaries. A restricted reviewer receives only the screened text for its pass, with anchors confined to those lines. Every section must pass before a path counts as verified. Binary content, unsupported encodings, an unsplittable line, hidden line endings or a mandatory text filter match leave the affected file unverified. The review remains partial even if every eligible pass succeeds. Argus saves confirmed observations from verified sections after checking the revision and policy. [One missed file](review-trust.md#if-argus-misses-a-file) can leave the other files in its group fully verified. An authorized [GitHub report](review-trust.md#github-reports-for-restricted-reviews) can share those results when at least one path was verified. It labels partial coverage explicitly. On ordinary PRs Argus also updates the walkthrough and posts supported findings from verified sections. A gap by itself leaves a [neutral merge check](review-trust.md#reading-the-result).
+The service groups numbered changes by evidence size. Larger files can span passes at complete line boundaries. A restricted reviewer receives only the screened text for its pass, with anchors confined to those lines. Every section must pass before a path counts as verified. If line endings would be ambiguous, Argus labels each row `LF`, `CRLF` or `NONE` for a missing final newline. Quotes still use the original source. Binary content, unsupported encodings, an unsplittable line or a hidden edit leave a gap. The review remains partial even if every eligible pass succeeds. Argus saves confirmed observations from verified sections after checking the revision and policy. [One missed file](review-trust.md#if-argus-misses-a-file) can leave the other files in its group fully verified. An authorized [GitHub report](review-trust.md#github-reports-for-restricted-reviews) can share those results when at least one file was verified in full or reviewed in part. It labels partial coverage explicitly. On ordinary PRs Argus also updates the walkthrough and posts supported findings from verified sections. A gap by itself leaves a [neutral merge check](review-trust.md#reading-the-result).
 
 When a change only removes lines, the surviving HEAD line immediately after the removal can support a finding. At the end of a file, Argus uses the last surviving line. Batch reviewers and the final reviewer see these line numbers when the quotes are usable and fit the prompt. Deleted files have no HEAD line to cite. A reviewer who sees a concrete problem without a usable citation should leave the affected path unchecked.
 

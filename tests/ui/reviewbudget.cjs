@@ -927,3 +927,27 @@ test('large or unsupported files explain the skipped part next to the outcome wi
   await list.getByText('Git diff exceeded the review limit').waitFor();
   assert.deepEqual(posts(calls),[]);
 });
+
+test('a partially reviewed file links to the gap without implying it failed to load',async t=>{
+  const state=fixture();
+  const coverage={paths:1,verified:0,excluded:1,redacted:1,reviewedInPart:1,started:1,planned:1,completed:1,
+    parallel:true,omissions:[{path:'lib/sample.ts',reason:'redacted',line:21,detail:'do not render'}]};
+  const run=previousReview(state,{status:'partial',gateConclusion:'neutral',coverage,findings:[]});
+  state.runs=[run,{...run,id:'early',coverage:{...coverage,reviewedInPart:0}}];
+  const {page,calls}=await session(t,{state,width:320});
+  await navigate(page,'reviews/previous');
+  const outcome=page.getByRole('region',{name:'Review outcome'});
+  await outcome.getByText(/Argus reviewed 1 file in part.*privacy filter/).waitFor();
+  await outcome.getByRole('button',{name:/1 file reviewed in part.*View gaps/}).click();
+  const list=page.getByRole('list',{name:'Paths without verified coverage'});
+  await list.getByText(/Possible credential hidden/).waitFor();
+  assert.equal(await list.getByRole('link').getAttribute('href'),
+    'https://github.com/Lyra/merchant/blob/'+run.head+'/lib/sample.ts#L21');
+  assert.doesNotMatch(await page.locator('body').innerText(),/do not render|couldn’t verify 1 file|1 file unverified/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await navigate(page,'reviews/early');
+  await outcome.getByRole('button',{name:/1 file unverified.*View gaps/}).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(),/reviewed 1 file in part/);
+  assert.deepEqual(posts(calls),[]);
+});

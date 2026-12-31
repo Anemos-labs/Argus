@@ -599,8 +599,10 @@ type sensitivePatterns struct {
 	assignment, prefixed, long *regexp.Regexp
 }
 
+const privateField = `(?:authorization|cookie|(?:api|private|access)[ _-]?key|token|secret|passwd|password|passphrase)["']?`
+
 var sensitive = sensitivePatterns{
-	assignment: regexp.MustCompile(`(?i)(?:authorization|cookie|(?:api|private|access)[ _-]?key|token|secret|passwd|password|passphrase)["']?\s*[:=]\s*[^=\s]`),
+	assignment: regexp.MustCompile(`(?i)` + privateField + `\s*[:=]\s*[^=\s]`),
 	prefixed:   regexp.MustCompile(`(?i)(?:-----BEGIN [^-]*PRIVATE KEY|github_pat_|xox[baprs]-|sk_(?:live|test)_|gh[opusr]_[a-z0-9]{8,}|sk-[a-z0-9_-]{12,})`),
 	long:       regexp.MustCompile(`(?i)(?:(?:bearer|basic)\s+[a-z0-9+/_.=-]{18,}|eyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]+|(?:akia|asia)[a-z0-9]{16})`),
 }

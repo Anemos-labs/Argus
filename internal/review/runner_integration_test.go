@@ -45,8 +45,8 @@ const (
 )
 
 type pipelineHistory struct {
-	git, origin                                               string
-	earlier, fork, main, head, moved, clean, gap, large, lost string
+	git, origin                                                       string
+	earlier, fork, main, head, moved, clean, gap, large, lost, masked string
 }
 
 func pipelineWrite(t *testing.T, path, text string, mode os.FileMode) {
@@ -113,6 +113,10 @@ func buildPipelineHistory(t *testing.T, withEarlier bool) pipelineHistory {
 	write("omitted.ts", fmt.Sprintf("const %s = 'synthetic-value';", "cookie"))
 	h.gap = commit("Include a withheld file")
 	run("update-ref", "refs/pull/10/head", h.gap)
+	run("checkout", "-q", "--detach", h.head)
+	write("quota.py", fmt.Sprintf("def available(items):\n    return items > 2\n%s = 'synthetic-value';", "cookie"))
+	h.masked = commit("Keep one change visible")
+	run("update-ref", "refs/pull/13/head", h.masked)
 	run("checkout", "-q", "--detach", h.head)
 	// Enough text for two passes. The first has quota.py and one guide.
 	for _, name := range []string{"first.md", "last.md"} {
@@ -297,6 +301,9 @@ func (a *pipelineAPI) head() string {
 	}
 	if a.tc.number == 10 {
 		return a.h.gap
+	}
+	if a.tc.number == 13 {
+		return a.h.masked
 	}
 	if a.tc.number == 11 {
 		return a.h.large
@@ -538,7 +545,7 @@ func (a *pipelineAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if a.tc.number == 10 && a.tc.status == "partial" {
-			if !strings.Contains(finish.Output.Summary, "could not verify 1 file.") || strings.Contains(finish.Output.Summary, "omitted.ts") {
+			if !strings.Contains(finish.Output.Summary, "privacy filter withheld 1 file.") || strings.Contains(finish.Output.Summary, "omitted.ts") {
 				a.t.Error("expected public gap counts without a path")
 			}
 		}
@@ -771,7 +778,7 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 			line = "+2|    return 2 <= items"
 		}
 		if pipelinePrivate(text) || !strings.Contains(text, a.h.fork) || !strings.Contains(text, a.head()) || !strings.Contains(text, line) ||
-			!strings.Contains(text, "badge.py") || strings.Contains(text, pipelineNote) != (targetRef == "main") {
+			tc.number != 13 && !strings.Contains(text, "badge.py") || strings.Contains(text, pipelineNote) != (targetRef == "main") {
 			t.Error("unexpected fork, evidence, dependency or memory in reviewer input")
 		}
 		args, err := os.ReadFile(filepath.Join(dir, "argv"))
@@ -849,9 +856,18 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 			t.Fatalf("incorrect publication after the second pass timed out: %+v", c)
 		}
 	}
+	if tc.number == 13 {
+		c := out.Coverage
+		if c == nil || c.Paths != 1 || c.Verified != 0 || c.ReviewedInPart != 1 || c.Excluded != 1 ||
+			!strings.Contains(string(body), "[hidden]") || strings.Contains(string(body), "synthetic-value") ||
+			strings.Contains(string(public), "synthetic-value") || strings.Contains(a.walks[1], "synthetic-value") ||
+			!strings.Contains(a.walks[1], "reviewed 1 file in part") || !strings.Contains(a.walks[1], "**Partial review**") {
+			t.Error("lost the visible edits, overstated coverage or revealed hidden text")
+		}
+	}
 	if tc.number == 10 && tc.status == "partial" {
 		if out.SummaryComplete || out.Coverage == nil || out.Coverage.Verified != 1 || out.Coverage.Excluded != 1 ||
-			!strings.Contains(a.walks[1], "could not verify 1 file.") || !strings.Contains(a.walks[1], "**Partial review**") ||
+			!strings.Contains(a.walks[1], "privacy filter withheld 1 file.") || !strings.Contains(a.walks[1], "**Partial review**") ||
 			strings.Contains(out.Message, "stay local") || strings.Contains(a.walks[1], "omitted.ts") || strings.Contains(a.walks[1], "synthetic-value") ||
 			strings.Contains(string(body), "synthetic-value") {
 			t.Error("partial walkthrough lost coverage, overstated the result or included private evidence")
@@ -969,6 +985,8 @@ func TestRunnerLocalPipeline(t *testing.T) {
 		{"follow-up-rename", "high", 8, "follow-up", "completed", "failure", true},
 		{"actual-test-change", "all", 9, "", "completed", "success", false},
 		{"deleted-last-test", "all", 12, "no-findings", "completed", "success", false},
+		{"redacted-with-finding", "all", 13, "", "partial", "failure", true},
+		{"redacted-no-findings", "all", 13, "no-findings", "partial", "neutral", false},
 		{"one-file-withheld", "all", 10, "no-findings", "partial", "neutral", false},
 		{"partial-with-blocking-finding", "all", 10, "", "partial", "failure", true},
 		{"deadline-after-finding", "all", 11, "", "partial", "failure", true},

@@ -120,6 +120,8 @@ func describe(o review.ReviewOmission) string {
 	switch o.Reason {
 	case "withheld":
 		return "Withheld by the privacy filter. Inspect the change before sharing it."
+	case "redacted":
+		return "Possible credential. Argus can review the visible edits."
 	case "binary":
 		return "Binary or invalid text. Argus skips the contents."
 	case "size":
@@ -146,6 +148,9 @@ func gapSummary(c *review.ChangePreview) string {
 		return ""
 	}
 	available := c.Paths - c.Binary - c.Excluded
+	if c.ParallelPasses > 0 && c.Redacted > 0 && c.Redacted <= c.Excluded && available >= 0 {
+		return fmt.Sprintf("Argus can review %s in full and %s in part.", count(available, "file"), count(c.Redacted, "file"))
+	}
 	if available <= 0 || c.ParallelPasses == 0 {
 		return "No files could be prepared for AI review."
 	}

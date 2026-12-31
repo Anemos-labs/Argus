@@ -19,6 +19,7 @@ type ChangePreview struct {
 	StandardPasses     int              `json:"standardPasses"`
 	Binary             int              `json:"binary"`
 	Excluded           int              `json:"excluded"`
+	Redacted           int              `json:"redacted,omitempty"`
 	Trimmed            int              `json:"trimmed"`
 	Omissions          []ReviewOmission `json:"omissions"`
 	// The JSON key is retained for existing CLI consumers. These are categories only.
@@ -75,6 +76,7 @@ func PreviewChange(ctx context.Context, dir, base, head string, d changes.Diff, 
 	_, standard := planPasses(d, 0, links...)
 	p.StandardPasses, p.ParallelPasses = standard.Planned, parallel.Planned
 	p.Trimmed, p.Excluded = parallel.ContextTrimmed, parallel.Excluded
+	p.Redacted = parallel.Redacted
 	p.Omissions = append(p.Omissions, parallel.Omissions...)
 	r := reviewContext{links: after.ReviewLinks, losses: p.LostTests}
 	if p.LostTests != nil || withContext {

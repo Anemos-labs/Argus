@@ -30,26 +30,31 @@ const maxReviewOmissions = 100
 // No model-supplied text is stored.
 type ReviewCoverage struct {
 	causes          map[string]string
-	Completed       int              `json:"completed,omitempty"`
-	PartialPasses   int              `json:"partialPasses,omitempty"`
-	Repacked        int              `json:"repacked,omitempty"` // superseded passes, including deletion retries
-	DeletionRetries int              `json:"deletionRetries,omitempty"`
-	Rejected        int              `json:"rejected,omitempty"`
-	Ballots         *ballotCounts    `json:"ballots,omitempty"`
-	Parallel        bool             `json:"parallel,omitempty"`
-	Batch           int              `json:"batch,omitempty"`
-	Fixtures        int              `json:"fixtures,omitempty"`
-	Paths           int              `json:"paths"`
-	Verified        int              `json:"verified"`
-	Binary          int              `json:"binary"`
-	Excluded        int              `json:"excluded"`
-	OverLimit       int              `json:"overLimit,omitempty"`
-	Unsupported     int              `json:"unsupported,omitempty"`
-	ContextTrimmed  int              `json:"contextTrimmed,omitempty"`
-	Planned         int              `json:"planned"`
-	Started         int              `json:"started"`
-	Stop            string           `json:"stop,omitempty"`
-	Omissions       []ReviewOmission `json:"omissions,omitempty"`
+	Completed       int           `json:"completed,omitempty"`
+	PartialPasses   int           `json:"partialPasses,omitempty"`
+	Repacked        int           `json:"repacked,omitempty"` // superseded passes, including deletion retries
+	DeletionRetries int           `json:"deletionRetries,omitempty"`
+	Rejected        int           `json:"rejected,omitempty"`
+	Ballots         *ballotCounts `json:"ballots,omitempty"`
+	Parallel        bool          `json:"parallel,omitempty"`
+	Batch           int           `json:"batch,omitempty"`
+	Fixtures        int           `json:"fixtures,omitempty"`
+	Paths           int           `json:"paths"`
+	Verified        int           `json:"verified"`
+	Binary          int           `json:"binary"`
+	Excluded        int           `json:"excluded"`
+	OverLimit       int           `json:"overLimit,omitempty"`
+	Unsupported     int           `json:"unsupported,omitempty"`
+	ContextTrimmed  int           `json:"contextTrimmed,omitempty"`
+	// Withheld and Redacted are subsets of Excluded. ReviewedInPart
+	// counts redacted paths whose remaining sections all passed.
+	Withheld       int              `json:"withheld,omitempty"`
+	Redacted       int              `json:"redacted,omitempty"`
+	ReviewedInPart int              `json:"reviewedInPart,omitempty"`
+	Planned        int              `json:"planned"`
+	Started        int              `json:"started"`
+	Stop           string           `json:"stop,omitempty"`
+	Omissions      []ReviewOmission `json:"omissions,omitempty"`
 }
 
 func (c *ReviewCoverage) omit(path, reason string) {
@@ -137,10 +142,16 @@ func (c *ReviewCoverage) finish(out *Outcome, remaining map[string]int, passes [
 
 func (c *ReviewCoverage) excludePiece(piece changes.Diff, reason string, line int) {
 	c.Excluded++
+	switch reason {
+	case "withheld":
+		c.Withheld++
+	case "redacted":
+		c.Redacted++
+	}
 	if len(piece.Files) == 1 {
 		before := len(c.Omissions)
 		c.omit(piece.Files[0].Path, reason)
-		if len(c.Omissions) > before && reason == "withheld" {
+		if len(c.Omissions) > before && (reason == "withheld" || reason == "redacted") {
 			c.Omissions[before].Line = line
 		}
 	}
@@ -153,6 +164,9 @@ func (c *ReviewCoverage) excludePass(remaining map[string]int, files []changes.F
 	for _, f := range files {
 		if remaining[f.Path] > 0 {
 			delete(remaining, f.Path)
+			if f.Redacted {
+				continue
+			}
 			c.Excluded++
 			c.omit(f.Path, "incomplete")
 		}
@@ -168,11 +182,19 @@ func (c *ReviewCoverage) credit(remaining map[string]int, files []changes.File) 
 	for _, f := range files {
 		if n := remaining[f.Path]; n > 0 {
 			remaining[f.Path] = n - 1
-			if n == 1 {
+			if n == 1 && f.Redacted {
+				c.ReviewedInPart++
+			} else if n == 1 {
 				c.Verified++
 			}
 		}
 	}
+}
+
+// HasReviewedFiles permits a partial report after visible sections
+// passed. Full coverage still requires every changed path in Verified.
+func (c *ReviewCoverage) HasReviewedFiles() bool {
+	return c != nil && (c.Verified > 0 || c.ReviewedInPart > 0 && c.ReviewedInPart <= c.Redacted && c.Redacted <= c.Paths)
 }
 
 const reviewTimeLimit = "Argus reached the review time limit."
@@ -211,6 +233,15 @@ func (c ReviewCoverage) inputNotice() string {
 	if c.Unsupported > 0 {
 		parts = append(parts, fmt.Sprintf("%d %s had an unsupported type.", c.Unsupported, plural(c.Unsupported, "file", "files")))
 	}
+	if c.Withheld > 0 {
+		parts = append(parts, fmt.Sprintf("The privacy filter withheld %d %s.", c.Withheld, plural(c.Withheld, "file", "files")))
+	}
+	if c.Redacted > 0 {
+		parts = append(parts, fmt.Sprintf("The privacy filter hid possible credentials in %d %s.", c.Redacted, plural(c.Redacted, "file", "files")))
+		if c.ReviewedInPart > 0 {
+			parts = append(parts, fmt.Sprintf("Argus reviewed %d %s in part.", c.ReviewedInPart, plural(c.ReviewedInPart, "file", "files")))
+		}
+	}
 	return strings.Join(parts, " ")
 }
 
@@ -239,7 +270,7 @@ func (c ReviewCoverage) description() string {
 	if why := c.inputNotice(); why != "" {
 		msg += " " + why
 	}
-	if other := c.Excluded - c.OverLimit - c.Unsupported; other > 0 {
+	if other := c.Excluded - c.OverLimit - c.Unsupported - c.Withheld - c.Redacted; other > 0 {
 		msg += fmt.Sprintf(" %d %s could not be supplied safely in full.", other, plural(other, "change", "changes"))
 	}
 	if c.Completed > 0 && c.Completed == c.Planned-c.Repacked && c.Verified < c.Paths && c.Stop == "" {
@@ -264,8 +295,8 @@ func passPriority(path string) int {
 	return 0
 }
 
-// A review pass must preserve every changed line and anchor. When the
-// surrounding text triggers screening, retry with just that required input.
+// First try every changed line and anchor with and without surrounding
+// text. A final attempt can send visible edits as a partial review only.
 // Screen every section before admitting any, including context-only sections.
 func screenPieces(piece changes.Diff) ([]changes.Diff, string, int) {
 	if len(piece.Files) != 1 || piece.Partial {
@@ -292,6 +323,12 @@ func screenPieces(piece changes.Diff) ([]changes.Diff, string, int) {
 		if trim {
 			part, _ = part.WithoutSurrounding()
 			if blocked, line := screenChange(part); blocked {
+				if visible, at, ok := redactAssignments(parts); ok {
+					if line > 0 {
+						at = line
+					}
+					return visible, "", at
+				}
 				return nil, "withheld", line
 			}
 			part.OmitExcerpts = true
@@ -325,7 +362,9 @@ func planWithin(diff changes.Diff, pathBudget, passLimit int, links []codemap.Li
 			c.excludePiece(piece, reason, line)
 			continue
 		}
-		if parts[0].OmitExcerpts {
+		if len(parts[0].Files) == 1 && parts[0].Files[0].Redacted {
+			c.excludePiece(piece, "redacted", line)
+		} else if parts[0].OmitExcerpts {
 			c.ContextTrimmed++
 		}
 		priority := passPriority(piece.Files[0].Path)

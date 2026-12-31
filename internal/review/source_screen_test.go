@@ -136,12 +136,22 @@ func TestSourceScreenKeepsAmbiguousChangesPrivate(t *testing.T) {
 		"prefix.ts":       declaration + "// gh" + "p_" + "syntheticOnly\n",
 	})
 	passes, c := planPasses(d, batchPathBytes)
-	if len(passes) != 1 || len(passes[0].Files) != 1 || passes[0].Files[0].Path != "ok.ts" || c.Paths != 6 || c.Excluded != 5 || len(c.Omissions) != 5 {
+	if len(passes) != 3 || len(passes[0].Files) != 1 || passes[0].Files[0].Path != "ok.ts" || c.Paths != 6 || c.Excluded != 5 || c.Redacted != 1 || c.Withheld != 4 || len(c.Omissions) != 5 {
 		t.Fatal("wrong change scope", c)
+	}
+	for _, p := range passes[1:] {
+		if len(p.Files) != 1 || p.Files[0].Path != "split.ts" || !p.OmitExcerpts || !p.Files[0].Redacted ||
+			strings.Contains(p.Context, key) || strings.Contains(p.Context, "synthetic") {
+			t.Fatal("the private row leaked in the partial review")
+		}
 	}
 	want := map[string]int{"literal.test.ts": 2, "extra.ts": 2, "notes.md": 1, "split.ts": 952, "prefix.ts": 0}
 	for _, item := range c.Omissions {
-		if line, ok := want[item.Path]; !ok || item.Line != line || item.Reason != "withheld" {
+		reason := "withheld"
+		if item.Path == "split.ts" {
+			reason = "redacted"
+		}
+		if line, ok := want[item.Path]; !ok || item.Line != line || item.Reason != reason {
 			t.Fatal("wrong local position", item)
 		}
 	}

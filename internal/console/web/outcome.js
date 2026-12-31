@@ -1,5 +1,5 @@
 import {h, icon, anchor, fmt} from './ui.js';
-import {oldBuildCheck,coverageCaution,reviewTimedOut,recordedCheck,checkProblem} from './revision.js';
+import {oldBuildCheck,coverageCaution,privacySummary,partlyReviewed,reviewTimedOut,recordedCheck,checkProblem} from './revision.js';
 
 // These are the PR-wide counts captured by the merge check. The per-finding
 // discussion sync describes a different scope and can be more recent.
@@ -75,7 +75,8 @@ function verdict(run,newer,urgent,sections,check) {
   if (run.status==='partial' || run.status==='failed') {
     if (run.gateConclusion==='neutral') {
       const c=run.coverage;
-      const missed=Number.isSafeInteger(c?.paths) && Number.isSafeInteger(c.verified) && c.verified>=0 && c.verified<c.paths ?
+      const privacy=privacySummary(c);
+      const missed=privacy ? privacy+' ' : Number.isSafeInteger(c?.paths) && Number.isSafeInteger(c.verified) && c.verified>=0 && c.verified<c.paths ?
         'Argus couldn’t verify '+count(c.paths-c.verified,'file')+'. ' : '';
       return [run.status==='partial'?'Partial review · Not blocking':'Review failed · Not blocking',
         (reviewTimedOut(run)?'Time limit reached. ':'')+missed+'GitHub accepts this check as neutral. '+(run.status==='partial'?
@@ -203,7 +204,7 @@ export function reviewOutcome(run,newer,sections,view) {
     strict:jump(sections.concerns,'warning',count(run.unresolved,'unconfirmed concern')),
     discussions:run.discussionGate && discussionStatus(run.discussionGate).blocked && jump(sections.gate,'branch','Discussion requirements'),
     incomplete:measured && jump(sections.omissions || sections.coverage || sections.details,'activity',
-      (c.paths===1 ? c.verified===1?'1 file verified':'1 file unverified' : fmt(c.verified)+' of '+fmt(c.paths)+' paths verified')+
+      (c.paths===1 ? c.verified===1?'1 file verified':partlyReviewed(c)?'1 file reviewed in part':'1 file unverified' : fmt(c.verified)+' of '+fmt(c.paths)+' paths verified')+
       (sections.omissions?' · View gaps':''))
   };
   const key=check?.reason==='discussion_access'?'discussions':check?.reason;
