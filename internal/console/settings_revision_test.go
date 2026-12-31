@@ -252,6 +252,9 @@ func TestSettingsRevisionChangesWithVisibilityAndDefaultBranch(t *testing.T) {
 		f.remote.mu.Unlock()
 		f.register(71, "Atlas/Beacon", 200)
 		current := f.state().project(t, "71-701")
+		if change == "visibility" {
+			before.DiscussionContext, before.MergedDiscussions = false, false
+		}
 		if current.Private || change == "branch" && current.Branch != "stable" ||
 			current.PolicyRevision == before.PolicyRevision || !reflect.DeepEqual(current.Policy, before.Policy) {
 			t.Fatalf("unexpected policy or revision after %s change", change)

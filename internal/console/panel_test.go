@@ -83,6 +83,7 @@ func TestConsolePanelQueueAndHistory(t *testing.T) {
 		t.Fatal("panel admission failed")
 	}
 	first := f.next()
+	p = f.state().project(t, p.ID).Project
 	if !first.cfg.Panel || first.cfg.Depth != "standard" || len(first.cfg.Models) != 0 ||
 		!f.s.currentPolicy(p, first.job.ID) {
 		t.Fatal("worker did not receive the panel policy")

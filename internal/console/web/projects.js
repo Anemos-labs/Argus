@@ -836,7 +836,7 @@ function discussionScope(system,project) {
   return h('fieldset',{class:'review-mode discussion-scope','aria-describedby':'discussion-hint'},
     h('legend','','Resolved discussions'),h('div','mode-choices',options),
     h('p',{class:'mode-detail',id:'discussion-hint'},
-      'When enabled, the provider can see earlier Argus titles and short maintainer replies from resolved threads. A dismissal never clears a finding automatically.'));
+      'By default, the provider can see earlier Argus titles and relevant maintainer replies from this PR and merged PRs. Off keeps replies out of future reviews. Argus still checks for replies and resolutions.'));
 }
 
 function reviewMode(ctx, project) {

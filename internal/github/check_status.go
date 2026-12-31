@@ -35,7 +35,7 @@ var checkResult = map[CheckReason]struct{ conclusion, title string }{
 	CheckFinding:          {"failure", "Confirmed finding meets the blocking threshold"},
 	CheckStrict:           {"action_required", "Strict mode · Check unconfirmed concerns"},
 	CheckDiscussionAccess: {"action_required", "Could not verify Argus discussions"},
-	CheckDiscussions:      {"action_required", "Explain and resolve Argus discussions, then rerun"},
+	CheckDiscussions:      {"action_required", "Explain and resolve Argus discussions"},
 }
 
 func (r CheckReason) Conclusion() string { return checkResult[r].conclusion }

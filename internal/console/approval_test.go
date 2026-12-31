@@ -178,11 +178,11 @@ func TestDiscussionContextRequiresCurrentApprovalAndVisibility(t *testing.T) {
 	f.register(71, "Atlas/Beacon", 200)
 	start := f.state().project(t, "71-701")
 	first := f.preview(atlasAPI, 31)
-	if start.DiscussionContext || first.DiscussionContext || start.MergedDiscussions || first.MergedDiscussions {
-		t.Fatal("discussion sharing on by default")
+	if !start.DiscussionContext || !first.DiscussionContext || !start.MergedDiscussions || !first.MergedDiscussions {
+		t.Fatal("missing discussion defaults")
 	}
 	edit := settingsEdit(start)
-	edit.MergedDiscussions = true
+	edit.DiscussionContext = false
 	f.call(atlasSettings, edit, 400)
 	edit.MergedDiscussions = false
 	edit.DiscussionContext = true
@@ -269,7 +269,7 @@ func TestApprovalExactRevisionSingleUse(t *testing.T) {
 	var fields map[string]any
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" ||
 		json.Unmarshal(w.Body.Bytes(), &v) != nil || json.Unmarshal(w.Body.Bytes(), &fields) != nil ||
-		len(fields) != 10 || v.PolicyRevision == "" || fields["policyRevision"] != v.PolicyRevision ||
+		len(fields) != 12 || !v.DiscussionContext || !v.MergedDiscussions || v.PolicyRevision == "" || fields["policyRevision"] != v.PolicyRevision ||
 		v.Number != 42 || !v.Allowed || !v.Private || !v.Draft || v.Restricted ||
 		v.Head != strings.Repeat("d", 40) || v.Base != strings.Repeat("c", 40) || v.BaseRef != "release/next" ||
 		len(v.Permit) < 22 || strings.Contains(w.Body.String(), "private-fixture-") {
@@ -332,6 +332,8 @@ func TestApprovalFreshProvenanceAndVisibility(t *testing.T) {
 	f.remote.editPR = nil
 	f.remote.repos[0].Private = false
 	f.remote.mu.Unlock()
+	f.call(atlasAPI+"preview", map[string]int{"number": 1}, 409)
+	f.register(71, "Atlas/Beacon", 200)
 	v := f.preview(atlasAPI, 1)
 	if v.Private || !v.Restricted || v.Allowed || v.Permit != "" {
 		t.Fatal("stale registration privacy overrode live GitHub metadata")

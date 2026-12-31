@@ -129,10 +129,11 @@ type Run struct {
 }
 
 type catalog struct {
-	AutomaticUsage map[string]reviewlimit.Usage `json:"automaticUsage,omitempty"`
-	MapChecks      map[string]mapcheck.State    `json:"mapChecks,omitempty"`
-	Watches        map[string]watchstate.State  `json:"watchReceipts,omitempty"`
-	Version        int                          `json:"version"`
+	DiscussionDefaults bool                         `json:"discussionDefaults,omitempty"`
+	AutomaticUsage     map[string]reviewlimit.Usage `json:"automaticUsage,omitempty"`
+	MapChecks          map[string]mapcheck.State    `json:"mapChecks,omitempty"`
+	Watches            map[string]watchstate.State  `json:"watchReceipts,omitempty"`
+	Version            int                          `json:"version"`
 	// An empty revision admits work under the normal project policy.
 	ModelPause string    `json:"modelPause,omitempty"`
 	Projects   []Project `json:"projects"`

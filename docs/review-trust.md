@@ -146,12 +146,21 @@ author association. Maintainers still need to verify the explanation.
 
 After checking the evidence, the PR author or a user with write access can
 choose [**Resolve conversation**](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/commenting-on-a-pull-request#resolving-conversations).
-Then **run the review again**. Argus checks all revisions, including outdated
-threads, even if the new review has no findings. A reply cannot override
-a required rule or a severity threshold.
-The check reflects the discussion state when the review finished. Rerun
-after editing or deleting an explanation. Argus never resolves discussions
-automatically or sends model replies.
+**Argus rechecks automatically.** Allow about a minute on a quiet server.
+Argus reads the current threads and updates the existing GitHub check.
+It doesn't run another model review or post more comments.
+
+- All Argus threads across revisions must have a valid reason and be resolved.
+- To clear a confirmed finding this way, its current thread must match the
+  reviewed commit, file, line and title. A missing or outdated thread can't
+  clear a finding. A new revision needs its own review.
+- Required rules and strict checks still apply. Partial coverage alone
+  leaves a neutral check. Reopening a thread or removing a required reply
+  can block the PR again.
+
+Argus checks the latest retained review on an open PR with the same head,
+base commit, target branch and check mode. If GitHub can't verify the
+threads or check identity, Argus leaves the check alone.
 
 ### Checking replies before a rerun
 
@@ -163,7 +172,7 @@ thread may still need a valid reason. **Outdated** means the line has changed.
 Open a thread on GitHub, [reply in that thread](#replying-to-a-finding) and
 resolve the conversation as appropriate. Choose **Check again** to verify
 the current list. If GitHub returns an incomplete list, inspect the PR directly.
-The saved result stays unchanged until a new review publishes a new check.
+This lookup is read-only. Automatic status updates run separately.
 Project rules and finding thresholds still apply.
 
 The console's `POST /api/runs/{id}/discussions/check` uses the saved project's
@@ -246,7 +255,7 @@ Open **Argus / review** on the PR’s [latest commit](https://docs.github.com/en
   the current step and outstanding replies.
 - **Completed**. Read the title and summary for the decision. For example,
   a request to explain and resolve discussions can refer to earlier commits.
-  [Reply to each thread](#replying-to-a-finding), resolve it, then rerun.
+  [Reply to each thread](#replying-to-a-finding), resolve it and let Argus refresh the check.
 
 Progress updates use the original check, even if comments are off. They
 contain fixed labels and guidance. File paths, reviewer counts, timings,

@@ -73,7 +73,7 @@ func TestReviewDecisionsOmitIncompleteAndAmbiguousText(t *testing.T) {
 	if d, err := c.ReviewDecisions(t.Context(), "team/another", 7); err == nil || len(d) > 0 {
 		t.Fatal("read another repository")
 	}
-	for _, suffix := range []string{" @example", " https://example.invalid", " <tag>", " [link]", " `code`", " \u202e", " \nmore", strings.Repeat("a", 500)} {
+	for _, suffix := range []string{" @example", " https://example.invalid", " <tag>", " [link]", " `code`", " \u202e", " \nmore", strings.Repeat("a", 1025)} {
 		if decisionReply("Fixed: tests cover empty orders"+suffix) != "" {
 			t.Error("accepted non-prose or oversized reply")
 		}

@@ -367,7 +367,7 @@ func (s *Service) liveApp(w http.ResponseWriter) *github.App {
 
 func (s *Service) candidate(repo github.Repository) Project {
 	c := s.cfg.Review
-	return Project{ID: projectID(repo.Installation, repo.ID), PolicyRevision: rand.Text(), Installation: repo.Installation, RepositoryID: repo.ID, Repo: repo.FullName, Private: repo.Private, Branch: repo.DefaultBranch, Policy: Policy{Enabled: true, Automatic: false, Depth: c.Depth, Team: c.Team, Budget: c.Budget, TimeoutMinutes: max(1, int(c.Timeout/time.Minute)), MemoryDays: 30, Gate: "off", Models: []string{}}}
+	return Project{ID: projectID(repo.Installation, repo.ID), PolicyRevision: rand.Text(), Installation: repo.Installation, RepositoryID: repo.ID, Repo: repo.FullName, Private: repo.Private, Branch: repo.DefaultBranch, Policy: Policy{Enabled: true, DiscussionContext: true, MergedDiscussions: true, Automatic: false, Depth: c.Depth, Team: c.Team, Budget: c.Budget, TimeoutMinutes: max(1, int(c.Timeout/time.Minute)), MemoryDays: 30, Gate: "off", Models: []string{}}}
 }
 
 // installGuide looks up the connected App on demand. Only the GitHub

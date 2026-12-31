@@ -40,6 +40,8 @@ type Config struct {
 // Service locks catalog mutations and queue admission together. No GitHub API
 // calls, indexing, or model operations execute while the lock is held.
 type Service struct {
+	stopChecks     context.CancelFunc
+	checksDone     chan struct{}
 	activity       map[string]*runActivity
 	maintenance    *mapMaintenance
 	watcher        *reviewWatch
@@ -87,6 +89,7 @@ func openWithChecks(ctx context.Context, c Config, checks engineChecks) (*Servic
 	if err != nil {
 		return nil, err
 	}
+	db.enableDiscussionDefaults()
 	// Assign the first settings revision to projects saved by older builds.
 	for i := range db.Projects {
 		p := &db.Projects[i]
@@ -164,6 +167,12 @@ func openWithChecks(ctx context.Context, c Config, checks engineChecks) (*Servic
 	if c.Live && c.Review.FileOnly {
 		s.watcher = newReviewWatch(ctx)
 	}
+	if c.Live {
+		var checks context.Context
+		checks, s.stopChecks = context.WithCancel(ctx)
+		s.checksDone = make(chan struct{})
+		go s.refreshChecks(checks)
+	}
 	s.mu.Lock()
 	s.wakeWatch()
 	s.wakeMaintenance()
@@ -191,6 +200,9 @@ func (s *Service) configure(app *github.App, credentials appconfig.Input, name s
 func (s *Service) Close() {
 	s.mu.Lock()
 	s.closing = true
+	if s.stopChecks != nil {
+		s.stopChecks()
+	}
 	s.engine, s.heimdallm, s.engineStatus = false, false, "Service is shutting down."
 	s.eval.applyReadiness(evaluationReadiness{})
 	refresh := s.refresh
@@ -206,6 +218,9 @@ func (s *Service) Close() {
 		readerDone = w.done
 	}
 	s.mu.Unlock()
+	if s.checksDone != nil {
+		<-s.checksDone
+	}
 	if readerDone != nil {
 		<-readerDone
 	}

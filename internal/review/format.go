@@ -351,7 +351,7 @@ func renderedLocation(repo, commit string, c Cite) (string, bool) {
 	return fmt.Sprintf("[`%s`](%s)", label, link), true
 }
 
-const discussionInstructions = "Reply in this thread with `Fixed:`, `Intentional:`, `False positive:` or `Not applicable:` and explain why in at least three meaningful words. Then resolve the thread and rerun Argus."
+const discussionInstructions = "Reply in this thread with `Fixed:`, `Intentional:`, `False positive:` or `Not applicable:` and explain why in at least three meaningful words. Resolve the thread. Argus rechecks automatically."
 
 // Comment links to the reviewed revision without copying source into a PR.
 func Comment(repo, commit, bot string, f Finding) string {
