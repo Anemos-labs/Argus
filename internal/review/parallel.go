@@ -143,6 +143,7 @@ func accountBatch(out *Outcome, responses []batchResponse, models []string, role
 				if role == verificationRole {
 					t.Nominated += len(distinctNominations(vote.Findings))
 				} else {
+					out.proposals += len(vote.Findings)
 					t.Usable++
 				}
 			}

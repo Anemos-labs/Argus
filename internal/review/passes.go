@@ -359,6 +359,10 @@ func (rn *Runner) startPass(pass changes.Diff) {
 }
 
 func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j webhook.Job, diff changes.Diff, out *Outcome, progress func(string), run assessment) (*Report, error) {
+	return rn.dispatchPasses(ctx, src, dir, base, j, diff, out, progress, run, harness.Batch)
+}
+
+func (rn *Runner) dispatchPasses(ctx context.Context, src, dir, base string, j webhook.Job, diff changes.Diff, out *Outcome, progress func(string), run assessment, launch batchLauncher) (*Report, error) {
 	cfg := rn.Cfg.forReview(out)
 	pathBudget := 0
 	if cfg.nativeBatch() {
@@ -425,7 +429,7 @@ func (rn *Runner) reviewPasses(ctx context.Context, src, dir, base string, j web
 	if cfg.nativeBatch() {
 		batch := *rn
 		batch.Cfg = cfg
-		return batch.parallelPasses(ctx, src, base, out, passes, c, combined, remaining, diff.Partial, progress, harness.Batch)
+		return batch.parallelPasses(ctx, src, base, out, passes, c, combined, remaining, diff.Partial, progress, launch)
 	}
 	defer c.finish(out, remaining, passes, base)
 	for i := range passes {

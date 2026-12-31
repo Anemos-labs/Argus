@@ -36,7 +36,8 @@
 - [How reviews work](how-reviews-work.md) covers the diff, context selection, reviewer counts, evidence checks and publication.
 - [Supporting context](briefing.md) explains related code, optional earlier versions and additional lookups.
 - [Restricted evidence](evidence.md), [supporting definitions](evidence-supplement.md) and [worker tools](restricted-tools.md) explain what reviewers can read.
-- [Review measurements](../MEASUREMENTS.md) and [batch limits](batch-limits.md) cover evaluation and its limits.
+- [Replay public PRs](reviewbench.md) to see which bugs Argus catches with and without repository context.
+- [Review measurements](../MEASUREMENTS.md) and [batch limits](batch-limits.md) cover controlled experiments.
 
 ## Operate a deployment
 

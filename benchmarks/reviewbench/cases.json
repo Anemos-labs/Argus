@@ -1,0 +1,38 @@
+{
+  "dev": [
+    "capawesome-team_cli_127-5c1cc1c9",
+    "alexbol99_flatten-js_244-2f55807e",
+    "AntManThePro_TwistedsCommandCenter_13-78f6157e",
+    "NightHawkATL_ntp-dashboard_84-2f4b8699",
+    "SiaFoundation_indexd_939-933dc46d",
+    "bitmovin_bitmovin-player-ui_848-9d3d63c3",
+    "demaconsulting_BuildMark_137-74a4b88d",
+    "psalm_psalm-plugin-laravel_668-b5bbf831",
+    "jenkinsci_gitea-plugin_141-2e021e56",
+    "ZhuoZhuoCrayon_throttled-py_135-94c7df60",
+    "vndee_memex_6-e392a168",
+    "torchfont_torchfont_133-7604bc74",
+    "ROCm_TransferBench_256-1cfd8bd9",
+    "MatthewPeterKelly_fractal-renderer_163-0d3f5f18",
+    "cybershoe_PingBar_4-e40744b3",
+    "jongalloway_DiagramForge_101-8be727e4"
+  ],
+  "holdout": [
+    "k1LoW_gh-copilot-review_9-f9828193",
+    "ardevd_jadx-collaboration_3-853179dc",
+    "playcanvas_editor_1955-f3fdcf8a",
+    "scorbo2_ext-sn-statistics_19-8ef352bd",
+    "Tzeusy_butlers_1021-403e15fe",
+    "thomHayner_bicycle-repair-stations_6-567f44d4",
+    "gtronset_tablo-legacy-m3u_30-051c9cf3",
+    "brianc_node-postgres_3650-b922f0dd",
+    "wspulse_client-kt_24-bc2ac1a4",
+    "AY2526S2-CS2103T-W14-3_tp_152-e0a9ce03",
+    "bndF1_wavely_198-38986612",
+    "PaulStSmith_figlet-comment-generator_32-1d0b6642",
+    "OpenDevicePartnership_embedded-services_793-f63a0246",
+    "axios_axios_10836-9cd706cc",
+    "wirechat_wirechat_183-6e3156e7",
+    "superhighfives_pika_200-b227aff0"
+  ]
+}

@@ -1,4 +1,8 @@
-## Measure the tradeoffs
+# How well does Argus review code?
+
+Start with [32 public pull requests from GitHub ReviewBench](docs/reviewbench.md). Compare the same changes with the diff alone and with repository context. See which known issues Argus found, how much code it verified and how long the reviews took.
+
+## Controlled experiments
 
 The [evaluation guide](docs/benchmarks.md) explains eight configurations at fixed model and effort. The default comparison uses A–C. D adds a code map. The optional E–H experiments vary the briefing, map and reviewer instructions. Track missed findings, clean controls, extra comments, citation accuracy, completion, latency and token use together.
 
