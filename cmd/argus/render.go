@@ -150,6 +150,10 @@ func describe(o review.ReviewOmission) string {
 		return "Possible credential. Argus can review the visible edits."
 	case "binary":
 		switch o.Cause {
+		case "image":
+			return "Looks like an image. Compare dimensions, cropping and color in a preview."
+		case "pdf":
+			return "Looks like a PDF. Compare the page count and layout in a preview."
 		case "finder":
 			return "This looks like macOS folder settings. Argus skips the binary contents."
 		case "thumbnails":

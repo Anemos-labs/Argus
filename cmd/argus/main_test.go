@@ -544,13 +544,15 @@ func TestPreviewGapDetailsStayWithTheirFiles(t *testing.T) {
 		{Path: "eight.md", Reason: "withheld", Cause: "example"},
 		{Path: "nine.ts", Reason: "withheld", Cause: "additional_match"},
 		{Path: "ten.go", Reason: "withheld", Cause: "private_path"},
+		{Path: "eleven.png", Reason: "binary", Cause: "image"},
+		{Path: "twelve.pdf", Reason: "binary", Cause: "pdf"},
 	}
-	r := localcheck.Report{Map: &localcheck.MapStats{}, Review: &review.ChangePreview{Paths: len(gaps), Excluded: len(gaps), Redacted: 3, Omissions: gaps}}
+	r := localcheck.Report{Map: &localcheck.MapStats{}, Review: &review.ChangePreview{Paths: len(gaps), Excluded: len(gaps) - 2, Binary: 2, Redacted: 3, Omissions: gaps}}
 	var doc bytes.Buffer
 	if err := writeHTML(&doc, r); err != nil {
 		t.Fatal(err)
 	}
-	for i, want := range []string{"password or token", "removed line", "stops before", "visible edits", "starting here", "file type", "where a private value ends", "new Markdown", "Other text", "at this path"} {
+	for i, want := range []string{"password or token", "removed line", "stops before", "visible edits", "starting here", "file type", "where a private value ends", "new Markdown", "Other text", "at this path", "cropping", "page count"} {
 		msg := describe(gaps[i])
 		if !strings.Contains(msg, want) || !strings.Contains(doc.String(), `"`+gaps[i].Path+`":"`+msg+`"`) {
 			t.Fatal("wrong file advice", msg)

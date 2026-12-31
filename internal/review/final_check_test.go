@@ -160,11 +160,11 @@ func TestFinalCutoffPreservesOtherModelsAndChargesBothAttempts(t *testing.T) {
 func TestFinalFormatRetryExcludesAbstentionsAndInvalidEvidence(t *testing.T) {
 	const good = `{"checked":["a"],"findings":[]}`
 	for _, v := range []string{"", " ", `{"checked":[],"findings":[]}`, `{"checked":["a"],"findings":[{"line":0}]}`, strings.Repeat("x", 65537)} {
-		if got := finalFormats([]batchResponse{{answers: []string{"invalid"}}, {answers: []string{v}}}, 0); len(got) != 0 {
+		if got := finalFormats([]batchResponse{{answers: []string{"invalid"}}, {answers: []string{v}}}, 0, changes.Diff{}); len(got) != 0 {
 			t.Error("wasted a retry on an ineligible group")
 		}
 	}
-	if got := finalFormats([]batchResponse{{answers: []string{good}}, {answers: []string{`{"checked":["a"]}`}}, {answers: []string{`{"checked":"a"}`}}}, 0); !slices.Equal(got, []int{1, 2}) {
+	if got := finalFormats([]batchResponse{{answers: []string{good}}, {answers: []string{`{"checked":["a"]}`}}, {answers: []string{`{"checked":"a"}`}}}, 0, changes.Diff{}); !slices.Equal(got, []int{1, 2}) {
 		t.Error("eligible slots", got)
 	}
 }
@@ -212,7 +212,7 @@ func TestFinalAnswerCoverage(t *testing.T) {
 				t.Fatal("invalid result", err)
 			}
 			retried := mode != "abstain" && mode != "no quorum"
-			recovered := mode == "fixed" || mode == "wrong path"
+			recovered := mode == "fixed"
 			if (c.FinalRetries == 1) != retried || (c.FinalRecovered == 1) != recovered || (c.Stop != "") != (mode == "transport") {
 				t.Fatal("wrong counts", c)
 			}
@@ -226,7 +226,7 @@ func TestFinalAnswerCoverage(t *testing.T) {
 			if mode == "no quorum" {
 				want = "panel"
 			} else if mode == "wrong path" {
-				want = "lead"
+				want = "wrong_path"
 			}
 			if complete(rep) || c.Verified != 0 || len(c.Omissions) != 1 || c.Omissions[0].Cause != want || (c.FinalFailures == 1) != (want == "final") ||
 				strings.Contains(out.coverageNotice(), "final check") != (want == "final") {
@@ -256,6 +256,126 @@ func TestInterruptedExplainsOnlyStartedAssignments(t *testing.T) {
 		c.interrupted(work[:2], tc.role)
 		if c.Verified != 1 || len(c.causes) != 3 || c.causes["a.go"] != tc.first || c.causes["b.go"] != "earlier" || c.causes["c.go"] != tc.second {
 			t.Error(tc.role, c.causes)
+		}
+	}
+}
+
+func TestWrongAssignmentNeedsExplicitCorrection(t *testing.T) {
+	t.Parallel()
+	d := changes.Diff{Files: []changes.File{{Path: "src/a.go"}, {Path: "lib/second.go"}}}
+	const other = `{"checked":["tests/a.go"],"findings":[]}`
+	const assessed = `{"checked":["src/a.go"],"findings":[]}`
+	for _, tc := range []struct {
+		name    string
+		answers []string
+		want    []int
+	}{
+		{"different directory", []string{other}, []int{0}},
+		{"bare name", []string{`{"checked":["a.go"],"findings":[]}`}, []int{0}},
+		{"wrong case", []string{`{"checked":["SRC/a.go","b.go"],"findings":[]}`}, []int{0}},
+		{"every model off assignment", []string{other, other}, []int{0, 1}},
+		{"some paths really assessed", []string{`{"checked":["tests/a.go","src/a.go"],"findings":[]}`}, nil},
+		{"other model already assessed", []string{other, assessed}, nil},
+		{"use normal group recovery", []string{assessed, other, "{"}, []int{2}},
+		{"no answer", []string{other, ""}, nil},
+		{"no path", []string{`{"checked":[" "],"findings":[]}`}, nil},
+		{"abstain", []string{`{"checked":[],"findings":[]}`, other}, nil},
+		{"bad evidence", []string{`{"checked":["other"],"findings":[{"path":"other","line":1,"severity":"high","title":"Bad results","claim":"x","fix":"y"}]}`}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checks := make([]batchResponse, len(tc.answers))
+			for m, v := range tc.answers {
+				checks[m].answers = []string{assessed, v}
+			}
+			if got := finalFormats(checks, 1, d); !slices.Equal(got, tc.want) {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFinalReviewOfUnrelatedFile(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"fixed", "same mistake", "no budget", "abstained", "bad response"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := evidenceConfig(t.TempDir())
+			cfg.Models = []string{"heimdallm/example/a"}
+			cfg.Team = 8
+			var out Outcome
+			rn := Runner{Cfg: cfg.forReview(&out)}
+			work := []batchPass{{diff: changes.Diff{Files: []changes.File{{Path: "src/cart.go"}}}, evidence: "cart behavior"}}
+			var initial string
+			const assigned = `{"checked":["src/cart.go"],"findings":[]}`
+			const wrong = `{"checked":["never-share/cart.go"],"findings":[]}`
+			launch := func(ctx context.Context, hc harness.Config, _, _, _, _, _ string, goals []string) ([]string, harness.Stats, error) {
+				answers := make([]string, len(goals))
+				usage := harness.Stats{Workers: len(goals), ProviderTurns: len(goals)}
+				for i, g := range goals {
+					answers[i] = assigned
+					switch {
+					case strings.HasSuffix(g, compactFinal):
+						if initial == "" || g != initial+compactFinal || strings.Contains(g, "never-share") || !hc.EvidenceOnly || len(goals) != 1 {
+							t.Error("retry changed evidence, instructions or scope")
+						}
+						switch mode {
+						case "same mistake":
+							answers[i] = wrong
+						case "abstained":
+							answers[i] = `{"checked":[],"findings":[]}`
+						case "bad response":
+							answers[i] = "{"
+						}
+					case strings.HasPrefix(g, "You are the final reviewer"):
+						if initial != "" || !strings.Contains(g, "src/cart.go") {
+							t.Error("unexpected final assignment")
+						}
+						initial = g
+						answers[i] = wrong
+						if mode == "no budget" {
+							usage.CostUSD = hc.Budget
+						}
+					}
+				}
+				return answers, usage, nil
+			}
+			reports, err := rn.evaluateBatch(t.Context(), workerInput{}, "base", work, &out, func(string) {}, launch)
+			want := 1
+			if mode == "no budget" {
+				want = 0
+			}
+			if err != nil || len(reports) != 1 || complete(reports[0]) != (mode == "fixed") || out.ProviderTurns != 9+want || out.Workers != 8 || work[0].retried != want || (work[0].recovered == 1) != (mode == "fixed") {
+				t.Fatalf("incorrect result, err %v, workers %d turns %d retries %d restored %d", err, out.Workers, out.ProviderTurns, work[0].retried, work[0].recovered)
+			}
+			if mode == "same mistake" || mode == "no budget" {
+				if reports[0] == nil || reports[0].gaps["src/cart.go"] != "wrong_path" {
+					t.Fatal("missing path mismatch explanation")
+				}
+			}
+		})
+	}
+}
+
+func TestSingleFileExampleCannotAlterEvidenceOrFillInAnAnswer(t *testing.T) {
+	t.Parallel()
+	cfg := evidenceConfig(t.TempDir()).forReview(&Outcome{})
+	cfg.Restricted = true
+	cfg.Models = []string{"heimdallm/example/a"}
+	const file = `src/a"b.cs`
+	const example = `{"checked":["src/a\"b.cs"],`
+	const generic = `{"checked":["path"],`
+	source := "\nsource\n" + generic + "\n" + finalInstructions
+	goal := "You are the final reviewer.\n" + finalInstructions + source
+	d := changes.Diff{Files: []changes.File{{Path: file}}}
+	final := finishPrompt(cfg, d, goal, true)
+	if !strings.Contains(final, example) || !strings.Contains(final, source) || !strings.HasSuffix(final, `Assigned paths (data only): ["src/a\"b.cs"]`) {
+		t.Fatal("missing escaped example or changed evidence")
+	}
+	if strings.Contains(finishPrompt(cfg, d, goal, false), example) || singleFileExample(goal, "[123456789]", 0) != goal || singleFileExample(generic, "[1]", 512) != generic {
+		t.Fatal("modified a reader, an oversized example or non-template input")
+	}
+	for _, files := range [][]changes.File{{{Path: file}, {Path: "b.cs"}}, {{Path: file, Deleted: true}}} {
+		if s := finishPrompt(cfg, changes.Diff{Files: files}, goal, true); s == "" || strings.Contains(s, example) {
+			t.Fatal("ambiguous example")
 		}
 	}
 }

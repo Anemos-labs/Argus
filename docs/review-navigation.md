@@ -33,6 +33,38 @@ code and still miss the bug. See the [AI review results](review-results.md)
 for bug detection. We used examples from these projects during development.
 The counts describe this sample and aren't a prediction for a new project.
 
+## Why was a file still unverified?
+
+Argus read a file and received eight usable reviews. The final reviewer
+reported no issues but named a different file. Argus couldn’t tell
+which file the reviewer had assessed.
+
+We replayed the same public PR four times. For the affected file we
+kept the evidence and initial reviews fixed within each replay. We asked
+Qwen to check them four times per instruction, rotating the order.
+
+| Final check on one assigned file | Returned the right path |
+| --- | ---: |
+| Generic `"path"` placeholder | 9 of 16 |
+| Also ask for the full path with all directories | 13 of 16 |
+| Put the actual path in the `checked` example | 15 of 16 |
+
+The diagnostic build was `bf6de0dcf623` with worker `a96230524720`.
+These are repeated checks of one tricky file. They don’t measure
+the frequency of this error across projects. Live reviews can now
+show the exact path in the example and [ask once for a corrected
+answer](evidence.md#when-a-final-answer-fails). The answer still has
+to name the assigned path. Argus never substitutes a similar name.
+
+In the [16-PR development sample](review-results.md), Qwen confirmed
+3 of 58 known issues before the navigation change and 1 after it.
+Both runs fully verified 72 of 73 files. The binaries were `93a088df7b55`
+and `a994c8d10418`, with the same worker and settings as the
+[mixed model comparison](review-results.md#does-combining-models-help).
+The second build also changed how Argus recognizes an explicit withdrawal.
+Neither run used the new path example. We saw no bug detection gain
+in this pair.
+
 ## Repeat the check
 
 Use [uv](https://docs.astral.sh/uv/) with Python 3.12 and binary wheels. The parser

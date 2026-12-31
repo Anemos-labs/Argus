@@ -8,6 +8,8 @@ func (c *ReviewCoverage) gapAction() string {
 		return ""
 	}
 	switch {
+	case c.previewOnly():
+		return "Check the previews in Files changed. A retry skips the same content."
 	case c.desktopOnly():
 		return "Check whether these files belong in this PR."
 	case c.Withheld > 0 || c.Redacted > 0:
@@ -37,6 +39,8 @@ func (c *ReviewCoverage) gapAction() string {
 		switch item.Cause {
 		case "line":
 			return "Argus couldn’t verify a cited line. Compare the remaining changes with the reviewed commit."
+		case "wrong_path":
+			return "The final reviewer named a different file. A new review can try again."
 		case "lead":
 			return "The final reviewer left a file unchecked. Inspect the remaining changes."
 		case "panel", "readers":

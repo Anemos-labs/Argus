@@ -309,3 +309,50 @@ func TestDesktopFilesExplainOnlyMatchingBinaryGaps(t *testing.T) {
 		t.Fatal("filename influenced the review", c)
 	}
 }
+
+func TestBinaryPreviewsNeedVisualReview(t *testing.T) {
+	t.Parallel()
+	d := changes.Diff{InventoryComplete: true, BinaryFiles: 2, Files: []changes.File{
+		{Path: "code.go"}, {Path: "artwork/card.JPG", Omission: "binary"}, {Path: "artwork/pages.Pdf", Omission: "binary"},
+	}}
+	_, c := planPasses(d, batchPathBytes)
+	c.Verified = 1
+	if c.PreviewFiles != 2 || c.Binary != 2 || !c.previewOnly() || c.localGaps() || len(c.Omissions) != 2 ||
+		c.Omissions[0].Cause != "image" || c.Omissions[1].Cause != "pdf" {
+		t.Fatal("incorrect credit for a skipped file", c)
+	}
+	out := savedReportExample()
+	out.Coverage = &c
+	body, _, _, err := GitHubReportBody("o/r", 3, out, "summary")
+	if err != nil || !strings.Contains(body, "2 binary files. Their names suggest images or PDFs") ||
+		!strings.Contains(body, "previews in Files changed") || strings.Contains(body, "artwork") ||
+		strings.Contains(body, "unverified") || out.coverageNotice() != "Partial review." {
+		t.Fatal("incorrect statement about visual review", err)
+	}
+	out.Restricted = false
+	if !strings.Contains(out.coverageNotice(), "skipped 2 binary files") || strings.Contains(out.coverageNotice(), "could not verify") {
+		t.Fatal("misleading check")
+	}
+	for _, v := range []ReviewCoverage{
+		{Paths: 3, Verified: 1, Binary: 2, PreviewFiles: 1, DesktopFiles: 1},
+		{Paths: 3, Verified: 1, Binary: 1, PreviewFiles: 1, Excluded: 1},
+		{Paths: 3, Verified: 1, Binary: 2, PreviewFiles: 2, Stop: reviewTimeLimit},
+		{Paths: 3, Verified: 1, Binary: 1, PreviewFiles: 1, Rejected: 1},
+	} {
+		if v.knownBinaries() || !v.localGaps() {
+			t.Fatal("hid a mixed or incomplete review", v)
+		}
+	}
+	out.Restricted = true
+	c.DesktopFiles = 1
+	if _, _, _, err := GitHubReportBody("o/r", 3, out, "summary"); err == nil {
+		t.Fatal("overlapping categories accepted")
+	}
+	d.Files[1].Omission = "missing"
+	d.BinaryFiles = 1
+	d.Files[2].Path = "name.pdf.data"
+	_, c = planPasses(d, batchPathBytes)
+	if c.PreviewFiles != 0 || c.Missing != 1 || c.Binary != 1 {
+		t.Fatal("used a name in place of the skip reason", c)
+	}
+}

@@ -81,7 +81,7 @@ func localPair(base, head string) bool {
 // A local check can explain static exclusions, but has no provider
 // results and cannot diagnose a missing vote or an expired deadline.
 func (c *ReviewCoverage) localGaps() bool {
-	return c != nil && c.Verified < c.Paths && !c.desktopOnly() &&
+	return c != nil && c.Verified < c.Paths && !c.knownBinaries() &&
 		(c.Withheld > 0 || c.Redacted > 0 || c.OverLimit > 0 || c.Unsupported > 0 || c.Binary > 0)
 }
 

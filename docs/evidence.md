@@ -53,7 +53,17 @@ defaults can qualify for single-line hiding after checking the syntax
 of both file versions. Recognizable provider keys still stop a file.
 Test files have the same checks as application code.
 
-If the only gaps are binary files named like macOS folder settings or Windows thumbnail caches, Argus says so. A retry will skip those files again. Their names never give them credit as reviewed files.
+For binary files, Argus uses the name to suggest a next step. It doesn’t
+send the file contents to reviewers. Retrying skips the same content.
+
+- **Image or PDF.** Open **Files changed**. GitHub can [compare common
+  image formats and display PDFs](https://docs.github.com/en/repositories/working-with-files/using-files/working-with-non-code-files).
+  Check the crop, colors or page layout. Some files have no preview.
+- **Desktop metadata.** Check whether macOS folder settings or Windows
+  thumbnail caches belong in the PR.
+
+A name never earns review credit. The report gives general guidance when
+the PR also has gaps for other reasons.
 
 When every hidden line or block has a known end, reviewers can use visible names to look for callers and tests in other screened files. Argus leaves out the affected file, dependency hints, earlier code and discussion history for that pass. If Argus can’t tell where a value ends, the whole group skips optional source searches.
 
@@ -141,10 +151,18 @@ report complete usage. If time and budget allow, Argus asks
 that model to repeat just the failed check once. It sends the original
 evidence and proposals. The first response stays out of the new request.
 
+A reviewer can also name the wrong file. For example, a reviewer assigned
+`src/cart.go` might list only `tests/cart.go` and report no findings.
+When none of the final answers covers the assignment, Argus can ask for
+the full path again within the same retry limit. It keeps the original
+independent reviews. It never guesses a path or gives credit for a close
+match. If the answer still names another file, **View gaps** explains why.
+
 An explicit abstention or a bad line reference doesn’t trigger this
 retry. The original votes still determine whether a finding is confirmed.
 **Review coverage** shows how many answers came back in the required
-format. Argus still checks their paths and line references before giving
+format, excluding clean replies that name only unrelated files. Argus
+still checks coverage and line references before giving
 credit for any file.
 
 Argus never counts a cut-off answer as a vote. If the initial search

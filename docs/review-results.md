@@ -15,7 +15,9 @@ comments describe it. An unmatched report needs independent assessment.
 
 For a separate check of how well Argus [finds functions and recognizes
 calls](review-navigation.md), we used a parser on the public snapshots.
-Those counts give no credit toward bug detection.
+Those counts give no credit toward bug detection. We also checked
+[how often the final reviewer named the right file](review-navigation.md#why-was-a-file-still-unverified)
+and [what happened when we mixed models](#does-combining-models-help).
 
 ## Does seeing other files help?
 
@@ -94,6 +96,34 @@ the second round, and 3 when we also followed examples suggested by
 the first round. The second run left one file unverified. The builds
 were `2783e36d2331`, `34668455db68` and `754aec25a550`. These were
 experiments. We did not ship them.
+
+## Does combining models help?
+
+Hy4 alone confirmed the most known defects on these 16 development PRs.
+Combining the models brought more real issues to local review, along
+with more warnings to sort through. [GitHub’s experiments with mixed
+reviewers](https://github.blog/ai-and-ml/github-copilot/more-agents-fewer-blind-spots-inside-github-copilot-code-review/)
+motivated testing both orders.
+
+| Models in order | Confirmed matches / 58 | Confirmed reports | Matches including concerns | Reports including concerns | Median |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Qwen | 3 | 4 | 6 | 15 | 38 s |
+| Hy4 | 8 | 12 | 13 | 31 | 165 s |
+| Qwen, Hy4 | 5 | 6 | 16 | 39 | 127 s |
+| Hy4, Qwen | 7 | 12 | 11 | 35 | 153 s |
+
+The mixed runs split the available readers between the two models.
+Each model also did a final check. The order can change which model
+selects evidence. All four settings verified 73 of 73 files. Only the
+last run confirmed a report matching a known false alarm. A single
+report can match more than one issue.
+
+These were interleaved trials with review binary `93a088df7b55`, worker
+`a96230524720`, repository context, deep review, 32 slots, ten minutes
+and a $5 cap per PR. We used the same Qwen and Hy4 models and grading
+method as above. This small sample includes examples used during
+development. Repeating one model can also change which bugs it finds.
+We kept the project’s model selection.
 
 ## Earlier comparisons
 

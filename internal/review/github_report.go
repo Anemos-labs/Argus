@@ -165,6 +165,7 @@ func githubReportLayout(b, footer *strings.Builder, repo string, number int, out
 	label := "Review details"
 	if c := out.Coverage; c != nil {
 		if c.Verified < 0 || c.Paths < c.Verified || c.Fixtures < 0 || c.Paths+c.Fixtures < c.Paths || c.Excluded < 0 || c.Binary < 0 || c.DesktopFiles < 0 || c.DesktopFiles > c.Binary ||
+			c.PreviewFiles < 0 || c.PreviewFiles > c.Binary-c.DesktopFiles ||
 			c.OverLimit < 0 || c.Unsupported < 0 || c.OverLimit > c.Excluded-c.Unsupported ||
 			c.Withheld < 0 || c.Redacted < 0 || c.Withheld > c.Excluded-c.Unsupported-c.OverLimit ||
 			c.Redacted > c.Excluded-c.Unsupported-c.OverLimit-c.Withheld || c.Redacted > c.Paths-c.Verified ||
@@ -178,7 +179,7 @@ func githubReportLayout(b, footer *strings.Builder, repo string, number int, out
 			scope = "in-scope"
 		}
 		coverage := fmt.Sprintf("%d of %d %s %s verified", c.Verified, c.Paths, scope, plural(c.Paths, "path", "paths"))
-		if c.desktopOnly() {
+		if c.knownBinaries() {
 			gap("**%s**.\n", coverage)
 		} else if missing := c.Paths - c.Verified; missing > 0 {
 			gap("**%s** · %d unverified %s.\n", coverage, missing, plural(missing, "path", "paths"))
@@ -216,7 +217,7 @@ func githubReportLayout(b, footer *strings.Builder, repo string, number int, out
 		if c.ContextTrimmed > 0 {
 			detail("- Optional surrounding lines omitted for **%d** %s. Changed lines and anchors remain required.\n", c.ContextTrimmed, plural(c.ContextTrimmed, "path", "paths"))
 		}
-		if c.Binary > 0 && !c.desktopOnly() {
+		if c.Binary > 0 && !c.knownBinaries() {
 			gap("Binary or non-UTF-8 files skipped · **%d**\n", c.Binary)
 		}
 		if why := c.inputNotice(); why != "" {

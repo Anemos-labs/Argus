@@ -318,7 +318,26 @@ func finishPrompt(cfg Config, d changes.Diff, goal string, final bool) string {
 	if len(goal)+len(instructions)+len(hints)+len(tail) > cfg.promptLimit() {
 		hints = ""
 	}
+	if final && cfg.investigate() && len(names) == 1 && !d.Files[0].Deleted && validCitePath(names[0]) {
+		// Leave room for a retry even when an unusually long JSON string
+		// would fit in this request but not in the replacement.
+		free := cfg.promptLimit() - len(goal) - len(instructions) - len(hints) - len(tail) - len(compactFinal)
+		goal = singleFileExample(goal, string(paths), free)
+	}
 	return boundedGoal(cfg, goal+instructions+hints+tail)
+}
+
+// A generic placeholder can prompt the final reviewer to invent a
+// plausible but unrelated path. Show the actual, JSON-encoded assignment
+// in the example. Never change source text, proposals or the response.
+func singleFileExample(goal, paths string, free int) string {
+	const placeholder = `{"checked":["path"],`
+	prefix, rest, ok := strings.Cut(goal, finalInstructions)
+	if !ok || len(paths)-len(`["path"]`) > free {
+		return goal
+	}
+	example := strings.Replace(finalInstructions, placeholder, `{"checked":`+paths+",", 1)
+	return prefix + example + rest
 }
 
 // A -N row uses base coordinates. Surviving anchors look like ordinary
