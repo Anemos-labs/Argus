@@ -61,7 +61,8 @@ func writeHTML(out io.Writer, r localcheck.Report) error {
 	omissions := map[string]string{}
 	if r.Review != nil {
 		for _, o := range r.Review.Omissions {
-			omissions[o.Reason] = describe(o)
+			// Files can share a reason but need different advice.
+			omissions[o.Path] = describe(o)
 		}
 	}
 	// Marshal HTML-escapes paths, including a closing script tag. Keep all

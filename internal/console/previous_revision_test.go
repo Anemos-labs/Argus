@@ -1,7 +1,9 @@
 package console
 
 import (
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,5 +78,109 @@ func TestPreviousRevisionClearedOnRemoval(t *testing.T) {
 	db.prune()
 	if got := db.run(current.ID); got == nil || got.SinceReview != nil || db.run(prior.ID) != nil {
 		t.Fatal("comparison outlived an expired report")
+	}
+}
+
+func comparisonPair() []Run {
+	before := deltaRun(1, deltaFinding(1, 7), deltaFinding(2, 35), deltaFinding(3, 8))
+	after := deltaRun(2, deltaFinding(1, 7), deltaFinding(2, 41), deltaFinding(4, 53))
+	before.Findings[0].Title = "local-prior-title"
+	before.Restricted, after.Restricted = true, true
+	after.StartedAt = &after.CreatedAt
+	before.Coverage = &review.ReviewCoverage{Paths: 2, Verified: 2}
+	after.Coverage = &review.ReviewCoverage{Paths: 4, Verified: 4}
+	after.SinceReview = &review.ReviewUpdate{RunID: before.ID, From: before.Head, Files: 4, Changed: 3}
+	before.GitHubReport = &review.GitHubReport{Mode: "threads", Shown: 3, URL: "https://github.com/demo/shop/pull/19#issuecomment-8"}
+	return []Run{after, before}
+}
+
+func TestLocationComparisonAcrossPublicationModes(t *testing.T) {
+	t.Parallel()
+	pair := comparisonPair()
+	want := review.LocationChanges{New: 1, Same: 1, Moved: 1, PriorOnly: 1}
+	now := &pair[0]
+	check := func() {
+		t.Helper()
+		got := reportLocations(pair, now, now.Outcome)
+		if got == nil || *got != want {
+			t.Fatalf("unexpected comparison %v", got)
+		}
+	}
+	check()
+	var s Service
+	s.db.Runs = pair
+	out := s.publicationOutcome(now)
+	original, _ := json.Marshal(now.Outcome)
+	with, _ := json.Marshal(out)
+	if string(original) != string(with) {
+		t.Fatal("retained comparison")
+	}
+	for _, mode := range []string{"findings", "threads", "summary"} {
+		var body string
+		if mode == "threads" {
+			plan, err := review.GitHubThreadPlan(now.Repo, now.Number, out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = plan.Body
+		} else {
+			v, _, _, err := review.GitHubReportBody(now.Repo, now.Number, out, mode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = v
+		}
+		for _, want := range []string{"1 new", "1 flagged again", "1 possible move", "1 no longer flagged", "doesn’t prove a fix", pair[1].Head + ".." + now.Head} {
+			if !strings.Contains(body, want) {
+				t.Error(mode, "missing", want)
+			}
+		}
+		if strings.Contains(body, "local-prior-title") || strings.Contains(body, pair[1].Findings[0].AnchorKey) || (mode == "summary" && strings.Contains(body, "demo/labels.go")) {
+			t.Fatal("exposed private or prior details")
+		}
+	}
+	// At live publication the service has a running record and the
+	// runner has the verified result. Neither record may be mutated.
+	now.FinishedAt = nil
+	now.Status = "running"
+	check()
+	now.Restricted = false
+	pair[1].Restricted = false
+	pair[1].GitHubReport = nil
+	check()
+}
+
+func TestLocationComparisonNeedsUnambiguousAndPublicHistory(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func([]Run){
+		"no continuity":           func(p []Run) { p[0].SinceReview = nil },
+		"missing prior":           func(p []Run) { p[0].SinceReview.RunID = "missing" },
+		"wrong base":              func(p []Run) { p[0].Base = strings.Repeat("5", 40) },
+		"overlap":                 func(p []Run) { p[1].FinishedAt = p[0].FinishedAt },
+		"changed team":            func(p []Run) { p[0].Team = 16 },
+		"source settings":         func(p []Run) { p[0].EarlierCode = true },
+		"exclusions":              func(p []Run) { p[1].Coverage.Fixtures = 1 },
+		"withheld":                func(p []Run) { p[1].GitHubReport.Withheld = 1 },
+		"private":                 func(p []Run) { p[1].GitHubReport = nil },
+		"different PR":            func(p []Run) { p[1].GitHubReport.URL = "https://github.com/demo/shop/pull/20#issuecomment-9" },
+		"unfinished report":       func(p []Run) { p[0].FinishedAt = nil; p[0].Status = "partial" },
+		"failed":                  func(p []Run) { p[1].GitHubReport.Failed = true },
+		"previous partial":        func(p []Run) { p[1].Status = "partial" },
+		"partial now":             func(p []Run) { p[0].Coverage.Verified-- },
+		"advisory":                func(p []Run) { p[0].Unresolved++ },
+		"truncated":               func(p []Run) { p[0].SummaryComplete = false },
+		"one line two old claims": func(p []Run) { p[1].Findings[0].Line = 8 },
+		"collision after move":    func(p []Run) { p[0].Findings[2].Line = 35 },
+		"ambiguous prior key":     func(p []Run) { p[1].Findings[2].AnchorKey = p[1].Findings[0].AnchorKey },
+		"current duplicate":       func(p []Run) { p[0].Findings[1].Line = 7 },
+		"same commit":             func(p []Run) { p[0].Head = p[1].Head },
+	} {
+		t.Run(name, func(t *testing.T) {
+			pair := comparisonPair()
+			change(pair)
+			if reportLocations(pair, &pair[0], pair[0].Outcome) != nil {
+				t.Error("unverified comparison")
+			}
+		})
 	}
 }

@@ -23,11 +23,33 @@ edited anywhere in the PR.
 - **Excerpts and search details** shows how many passages Argus selected
   and what happened when the AI asked for more. Older reviews can show
   passage counts alone. Argus counts earlier code and replies separately.
+- **Reviewers cited** counts outside files that reviewers connected to
+  specific edits when predicting behavior. This can be fewer than the
+  files Argus supplied.
 
-These numbers describe the input Argus prepared. They cannot tell you
-which lines a model paid attention to, or whether a test ran. Check
-**Review coverage** to see which changes passed verification. For file
+Check **Review coverage** to see which changes passed verification. For file
 names and line numbers, [preview the selection locally](offline-report.md#preview-review-context).
+
+### Does a citation mean the behavior works?
+
+No. Suppose the change rounds a price before applying a discount.
+Argus asks parallel Heimdallm reviewers to predict a result for a
+particular basket, trace it through checkout and look for a test or
+requirement that supports their prediction. Other reviewers can start
+from different callers, tests or documents. Each checks all the edits
+in the group. They receive the same evidence and work independently.
+
+A citation needs an assessed edit and a line from a different file outside
+the PR. Argus checks both locations against the exact material it supplied
+to that group. It counts each outside file and edited line once, even when
+several reviewers cite them. Unknown results, earlier revisions, guesses
+at unavailable lines and examples from the final reviewer do not count.
+Only fully verified groups contribute, so a partial review can undercount.
+
+Citations measure references. They do not prove a prediction, add votes,
+clear a file or change the merge decision. The report saves counts only.
+Older reviews and reviews without matching citations omit this line.
+Argus never runs the project’s tests during a review.
 
 ### How Argus finds tests
 
@@ -85,11 +107,18 @@ larger than the cache. The review service reads Git objects. The model
 can ask for a symbol or a location without direct access to Git, the
 working directory or other revisions.
 
-- Source, tests and docs can include interface definitions, templates, workflows and common build manifests. Argus skips symlinks, hidden paths outside `.github/workflows`, generated paths, configured fixtures, withheld changes, unsupported formats and files rejected by [screening](../internal/briefing/filter.go).
+When several files change, Argus looks for consumers of different edits
+before following more references to the same file. It uses imports, uses
+and launch sites from the reviewed commit, including connections that don't
+fit in the displayed map. A file can import a module without calling the
+changed function. Reviewers still have to check the actual use.
+
+- Source, tests and docs can include interface definitions, templates, workflows, PHP tests in `.phpt` files and common build manifests. Argus also considers [split OpenAPI descriptions](https://spec.openapis.org/oas/latest.html) in YAML under `openapi/` or `swagger/` and schemas named `*.openapi.*` or `*.swagger.*` in JSON and YAML. Argus skips symlinks, hidden paths outside `.github/workflows`, generated paths, configured fixtures, withheld changes, unsupported formats and files rejected by [screening](../internal/briefing/filter.go).
 - Argus checks the full contents of each candidate up to 8 MiB. The console distinguishes files above that limit from files Git couldn’t return. These are limits on supporting code. [Changed lines](evidence.md#large-changes) have a separate review path.
+- In an unchanged source file, even a variable named `token` that holds the result of a function call can look like a credential. Argus can hide that line and search the rest of the file. Each excerpt stops at a hidden line. The search keeps the original line numbers. This requires a known source language, a file of at most 512 KiB, and at most 64 self-contained matches. Ambiguous multiline values, recognized credentials and private addresses still exclude the whole file.
 - The service streams the tree listing and reserves up to 96 MiB for the catalog. It caches up to 12,000 distinct file contents and 64 MiB of text. Other screened files stay searchable by their exact Git IDs. A small [three-byte substring index](https://github.blog/engineering/architecture-optimization/the-technology-behind-githubs-new-code-search/) helps skip files that cannot match. Argus reads the original lines to verify each match. Even if the index runs out of space, the remaining catalog entries are searched directly.
 - If Argus drops unchanged lines during screening, it can still search other files for callers and tests. No lookup can restore the dropped lines. A hidden edit keeps the entire group out of excerpt search. See [how screening works](evidence.md#why-part-of-a-file-can-be-missing).
-- Names near edits and removed lines guide the search. Related files, tests and documentation share the remaining space with surrounding code. Matches are ordered by local evidence, frequency and dependency hints. Source is untrusted. Excerpts cannot authorize findings outside the assigned changes.
+- Names near edits and removed lines guide the search. When several parts of a file change, Argus first looks near a cluster of edits, then revisits more places after giving other files a turn. Related files, tests and documentation share the remaining space with surrounding code. Matches are ordered by local evidence, frequency and dependency hints. Source is untrusted. Excerpts cannot authorize findings outside the assigned changes.
 - The catalog saves counts. The search requests, selected paths and excerpts stay out of these counts, the GitHub report and project memory.
 
 ### Files often edited together
@@ -183,6 +212,8 @@ An excerpt follows the first assigned line number, which may have moved across r
 
 All live PRs use the automatic selection above. On eligible parallel Heimdallm passes, one model sees the changes and the first excerpts. It can make up to four requests before the reviewers start. Everyone on that pass shares the results.
 
+In [two-round deep reviews](harness.md#interpreting-evidence), up to four early readers can each ask for one further lookup if space remains. Argus groups duplicate requests and searches the same revision. Later reviewers can check the additional evidence independently. No extra AI call is needed. The follow-up count is part of the lookup total.
+
 - **Ask for a name.** A search for `applyDiscount` can bring back both its definition and the checkout code that calls it. If the definition is already visible and Argus finds a linked call, it favors that code over an unrelated definition with the same name.
 - **Ask for a file and line.** Argus suggests up to 12 locations outside the PR, alternating between related code and tests when both are available. The model can pick one or ask for a different location. The list uses up to 1,536 bytes in the same request. It adds no model call.
 
@@ -199,7 +230,7 @@ The lookup total shows how many valid requests added excerpts. When some added n
 
 Older reviews may have only totals. The report separates unsupported requests from valid lookups. Argus keeps counts without saving the model’s search text, requested names or results. Only a verified change counts toward review coverage.
 
-**Limits.** Each request can return up to two ranges. All excerpts share the existing 24 KiB and 48 records per pass. If a request finds no usable match, an unused automatic excerpt can fill the gap. The model sees whole source lines.
+**Limits.** Each request can return up to two ranges. Parallel Heimdallm PR reviews can use up to 40 KiB across 48 excerpts per pass, less if the diff and other evidence need the room. If a request finds no usable match, an unused automatic excerpt can fill the gap. The model sees whole source lines. Argus adds line numbers when they fit without displacing code.
 
 A name like `cart.applyDiscount()` searches for `applyDiscount`. Argus checks up to 64 new occurrences per file. It can miss indirect calls and confuse namesakes. A match alone cannot prove which function ran.
 

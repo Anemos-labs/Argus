@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -15,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/anemos-labs/argus/internal/harness"
 	"github.com/anemos-labs/argus/internal/review"
 )
 
@@ -25,6 +27,31 @@ func main() {
 		fmt.Fprintln(os.Stderr, "argus-replay:", err)
 		os.Exit(1)
 	}
+}
+
+// Overlays can change a prompt without changing the Git revision. Identify
+// the replay and reviewer binaries before spending credits.
+func buildID(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+type result struct {
+	review.ReplayResult
+	Protocol string        `json:"protocol"`
+	Binary   string        `json:"binarySha256"`
+	Worker   string        `json:"workerSha256,omitempty"`
+	Timeout  time.Duration `json:"timeoutNs"`
+	Budget   float64       `json:"budgetUsd"`
+	Export   bool          `json:"claimsEnabled"`
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -60,9 +87,26 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *models != "" {
 		o.Models = strings.Split(*models, ",")
 	}
+	binary, err := os.Executable()
+	if err != nil {
+		return errors.New("cannot locate this replay build")
+	}
+	digest, err := buildID(binary)
+	if err != nil {
+		return errors.New("cannot identify this replay build")
+	}
+	var worker string
+	if o.Live {
+		worker, err = buildID(harness.FileOnlyBinary)
+		if err != nil {
+			return errors.New("live replay needs the packaged file-only worker")
+		}
+	}
 	res, err := review.Replay(ctx, o)
 	if res.Status != "" {
-		if writeErr := json.NewEncoder(stdout).Encode(res); writeErr != nil {
+		record := result{ReplayResult: res, Protocol: "argus-replay/v2", Binary: digest, Worker: worker,
+			Timeout: o.Timeout, Budget: o.Budget, Export: o.Claims}
+		if writeErr := json.NewEncoder(stdout).Encode(record); writeErr != nil {
 			return writeErr
 		}
 	}

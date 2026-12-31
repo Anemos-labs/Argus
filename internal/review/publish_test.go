@@ -209,6 +209,89 @@ func TestPostBoundedAndNoWriteRetryOnRateLimit(t *testing.T) {
 	}
 }
 
+func TestWalkthroughLinksOnlyConfirmedDiscussionRoots(t *testing.T) {
+	comments := []github.Comment{}
+	var writes, reads int
+	var unavailable bool
+	rn, gh, pr, report := testPublisher(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /repos/o/r/pulls/3/comments":
+			reads++
+			if unavailable && writes > 0 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(comments)
+		case "GET /repos/o/r/pulls/3/reviews":
+			_, _ = fmt.Fprint(w, "[]")
+		case "POST /repos/o/r/pulls/3/reviews":
+			writes++
+			var post github.Review
+			if json.NewDecoder(r.Body).Decode(&post) != nil || len(post.Comments) != 1 {
+				t.Fatal("wrong inline batch")
+			}
+			at := post.Comments[0]
+			root := fixtureComment(731, "argus[bot]", strings.ReplaceAll(at.Body, "\n", "\r\n"))
+			root.Path, root.Side, root.Line = at.Path, at.Side, at.Line
+			root.OriginalCommitID, root.OriginalLine = post.CommitID, at.Line
+			spoof := root
+			spoof.ID, spoof.User.Login = 734, "other[bot]"
+			comments = []github.Comment{root, spoof}
+		default:
+			t.Fatalf("unexpected GitHub request %s", r.URL.Path)
+		}
+	})
+	report.Commit = strings.Repeat("a", 40)
+	pr.Head.SHA = report.Commit
+	const link = "[Discuss](https://github.com/o/r/pull/3#discussion_r731)"
+	walk := func() string { return Walkthrough("o/r", 3, report, "") }
+	for _, want := range []int{1, 0} {
+		got, err := rn.post(t.Context(), gh, pr, report)
+		if err != nil || got != want || !strings.Contains(walk(), link) || writes != 1 {
+			t.Fatal("lost link or posted twice", err)
+		}
+	}
+	if reads != 3 || strings.Contains(Walkthrough("o/other", 3, report, ""), "#discussion_r") ||
+		strings.Contains(Walkthrough("o/r", 4, report, ""), "#discussion_r") {
+		t.Fatal("extra read on reuse or discussion escaped its PR")
+	}
+	copy := *report
+	copy.Commit = strings.Repeat("b", 40)
+	if strings.Contains(Walkthrough("o/r", 3, &copy, ""), "#discussion_r") {
+		t.Fatal("discussion escaped its revision")
+	}
+	if raw, err := json.Marshal(report); err != nil || strings.Contains(string(raw), "731") {
+		t.Fatal("stored a temporary discussion target")
+	}
+	root := comments[0]
+	for _, mutate := range []func(*github.Comment){
+		func(c *github.Comment) { c.Path += ".other" },
+		func(c *github.Comment) { c.InReplyTo = 1 },
+		func(c *github.Comment) { c.Line = 0 },
+		func(c *github.Comment) { c.Line++ },
+		func(c *github.Comment) { c.OriginalLine++ },
+		func(c *github.Comment) { c.Side = "LEFT" },
+		func(c *github.Comment) { c.OriginalCommitID = copy.Commit },
+		func(c *github.Comment) { c.Body = "Other explanation\n" + c.Body },
+	} {
+		c := root
+		mutate(&c)
+		comments = []github.Comment{c}
+		if n, err := rn.post(t.Context(), gh, pr, report); err != nil || n != 0 || strings.Contains(walk(), "#discussion_r") {
+			t.Fatal("linked a different explanation, reply or coordinate")
+		}
+	}
+	comments = []github.Comment{root, root}
+	comments[1].ID++
+	if n, err := rn.post(t.Context(), gh, pr, report); err != nil || n != 0 || strings.Contains(walk(), "#discussion_r") {
+		t.Fatal("linked an ambiguous root")
+	}
+	comments, writes, unavailable = []github.Comment{}, 0, true
+	if n, err := rn.post(t.Context(), gh, pr, report); err != nil || n != 1 || writes != 1 || strings.Contains(walk(), "#discussion_r") || !strings.Contains(walk(), "#L10") {
+		t.Fatal("optional readback failure lost the code link or retried a write")
+	}
+}
+
 func TestWalkthroughFailureCannotReportSuccess(t *testing.T) {
 	job := webhook.Job{Repo: "o/r", Number: 3}
 	var current = []github.Comment{}

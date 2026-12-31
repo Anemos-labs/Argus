@@ -153,10 +153,12 @@ test('review outcome distinguishes files outside the PR, excerpts, and search re
   const sources={searchable:710,changed:3,source:8,tests:2,testRoutes:2,docs:1,guidance:1,clipped:true,
     searchPlans:2,lookups:3,matched:2,includedLookups:1,earlierEnabled:true,earlier:4,
     suggestedLocations:8,chosenLocations:2,includedLocations:1,
+    citations:{edits:9,source:2,tests:1,docs:1},
     files:{edited:2,source:3,tests:1,docs:2,lookupOnly:2,linkedEdits:2}};
   const run=previousReview(state,{findings:[],coverage,sources});
   state.runs=[run,
     {...run,id:'single',sources:{searchable:2,tests:2,testRoutes:1,searchPlans:1,lookups:1,matched:1,
+      citations:{edits:1,source:0,tests:1,docs:0},
       files:{edited:0,source:0,tests:1,docs:0,lookupOnly:1}}},
     {...run,id:'edits',sources:{searchable:2100,changed:1,source:1,testRoutes:-1,searchPlans:1,searchUnavailable:1,
       files:{edited:1,source:0,tests:0,docs:0,linkedEdits:5}}},
@@ -172,6 +174,7 @@ test('review outcome distinguishes files outside the PR, excerpts, and search re
   assert.match(await context.innerText(),/extra lines from 2 edited files/);
   assert.match(await context.innerText(),/shared changes from 2 files across review groups/);
   assert.match(await context.innerText(),/4 earlier excerpts/);
+  assert.match(await context.innerText(),/Reviewers cited 4 of 6 outside files in predictions about 9 edited lines\. Argus checked the references without running tests/);
   assert.deepEqual(await counts.locator('dd').allTextContents(),['3','1','2']);
   assert.equal(await context.getByText(/15 excerpts prepared/).isVisible(),false);
   await page.evaluate(axe.source);
@@ -190,6 +193,7 @@ test('review outcome distinguishes files outside the PR, excerpts, and search re
   await navigate(page,'reviews/single');
   await role(page,'Context from 1 other file').click();
   assert.match(await context.innerText(),/1 file outside this PR.*An AI follow-up search found it/);
+  assert.match(await context.innerText(),/Reviewers cited 1 of 1 outside file in predictions about 1 edited line\./);
   assert.equal(await context.getByText(/2 excerpts prepared/).isVisible(),false);
   await context.getByText('2 excerpts and search details').click();
   await context.getByText(/traced 1 path from a test to an edit/).waitFor();
@@ -204,6 +208,26 @@ test('review outcome distinguishes files outside the PR, excerpts, and search re
   assert.equal(await counts.count(),0);
   await context.getByText(/no extra excerpts.*exceeded search limits/).waitFor();
   assert.equal(calls.length,0);
+});
+
+test('outside files are never treated as cited without consistent counts',async t=>{
+  const state=fixture();
+  const files={edited:1,source:1,tests:1,docs:0};
+  const cited={edits:1,source:1,tests:0,docs:0};
+  const cases=[undefined,{},...[
+    {edits:-1},{edits:'1'},{edits:1.5},{edits:1_000_001},{edits:0},{source:0},{tests:2},{docs:1},{source:-1}
+  ].map(values=>({...cited,...values}))];
+  state.runs=cases.map((citations,index)=>previousReview(state,{
+    id:'refs'+index,findings:[],sources:{searchable:4,changed:2,source:1,tests:1,files,citations}
+  }));
+  const {page}=await session(t,{state});
+  const context=page.getByRole('region',{name:'Supporting context'});
+  for (const r of state.runs) {
+    await navigate(page,'reviews/'+r.id);
+    await role(page,'Context from 2 other files').click();
+    await context.getByText(/2 files outside this PR/).waitFor();
+    assert.doesNotMatch(await context.innerText(),/Reviewers cited/);
+  }
 });
 
 test('an inconsistent file count falls back to the old excerpt summary',async t=>{
@@ -557,8 +581,8 @@ test('a withheld assignment links only a verified line on the reviewed commit',a
   const state=fixture();
   const name='sample/part #2/'+'a'.repeat(130)+'.ts';
   const omissions=[
-    {path:name,reason:'withheld',line:23},
-    {path:'other.go',reason:'withheld',line:-1},
+    {path:name,reason:'withheld',line:23,cause:'assignment'},
+    {path:'other.go',reason:'withheld',line:-1,cause:'do not render'},
     {path:'image.png',reason:'binary',line:21},
     {path:'x/../old.js',reason:'withheld',line:18}
   ];
@@ -569,7 +593,10 @@ test('a withheld assignment links only a verified line on the reviewed commit',a
   const list=page.getByRole('list',{name:'Paths without verified coverage'});
   await navigate(page,'reviews/previous');
   await page.getByRole('button',{name:/1 of 5 paths verified.*View gaps/}).click();
-  await page.getByText(/possible credential.*Inspect the diff locally/).waitFor();
+  await page.getByText(/possible credential.*Inspect the diff locally.*could read the file/).waitFor();
+  await list.getByText(/field appeared to set a password or token.*AI skipped this file/).waitFor();
+  await list.getByText('Withheld by the privacy filter').waitFor();
+  assert.doesNotMatch(await list.innerText(),/do not render/);
   assert.equal(await list.getByRole('link').count(),1);
   assert.equal(await list.getByRole('link').getAttribute('href'),
     'https://github.com/Lyra/merchant/blob/'+run.head+'/sample/part%20%232/'+'a'.repeat(130)+'.ts#L23');
@@ -708,6 +735,9 @@ test('lookup reasons explain new excerpts without guessing about older or incons
     ['measured',data],['legacy',legacy],['bad',{...legacy,includedLookups:-1,unavailableLookups:4}],
     ['total',{...legacy,limitedLookups:4}],['text',{...legacy,includedLookups:'model-text'}],
     ['one',{searchable:1,searchPlans:1,lookups:1,includedLookups:1}],
+    ['later',{...legacy,searchPlans:1,lookups:7,matched:6,readerLookups:3,readerMatches:2,repeatedLookups:1}],
+    ['invented',{...legacy,readerLookups:2,readerMatches:2}],
+    ['tooMany',{...legacy,searchPlans:1,readerLookups:5,lookups:8}],
     ['complete',{...legacy,matched:4}],
     ['more',{...legacy,suggestedLocations:2,chosenLocations:3}],
     ['over',{...legacy,suggestedLocations:25}],
@@ -732,6 +762,14 @@ test('lookup reasons explain new excerpts without guessing about older or incons
   assert.deepEqual(await auditLayout(page),[]);
   await summary.press('Space');
   assert.equal(await list.isVisible(),false);
+  await navigate(page,'reviews/later');
+  await context.getByText('6 of 7 lookups added new excerpts').waitFor();
+  await context.getByText(/Reviewers asked for 3 follow-up lookups\. 2 added code for the next round/).waitFor();
+  assert.deepEqual(await auditLayout(page),[]);
+  for (const id of ['invented','tooMany']){
+    await navigate(page,'reviews/'+id);
+    assert.doesNotMatch(await context.textContent(),/lookups added|follow-up lookups/);
+  }
   await navigate(page,'reviews/none');
   await context.getByText(/suggested 1 location outside this PR.*None were requested/).waitFor();
   for (const id of ['legacy','bad','total','text','complete','more','over','odd']){
@@ -780,6 +818,27 @@ test('partial groups put the missed files and fixed reasons beside the decision'
   assert.match(await report.getByText('Passes with results').locator('..').innerText(),/2 \/ 2/);
   assert.match(await report.innerText(),/12 \/ 12/);
   assert.deepEqual(posts(calls),[]);
+});
+
+test('a failed final answer stays distinct from missing Git content',async t=>{
+  const state=fixture();
+  const coverage={parallel:true,paths:3,verified:1,planned:3,started:3,completed:1,rejected:2,
+    finalFailures:1,finalRetries:2,finalRecovered:1,ballots:{valid:12},omissions:[
+      {path:'src/cart.go',reason:'unverified',cause:'final',source:revision(31).head},
+      {path:'src/tax.go',reason:'unverified',cause:'panel',source:revision(31).head}]};
+  const run=previousReview(state,{status:'partial',gateConclusion:'neutral',coverage,findings:[]});
+  state.runs=[run];
+  const {page}=await session(t,{state,width:320});
+  await navigate(page,'reviews/previous');
+  const result=page.getByRole('region',{name:'Review outcome'});
+  await result.getByText('Reviewers returned answers, but the final check failed',{exact:true}).waitFor();
+  await result.getByText('Too few valid independent reviews to run the final check').waitFor();
+  const report=page.getByRole('region',{name:'Review coverage'});
+  await report.getByText('Retried 2 final checks. 1 returned a complete answer.').waitFor();
+  assert.match(await report.innerText(),/1 pass below requirements · 1 failed final check/);
+  assert.doesNotMatch(await page.locator('body').innerText(),/Git couldn’t return|fetch the missing code/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
 });
 
 test('gaps with missing labels or unknown diagnostics never invent a source link or a cause',async t=>{
@@ -933,19 +992,27 @@ test('a partially reviewed file links to the gap without implying it failed to l
   const coverage={paths:1,verified:0,excluded:1,redacted:1,reviewedInPart:1,started:1,planned:1,completed:1,
     parallel:true,omissions:[{path:'lib/sample.ts',reason:'redacted',line:21,detail:'do not render'}]};
   const run=previousReview(state,{status:'partial',gateConclusion:'neutral',coverage,findings:[]});
-  state.runs=[run,{...run,id:'early',coverage:{...coverage,reviewedInPart:0}}];
+  const scoped=(id,cause)=>({...run,id,coverage:{...coverage,omissions:[{...coverage.omissions[0],cause}]}});
+  state.runs=[run,{...run,id:'early',coverage:{...coverage,reviewedInPart:0}},scoped('tail','tail'),scoped('rows','rows')];
   const {page,calls}=await session(t,{state,width:320});
   await navigate(page,'reviews/previous');
   const outcome=page.getByRole('region',{name:'Review outcome'});
   await outcome.getByText(/Argus reviewed 1 file in part.*privacy filter/).waitFor();
   await outcome.getByRole('button',{name:/1 file reviewed in part.*View gaps/}).click();
   const list=page.getByRole('list',{name:'Paths without verified coverage'});
-  await list.getByText(/Possible credential hidden/).waitFor();
+  await list.getByText(/Possible credential hidden.*rest of the file locally/).waitFor();
   assert.equal(await list.getByRole('link').getAttribute('href'),
     'https://github.com/Lyra/merchant/blob/'+run.head+'/lib/sample.ts#L21');
   assert.doesNotMatch(await page.locator('body').innerText(),/do not render|couldn’t verify 1 file|1 file unverified/);
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
+  for (const [id,message] of [['tail',/hid this line and everything after it/],['rows',/still see other edits/]]) {
+    await navigate(page,'reviews/'+id);
+    await outcome.getByRole('button',{name:/1 file reviewed in part.*View gaps/}).click();
+    await list.getByText(message).waitFor();
+    assert.doesNotMatch(await list.innerText(),/do not render/);
+    assert.deepEqual(await auditLayout(page),[]);
+  }
   await navigate(page,'reviews/early');
   await outcome.getByRole('button',{name:/1 file unverified.*View gaps/}).waitFor();
   assert.doesNotMatch(await page.locator('body').innerText(),/reviewed 1 file in part/);
@@ -955,14 +1022,15 @@ test('a partially reviewed file links to the gap without implying it failed to l
 test('search includes on demand files and distinguishes oversized supporting code from review gaps',async t=>{
   const state=fixture();
   const coverage={paths:1,verified:1,parallel:true,started:1,completed:1,planned:1};
-  const sources={searchable:12503,onDemand:1859,source:3,limited:true,oversized:1,missingObjects:2};
+  const sources={searchable:12503,onDemand:1859,partlySearchable:2,source:3,limited:true,oversized:1,missingObjects:2};
   const run=previousReview(state,{coverage,findings:[],sources});
-  state.runs=[run,{...run,id:'untrusted',sources:{...sources,onDemand:25000,oversized:'hidden text',missingObjects:-1}}];
+  state.runs=[run,{...run,id:'untrusted',sources:{...sources,onDemand:25000,partlySearchable:13000,oversized:'hidden text',missingObjects:-1}}];
   const {page}=await session(t,{state,width:320});
   const context=page.getByRole('region',{name:'Supporting context'});
   await navigate(page,'reviews/previous');
   await context.getByText('12,503 searchable files').waitFor();
   assert.match(await context.innerText(),/1,859 files Argus can read on demand/);
+  assert.match(await context.innerText(),/hid potentially sensitive lines in 2 files outside the changes/);
   assert.match(await context.innerText(),/skipped 1 file over 8 MiB/);
   assert.match(await context.innerText(),/Git couldn’t supply 2 files for the search/);
   await page.getByRole('region',{name:'Review coverage'}).getByText('1 / 1').first().waitFor();
@@ -970,7 +1038,7 @@ test('search includes on demand files and distinguishes oversized supporting cod
   assert.deepEqual(await auditLayout(page),[]);
   await navigate(page,'reviews/untrusted');
   await context.getByText(/Some files exceeded search limits/).waitFor();
-  assert.doesNotMatch(await context.innerText(),/on demand|hidden text/);
+  assert.doesNotMatch(await context.innerText(),/on demand|hidden text|sensitive lines/);
 });
 
 test('a missing Git object can be retried and an oversized line explains the limit',async t=>{
@@ -992,5 +1060,28 @@ test('a missing Git object can be retried and an oversized line explains the lim
   assert.doesNotMatch(await outcome.innerText(),/fetch the missing code/);
   await page.evaluate(axe.source);
   assert.deepEqual(await auditLayout(page),[]);
+  assert.deepEqual(posts(calls),[]);
+});
+
+test('desktop metadata is explained without hiding other gaps or implying a Git failure',async t=>{
+  const state=fixture();
+  const coverage={paths:9,verified:2,started:1,completed:1,planned:1,binary:7,excluded:0,desktopFiles:7,
+    omissions:[{path:'assets/.DS_Store',reason:'binary',cause:'finder'},{path:'Thumbs.db',reason:'binary',cause:'thumbnails'}]};
+  const run=previousReview(state,{status:'partial',gateConclusion:'neutral',coverage,findings:[]});
+  state.runs=[run,{...run,id:'mixed',number:32,...revision(32),coverage:{...coverage,desktopFiles:6}}];
+  const {page,calls}=await session(t,{state,width:320});
+  const outcome=page.getByRole('region',{name:'Review outcome'});
+  await navigate(page,'reviews/previous');
+  await outcome.getByText(/skipped 7 binary files.*desktop metadata.*belong/).first().waitFor();
+  assert.doesNotMatch(await outcome.innerText(),/couldn’t verify|fetch the missing code/);
+  await outcome.getByRole('button',{name:/View gaps/}).click();
+  const list=page.getByRole('list',{name:'Paths without verified coverage'});
+  await list.getByText(/macOS folder settings/).waitFor();
+  await list.getByText(/Windows thumbnail cache/).waitFor();
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  await navigate(page,'reviews/mixed');
+  await outcome.getByText(/couldn’t verify 7 files/).waitFor();
+  assert.doesNotMatch(await outcome.innerText(),/desktop metadata/);
   assert.deepEqual(posts(calls),[]);
 });

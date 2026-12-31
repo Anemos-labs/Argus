@@ -27,6 +27,7 @@ type Library struct {
 	onDemand  int
 	oversized int
 	missing   int
+	masked    int
 	files     []*file
 	byPath    map[string]*file
 	limited   bool
@@ -43,14 +44,21 @@ func (l *Library) Contains(name string) bool { return l.byPath[name] != nil }
 func (l *Library) OnDemand() int  { return l.onDemand }
 func (l *Library) Oversized() int { return l.oversized }
 func (l *Library) Missing() int   { return l.missing }
+func (l *Library) Masked() int    { return l.masked }
 
 // OpenLibrary inspects the proposed revision. Priority controls memory
 // residency. Project exclusions and file screening control access.
 func OpenLibrary(ctx context.Context, dir, head string, priority []string, ignore func(string) bool) (*Library, error) {
-	return openLibrary(ctx, dir, head, priority, ignore, maxLibraryFiles, maxLibraryBytes)
+	return OpenReviewLibrary(ctx, dir, head, priority, ignore, nil)
 }
 
-func openLibrary(ctx context.Context, dir, head string, priority []string, ignore func(string) bool, cacheFiles, cacheBytes int) (*Library, error) {
+// OpenReviewLibrary can retain non-sensitive regions of unchanged source.
+// Callers without a complete edit inventory must omit unchanged.
+func OpenReviewLibrary(ctx context.Context, dir, head string, priority []string, ignore, unchanged func(string) bool) (*Library, error) {
+	return openLibrary(ctx, dir, head, priority, ignore, unchanged, maxLibraryFiles, maxLibraryBytes)
+}
+
+func openLibrary(ctx context.Context, dir, head string, priority []string, ignore, unchanged func(string) bool, cacheFiles, cacheBytes int) (*Library, error) {
 	head = strings.ToLower(head)
 	g, err := openRepository(ctx, dir, head)
 	if err != nil {
@@ -150,8 +158,16 @@ func openLibrary(ctx context.Context, dir, head string, priority []string, ignor
 				return nil, err
 			}
 			if !safeText(f.data) {
-				f.data = nil
-				continue
+				if unchanged == nil || !unchanged(f.name) || !CanMaskAssignments(f.name) {
+					f.data = nil
+					continue
+				}
+				f.data = maskedSupport(f.data)
+				if f.data == nil {
+					continue
+				}
+				f.masked = true
+				l.masked++
 			}
 			if cacheFiles > 0 && f.size <= cacheBytes {
 				cacheFiles--
@@ -170,7 +186,7 @@ func openLibrary(ctx context.Context, dir, head string, priority []string, ignor
 	}
 	for _, f := range aliases {
 		ref := bodies[f.id]
-		if l.byPath[ref.name] == nil {
+		if l.byPath[ref.name] == nil || ref.masked {
 			continue
 		}
 		if f.size != ref.size {

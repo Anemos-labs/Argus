@@ -37,6 +37,12 @@ func (s *Service) reportsAvailable() bool {
 	return s.cfg.Live && s.cfg.Review.FileOnly && s.app != nil && !s.closing
 }
 
+// Preview and delivery both bind the comparison to currently retained history.
+// The one-use authorization covers the resulting Markdown.
+func (s *Service) publicationOutcome(r *Run) review.Outcome {
+	return r.Outcome.WithLocationChanges(reportLocations(s.db.Runs, r, r.Outcome))
+}
+
 func (s *Service) savedReport(id, mode string) (reportPermit, reportPreview, bool) {
 	r := s.db.run(id)
 	if !s.reportsAvailable() || r == nil || r.Reason != "manual" || !r.Restricted || r.FinishedAt == nil ||
@@ -59,9 +65,10 @@ func (s *Service) savedReport(id, mode string) (reportPermit, reportPreview, boo
 			return reportPermit{}, reportPreview{}, false
 		}
 	}
+	outcome := s.publicationOutcome(r)
 	out := reportPreview{Head: r.Head, Base: r.Base, Repo: r.Repo, Number: r.Number, Mode: mode}
 	if mode == "threads" {
-		plan, err := review.GitHubThreadPlan(r.Repo, r.Number, r.Outcome)
+		plan, err := review.GitHubThreadPlan(r.Repo, r.Number, outcome)
 		if err != nil {
 			return reportPermit{}, reportPreview{}, false
 		}
@@ -69,7 +76,7 @@ func (s *Service) savedReport(id, mode string) (reportPermit, reportPreview, boo
 		out.Threads, out.ReviewBody = plan.Threads, plan.ReviewBody
 	} else {
 		var err error
-		out.Body, out.Shown, out.Withheld, err = review.GitHubReportBody(r.Repo, r.Number, r.Outcome, mode)
+		out.Body, out.Shown, out.Withheld, err = review.GitHubReportBody(r.Repo, r.Number, outcome, mode)
 		if err != nil {
 			return reportPermit{}, reportPreview{}, false
 		}
@@ -206,7 +213,7 @@ func (s *Service) postReport(w http.ResponseWriter, r *http.Request) {
 	current, _, ok := s.savedReport(a.runID, a.mode)
 	var outcome review.Outcome
 	if ok {
-		outcome = s.db.run(a.runID).Outcome
+		outcome = s.publicationOutcome(s.db.run(a.runID))
 	}
 	s.mu.Unlock()
 	if !ok || !a.matches(current) || r.Context().Err() != nil {

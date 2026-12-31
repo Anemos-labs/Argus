@@ -370,6 +370,10 @@ func (g *group) run(ctx context.Context, binary string, key []byte, src, parent 
 	return g.accept(stream, key, runErr)
 }
 
+// ErrBatchCutoff identifies a native group with exactly one truncated
+// response per slot, no usable answers and a verified terminal ledger.
+var ErrBatchCutoff = fmt.Errorf("all responses reached the output limit: %w", errNoBatchReplies)
+
 func (g *group) accept(stream *Stream, key []byte, runErr error) error {
 	var err error
 	g.stats, err = stream.summarize()
@@ -383,6 +387,11 @@ func (g *group) accept(stream *Stream, key []byte, runErr error) error {
 	if g.batch != nil {
 		expected -= g.batch.missing
 		if expected < 1 {
+			if n := g.config.Team; n > 0 && g.batch.native && g.batch.missing == n && len(g.batch.turns) == n &&
+				g.stats.ProviderTurns == n && g.stats.Cutoffs == n && g.stats.Workers == 0 &&
+				!g.stats.Plan && !g.stats.Error && g.stats.CostUSD >= 0 && g.stats.CostUSD <= g.config.Budget {
+				return ErrBatchCutoff
+			}
 			return errNoBatchReplies
 		}
 	}

@@ -1,6 +1,12 @@
 package console
 
-import "github.com/anemos-labs/argus/internal/review"
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/anemos-labs/argus/internal/review"
+)
 
 // Identify the immediately preceding review and copy its commit coordinates.
 // A partial or overlapping run breaks continuity. Never search past it for
@@ -50,4 +56,90 @@ func retainReviewUpdates(runs []Run) {
 		}
 		previous[key] = r
 	}
+}
+
+// Compare only the two revisions already verified by Git. A missing,
+// overlapping or ineligible run breaks continuity. Earlier titles, paths
+// and keys stay in the service. No prior verdict is used to review code.
+func reportLocations(runs []Run, r *Run, verified review.Outcome) *review.LocationChanges {
+	u := verified.SinceReview
+	c := verified.Coverage
+	if r == nil || u == nil || r.Head != verified.Head || u.From == verified.Head ||
+		c == nil || c.Paths <= 0 || c.Verified != c.Paths || c.Stop != "" || c.Binary != 0 || c.Excluded != 0 ||
+		verified.UnsavedFindings != 0 {
+		return nil
+	}
+	current := *r
+	current.Outcome = verified
+	if current.FinishedAt != nil {
+		if comparisonBlock(&current) != "" {
+			return nil
+		}
+	} else if (verified.Status != "completed" && verified.Status != "running") || summaryBlock(&current) != "" {
+		return nil
+	}
+	prev := previousRevision(runs, &current)
+	if prev == nil || prev.ID != u.RunID || prev.Head != u.From {
+		return nil
+	}
+	for i := range runs {
+		p := &runs[i]
+		if p.ID != prev.ID {
+			continue
+		}
+		if comparisonBlock(p) != "" || comparisonScope(&current, p) != "" || p.UnsavedFindings != 0 ||
+			p.Coverage == nil || p.Coverage.Fixtures != c.Fixtures {
+			return nil
+		}
+		if p.Restricted {
+			// A manually approved review can have a local-only result.
+			// It must not be revealed by a later public comparison.
+			g := p.GitHubReport
+			if g == nil || !publishedSummary(p, g.URL) || g.Failed || g.Withheld != 0 || g.Shown != len(p.Findings) ||
+				(g.Mode != "threads" && g.Mode != "findings" && g.Mode != "summary") {
+				return nil
+			}
+		}
+		return locationCounts(current.Findings, p.Findings)
+	}
+	return nil
+}
+
+func publishedSummary(p *Run, address string) bool {
+	part, ok := strings.CutPrefix(address, fmt.Sprintf("https://github.com/%s/pull/%d#issuecomment-", p.Repo, p.Number))
+	if !ok {
+		return false
+	}
+	id, err := strconv.ParseInt(part, 10, 64)
+	return err == nil && id > 0 && part == strconv.FormatInt(id, 10)
+}
+
+func locationCounts(current, previous []review.Summary) *review.LocationChanges {
+	a, b := indexFindings(current), indexFindings(previous)
+	var c review.LocationChanges
+	for i := range current {
+		switch state, _ := a.match(i, b); state {
+		case "new":
+			c.New++
+		case "same_anchor":
+			c.Same++
+		case "possible_move":
+			c.Moved++
+		default:
+			return nil
+		}
+	}
+	for i := range previous {
+		switch state, _ := b.match(i, a); state {
+		case "new":
+			c.PriorOnly++
+		case "same_anchor", "possible_move":
+		default:
+			return nil
+		}
+	}
+	if len(current)+len(previous) == 0 || c.PriorOnly+c.Same+c.Moved != len(previous) {
+		return nil
+	}
+	return &c
 }

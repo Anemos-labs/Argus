@@ -6,14 +6,20 @@ A contributor should be able to start from a PR notification, understand the lim
 
 Start with the result and the linked commit. **Reviewed changes** opens the
 diff Argus saw. Each finding has a severity and a link to the reviewed line.
+On private PRs, **Discuss** opens the matching inline thread when GitHub
+confirms the same explanation on the exact line and revision. If GitHub
+hasn’t returned the comment yet, use **Files changed** to find it.
+
 When the review has a gap, read the warning before relying on the result.
 For example, another fetch can help with a missing Git object. A retry
 won’t make an oversized line shorter.
 
 On an ordinary private review, **Where to test** can show a path like
 `checkout.test.ts` → `cart.ts` → `price.ts`. Start with the checkout test
-when changing the price calculation. The links open the edits in these
-files. Arrows represent static references. Argus doesn’t run the tests.
+when changing the price calculation. Each link opens the highest-priority
+confirmed finding on an edited line in that file. If there’s no such finding,
+Argus prefers a line reviewers compared with another file, then the first
+edit. Arrows represent static references. Argus doesn’t run the tests.
 Expand **View dependency diagram** to see how several changed files connect.
 An outside test can appear as an unnamed hint when the review received
 excerpts from the test and each intermediate file.
@@ -22,6 +28,23 @@ After another push, **Since the last review** compares the exact commits
 when Argus can verify a shared starting point and forward history.
 The link can disappear after a rebase. The new review still covers the
 full PR.
+
+**Finding locations** compares the last two reviews when Argus can
+match them reliably. For example, `1 new · 1 flagged again · 2 no longer
+flagged` means one current location matches a line in the previous review.
+The other current location wasn’t in that review. Two earlier locations
+have no match this time. Check the changes before assuming they were fixed.
+
+Argus matches the file, category and exact source text. A different line
+number with the same unique text is a **possible move**. A match says
+nothing about whether the underlying issue is the same. No discussion
+closes automatically because a location disappeared.
+
+The comparison can be absent when either review has gaps, unconfirmed
+concerns or ambiguous locations, or when the base or review settings
+changed. A restricted review also needs a published earlier report on
+this PR. Argus only adds counts and a link to compare the revisions.
+The AI reviewers get no earlier findings from this comparison.
 
 [Restricted reports](review-trust.md#github-reports-for-restricted-reviews)
 share counts and, when authorized, screened findings. Use **Discuss** to

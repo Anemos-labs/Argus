@@ -57,12 +57,12 @@ func TestFileLimitAcrossPrivateAndPublicReviews(t *testing.T) {
 			result, err := rn.parallelPasses(t.Context(), dir, base, &out, passes, c, &Report{Base: base, Commit: head, Phase: "done"},
 				map[string]int{path: len(passes)}, false, func(string) {}, launch)
 			if err != nil || !complete(result) || out.Coverage.Verified != 1 || out.Restricted != tc.manualOnly ||
-				len(calls) != len(passes)*2 || out.Workers != len(passes)*8 {
+				len(calls) != len(passes)*3 || out.Workers != len(passes)*8 {
 				t.Fatalf("unexpected coverage or roster: %v, %v", calls, err)
 			}
 			for i, n := range calls {
-				if i%2 == 0 && n != 8 || i%2 == 1 && n != 1 {
-					t.Fatal("expected eight independent readers then one verifier")
+				if n != []int{4, 4, 1}[i%3] {
+					t.Fatal("expected four pairs of independent readers then one verifier")
 				}
 			}
 		})

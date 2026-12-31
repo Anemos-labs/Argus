@@ -89,6 +89,7 @@ type Outcome struct {
 	// Raw discovery volume for paired offline trials. Never count a
 	// proposal as a finding or keep its text in project history.
 	proposals      int
+	locations      *LocationChanges       // counts for the current GitHub publication only
 	SinceReview    *ReviewUpdate          `json:"sinceReview,omitempty"`
 	LostTests      *codemap.LostTestLinks `json:"lostTests,omitempty"`
 	Sources        *ReviewSources         `json:"sources,omitempty"`
@@ -169,6 +170,9 @@ type Runner struct {
 	// Previous is a local hint from the same PR. Never copy credentials,
 	// comments, prior findings or earlier source into this comparison.
 	Previous *ReviewRevision `json:"-"`
+	// CompareLocations runs only after the final revision checks and never
+	// during review. No earlier finding goes to a reviewer.
+	CompareLocations func(Outcome) *LocationChanges `json:"-"`
 	// PriorReviews supplies only local anchors. GitHub must separately
 	// confirm the merge, exact revision and current state of the thread.
 	PriorReviews func(baseRef string, restricted bool) []PriorReview
@@ -631,6 +635,15 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 			finish("partial", "Some findings lacked evidence. Review this revision manually.")
 		} else {
 			finish("completed", "Review complete. Findings remain in Argus.")
+		}
+	}
+	if !partial && out.SummaryComplete && out.SinceReview != nil && rn.CompareLocations != nil {
+		comparison := rn.CompareLocations(out)
+		if out.Restricted {
+			out = out.WithLocationChanges(comparison)
+			defer func() { out.locations = nil }()
+		} else {
+			report.brief.locations = comparison
 		}
 	}
 	if out.Restricted {

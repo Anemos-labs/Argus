@@ -1,4 +1,10 @@
-# Synthetic pull requests
+# Test the reviewer
+
+[Replay 73 public PRs](../docs/reviewbench.md) to see which known defects
+Argus catches and which concerns developers raised. Use the pairs below
+to check how often Argus also flags the working version.
+
+## Synthetic pull requests
 
 The core suite has 24 original pull requests in Go, Python and JavaScript. Each of 12 pairs starts from a byte-identical base. One head preserves the required behavior and one introduces a regression. Both heads change the implementation. This lets us distinguish a reviewer that understands a change from one that objects to every refactor.
 

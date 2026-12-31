@@ -128,6 +128,13 @@ func githubReportLayout(b, footer *strings.Builder, repo string, number int, out
 	}
 	write("%s\n## Argus · %s\n\n", githubReportMarker, status)
 	write("[`%s`](https://github.com/%s/commit/%s) · [Reviewed changes](https://github.com/%s/compare/%s...%s)", out.Head[:8], repo, out.Head, repo, out.Base, out.Head)
+	var compared string
+	if u := out.SinceReview; out.Status == "completed" && out.SummaryComplete && out.Restricted && u.validFor(out.Head) {
+		compared = out.locations.markdown(n)
+		if compared != "" {
+			write(" · [Since the last review](https://github.com/%s/compare/%s..%s)", repo, u.From, out.Head)
+		}
+	}
 	if n > 0 {
 		var counts [5]int
 		for _, f := range out.Findings {
@@ -147,12 +154,13 @@ func githubReportLayout(b, footer *strings.Builder, repo string, number int, out
 		}
 	}
 	write("\n\n")
+	b.WriteString(compared)
 	var details, gaps strings.Builder
 	detail := func(format string, args ...any) { fmt.Fprintf(&details, format, args...) }
 	gap := func(format string, args ...any) { fmt.Fprintf(&gaps, format, args...) }
 	label := "Review details"
 	if c := out.Coverage; c != nil {
-		if c.Verified < 0 || c.Paths < c.Verified || c.Fixtures < 0 || c.Paths+c.Fixtures < c.Paths || c.Excluded < 0 || c.Binary < 0 ||
+		if c.Verified < 0 || c.Paths < c.Verified || c.Fixtures < 0 || c.Paths+c.Fixtures < c.Paths || c.Excluded < 0 || c.Binary < 0 || c.DesktopFiles < 0 || c.DesktopFiles > c.Binary ||
 			c.OverLimit < 0 || c.Unsupported < 0 || c.OverLimit > c.Excluded-c.Unsupported ||
 			c.Withheld < 0 || c.Redacted < 0 || c.Withheld > c.Excluded-c.Unsupported-c.OverLimit ||
 			c.Redacted > c.Excluded-c.Unsupported-c.OverLimit-c.Withheld || c.Redacted > c.Paths-c.Verified ||
@@ -166,7 +174,9 @@ func githubReportLayout(b, footer *strings.Builder, repo string, number int, out
 			scope = "in-scope"
 		}
 		coverage := fmt.Sprintf("%d of %d %s %s verified", c.Verified, c.Paths, scope, plural(c.Paths, "path", "paths"))
-		if missing := c.Paths - c.Verified; missing > 0 {
+		if c.desktopOnly() {
+			gap("**%s**.\n", coverage)
+		} else if missing := c.Paths - c.Verified; missing > 0 {
 			gap("**%s** · %d unverified %s.\n", coverage, missing, plural(missing, "path", "paths"))
 		} else {
 			label = coverage
@@ -181,6 +191,7 @@ func githubReportLayout(b, footer *strings.Builder, repo string, number int, out
 		// started pass as verified or include superseded passes in the total.
 		if c.Completed != 0 || c.PartialPasses != 0 || c.Parallel && (c.Ballots != nil || c.Rejected != 0 || c.Repacked != 0) {
 			if c.DeletionRetries < 0 || c.DeletionRetries > c.Repacked || c.Planned < c.Repacked || c.Completed < 0 || c.Rejected < 0 ||
+				c.FinalFailures < 0 || c.FinalFailures > c.Rejected ||
 				c.Completed > c.Planned-c.Repacked || c.Rejected > c.Planned-c.Repacked-c.Completed ||
 				c.PartialPasses < 0 || c.PartialPasses > c.Planned-c.Repacked-c.Completed-c.Rejected {
 				return errGitHubReport
@@ -193,15 +204,15 @@ func githubReportLayout(b, footer *strings.Builder, repo string, number int, out
 			if c.DeletionRetries > 0 {
 				detail(" · %d deletion %s", c.DeletionRetries, plural(c.DeletionRetries, "retry", "retries"))
 			}
-			if c.Rejected > 0 {
-				detail(" · %d below the verification threshold", c.Rejected)
+			if n := c.Rejected - c.FinalFailures; n > 0 {
+				detail(" · %d below the verification threshold", n)
 			}
 			detail("\n")
 		}
 		if c.ContextTrimmed > 0 {
 			detail("- Optional surrounding lines omitted for **%d** %s. Changed lines and anchors remain required.\n", c.ContextTrimmed, plural(c.ContextTrimmed, "path", "paths"))
 		}
-		if c.Binary > 0 {
+		if c.Binary > 0 && !c.desktopOnly() {
 			gap("Binary or non-UTF-8 files skipped · **%d**\n", c.Binary)
 		}
 		if why := c.inputNotice(); why != "" {
@@ -222,7 +233,11 @@ func githubReportLayout(b, footer *strings.Builder, repo string, number int, out
 		if gaps.Len() > 0 {
 			write("> %s\n", strings.ReplaceAll(strings.TrimSpace(gaps.String()), "\n", "\n> "))
 		}
-		write("> Check the remaining changes before merging.\n\n")
+		if c := out.Coverage; c != nil && c.desktopOnly() {
+			write("> Check whether these files belong in this PR.\n\n")
+		} else {
+			write("> Check the remaining changes before merging.\n\n")
+		}
 		if n == 0 && out.UnsavedFindings == 0 && out.Status == "partial" {
 			write("No confirmed findings in the verified changes.\n\n")
 		}
@@ -246,7 +261,7 @@ func githubReportLayout(b, footer *strings.Builder, repo string, number int, out
 		write("- Additional confirmed findings beyond the saved report limit · **%d**\n", out.UnsavedFindings)
 	}
 	if s := out.Sources; s != nil && s.Files != nil {
-		if extra := extraSources(*s.Files); extra != "" {
+		if extra := extraSources(*s.Files, s.Citations); extra != "" {
 			detail("\n%s", extra)
 		}
 	}

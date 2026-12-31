@@ -50,6 +50,7 @@ function overview(r,scan,gapSummary) {
   else if (c) info('Review input preview · '+(c.searchSkipped?'No excerpt search for this sample':amount(c.searchable,'searchable file'))+' · '+(c.passes?.length||0)+' of '+v.parallelPasses+
     ' parallel passes sampled.'+(c.limited || c.passes?.some(x=>x.limited)?' Some map, search or excerpt limits were reached.':''));
   if (c?.onDemand) info('Search includes '+amount(c.onDemand,'file')+' available on demand from Git.');
+  if (c?.partlySearchable) info('Argus hid potentially sensitive lines in '+amount(c.partlySearchable,'file')+' outside the changes.');
   if (c?.oversized) info('Related code search skipped '+amount(c.oversized,'file')+' over 8 MiB.');
   if (c?.missingObjects) info('Git could not supply '+amount(c.missingObjects,'file')+' for related code search.');
   if (p) info('Recent edits · '+amount(p.compared,'commit comparison')+' · '+p.broad+' broad changes skipped.'+
@@ -78,7 +79,7 @@ function checklist(data,rows,group,viewed) {
   for (const file of rows) {
     lines.push((viewed.has(file)?'[x] ':'[ ] ')+file.path);
     if (file.workspace) lines.push('    '+stageLabel(file.workspace));
-    for (const g of file.gaps) lines.push('    '+data.reasons[g.reason]);
+    for (const g of file.gaps) lines.push('    '+(g.line?'Line '+g.line+' · ':'')+data.reasons[g.path]);
     for (const item of file.requirements) lines.push('    Dependency or build change · '+item.name);
     for (const item of file.findings) lines.push('    '+findingState(item));
     if (file.lost) lines.push('    Lost test link · Check whether a test still covers this behavior.');

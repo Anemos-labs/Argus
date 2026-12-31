@@ -18,7 +18,8 @@ func (cfg Config) reportPath(p string) bool {
 // ReviewSources measures what Argus assembled. Only aggregate counts are
 // retained. An excerpt is neither proof of model attention nor coverage.
 type ReviewSources struct {
-	Files *ContextFiles `json:"files,omitempty"`
+	Citations *ContextCitations `json:"citations,omitempty"`
+	Files     *ContextFiles     `json:"files,omitempty"`
 
 	DiscussionEnabled     bool   `json:"discussionEnabled,omitempty"`
 	Decisions             int    `json:"decisions,omitempty"`
@@ -35,6 +36,7 @@ type ReviewSources struct {
 	Earlier               int    `json:"earlier,omitempty"`
 	EarlierLimited        bool   `json:"earlierLimited,omitempty"`
 	Searchable            int    `json:"searchable"`
+	PartlySearchable      int    `json:"partlySearchable,omitempty"`
 	OnDemand              int    `json:"onDemand,omitempty"`
 	Oversized             int    `json:"oversized,omitempty"`
 	MissingObjects        int    `json:"missingObjects,omitempty"`
@@ -54,6 +56,8 @@ type ReviewSources struct {
 	SearchIssue           string `json:"searchIssue,omitempty"`
 	SearchUnavailable     int    `json:"searchUnavailable,omitempty"`
 	Lookups               int    `json:"lookups,omitempty"`
+	ReaderLookups         int    `json:"readerLookups,omitempty"`
+	ReaderMatches         int    `json:"readerMatches,omitempty"`
 	SkippedLookups        int    `json:"skippedLookups,omitempty"`
 	Matched               int    `json:"matched,omitempty"`
 	IncludedLookups       int    `json:"includedLookups,omitempty"`
@@ -89,6 +93,7 @@ type reviewContext struct {
 	head      string
 	counts    ReviewSources
 	files     contextTally
+	cited     citations
 }
 
 func (r *reviewContext) scope(diff changes.Diff, passes []changes.Diff, links ...codemap.Link) {
@@ -179,8 +184,10 @@ func (r *reviewContext) open(ctx context.Context, src, head string, fixtures []s
 			}
 		}
 	}
-	lib, err := briefing.OpenLibrary(ctx, src, head, priority, func(name string) bool {
+	lib, err := briefing.OpenReviewLibrary(ctx, src, head, priority, func(name string) bool {
 		return r.excluded[name] || IsFixturePath(fixtures, name)
+	}, func(name string) bool {
+		return r.files.paths != nil && !r.files.paths[name].edited
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -190,6 +197,7 @@ func (r *reviewContext) open(ctx context.Context, src, head string, fixtures []s
 	}
 	r.library, r.head = lib, head
 	r.counts.Searchable = lib.Len()
+	r.counts.PartlySearchable = lib.Masked()
 	r.counts.OnDemand, r.counts.Oversized = lib.OnDemand(), lib.Oversized()
 	r.counts.MissingObjects = lib.Missing()
 	r.counts.Limited = lib.Limited()
@@ -248,6 +256,21 @@ func (r *reviewContext) focus(d changes.Diff, m *codemap.Report, limit int) (bri
 		paths = append(paths, f.Path)
 		for _, other := range r.related[f.Path] {
 			q.RelatedEdits = append(q.RelatedEdits, briefing.RelatedEdit{Assigned: f.Path, Other: other})
+		}
+	}
+	// The sampled map below can contain references from the old revision.
+	// For direct consumers use only the separate, exact HEAD index.
+	if r.files.paths != nil {
+		q.Consumers = make(map[string][]string)
+		for _, to := range paths {
+			if !r.library.Contains(to) || r.links.IsTest(r.head, to) {
+				continue
+			}
+			for _, from := range r.links.Consumers(r.head, to) {
+				if !r.files.paths[from].edited && r.library.Contains(from) {
+					q.Consumers[from] = append(q.Consumers[from], to)
+				}
+			}
 		}
 	}
 	q.TestRoutes = r.links.Routes(r.head, paths, r.library.Contains)
@@ -352,6 +375,7 @@ func (r *reviewContext) publish(out *Outcome) {
 		counts := r.counts
 		if r.library != nil {
 			counts.Files = r.files.snapshot()
+			counts.Citations = r.cited.snapshot(r.files)
 		}
 		out.Sources = &counts
 	}

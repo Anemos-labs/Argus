@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import runpy
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -73,6 +74,40 @@ class StudyTest(unittest.TestCase):
                                 ("two", "v1-repository", "repository"),
                                 ("two", "v1-diff", "diff")])
 
+    def test_resume_checks_both_builds_and_all_arms_first(self):
+        cases, _, runs = fixture()
+        cases["next"] = dict(cases["task"], head="f" * 40)
+        jobs = list(STUDY["schedule"](cases, "study", "paired"))
+        args = SimpleNamespace(live=True, binary=Path("review"), team=32, depth="deep", models="test")
+        first = dict(runs["task"], protocol="argus-replay/v2", claimsEnabled=True,
+                     timeoutNs=600_000_000_000, budgetUsd=5, status="failed",
+                     claims=[], confirmed=0, unconfirmed=0, context="diff",
+                     binarySha256="1"*64, workerSha256="2"*64)
+        def binary(path):
+            return ("1" if path == args.binary else "2")*64
+
+        pending = STUDY["pending"]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(pending.__globals__, fingerprint=binary):
+            root = Path(tmp)
+            for arm in ["study-diff", "study-repository"]:
+                (root / arm).mkdir()
+            STUDY["save"](root / "study-diff" / "task.json", first)
+            self.assertEqual(pending(args, root, cases, jobs), jobs[1:])
+            second = dict(first, context="repository")
+            path = root / "study-repository" / "task.json"
+            for field, value in (("binarySha256", "3"*64), ("workerSha256", "4"*64),
+                                 ("budgetUsd", 6), ("timeoutNs", 10), ("team", 16),
+                                 ("models", ["other"]), ("context", "diff"), ("base", "c"*40)):
+                path.write_text(json.dumps(dict(second, **{field: value})))
+                with self.assertRaises(ValueError, msg=field):
+                    pending(args, root, cases, jobs)
+            path.write_text(json.dumps(second))
+            self.assertEqual(pending(args, root, cases, jobs), jobs[2:])
+            path.unlink()
+            path.symlink_to(root / "study-diff" / "task.json")
+            with self.assertRaises(ValueError):
+                pending(args, root, cases, jobs)
+
     def test_duplicate_coverage_and_missing_trials(self):
         cases, refs, run = fixture()
         t = run["task"]
@@ -106,6 +141,207 @@ class StudyTest(unittest.TestCase):
             self.assertEqual(stats["found"], 0)
             self.assertEqual(stats["target"], 2)
             self.assertEqual(stats["inputTokens"], 100)
+
+    def test_build_and_budget_must_be_consistent_within_a_run(self):
+        cases, _, run = fixture()
+        first = dict(run["task"], protocol="argus-replay/v2", binarySha256="a" * 64,
+                     workerSha256="c" * 64, timeoutNs=12000000000, budgetUsd=1.5, claimsEnabled=True)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            cases["second"] = cases["task"]
+            STUDY["save"](root / "task.json", first)
+            path = root / "second.json"
+            STUDY["save"](path, first)
+            self.assertEqual(len(STUDY["trials"](root, cases)), 2)
+            for other in (dict(first, binarySha256="b" * 64), dict(first, timeoutNs=1),
+                          dict(first, workerSha256="d" * 64), dict(first, budgetUsd=2), run["task"]):
+                path.write_text(json.dumps(other))
+                with self.assertRaises(ValueError):
+                    STUDY["trials"](root, cases)
+        for invalid in (dict(first, binarySha256="bad"), dict(first, timeoutNs=True),
+                        dict(first, claimsEnabled=False), dict(first, budgetUsd=float("inf")),
+                        dict(first, timeoutNs=0), dict(first, protocol="argus-replay/v1")):
+            with self.assertRaises(ValueError):
+                STUDY["identity"](invalid)
+
+    def test_interactions_are_separate_from_coverage_and_issue_matches(self):
+        _, refs, run = fixture()
+        trial = run["task"]
+        trial.update(claims=[], confirmed=0, unconfirmed=0,
+                     sources={"files": {"source": 5, "tests": 1},
+                              "lookups": 3, "includedLookups": 2,
+                              "citations": {"edits": 3, "source": 2, "tests": 1}})
+        stats = STUDY["summarize"](run, refs, {}, True)
+        self.assertNotIn("sourceCited", stats)
+        trial["protocol"] = "argus-replay/v2"
+        stats = STUDY["summarize"](run, refs, {}, True)
+        self.assertEqual([stats[k] for k in ("found", "verified", "sourceSupplied", "sourceCited",
+                          "docsCited", "editsCitingContext", "prsWithCitations", "includedLookups")],
+                         [0, 0, 5, 2, 0, 3, 1, 2])
+
+
+class ContrastTest(unittest.TestCase):
+    def test_repeatability_tracks_references_not_rewording_or_duplicate_votes(self):
+        cases, refs, fixture_run = fixture()
+        trial = dict(fixture_run["task"], protocol="argus-replay/v2", binarySha256="0"*64,
+                     workerSha256="1"*64, timeoutNs=1234, budgetUsd=3.0, claimsEnabled=True)
+        issue = trial["claims"][0]
+        same = dict(issue, title="Another phrasing", confirmed=False)
+        additional = dict(issue, file="consumer.ts", title="Lost output")
+        matches = {STUDY["candidate"]("task", c)[0]: {k}
+                   for c, k in ((issue, "1"), (same, "1"), (additional, "3"))}
+        runs = {name: {"task": dict(trial, claims=cs, status=s)} for name, cs, s in (
+            ("a", [issue, issue, additional], "complete"), ("b", [same, additional], "complete"),
+            ("c", [additional], "partial"))}
+        repeat = STUDY["repeatability"]
+        result = repeat(cases, runs, refs, matches)
+        self.assertEqual(result["confirmed"]["targetsByRunCount"], [0, 1, 0, 1])
+        self.assertEqual(result["all"]["targetsByRunCount"], [0, 0, 1, 1])
+        self.assertEqual(result["all"]["foundPerRun"], {"a": 2, "b": 2, "c": 1})
+        self.assertEqual(result["alwaysComplete"], 0)
+        self.assertNotIn(issue["title"], json.dumps(result))
+        runs["c"]["task"].update(claims=[], status="failed")
+        self.assertEqual(repeat(cases, runs, refs, matches)["all"]["targetsByRunCount"], [0, 0, 2, 0])
+        for change in (dict(head="a"*40), dict(workerSha256="2"*64), dict(team=64),
+                       dict(binarySha256="3"*64), dict(protocol="argus-replay/v1")):
+            with self.assertRaises(ValueError):
+                repeat(cases, {**runs, "c": {"task": dict(trial, **change)}}, refs, matches)
+        with self.assertRaises(ValueError):
+            repeat(cases, {"a": runs["a"]}, refs, matches)
+
+    def test_tail_latency_and_reported_usage_include_failures(self):
+        cases, refs, runs = fixture()
+        trial = dict(runs["task"], claims=[], confirmed=0, unconfirmed=0,
+                     status="failed", costUsd=.002, reasoningTokens=8)
+        trials = {str(n): dict(trial, durationMs=n*100) for n in range(1, 11)}
+        labels = {k: refs["task"] for k in trials}
+        stats = STUDY["summarize"](trials, labels, {}, True)
+        self.assertEqual((stats["medianMs"], stats["p90Ms"]), (550, 900))
+        self.assertEqual(stats["reportedReasoningTokens"], 80)
+        self.assertEqual(stats["reportedCostUsd"], .02)
+        del trials["3"]["costUsd"]
+        self.assertNotIn("reportedCostUsd", STUDY["summarize"](trials, labels, {}, True))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for bad in (dict(costUsd=-1), dict(reasoningTokens=12), dict(reasoningTokens=True)):
+                (root / "task.json").write_text(json.dumps(dict(trial, **bad)))
+                with self.assertRaises(ValueError):
+                    STUDY["trials"](root, cases)
+
+    def test_paired_references_and_projects(self):
+        _, example, trial = fixture()
+        issue, other = trial["task"]["claims"]
+        issue2 = dict(issue, file="consumer.ts", title="Lost output")
+        cases = {k: {"nwo": name} for k, name in zip("abcd", ("org/X", "org/x", "org/Y", "org/Z"))}
+        refs = {k: example["task"] for k in cases}
+        before = {"a": [], "b": [], "c": [issue, issue], "d": [issue2]}
+        after = {"a": [issue, issue, other], "b": [issue], "c": [issue2], "d": []}
+        runs = {n: {k: {"claims": rows[k], "durationMs": ms}
+                    for k, ms in zip(cases, durations)}
+                for n, rows, durations in (("prior", before, (4, 7, 10, 40)),
+                                           ("next", after, (8, 7, 8, 50)))}
+        matches = {STUDY["candidate"](k, claim)[0]: {target} for k in cases
+                   for claim, target in ((issue, "1"), (other, "2"), (issue2, "3"))}
+        stats = STUDY["contrast"](cases, runs, refs, matches)
+        self.assertEqual(stats["baseline"], "prior")
+        pair = stats["comparisons"]["next"]
+        self.assertEqual(pair["medianPairedMs"], 2)
+        # c has a gain and a loss even though its total is unchanged.
+        self.assertEqual(pair["confirmed"], dict(gained=3, lost=2, both=0, more=2,
+                         tied=1, fewer=1, net=1, netWithoutOneProject=[-1, 2]))
+        self.assertEqual(pair["all"], pair["confirmed"])
+        human = STUDY["contrast"](cases, runs, refs, matches, split="swe")
+        self.assertEqual(human["unit"], "human comments")
+        self.assertEqual(human["comparisons"]["next"]["all"]["gained"], 4)
+        self.assertNotIn(issue["title"], json.dumps(stats))
+        del runs["next"]["a"]
+        with self.assertRaises(ValueError):
+            STUDY["contrast"](cases, runs, refs, matches)
+
+    def test_complete_pairs_required(self):
+        _, refs, run = fixture()
+        cases = {"task": {"nwo": "demo/one"}}
+        for trial in run.values():
+            trial["claims"] = []
+        with self.assertRaises(ValueError):
+            STUDY["contrast"](cases, {"a": run}, refs, {})
+        result = STUDY["contrast"](cases, {"a": run, "b": run}, refs, {})
+        self.assertNotIn("netWithoutOneProject", result["comparisons"]["b"]["all"])
+        self.assertFalse(result["comparisons"]["b"]["buildsRecorded"])
+        alt = {"task": dict(run["task"], context="diff", models=["alternative"])}
+        result = STUDY["contrast"](cases, {"a": run, "b": alt}, refs, {})
+        self.assertEqual(result["comparisons"]["b"]["differentSettings"], ["models", "context"])
+        self.assertNotIn("alternative", json.dumps(result))
+
+
+class VerifiedTest(unittest.TestCase):
+    def test_pinned_pr_inventory_includes_binary_changes(self):
+        adapter = STUDY["VERIFIED"]
+        cases = STUDY["load_cases"](None, "verified")
+        self.assertEqual(len(cases), 16)
+        self.assertEqual(len({t["nwo"] for t in cases.values()}), 8)
+        self.assertEqual(len({t["row"] for t in cases.values()}), 16)
+        for key, task in cases.items():
+            self.assertEqual(key, task["nwo"].replace("/", "_") + "__" + str(task["number"]))
+            for field in ("base", "head"):
+                self.assertRegex(task[field], "^[0-9a-f]{40}$")
+            for field in ("paths", "reference"):
+                self.assertRegex(task[field], "^[0-9a-f]{64}$")
+        task = dict(files=2, paths=adapter["digest"](["a.py", "b.png"]), added=1, removed=2)
+        data = b"-\t-\tb.png\0" b"1\t2\ta.py\0"
+        adapter["verify_delta"](task, data)
+        for wrong in (data + data, data.replace(b"b.png", b"a.py"),
+                      data.replace(b"a.py", b"c.py"), data.replace(b"2", b"3")):
+            with self.assertRaises(ValueError):
+                adapter["verify_delta"](task, wrong)
+
+    def test_missing_rows_cannot_replace_pinned_references(self):
+        adapter = STUDY["VERIFIED"]
+        label = dict(repo="sample/catalog", bug_origin_pr=5,
+                     bug_description="Total ignores discounts", correct_fix="Apply discount")
+        task = dict(row=0, nwo="sample/catalog", number=5, reference=adapter["digest"](label))
+        item = dict(row_idx=0, truncated_cells=[], row=label)
+        page = dict(partial=False, num_rows_total=174, rows=[item])
+        with tempfile.TemporaryDirectory() as d, patch("urllib.request.urlopen") as get:
+            resp = get.return_value.__enter__.return_value
+            resp.getheader.return_value = adapter["REVISION"]
+            for bad in (dict(page, partial=True), dict(page, rows=[]),
+                        dict(page, rows=[dict(item, truncated_cells=["correct_fix"])]),
+                        dict(page, rows=[dict(item, row=dict(label, correct_fix="Other"))])):
+                resp.read.return_value = json.dumps(bad).encode()
+                with self.assertRaises(ValueError):
+                    adapter["references"](Path(d), {"task": task}, download=True)
+            resp.getheader.return_value = "unrelated"
+            resp.read.return_value = json.dumps(page).encode()
+            with self.assertRaises(ValueError):
+                adapter["references"](Path(d), {"task": task}, download=True)
+            resp.getheader.return_value = adapter["REVISION"]
+            refs = adapter["references"](Path(d), {"task": task}, download=True)
+            get.reset_mock()
+            self.assertEqual(refs, adapter["references"](Path(d), {"task": task}))
+            get.assert_not_called()
+            with self.assertRaises(ValueError):
+                adapter["references"](Path(d), {"task": dict(task, number=6)})
+
+    def test_one_target_per_originating_pr_even_for_repeated_findings(self):
+        _, _, run = fixture()
+        refs = {"task": {"0": {"defect": "Broken discount", "laterFix": "Update consumer"}}}
+        rows = STUDY["blind"]({"test": run}, refs, split="verified")
+        self.assertEqual(len(rows), 2)
+        for row in rows.values():
+            self.assertEqual(row["compare"], refs["task"])
+            row["matches"] = ["0"]
+        matches = STUDY["decisions"](STUDY["blind"]({"test": run}, refs, split="verified"), rows)
+        for confirmed in (True, False):
+            stats = STUDY["summarize"](run, refs, matches, confirmed, split="verified")
+            self.assertEqual(stats["knownDefects"], 1)
+            self.assertEqual(stats["detectedDefects"], 1)
+            self.assertEqual(stats["reportsMatchingDefect"], 1 if confirmed else 2)
+            self.assertNotIn("foundBeyondDiff", stats)
+            self.assertNotIn("laterFix", json.dumps(stats))
+        run["task"].update(status="failed", claims=[], confirmed=0, unconfirmed=0)
+        missed = STUDY["summarize"](run, refs, {}, False, split="verified")
+        self.assertEqual((missed["knownDefects"], missed["detectedDefects"]), (1, 0))
 
 
 class HumanFeedbackTest(unittest.TestCase):
@@ -181,15 +417,15 @@ class HumanFeedbackTest(unittest.TestCase):
                 swe["comments"]("task", task, dict(meta, **change))
         _, _, run = fixture()
         refs = {"task": comments}
-        sheet = STUDY["blind"]({"arm1": run}, refs, human=True)
+        sheet = STUDY["blind"]({"arm1": run}, refs, split="swe")
         for term in ("private-name", "A reply", "confirmed", "votes", "arm1"):
             self.assertNotIn(term, json.dumps(sheet))
         for row in sheet.values():
             self.assertEqual(row["compare"], comments)
             row["matches"] = ["0"]
-        matches = STUDY["decisions"](STUDY["blind"]({"arm1": run}, refs, human=True), sheet)
+        matches = STUDY["decisions"](STUDY["blind"]({"arm1": run}, refs, split="swe"), sheet)
         for only in (True, False):
-            stats = STUDY["summarize"](run, refs, matches, only, human=True)
+            stats = STUDY["summarize"](run, refs, matches, only, split="swe")
             self.assertEqual(stats["humanComments"], 1)
             self.assertEqual(stats["matchedComments"], 1)
             self.assertEqual(stats["prsWithMatches"], 1)
@@ -197,7 +433,7 @@ class HumanFeedbackTest(unittest.TestCase):
             self.assertNotIn("matchesRejected", stats)
             self.assertNotIn("foundBeyondDiff", stats)
         run["task"].update(status="failed", claims=[], confirmed=0, unconfirmed=0)
-        misses = STUDY["summarize"](run, refs, {}, True, human=True)
+        misses = STUDY["summarize"](run, refs, {}, True, split="swe")
         self.assertEqual(misses["humanComments"], 1)
         self.assertEqual(misses["matchedComments"], 0)
 

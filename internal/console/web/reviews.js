@@ -36,13 +36,18 @@ const triggerNames = new Map([
   ['reopened','PR reopened'],['synchronize','PR updated'],['ready_for_review','PR ready for review']
 ]);
 
+const concernKinds = new Map([
+  ['policy','Written rule'],['correctness','Code behavior'],
+  ['reliability','Reliability'],['performance','Performance']
+]);
+
 // A missing response and an unrelated comment are not votes against a
 // concern. Only show the counters captured when reviewers were compared.
 function concernRow(item,check,location) {
   const {severity:level,confirms,evidence}=item;
   const {required,different=0,opposite=0,kind}=evidence || {};
   const counted=[2,3].includes(required) && [confirms,different,opposite].every(validCount) && confirms<required;
-  const category=kind==='policy'?'Written rule':kind==='correctness'?'Code behavior':'';
+  const category=concernKinds.get(kind);
   const agreement=counted ? fmt(confirms)+' of '+fmt(required)+' required confirmations' :
     fmt(confirms)+(confirms===1?' confirmation':' confirmations');
   if (!counted) return h('li','',location(item),h('span','',capitalize(level)+' · '+agreement));
@@ -251,6 +256,8 @@ function reviewProgressSummary(run) {
   const teams=run.teams||[];
   const sum=key=>teams.reduce((n,t)=>n+(t[key]||0),0);
   const b=c.ballots;
+  const finalFailures=Number.isSafeInteger(c.finalFailures) && c.finalFailures>0 && c.finalFailures<=c.rejected ? c.finalFailures : 0;
+  const below=(c.rejected??0)-finalFailures;
   const {effective,splits,deletionLabel}=replacementPasses(c);
   const kept=effective!==null && c.partialPasses>0;
   const metric=(label,value)=>h('div','',h('dt','',label),h('dd','',value));
@@ -270,13 +277,19 @@ function reviewProgressSummary(run) {
       teams.length>0 && metric(b?'Validated answers':'Parsed answers',fmt(b?.valid??sum('usable')))),
     h('progress',{'aria-label':'Verified paths',value:c.verified,max:c.paths||1}),
     kept && h('p','result-reasons','Kept verified results from '+fmt(c.partialPasses)+(c.partialPasses===1?' partial pass.':' partial passes.')),
+    Number.isSafeInteger(c.finalRetries) && c.finalRetries>0 && Number.isSafeInteger(c.finalRecovered??0) &&
+      (c.finalRecovered??0)>=0 && (c.finalRecovered??0)<=c.finalRetries &&
+      h('p','result-reasons','Retried '+fmt(c.finalRetries)+(c.finalRetries===1?' final check. ':' final checks. ')+
+        fmt(c.finalRecovered??0)+' returned a complete answer.'),
     trimmed && h('p','result-reasons',trimmed),
     privacy && h('p','result-reasons',privacy),
     c.fixtures>0 && h('p','result-reasons',fmt(c.paths+c.fixtures)+' changed paths · '+fmt(c.fixtures)+' fixture paths outside model scope'),
     (splits>0 || deletionLabel) && h('p','result-reasons',
       [splits>0 && fmt(splits)+(splits===1?' pass split':' passes split')+' for a second review',deletionLabel].filter(Boolean).join(' · ')),
     b && h('p','result-reasons',
-      [c.rejected && fmt(c.rejected)+(c.rejected===1?' pass':' passes')+' below requirements', b.missing && fmt(b.missing)+' missing answers',
+      [below>0 && fmt(below)+(below===1?' pass':' passes')+' below requirements',
+        finalFailures>0 && fmt(finalFailures)+(finalFailures===1?' failed final check':' failed final checks'),
+        b.missing && fmt(b.missing)+' missing answers',
         b.malformed && fmt(b.malformed)+' invalid formats',b.unanchored && fmt(b.unanchored)+' invalid line references',
         b.incomplete && fmt(b.incomplete)+' without assigned paths', c.binary && fmt(c.binary)+' binary paths',
         c.excluded && fmt(c.excluded)+(c.redacted?' outside full coverage':' excluded changes')].filter(Boolean).join(' · ')),

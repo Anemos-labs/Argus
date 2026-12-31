@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	argusOutputLimit = 2048
+	argusOutputLimit = 4096
 	argusBatchHeader = "ARGUS_BATCH_V1\n"
 	argusMaxTasks    = 256
 	argusMaxWire     = 8 << 20

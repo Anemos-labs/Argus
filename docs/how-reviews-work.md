@@ -17,7 +17,8 @@ Suppose a PR changes a rounding rule in `CalculatePrice`. The change may be one 
 | Can it find a test without an import? | Yes. Argus can follow [a test that starts a Node.js script](codemap.md#nodejs-script-launches). [Files often edited together](repository-scan.md#find-files-that-change-together) can help Argus find a browser test or caller. It checks the current revision before including an excerpt. |
 | How does the reviewer know which test matters? | Argus can show [the path from a test through its callers to the edit](briefing.md#how-argus-finds-tests) when those files are in the same review. It asks the reviewer to check what the test actually asserts. |
 | How does Argus know our conventions? | Looks for [project guidance](briefing.md#project-guidance) in the edited directory and its parents. Run [`argus check`](offline-report.md#preview-review-context) to preview likely paths and line ranges locally. |
-| Can a model ask for more? | Yes. On eligible parallel Heimdallm passes, one model can [look up names or exact lines](briefing.md#additional-lookups) up to four times. Argus suggests callers and tests beyond the first excerpts. |
+| Can a reviewer ask for more? | Yes. On eligible parallel Heimdallm passes, one model requests up to four [names or exact lines](briefing.md#additional-lookups) before review. In deep reviews with enough readers, the first group can request up to four more lookups for a second group. |
+| Why did a small PR finish quickly? | Several reviewers work at the same time. For a deep review of one small change, four can start together and another four can check their leads. The later readers see edited locations and any extra code Argus found. They reach their own conclusions before the final check. |
 | What about older code? | Earlier versions are off by default. To include them on future reviews, enable [Include earlier versions of changed files](briefing.md#earlier-versions) once for the project. This can send deleted code to your provider. |
 | How do I check what happened? | Open the context link in the result. [Supporting context](briefing.md#what-did-argus-include) counts the files that supplied extra lines. **Review coverage** shows which changes passed verification on parallel runs. A link on the dependency map alone tells you neither. |
 
@@ -28,6 +29,34 @@ Suppose a PR changes a rounding rule in `CalculatePrice`. The change may be one 
 **[Seen before](finding-history.md#see-earlier-matches)** shows ratings on matching code in this PR. **[File history](finding-history.md#see-earlier-findings-on-a-file)** includes other PRs on that path. Both stay local.
 
 Under **Edit context → [Resolved discussions](briefing.md#resolved-discussions)**, you can limit learning to the current PR or turn it off. By default, reviewers can also see relevant explanations from merged PRs that discussed the same line. If lines were added or removed above it, Argus can follow a unique, unchanged line in the same file. A previous explanation gives the reviewer a claim to check. It never dismisses a finding on its own. For a convention that should last across private PRs, [write a project note](memory.md).
+
+## Can a fast review still check interactions?
+
+On the file-only Heimdallm worker, reviewers work in parallel.
+One might start with the checkout
+handler, another with a pricing test. Each checks the whole assignment
+and predicts what specific inputs should produce. Argus checks
+[references to other files](briefing.md#does-a-citation-mean-the-behavior-works)
+against the evidence it sent. A reference can show that a reviewer
+connected two lines, even when no bug was found.
+
+For a new feature, reviewers look for a case that breaks a specific
+promise in the code, callers, docs or tests. For a regression they
+compare what happened before and after the edit. A missing test alone
+doesn’t establish a bug. [See what these checks catch and miss](reviewbench.md).
+
+## Did Argus read the file?
+
+Open **View gaps** on the review. Each gap has a reason.
+
+| What happened | What to do |
+| --- | --- |
+| Git couldn’t return a file | Retry once to fetch it again. |
+| A line was hidden or the file exceeded a limit | [Check the affected lines locally](evidence.md#why-part-of-a-file-can-be-missing). A retry on the same commit usually has the same gap. |
+| Too few reviewers returned usable answers | Check the file in the diff. A new review may reach agreement on coverage. |
+| The final check failed | Reviewers returned answers. Argus couldn’t verify the result. It can [retry a broken answer once](evidence.md#when-a-final-answer-fails). |
+
+Argus keeps findings it can verify on other files. A gap alone leaves the merge check neutral.
 
 ## Why eight reviewers on a project with 128 slots?
 
@@ -67,7 +96,7 @@ A [path rule](../internal/policy/README.md) can require a separate changed file,
 3. **Load context.** The [code map](codemap.md) reuses unchanged Go, Python, Java, [C#](codemap-dotnet.md), Rust and JS/TS records and reads changed objects for the PR overlay. Default-branch pushes refresh the trusted map even if individual PR reviews were skipped. Search the stored map for a path, follow callers and dependencies across several hops, and inspect the [context budget](map-budget.md). Static analysis can miss dynamic dependencies.
 4. **Check memory on eligible reviews.** Project notes are pinned to regular files on the default branch. Content, deletion, mode changes or expiry can make a note ineligible. A human can reconfirm or revoke it. Explicit organization policies have a separate lifetime and stay inside the installation and owner. See [memory](memory.md) for limitations. Unchanged bytes cannot establish that a statement still makes sense. Before posting, Argus rechecks the exact set of notes it used, the default branch name and the trusted revision.
 5. **Collect independent answers.** Argus uses [Sleipnir](https://github.com/Anemos-labs/Sleipnir) to coordinate reviewers. The default is eight workers plus a coordinator using Astra 6.3 at medium effort. At standard depth an Astra project can opt into eight independent sessions followed by a coordinator. A project can also opt into up to eight distinct Heimdallm models. On file-only reviews Argus dispatches Heimdallm workers directly across concurrent passes, then requests a separate check per model and eligible pass. Each model shares the worker count and budget. Review details show spending, usable responses, nominations and supporting models for each finding. The [harness guide](harness.md) describes the credential and cost boundaries.
-6. **Verify before publishing.** The service checks responder counts, structured answers, coverage and changed-line quotes. It requires two corroborating workers for survey and standard, three for deep. Corroboration uses line identity and shared terms, a heuristic. It checks the current head and base again. For ordinary reviews, an authenticated walkthrough is updated in place. New findings use GitHub COMMENT reviews, with a body fallback for rejected inline positions. [Compare revisions](finding-history.md) in the console to see which observations recur or need another look.
+6. **Verify before publishing.** Argus checks the answers, coverage and changed-line quotes. A finding needs two independent confirmations for survey and standard, three for deep. Parallel Heimdallm reviewers also [check that the same failure was reported](evidence.md) before counting agreement. Argus rechecks the current commits and updates the GitHub walkthrough. New findings appear on the affected lines or, when GitHub rejects an inline position, in the review body. [Compare revisions](finding-history.md) to see which observations recur.
 
 The reviewer looks for functional regressions and failures of explicit protections such as consent, project isolation, access rules and retention. No exploit generation, project execution or automatic repair is part of the review protocol. Sending a review to a provider may disclose source and relevant notes. Choose models and projects according to your data handling requirements.
 

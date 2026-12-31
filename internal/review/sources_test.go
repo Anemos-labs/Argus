@@ -13,6 +13,50 @@ import (
 	"github.com/anemos-labs/argus/internal/codemap"
 )
 
+func TestConsumerSelectionChecksBothFilesOnCurrentRevision(t *testing.T) {
+	t.Parallel()
+	const ref = "import { price } from './price';\n"
+	before := replaySnapshot{
+		"price.ts":    "export const price = 1;\n",
+		"cart.ts":     ref + "export const total = price;\n",
+		"old.ts":      ref + "show(price);\n",
+		"withheld.ts": ref + "const token =\n  5;\n",
+		"edited.ts":   ref + "show(price);\n",
+	}
+	after := maps.Clone(before)
+	after["price.ts"] = "export const price = 2;\n"
+	after["old.ts"] = "show(1);\n"
+	after["edited.ts"] += "check(price);\n"
+	dir, base, head := replayHistory(t, before, after)
+	var live reviewContext
+	m, err := codemap.Analyze(t.Context(), codemap.Request{Dir: dir, Base: base, Head: head,
+		Repo: "sample/shop", Installation: 1, RepositoryID: 7, CacheDir: t.TempDir(), CaptureReviewLinks: func(g codemap.ReviewLinks) { live.links = g }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live.scope(d, d.Pieces)
+	if err := live.open(t.Context(), dir, head, nil, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.Links = nil // simulate truncation of the displayed map
+	focus, _ := live.focus(d, &m, 1024)
+	if len(focus.Consumers) != 1 || strings.Join(focus.Consumers["cart.ts"], ",") != "price.ts" {
+		t.Fatal("wrong consumers", focus.Consumers)
+	}
+	live.library = nil
+	live.excluded["price.ts"] = true
+	if err := live.open(t.Context(), dir, head, nil, &m); err != nil {
+		t.Fatal(err)
+	}
+	if focus, _ := live.focus(d, &m, 1024); len(focus.Consumers) != 0 {
+		t.Fatal("referenced an excluded edit")
+	}
+}
+
 func TestSupportingSourceRespectsReviewScope(t *testing.T) {
 	t.Parallel()
 	baseFiles := replaySnapshot{
@@ -23,7 +67,8 @@ func TestSupportingSourceRespectsReviewScope(t *testing.T) {
 		"cases/one/head/input.js": "unavailable(CalculatePrice())\n",
 		"notadmitted.js":          "unavailable(CalculatePrice())\n",
 		"old.js":                  "unavailable(CalculatePrice())\n",
-		"blocked.js":              "unavailable(CalculatePrice())\n" + screenedDeclaration(t, "token", 5),
+		"blocked.js":              "unavailable(CalculatePrice())\nconst token =\n  5;\n",
+		"partial.js":              "showPrice(CalculatePrice())\n" + screenedDeclaration(t, "token", 5),
 	}
 	current := maps.Clone(baseFiles)
 	current["price.js"] = strings.Replace(current["price.js"], "5", "15", 1)
@@ -52,26 +97,26 @@ func TestSupportingSourceRespectsReviewScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{d.Context, "caller.js", "const total = CalculatePrice", "expect(CalculatePrice", "regional discount"} {
+		for _, want := range []string{d.Context, "caller.js", "const total = CalculatePrice", "expect(CalculatePrice", "regional discount", "showPrice(CalculatePrice())"} {
 			if !strings.Contains(text, want) {
 				t.Error("eligible context missing", want)
 			}
 		}
-		for _, exclude := range []string{"old.js", "notadmitted.js", "cases/one", "blocked.js", "unavailable"} {
+		for _, exclude := range []string{"old.js", "notadmitted.js", "cases/one", "blocked.js", "unavailable", "const token", `\u0000`} {
 			if strings.Contains(text, exclude) {
 				t.Error("optional source crossed boundary", exclude)
 			}
 		}
 		first := out.Sources
-		want := ContextFiles{Edited: 1, Source: 1, Tests: 1, Docs: 1}
+		want := ContextFiles{Edited: 1, Source: 2, Tests: 1, Docs: 1}
 		if first == nil || first.Files == nil || *first.Files != want ||
-			*first != (ReviewSources{Files: first.Files, Searchable: 4, Changed: 1, Source: 1, Tests: 1, Docs: 1}) {
+			*first != (ReviewSources{Files: first.Files, Searchable: 5, PartlySearchable: 1, Changed: 1, Source: 2, Tests: 1, Docs: 1}) {
 			t.Fatalf("unexpected counts %+v", first)
 		}
 		if data, err := json.Marshal(first); err != nil || strings.Contains(string(data), "caller") || strings.Contains(string(data), "CalculatePrice") {
 			t.Fatal("report retains source")
 		}
-		if _, err = cfg.buildEvidence(t.Context(), dir, base, head, d, &out); err != nil || first.Source != 1 || out.Sources.Source != 2 ||
+		if _, err = cfg.buildEvidence(t.Context(), dir, base, head, d, &out); err != nil || first.Source != 2 || out.Sources.Source != 4 ||
 			first.Files == out.Sources.Files || *first.Files != want || *out.Sources.Files != want {
 			t.Fatal("mutable progress snapshot")
 		}
@@ -135,6 +180,7 @@ func TestTrimmedPassUsesOtherFilesOnly(t *testing.T) {
 		"tests/cart.js": "expect(WidgetPrice()).toEqual(1);\n",
 		"docs/sale.md":  "WidgetPrice includes all applicable discounts.\n",
 		"other.js":      "const Indirect = WidgetPrice();\n" + screened,
+		"blocked.js":    "const DropEverything = WidgetPrice();\n" + screened + "const password =\n'example';\n",
 		"cases/cart.js": "const FixtureCopy = WidgetPrice();\n",
 	}
 	after := maps.Clone(before)
@@ -163,7 +209,7 @@ func TestTrimmedPassUsesOtherFilesOnly(t *testing.T) {
 				if err != nil || !strings.Contains(s, "+2|export function WidgetPrice()") || !passes[0].OmitExcerpts || !cfg.live.excluded["widget.js"] || cfg.live.earlier != nil {
 					t.Fatal("lost the exact edit or expanded access on retry", err)
 				}
-				for _, hidden := range []string{"NoSecondRead", "Indirect", "FixtureCopy", strings.TrimSpace(screened)} {
+				for _, hidden := range []string{"NoSecondRead", "DropEverything", "FixtureCopy", strings.TrimSpace(screened)} {
 					if strings.Contains(s, hidden) {
 						t.Fatal("removed source reappeared")
 					}
@@ -175,12 +221,13 @@ func TestTrimmedPassUsesOtherFilesOnly(t *testing.T) {
 					continue
 				}
 				lib := cfg.live.library
-				if lib == nil || lib.Contains("widget.js") || lib.Contains("other.js") || !strings.Contains(s, "subtotal") ||
+				if lib == nil || lib.Contains("widget.js") || lib.Contains("blocked.js") || !lib.Contains("other.js") ||
+					!strings.Contains(s, "Indirect") || !strings.Contains(s, "subtotal") ||
 					!strings.Contains(s, "expect(WidgetPrice") || !strings.Contains(s, "applicable discounts") || search.budget < 128 {
 					t.Fatal("incorrect independent source selection")
 				}
 				pack, counts, err := lib.Resolve(t.Context(), []briefing.Lookup{
-					{Path: "widget.js", Line: 3}, {Symbol: "NoSecondRead"}, {Path: "other.js", Line: 1}, {Path: "cases/cart.js", Line: 1},
+					{Path: "widget.js", Line: 3}, {Symbol: "NoSecondRead"}, {Path: "other.js", Line: 2}, {Path: "cases/cart.js", Line: 1},
 				}, briefing.LookupScope{Bytes: search.budget})
 				if err != nil || counts.Unavailable != 4 || pack.Context != "" {
 					t.Fatal("a direct lookup restored a screened or excluded file")
@@ -191,12 +238,12 @@ func TestTrimmedPassUsesOtherFilesOnly(t *testing.T) {
 	var local reviewContext
 	local.scope(d, passes)
 	sample := local.previewContext(t.Context(), dir, head, passes, codemap.ScanReport{Base: head})
-	if sample.Unavailable || sample.SearchSkipped || len(sample.Passes) != 1 || len(sample.Passes[0].Excerpts) == 0 {
+	if sample.Unavailable || sample.SearchSkipped || len(sample.Passes) != 1 || len(sample.Passes[0].Excerpts) == 0 || sample.PartlySearchable != 1 {
 		t.Fatal("expected a sample for a trimmed pass")
 	}
 	for _, item := range sample.Passes[0].Excerpts {
-		if item.Path == "widget.js" || item.Path == "other.js" {
-			t.Fatal("the preview offered a screened file")
+		if item.Path == "widget.js" || item.Path == "blocked.js" || item.Path == "other.js" && (item.Start != 1 || item.End != 1) {
+			t.Fatal("the preview offered a screened line")
 		}
 	}
 	pass := passes[0]

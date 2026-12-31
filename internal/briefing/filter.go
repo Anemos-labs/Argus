@@ -111,10 +111,12 @@ func projectSource(lower string) bool {
 		"openapi.yaml", "openapi.yml", "openapi.json", "swagger.yaml", "swagger.yml", "swagger.json":
 		return true
 	}
-	if strings.HasSuffix(lower, ".schema.json") {
+	if strings.HasSuffix(lower, ".schema.json") || apiSpec(lower) {
 		return true
 	}
 	switch path.Ext(lower) {
+	case ".phpt":
+		return true
 	case ".graphql", ".graphqls", ".gql", ".proto", ".prisma", ".thrift", ".avsc", ".capnp", ".fbs", ".wit", ".xsd",
 		".hxx", ".cxx", ".hh", ".inl", ".ipp", ".cu", ".cuh", ".cljc", ".cljs", ".fsharp", ".fsx",
 		".ml", ".mli", ".elm", ".erl", ".hrl", ".eex", ".heex", ".hx", ".nim", ".cr", ".v", ".vhd", ".sv",
@@ -128,13 +130,37 @@ func projectSource(lower string) bool {
 	return false
 }
 
+// Multi-document API descriptions often put each route in its own
+// YAML file. Keep generic JSON, lock files and unrelated YAML out.
+func apiSpec(lower string) bool {
+	ext := path.Ext(lower)
+	if ext != ".yaml" && ext != ".yml" && ext != ".json" {
+		return false
+	}
+	stem := strings.TrimSuffix(lower, ext)
+	if strings.HasSuffix(stem, ".openapi") || strings.HasSuffix(stem, ".swagger") {
+		return true
+	}
+	if ext == ".json" || strings.HasSuffix(stem, "-lock") || strings.HasSuffix(stem, ".lock") {
+		return false
+	}
+	for dir := range strings.SplitSeq(path.Dir(lower), "/") {
+		if dir == "openapi" || dir == "swagger" {
+			return true
+		}
+	}
+	return false
+}
+
+const fieldName = `(?:authorization|cookie|(?:api|private|access|secret)[ _-]?key|token|secret|passwd|password|passphrase|credential|client[_ -]?id)["']?`
+
 var (
-	assignment     = regexp.MustCompile(`(?i)(?:authorization|cookie|(?:api|private|access|secret)[ _-]?key|token|secret|passwd|password|passphrase|credential|client[_ -]?id)["']?\s*(?::=|:|=)\s*[^=\s]`)
+	assignment     = regexp.MustCompile(`(?i)` + fieldName + `\s*(?::=|:|=)\s*[^=\s]`)
 	credential     = regexp.MustCompile(`(?i)(?:-----BEGIN [^-\n]{0,80}(?:KEY|CERTIFICATE)|github_pat_|xox[baprs]-|sk_(?:live|test)_|gh[opusr]_[a-z0-9]{8,}|sk-[a-z0-9_-]{12,}|(?:bearer|basic)\s+[a-z0-9+/_.=-]{12,}|eyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]+|(?:akia|asia)[a-z0-9]{16})`)
 	privateAddress = regexp.MustCompile(`(?i)(?:[a-z0-9_.+-]+@[a-z0-9.-]+\.[a-z]{2,}|://[^/\s]{1,200}@|://(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)|/(?:home|users)/[^/\s]+/)`)
 )
 
-func privateText(b []byte) bool {
+func opaqueValue(b []byte) bool {
 	// Opaque alphanumeric runs can carry credentials even without a known
 	// provider prefix. Reject mixed letter/digit runs conservatively.
 	var n int
@@ -154,6 +180,13 @@ func privateText(b []byte) bool {
 		if n >= 32 && digit && letter {
 			return true
 		}
+	}
+	return false
+}
+
+func privateText(b []byte) bool {
+	if opaqueValue(b) {
+		return true
 	}
 	// Most source has punctuation but no credential terms. Cheap literal
 	// prechecks avoid a case-insensitive regex pass over every large file.
@@ -182,6 +215,10 @@ func SafeContextText(s string) bool { return safeText([]byte(s)) }
 // Check the entire bounded blob before clipping. A secret on a later line
 // excludes the whole file. This filter deliberately favors omissions.
 func safeText(b []byte) bool {
+	return printableText(b) && !privateText(b)
+}
+
+func printableText(b []byte) bool {
 	if len(bytes.TrimSpace(b)) == 0 || !utf8.Valid(b) {
 		return false
 	}
@@ -192,5 +229,5 @@ func safeText(b []byte) bool {
 		}
 		i += n
 	}
-	return !privateText(b)
+	return true
 }

@@ -551,6 +551,17 @@ func (s *Service) work(ctx context.Context, j webhook.Job) {
 	runner.Cfg.Activity = activity.observe
 	runner.PolicyCurrent = func() bool { return s.currentPolicy(p, j.ID) }
 	runner.Previous = previousRevision(s.db.Runs, s.db.run(j.ID))
+	if runner.Previous != nil {
+		runner.CompareLocations = func(out review.Outcome) *review.LocationChanges {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			r := s.db.run(j.ID)
+			if ctx.Err() != nil || s.activity[j.ID] != activity || r == nil || r.StartedAt != started || r.FinishedAt != nil {
+				return nil
+			}
+			return reportLocations(s.db.Runs, r, out)
+		}
+	}
 	if cfg.MergedDiscussions {
 		runner.PriorReviews = func(baseRef string, restricted bool) []review.PriorReview {
 			s.mu.Lock()

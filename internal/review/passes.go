@@ -35,6 +35,9 @@ type ReviewCoverage struct {
 	Repacked        int           `json:"repacked,omitempty"` // superseded passes, including deletion retries
 	DeletionRetries int           `json:"deletionRetries,omitempty"`
 	Rejected        int           `json:"rejected,omitempty"`
+	FinalFailures   int           `json:"finalFailures,omitempty"`  // rejected passes after reader quorum
+	FinalRetries    int           `json:"finalRetries,omitempty"`   // individual format retries
+	FinalRecovered  int           `json:"finalRecovered,omitempty"` // valid replacements, before coverage checks
 	Ballots         *ballotCounts `json:"ballots,omitempty"`
 	Parallel        bool          `json:"parallel,omitempty"`
 	Batch           int           `json:"batch,omitempty"`
@@ -42,6 +45,7 @@ type ReviewCoverage struct {
 	Paths           int           `json:"paths"`
 	Verified        int           `json:"verified"`
 	Binary          int           `json:"binary"`
+	DesktopFiles    int           `json:"desktopFiles,omitempty"` // subset of Binary, by filename only
 	Excluded        int           `json:"excluded"`
 	OverLimit       int           `json:"overLimit,omitempty"`
 	Missing         int           `json:"missing,omitempty"`
@@ -66,8 +70,27 @@ func (c *ReviewCoverage) omit(path, reason string) {
 	o := ReviewOmission{Path: path, Reason: reason}
 	if reason == "unverified" {
 		o.Cause = c.causes[path]
+	} else if reason == "binary" {
+		o.Cause = desktopFile(path)
 	}
 	c.Omissions = append(c.Omissions, o)
+}
+
+// These names help explain skipped binary files. A name can never
+// remove a change from the inventory or count as verified coverage.
+func desktopFile(name string) string {
+	switch filepath.Base(name) {
+	case ".DS_Store":
+		return "finder"
+	case "Thumbs.db", "ehthumbs.db":
+		return "thumbnails"
+	}
+	return ""
+}
+
+func (c ReviewCoverage) desktopOnly() bool {
+	return c.DesktopFiles > 0 && c.DesktopFiles == c.Binary && c.Verified >= 0 && c.Paths > c.Verified &&
+		c.Binary == c.Paths-c.Verified && c.Excluded == 0 && c.Stop == ""
 }
 
 // Record the reader's explicit reasons, independent of pass grouping or
@@ -79,7 +102,9 @@ func (c *ReviewCoverage) recordInputs(d changes.Diff) {
 	for _, f := range d.Files {
 		switch f.Omission {
 		case "binary":
-			// Already counted by the reader.
+			if desktopFile(f.Path) != "" {
+				c.DesktopFiles++
+			}
 		case "size", "lines", "diff":
 			c.OverLimit++
 			c.Excluded++
@@ -144,7 +169,8 @@ func (c *ReviewCoverage) finish(out *Outcome, remaining map[string]int, passes [
 	c.publish(out)
 }
 
-func (c *ReviewCoverage) excludePiece(piece changes.Diff, reason string, line int) {
+func (c *ReviewCoverage) excludePiece(piece changes.Diff, gap ReviewOmission) {
+	reason := gap.Reason
 	c.Excluded++
 	switch reason {
 	case "wide":
@@ -158,7 +184,8 @@ func (c *ReviewCoverage) excludePiece(piece changes.Diff, reason string, line in
 		before := len(c.Omissions)
 		c.omit(piece.Files[0].Path, reason)
 		if len(c.Omissions) > before && (reason == "withheld" || reason == "redacted") {
-			c.Omissions[before].Line = line
+			c.Omissions[before].Line = gap.Line
+			c.Omissions[before].Cause = gap.Cause
 		}
 	}
 }
@@ -233,6 +260,12 @@ func (c ReviewCoverage) result(r *Report, partial bool) *Report {
 // limits apply whether one file or the combined change used the budget.
 func (c ReviewCoverage) inputNotice() string {
 	var parts []string
+	if c.desktopOnly() {
+		return fmt.Sprintf("Argus skipped %d binary %s that look%s like desktop metadata.", c.Binary, plural(c.Binary, "file", "files"), plural(c.Binary, "s", ""))
+	}
+	if c.FinalFailures > 0 && c.FinalFailures <= c.Rejected {
+		parts = append(parts, fmt.Sprintf("Reviewers returned answers, but %d final %s could not be verified.", c.FinalFailures, plural(c.FinalFailures, "check", "checks")))
+	}
 	if c.Missing > 0 {
 		parts = append(parts, fmt.Sprintf("Git could not return the contents of %d %s.", c.Missing, plural(c.Missing, "file", "files")))
 	}
@@ -262,8 +295,8 @@ func (c ReviewCoverage) description() string {
 		msg = fmt.Sprintf("Verified %d of %d changed paths. %s.", c.Verified, c.Paths, c.retainedDescription())
 	} else if c.Completed > 0 || c.Parallel && c.Ballots != nil {
 		msg = fmt.Sprintf("Verified %d of %d changed paths. %d of %d passes verified.", c.Verified, c.Paths, c.Completed, c.Planned-c.Repacked)
-		if c.Rejected > 0 {
-			msg += fmt.Sprintf(" %d below the verification threshold.", c.Rejected)
+		if n := c.Rejected - c.FinalFailures; n > 0 {
+			msg += fmt.Sprintf(" %d below the verification threshold.", n)
 		}
 	}
 	if c.Fixtures > 0 {
@@ -273,7 +306,7 @@ func (c ReviewCoverage) description() string {
 	if c.Stop != "" {
 		msg += " " + c.Stop
 	}
-	if c.Binary > 0 {
+	if c.Binary > 0 && !c.desktopOnly() {
 		msg += fmt.Sprintf(" Skipped %d binary or non-UTF-8 %s.", c.Binary, plural(c.Binary, "file", "files"))
 	}
 	if why := c.inputNotice(); why != "" {
@@ -307,24 +340,24 @@ func passPriority(path string) int {
 // First try every changed line and anchor with and without surrounding
 // text. A final attempt can send visible edits as a partial review only.
 // Screen every section before admitting any, including context-only sections.
-func screenPieces(piece changes.Diff) ([]changes.Diff, string, int) {
+func screenPieces(piece changes.Diff) ([]changes.Diff, ReviewOmission) {
 	if len(piece.Files) != 1 || piece.Partial {
-		return nil, "incomplete", 0
+		return nil, ReviewOmission{Reason: "incomplete"}
 	}
 	parts := []changes.Diff{piece}
 	if piece.Truncated {
 		if len(piece.Segments) == 0 {
 			if piece.LineTooLong {
-				return nil, "wide", 0
+				return nil, ReviewOmission{Reason: "wide"}
 			}
-			return nil, "incomplete", 0
+			return nil, ReviewOmission{Reason: "incomplete"}
 		}
 		parts = piece.Segments
 	}
 	trim := false
 	for _, part := range parts {
 		if part.Partial || part.Truncated || part.Context == "" {
-			return nil, "incomplete", 0
+			return nil, ReviewOmission{Reason: "incomplete"}
 		}
 		if blocked, _ := screenChange(part); blocked {
 			trim = true
@@ -335,13 +368,15 @@ func screenPieces(piece changes.Diff) ([]changes.Diff, string, int) {
 		if trim {
 			part, _ = part.WithoutSurrounding()
 			if blocked, line := screenChange(part); blocked {
-				if visible, at, ok := redactAssignments(parts); ok {
-					if line > 0 {
-						at = line
+				if visible, gap := redactAssignments(parts); len(visible) > 0 {
+					// A hidden suffix always starts at the first hidden
+					// line, even if the blocking match was much later.
+					if gap.Cause == "rows" && line > 0 {
+						gap.Line = line
 					}
-					return visible, "", at
+					return visible, gap
 				}
-				return nil, "withheld", line
+				return nil, withheldChange(part, line)
 			}
 			part.OmitExcerpts = true
 		}
@@ -350,12 +385,12 @@ func screenPieces(piece changes.Diff) ([]changes.Diff, string, int) {
 		}
 	}
 	if len(admitted) == 0 {
-		return nil, "incomplete", 0
+		return nil, ReviewOmission{Reason: "incomplete"}
 	}
-	return admitted, "", 0
+	return admitted, ReviewOmission{}
 }
 
-// Long path lists alone can exhaust the 2,048 token completion budget.
+// Long path lists can crowd out predictions and verified findings.
 // Reserve space for findings by splitting the pass on encoded bytes. The
 // limit applies to a single reply, never to the number of changed files.
 const batchPathBytes = 1200
@@ -369,13 +404,12 @@ func planWithin(diff changes.Diff, pathBudget, passLimit int, links []codemap.Li
 	c.recordInputs(diff)
 	groups := [3][]changes.Diff{}
 	for _, piece := range diff.Pieces {
-		parts, reason, line := screenPieces(piece)
-		if reason != "" {
-			c.excludePiece(piece, reason, line)
-			continue
-		}
-		if len(parts[0].Files) == 1 && parts[0].Files[0].Redacted {
-			c.excludePiece(piece, "redacted", line)
+		parts, gap := screenPieces(piece)
+		if gap.Reason != "" {
+			c.excludePiece(piece, gap)
+			if len(parts) == 0 {
+				continue
+			}
 		} else if parts[0].OmitExcerpts {
 			c.ContextTrimmed++
 		}

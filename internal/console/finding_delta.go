@@ -114,16 +114,27 @@ func comparisonScope(current, prior *Run) string {
 }
 
 func comparisonBlock(r *Run) string {
+	if r.Status != "completed" || r.FinishedAt == nil {
+		return "incomplete"
+	}
+	if r.FinishedAt.IsZero() || r.FinishedAt.Before(r.CreatedAt) {
+		return "unavailable"
+	}
+	return summaryBlock(r)
+}
+
+// The live publisher calls this after checking both revisions and recording
+// the summaries. Its run isn't finished until publication succeeds.
+func summaryBlock(r *Run) string {
 	if r.ID == "" || len(r.ID) > 128 || r.ProjectID == "" || r.Number <= 0 || !github.ValidRepo(r.Repo) {
 		return "unavailable"
 	}
-	if r.Status != "completed" || r.FinishedAt == nil || !r.SummaryComplete ||
+	if !r.SummaryComplete ||
 		r.Findings == nil || len(r.Findings) > review.MaxFindingSummaries ||
 		r.Unresolved != 0 || r.UnresolvedHigh != 0 || r.Map != nil && r.Map.Partial {
 		return "incomplete"
 	}
-	if r.FinishedAt.IsZero() || r.FinishedAt.Before(r.CreatedAt) ||
-		!feedbackHead.MatchString(r.Head) || !feedbackHead.MatchString(r.Base) || len(r.Head) != len(r.Base) ||
+	if !feedbackHead.MatchString(r.Head) || !feedbackHead.MatchString(r.Base) || len(r.Head) != len(r.Base) ||
 		strings.Trim(r.Head, "0") == "" || strings.Trim(r.Base, "0") == "" || strings.TrimSpace(r.BaseRef) == "" ||
 		!validReviewProfile(r.Team, r.Depth, r.Models, r.Panel) {
 		return "unavailable"

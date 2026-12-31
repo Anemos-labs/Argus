@@ -35,7 +35,7 @@ func TestSearchAcrossCacheAndLargeBlobs(t *testing.T) {
 	})
 	head := d.commit(t)
 	open := func(limit int) *Library {
-		l, err := openLibrary(t.Context(), string(d), head, []string{"a.ts"}, func(name string) bool { return name == "hidden.ts" }, limit, maxLibraryBytes)
+		l, err := openLibrary(t.Context(), string(d), head, []string{"a.ts"}, func(name string) bool { return name == "hidden.ts" }, nil, limit, maxLibraryBytes)
 		if err != nil || l.Limited() || l.Len() != 7 || l.Contains("hidden.ts") || l.Contains("data.ts") || l.Contains("blocked-copy.ts") {
 			t.Fatal("wrong index", l, err)
 		}
@@ -108,7 +108,7 @@ func TestSearchAcrossCacheAndLargeBlobs(t *testing.T) {
 func TestOnDemandSourceIsOptionalButNeverReplacedByLocalFiles(t *testing.T) {
 	d := newCheckout(t, map[string]string{"a.go": "func ResolveAccount() {}\n"})
 	head := d.commit(t)
-	l, err := openLibrary(t.Context(), string(d), head, nil, nil, 0, 0)
+	l, err := openLibrary(t.Context(), string(d), head, nil, nil, nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,16 +175,22 @@ func TestRetainedLocationPreservesAbsoluteNumbersAndRows(t *testing.T) {
 func TestReviewLanguageAndManifestScope(t *testing.T) {
 	for _, name := range []string{"api/model.proto", "service/queries.graphql", "templates/view.jinja2", "routes.cshtml", "package.json", "go.mod",
 		"Cargo.toml", "pyproject.toml", "Makefile", "Dockerfile", "api/openapi.yaml", ".github/workflows/ci.yml", "config.schema.json", "schema.prisma", "scenario.feature",
-		"build.gradle", "module/build.gradle.kts"} {
+		"build.gradle", "module/build.gradle.kts", "library/args.phpt", "api/OpenAPI/users.yml",
+		"openapi/paths/list.yaml", "swagger/types/account.yml", "users.openapi.json", "v2.swagger.yaml"} {
 		if !SourceCandidate(name) || safePath(name) {
 			t.Errorf("expected live context only: %s", name)
 		}
 	}
 	for _, name := range []string{"fixtures/msg.proto", "logs/msg.proto", "data.json", "local.yml", "container.env", "package-lock.json", "settings.toml",
 		".github/workflows/.hidden.yml", ".github/workflows/../other.yml", ".github/workflows/credentials.yml", "local.csv", "generated/msg.proto", "vendor/mod/Makefile",
-		"build/build.gradle", "secrets/build.gradle.kts", ".cache/build.gradle.kts"} {
+		"build/build.gradle", "secrets/build.gradle.kts", ".cache/build.gradle.kts",
+		"not-openapi/users.yaml", "openapi/data.json", "openapi/pnpm-lock.yaml",
+		"openapi/package-lock.json", "openapi/secrets/local.yml", "fixtures/test.phpt"} {
 		if SourceCandidate(name) {
 			t.Errorf("unexpected candidate: %s", name)
 		}
+	}
+	if category("args.phpt", false) != "test" || languageGroup("args.phpt") != languageGroup("args.php") {
+		t.Fatal("missed a PHP test outside the tests directory")
 	}
 }

@@ -63,9 +63,10 @@ func exampleImpact(t *testing.T, restricted bool) *Report {
 func TestGitHubShowsConnectedEditsOnly(t *testing.T) {
 	t.Parallel()
 	r := exampleImpact(t, false)
+	r.brief.citations = &ContextCitations{Edits: 2, Source: 1}
 	body := Walkthrough("sample/shop", 2, r, "")
 	for _, want := range []string{"No confirmed findings", "### Where to test", "Test path", "checkout.test.ts:2", "cart.ts:2", "price.ts:1",
-		"/blob/" + r.Commit + "/price.ts#L1", "Argus didn’t run tests.", "```mermaid\nflowchart TD", "n1 --> n2", "n2 --> n3", "Excerpts from outside the diff"} {
+		"/blob/" + r.Commit + "/price.ts#L1", "Argus didn’t run tests.", "```mermaid\nflowchart TD", "n1 --> n2", "n2 --> n3", "Excerpts from outside the diff", "Reviewers cited 1 of 1 outside file in predictions about 2 edited lines."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q in %s", want, body)
 		}
@@ -96,6 +97,35 @@ func TestGitHubShowsConnectedEditsOnly(t *testing.T) {
 	}
 }
 
+func TestImpactLinksPreferEvidenceOverImport(t *testing.T) {
+	locations := map[string]Cite{}
+	var changes []Change
+	for _, file := range []string{"a.ts", "b.ts", "c.ts", "d.ts"} {
+		locations[file] = Cite{File: file, Line: 2}
+		changes = append(changes, Change{File: file, Lines: [][2]int{{2, 2}, {32, 41}}},
+			Change{File: file, Lines: [][2]int{{97, 98}}})
+	}
+	items := []Finding{
+		{Anchor: &Cite{File: "omitted.ts", Line: 2}},
+		{Anchor: &Cite{File: "b.ts", Line: 10}},
+		{Anchor: &Cite{File: "a.ts", Line: 98, Quote: "do not retain"}},
+		{Anchor: &Cite{File: "a.ts", Line: 32}},
+	}
+	var cited citations
+	for _, at := range []caseLocation{{"a.ts", 34}, {"b.ts", 41}, {"b.ts", 36}, {"c.ts", 8}, {"omitted.ts", 2}} {
+		cited.add(at, "support.ts")
+	}
+	priority := impactLines(locations, changes, items, cited)
+	if len(locations) != 4 || priority["a.ts"] <= priority["b.ts"] || priority["b.ts"] <= priority["c.ts"] || len(priority) != 2 {
+		t.Fatal("unexpected priorities", priority)
+	}
+	for file, line := range map[string]int{"a.ts": 98, "b.ts": 36, "c.ts": 2, "d.ts": 2} {
+		if locations[file] != (Cite{File: file, Line: line}) {
+			t.Errorf("unexpected target for %s", file)
+		}
+	}
+}
+
 func TestGitHubDiagramHasStrictLabels(t *testing.T) {
 	t.Parallel()
 	for _, label := range []string{"two.ts", "dir/one.ts", "<a>.ts", "x[y].ts", "Q```.ts", "x&y.ts", "a(1).ts", "z\ntwo.ts", strings.Repeat("X", 60)} {
@@ -111,13 +141,16 @@ func TestGitHubSinceLastReviewUsesPinnedCommits(t *testing.T) {
 	prev := strings.Repeat("b", 40)
 	r := sampleReport(t)
 	r.Commit = head
-	r.brief = reviewBrief{head: head, since: &ReviewUpdate{From: prev, Files: 4, Changed: 1, Dropped: 1, Paths: []string{"not-shared.ts"}}}
+	r.brief = reviewBrief{head: head, locations: &LocationChanges{Moved: 1, PriorOnly: 2}, since: &ReviewUpdate{From: prev, Files: 4, Changed: 1, Dropped: 1, Paths: []string{"not-shared.ts"}}}
 	body := Walkthrough("o/r", 1, r, "")
 	if !strings.Contains(body, "/compare/"+prev+".."+head+")") || strings.Contains(body, "not-shared") || !strings.Contains(body, "1 left the diff") {
 		t.Fatal("comparison missing or exposed filenames")
 	}
+	if !strings.Contains(body, "1 possible move") || !strings.Contains(body, "2 no longer flagged") {
+		t.Fatal("missing comparison counts")
+	}
 	r.brief.since.From = "not-a-sha"
-	if strings.Contains(Walkthrough("o/r", 1, r, ""), "Since the last") {
+	if v := Walkthrough("o/r", 1, r, ""); strings.Contains(v, "Since the last") || strings.Contains(v, "Finding locations") {
 		t.Fatal("invalid previous revision")
 	}
 }
@@ -125,7 +158,7 @@ func TestGitHubSinceLastReviewUsesPinnedCommits(t *testing.T) {
 func TestGitHubQuietSummaryAndNoRawEvidence(t *testing.T) {
 	out := savedReportExample()
 	out.Coverage = &ReviewCoverage{Paths: 1, Verified: 1, Planned: 1, Completed: 1}
-	out.Sources = &ReviewSources{Files: &ContextFiles{Source: 2, Tests: 1, Docs: 3}, DiscussionEnabled: true, Decisions: 3, SearchIssue: "example-private"}
+	out.Sources = &ReviewSources{Files: &ContextFiles{Source: 2, Tests: 1, Docs: 3}, Citations: &ContextCitations{Source: 2, Tests: 1, Edits: 1}, DiscussionEnabled: true, Decisions: 3, SearchIssue: "example-private"}
 	out.Unresolved = 0
 	out.PolicyFailures = nil
 	out.SupplyChain = nil
@@ -146,7 +179,7 @@ func TestGitHubQuietSummaryAndNoRawEvidence(t *testing.T) {
 			}
 			b = body
 		}
-		for _, want := range []string{"No confirmed findings", "1 of 1 changed path verified", "2 source files · 1 test file · 3 documents"} {
+		for _, want := range []string{"No confirmed findings", "1 of 1 changed path verified", "2 source files · 1 test file · 3 documents", "Reviewers cited 3 of 6 outside files in predictions about 1 edited line."} {
 			if !strings.Contains(b, want) {
 				t.Error("missing", want)
 			}
@@ -156,5 +189,20 @@ func TestGitHubQuietSummaryAndNoRawEvidence(t *testing.T) {
 				t.Error("unexpected", bad)
 			}
 		}
+	}
+}
+
+func TestLocationChangeSummaryLimits(t *testing.T) {
+	t.Parallel()
+	for _, c := range []LocationChanges{{New: 1, Same: 1}, {PriorOnly: -1, New: 1}, {Same: 1, PriorOnly: MaxFindingSummaries}, {New: -1, Same: 2}} {
+		if c.markdown(1) != "" {
+			t.Error("inconsistent comparison", c)
+		}
+	}
+	if v := (&LocationChanges{PriorOnly: 2}).markdown(0); !strings.Contains(v, "2 no longer flagged") || strings.Contains(v, "fixed") {
+		t.Error(v)
+	}
+	if (&LocationChanges{}).markdown(0) != "" {
+		t.Fatal("empty comparison")
 	}
 }
