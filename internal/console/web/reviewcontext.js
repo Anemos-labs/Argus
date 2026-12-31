@@ -27,6 +27,17 @@ function lookupReasons(s,missing) {
     h('strong','',fmt(n)),h('div','',h('b','',label),h('p','result-reasons',help))));
 }
 
+function locationSummary(s) {
+  const {suggestedLocations:shown,chosenLocations:chosen=0,includedLocations:used=0,
+    searchPlans:plans,lookups=0,matched=0,includedLookups:prior=0}=s;
+  if (![shown,chosen,used,prior].every(validCount) || !shown || shown>12*plans ||
+      chosen>Math.min(shown,lookups) || used>Math.min(chosen,matched+prior)) return null;
+  const places=fmt(shown)+(shown===1?' location':' locations');
+  const result=!chosen?'None were requested by file and line.':
+    'The AI requested '+fmt(chosen)+' by file and line. Argus included code for '+fmt(used)+'.';
+  return h('p','result-reasons','Argus suggested '+places+' outside this PR. '+result);
+}
+
 function searchSummary(s) {
   const {searchPlans:plans,searchUnavailable:failed=0,searchIssue:issue,lookups=0,matched=0,skippedLookups:skipped=0}=s;
   if (![plans,failed,lookups,matched,skipped].every(validCount) || !plans || failed>plans ||
@@ -39,12 +50,12 @@ function searchSummary(s) {
     failed>0 && ' No usable search response for '+fmt(failed)+(failed===1?' pass.':' passes.'),
     failed>0 && searchIssues.has(issue) && ' '+searchIssues.get(issue),
     skipped>0 && ' Argus skipped '+fmt(skipped)+(skipped===1?' unsupported request.':' unsupported requests.')];
-  if (!reasons.length) return h('p','result-reasons',result,lookups>0 && '.',notes);
+  if (!reasons.length) return [h('p','result-reasons',result,lookups>0 && '.',notes),locationSummary(s)];
   return [h('details','live-map lookup-summary',
     h('summary','',result),
     h('ul',{'aria-label':'Lookups without new excerpts'},reasons),
     h('p','result-reasons','Argus saves lookup counts without the requested names or source text.')),
-    (failed>0 || skipped>0) && h('p','result-reasons',notes)];
+    (failed>0 || skipped>0) && h('p','result-reasons',notes),locationSummary(s)];
 }
 
 export function discussionSummary(s) {

@@ -4,12 +4,13 @@ function indexPasses(report,files,groups,all) {
   const plan=report.review?.groups;
   if (!plan?.passes?.length) return [];
   const edits=report.changes.map(change=>files.get(change.path));
-  const samples=new Map(report.review.context?.passes?.map(p=>[p.number,p.excerpts]));
+  const samples=new Map(report.review.context?.passes?.map(p=>[p.number,p]));
   const passes=plan.passes.map((p,i)=>{
     const n=i+1;
     const rows=p.changes.map(index=>edits[index]);
-    const excerpts=samples.get(n);
+    const {excerpts,suggestions}=samples.get(n)||{};
     const group={id:'pass-'+n,label:'Pass '+n,rows,n,reason:p.noExcerpts,samples:excerpts?.length,
+      suggestions,
       outside:excerpts?.filter(e=>!files.get(e.path).changed) || []};
     for (const file of rows) (file.passes??=[]).push(group);
     if (plan.passes.length>1) groups.set(group.id,group);
@@ -38,11 +39,13 @@ function passOverview(parent,report,model,choose) {
   if (!passes.length) return;
   const grouped=passes.length>1 || passes[0].reason;
   const outside=model.groups.get('outside').rows.length;
-  if (!grouped && !outside) return;
+  const suggested=model.groups.get('suggested').rows.length;
+  if (!grouped && !outside && !suggested) return;
   const {across,limited,links}=report.review.groups;
   const extra=amount(outside,'file')+' outside your edits';
+  const more=suggested?amount(suggested,'file')+' to inspect next':'';
   const heading=element('summary','',element('strong','',grouped?'Review groups':'Context preview'),
-    element('span','',grouped?amount(passes.length,'pass','passes')+(across?' · '+amount(across,'link')+' across passes':''):extra));
+    element('span','',[grouped?amount(passes.length,'pass','passes')+(across?' · '+amount(across,'link')+' across passes':''):extra,more].filter(Boolean).join(' · ')));
   const body=element('div','pass-overview');
   parent.hidden=false;
   parent.append(heading,body);
@@ -63,6 +66,8 @@ function passOverview(parent,report,model,choose) {
     body.append(element('p','',(partial?'Only the first '+sample.passes.length+' of '+passes.length+' passes are shown. ':'')+
       'Each file counts once. The live review may pick different lines.'));
   }
+  if (suggested) body.append(element('div','pass-summary',
+    element('small','','Related locations outside the sample for each pass.'),button('Show more locations',()=>show('suggested'),'text')));
   if (!grouped) return;
   body.append(element('p','','A pass is a set of edits reviewers read together. Live settings, the code map and retries can change the groups.'));
   if (links.length || limited) {

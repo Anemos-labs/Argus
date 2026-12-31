@@ -109,6 +109,8 @@ summary {font-size:14px;color:var(--blue);font-weight:600;cursor:pointer;width:f
 .test-steps code::before {background:var(--blue)}
 .line-item {gap:6px 10px;flex-wrap:wrap}
 .line-item small {font-size:13px}
+.copy-location {display:flex;align-items:center;gap:0 8px;flex-wrap:wrap;max-width:100%}
+.copy-location code {user-select:all}
 .detail-help {margin-top:20px;font-size:13px}
 footer {display:flex;flex-wrap:wrap;justify-content:space-between;color:var(--muted);margin:20px 0 32px;gap:8px 20px;font-size:13px}
 @media(min-width:721px) and (min-height:630px) {

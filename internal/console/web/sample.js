@@ -48,8 +48,10 @@ export function sample() {
   function finishedStages(i) {
     const total=(7+i%12)*60000;
     const mapping=(20+i%5*15)*1000;
+    const search=i===9?12000:0;
     return stages([['access',1000],['github',2000],['checkout',12000],['map',mapping],['inventory',5000],
-      ['review',total-mapping-45000],['synthesis',19000],['verify',3000],['publish',2000],['finalize',1000]]);
+      ...(search?[['search',search]]:[]),['review',total-mapping-search-45000],
+      ['synthesis',19000],['verify',3000],['publish',2000],['finalize',1000]]);
   }
   const activeReview={
     models:[model],team:128,providerTurns:1,inputTokens:6340,outputTokens:31,
@@ -121,7 +123,8 @@ export function sample() {
       depth:p.depth, team:p.team, findings, posted:findings.length,
       map:number ? snapshot(head,changed) : map,
       sources:reviewed ? {searchable:8,changed:changed.length,source:3,tests:changed.length===1?1:0,together:changed.length===1?1:0,
-        files:{edited:changed.length,source:2,tests:changed.length===1?1:0,docs:0}} : undefined,
+        ...(i===9?{searchPlans:1,lookups:2,matched:1,includedLookups:1,suggestedLocations:3,chosenLocations:1,includedLocations:1}:{}),
+        files:{edited:changed.length,source:2,tests:changed.length===1?1:0,docs:0,lookupOnly:i===9?1:0}} : undefined,
       coverage:reviewed ? {paths:changed.length,verified:changed.length,planned:1,started:1,completed:1} : undefined,
       stageTimes:reviewed ? finishedStages(i) : undefined,
       teams:reviewed ? [{model:'Example model',focus:'Code behavior',requested:p.team,responded:p.team,

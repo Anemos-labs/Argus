@@ -158,11 +158,14 @@ An excerpt follows the first assigned line number, which may have moved across r
 
 ## Additional lookups
 
-All live PRs use the automatic selection above. On eligible parallel Heimdallm passes, one model sees the changes and the first excerpts. It can ask for up to four more locations before the reviewers start. Everyone on that pass shares the results.
+All live PRs use the automatic selection above. On eligible parallel Heimdallm passes, one model sees the changes and the first excerpts. It can make up to four requests before the reviewers start. Everyone on that pass shares the results.
 
-For example, if the change alters `applyDiscount`, one lookup can bring back its definition and the checkout code that calls it. Argus searches for the exact identifier. For similar matches it favors files linked to the edit, then familiar file types. It leaves room for callers when several names compete for space. A request can also specify an exact file and line.
+- **Ask for a name.** A search for `applyDiscount` can bring back both its definition and the checkout code that calls it. If the definition is already visible and Argus finds a linked call, it favors that code over an unrelated definition with the same name.
+- **Ask for a file and line.** Argus suggests up to 12 locations outside the PR, alternating between related code and tests when both are available. The model can pick one or ask for a different location. The list uses up to 1,536 bytes in the same request. It adds no model call.
 
-**Check the result.** In **Supporting context**, expand the excerpt count if present. The lookup total shows how many valid requests added excerpts. When some added none, expand the total to see why.
+In **Supporting context**, expand the excerpt count if present. Say Argus suggested 8 locations, the AI requested 2 and Argus included code for 1. Only exact file and line requests count here. A name search that finds the same line counts separately as a lookup. The same location can count again on a different pass.
+
+The lookup total shows how many valid requests added excerpts. When some added none, expand the total to see why.
 
 | Reason | What happened |
 | --- | --- |

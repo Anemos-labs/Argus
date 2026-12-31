@@ -47,8 +47,9 @@ func category(name string, test bool) string {
 
 type candidate struct {
 	location
-	score int
-	calls uint32 // one bit per matched name, up to maxSymbols
+	score  int
+	calls  uint32 // one bit per matched name, up to maxSymbols
+	linked bool
 }
 
 func (focus Focus) linkedCall(path string, term symbol) bool {
@@ -146,7 +147,7 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 		if assigned[f.name] || isGuide(f.name) {
 			continue
 		}
-		best, score, offset := 0, 0, 0
+		best, score, offset, anchor := 0, 0, 0, -1
 		var calls uint32
 		center, direct := 0, 0
 		for j, h := range hits[i] {
@@ -179,7 +180,7 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 				calls |= 1 << h.index
 			}
 			if strength > best {
-				best, offset = strength, h.offset
+				best, offset, anchor = strength, h.offset, h.index
 			}
 		}
 		neighbor := slices.Contains(focus.Neighbors, f.name)
@@ -204,11 +205,24 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 			// Use the call as the anchor even for another pass's edit.
 			// Reserve the extra priority for files outside the PR.
 			offset = center
-			if slices.Contains(focus.Changed, f.name) {
-				calls = 0
+		}
+		linked := calls > 0 || neighbor || match != nil || links.via[f.name] || lost
+		if linked && slices.Contains(focus.Changed, f.name) {
+			calls, linked = 0, false
+		}
+		if linked && calls == 0 && anchor >= 0 && k != "docs" && !codeLine(f.data, offset) {
+			if pos := terms[anchor].nextCode(f.data, offset); pos >= 0 {
+				offset = pos
+			} else {
+				strongest := 0
+				for _, h := range hits[i] {
+					if h.strength > strongest && codeLine(f.data, h.offset) {
+						strongest, offset = h.strength, h.offset
+					}
+				}
 			}
 		}
-		group[k] = append(group[k], candidate{location: location{f: f, offset: offset, kind: k}, score: score, calls: calls})
+		group[k] = append(group[k], candidate{location: location{f: f, offset: offset, kind: k}, score: score, calls: calls, linked: linked})
 	}
 	for _, k := range []string{"source", "test", "docs"} {
 		slices.SortFunc(group[k], compareCandidates)
@@ -220,19 +234,21 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 
 // Related alternates between edits, callers or dependencies, tests, local
 // guidance and docs. Many changes or callers cannot crowd out every test.
-func (l *Library) Related(ctx context.Context, focus Focus, budget int) (Selection, error) {
+func (l *Library) Related(ctx context.Context, focus Focus, budget int) (RelatedSelection, error) {
 	if err := ctx.Err(); err != nil {
-		return Selection{}, err
+		return RelatedSelection{}, err
 	}
 	b := selectionBuilder{limit: min(MaxBytes, budget)}
 	if budget <= 0 || focus.Patch.OmitExcerpts || focus.Patch.Truncated || focus.Patch.Partial || len(focus.Patch.Files) == 0 {
-		return Selection{}, nil
+		return RelatedSelection{}, nil
 	}
 	groups, err := l.related(ctx, focus)
 	if err != nil {
-		return Selection{}, err
+		return RelatedSelection{}, err
 	}
+	result := RelatedSelection{source: groups["source"], tests: groups["test"]}
 	share := min(2800, max(768, b.limit/6))
+fill:
 	for more := true; more; {
 		more = false
 		for _, k := range []string{"changed", "source", "test", "guidance", "docs"} {
@@ -242,7 +258,7 @@ func (l *Library) Related(ctx context.Context, focus Focus, budget int) (Selecti
 			}
 			if b.limit-b.body.Len() < 128 || len(b.spans) >= maxOutputFiles {
 				b.limited = true
-				return b.selection(), nil
+				break fill
 			}
 			// Leave space for another caller or test when a chain is
 			// competing with other files. Keep more lines around multiple
@@ -265,5 +281,6 @@ func (l *Library) Related(ctx context.Context, focus Focus, budget int) (Selecti
 			more = more || len(list) > 1
 		}
 	}
-	return b.selection(), ctx.Err()
+	result.Selection = b.selection()
+	return result, ctx.Err()
 }

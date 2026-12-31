@@ -22,10 +22,11 @@ type ContextPreview struct {
 }
 
 type ContextPass struct {
-	Number   int              `json:"number"`
-	Files    int              `json:"files"`
-	Excerpts []ContextExcerpt `json:"excerpts"`
-	Limited  bool             `json:"limited,omitempty"`
+	Number      int                   `json:"number"`
+	Files       int                   `json:"files"`
+	Excerpts    []ContextExcerpt      `json:"excerpts"`
+	Suggestions []briefing.Suggestion `json:"suggestions,omitempty"`
+	Limited     bool                  `json:"limited,omitempty"`
 }
 
 // ContextExcerpt gives one reason this file qualified for the local
@@ -149,6 +150,9 @@ func (r *reviewContext) previewContext(ctx context.Context, dir, head string, pa
 		for _, span := range selected.Spans {
 			pass.Excerpts = append(pass.Excerpts, previewExcerpt(span, focus))
 		}
+		// The local preview spends the entire allowance on automatic
+		// excerpts. Offer other places to inspect separately from those.
+		pass.Suggestions = selected.Suggestions(selected.Spans, briefing.MaxBytes)
 		r.files.add(selected.Spans, 0)
 		pass.Limited = selected.Limited
 		out.Passes = append(out.Passes, pass)

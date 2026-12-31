@@ -12,6 +12,7 @@ import (
 
 	"github.com/anemos-labs/argus/internal/briefing"
 	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/harness"
 )
 
@@ -242,6 +243,7 @@ func TestSharedLookupFanoutAndPolicy(t *testing.T) {
 		for i := range work {
 			work[i].search.budget = 1024
 			work[i].evidence = fmt.Sprintf("assignment %d", i)
+			work[i].search.suggestions = []briefing.Suggestion{{Kind: "source", Path: fmt.Sprintf("ref%d.go", i), Line: 1}}
 		}
 		work[2].diff.OmitExcerpts = true
 		run := func(_ context.Context, h harness.Config, _, _, _, _, model string, tasks []string) ([]string, harness.Stats, error) {
@@ -257,7 +259,9 @@ func TestSharedLookupFanoutAndPolicy(t *testing.T) {
 				return nil, harness.Stats{}, errors.New("test failed")
 			}
 			for i, id := range ids {
-				if !strings.Contains(tasks[i], fmt.Sprintf("assignment %d", id)) {
+				if !strings.Contains(tasks[i], fmt.Sprintf("assignment %d", id)) ||
+					strings.Count(tasks[i], `"path":"ref`) != 1 ||
+					!strings.Contains(tasks[i], fmt.Sprintf("ref%d.go", id)) {
 					t.Error("unexpected assignment")
 				}
 				responses[i] = fmt.Sprintf(`{"lookups":[{"path":"ref%d.go","line":1}]}`, id)
@@ -266,13 +270,122 @@ func TestSharedLookupFanoutAndPolicy(t *testing.T) {
 		}
 		err := rn.prepareLookups(t.Context(), workerInput{}, work, 45, out, func(string) {}, run)
 		if stop != (err != nil) || checks != 2 || out.CostUSD != .25 || out.Workers != 0 || len(out.Teams) != 2 || out.Sources == nil ||
-			out.Sources.SearchPlans != 5 || out.Sources.Matched != 5 {
+			out.Sources.SearchPlans != 5 || out.Sources.Matched != 5 ||
+			out.Sources.SuggestedLocations != 5 || out.Sources.ChosenLocations != 5 || out.Sources.IncludedLocations != 5 {
 			t.Fatalf("bad policy or cost accounting %v", err)
 		}
 		for i, w := range work {
 			if strings.Contains(w.evidence, fmt.Sprintf("value = %d", i)) != (i != 2) || strings.Count(w.evidence, "value = ") > 1 {
 				t.Error("crossed pass boundary")
 			}
+		}
+	}
+}
+
+func TestLocationGuideOnlyCountsCompleteRequestsThatFit(t *testing.T) {
+	t.Parallel()
+	const start = "cart/é&\"x/"
+	job := batchPass{}
+	for i := range briefing.MaxSuggestions {
+		job.search.suggestions = append(job.search.suggestions, briefing.Suggestion{
+			Kind: "test", Path: fmt.Sprintf("%s%shandler%d_test.go", start, strings.Repeat("dir/", 30), i), Line: i + 1,
+		})
+	}
+	job.search.suggestions = append(job.search.suggestions[:len(job.search.suggestions)-1],
+		briefing.Suggestion{Kind: "caller", Path: "b.go", Line: 2})
+	for _, limit := range []int{0, 64, 260, 1024, 1536, 4096} {
+		job.search.budget = limit
+		guide, choices := job.locationGuide()
+		if len(guide) > min(limit, 1536) || (len(choices) == 0) != (guide == "") {
+			t.Fatal("exceeded allowance or included an empty list", limit)
+		}
+		if limit < 100 {
+			continue
+		}
+		rows := strings.Split(strings.TrimSpace(guide), "\n")[1:]
+		if len(choices) == 0 || len(choices) >= briefing.MaxSuggestions || len(rows) != len(choices) {
+			t.Fatal("counted locations outside the prompt", limit)
+		}
+		if limit == 260 && choices[0].Path != "b.go" {
+			t.Fatal("a long path hid the later short choice")
+		}
+		for i, row := range rows {
+			_, request, _ := strings.Cut(row, " ")
+			parsed, skipped, issue := parseSearch(`{"lookups":[` + request + `]}`)
+			if len(parsed) != 1 || skipped != 0 || issue != "" || parsed[0] != choices[i] {
+				t.Fatal("offered an unusable request", limit, i)
+			}
+		}
+	}
+	job.evidence = strings.Repeat("x", maxEvidenceSource-len(extraHeader)-1)
+	if guide, choices := job.locationGuide(); guide != "" || len(choices) > 0 {
+		t.Fatal("ignored remaining prompt space")
+	}
+}
+
+func TestSharedSearchOffersCoordinatesWithoutLeakingSource(t *testing.T) {
+	t.Parallel()
+	before := replaySnapshot{"price.go": "func CalculatePrice() int { return 4 }\n"}
+	after := replaySnapshot{"price.go": "func CalculatePrice() int { return 5 }\n"}
+	m := &codemap.Report{}
+	for i := range 32 {
+		name := fmt.Sprintf("cart/handler%02d.go", i)
+		if i%2 == 1 {
+			name = fmt.Sprintf("cart/handler%02d_test.go", i)
+		}
+		body := strings.Repeat("// other lines above the call\n", 85) + fmt.Sprintf("var consumer%02d = CalculatePrice()\n", i) + strings.Repeat("// other lines below the call\n", 85)
+		before[name], after[name] = body, body
+		m.Links = append(m.Links, codemap.Link{From: name, To: "price.go", Kind: "uses"})
+	}
+	dir, base, head := replayHistory(t, before, after)
+	m.Head, m.Base = head, base
+	diff, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passes, _ := planPasses(diff, batchPathBytes)
+	for _, restricted := range []bool{true, false} {
+		out := &Outcome{Head: head, Base: base, Map: m, Restricted: restricted}
+		cfg := Config{Team: 8, Models: []string{"heimdallm/example/a"}, FileOnly: true, Restricted: restricted, Depth: "deep", Budget: 4}
+		rn := Runner{Cfg: cfg.forReview(out)}
+		rn.Cfg.live.scope(diff, passes)
+		work := []batchPass{{diff: passes[0]}}
+		job := &work[0]
+		job.evidence, err = rn.Cfg.prepareEvidence(t.Context(), dir, base, head, job.diff, out, &job.search)
+		if err != nil {
+			t.Fatal(err)
+		}
+		initial := job.evidence
+		guide, choices := job.locationGuide()
+		if len(choices) != briefing.MaxSuggestions || len(guide) > 1536 || strings.Contains(guide, "CalculatePrice") {
+			t.Fatal("missing exact choices or excess source", len(choices))
+		}
+		pick := choices[len(choices)-1]
+		body := strings.TrimSpace(strings.Split(after[pick.Path], "\n")[85])
+		if pick.Line != 86 || strings.Contains(initial, body) {
+			t.Fatal("expected an unseen caller")
+		}
+		launch := func(_ context.Context, h harness.Config, _, _, _, _, _ string, tasks []string) ([]string, harness.Stats, error) {
+			if len(tasks) != 1 || !strings.Contains(tasks[0], guide) || strings.Contains(tasks[0], body) || !h.EvidenceOnly || len(tasks[0]) > maxEvidencePrompt {
+				return nil, harness.Stats{}, errors.New("search got source instead of locations")
+			}
+			match, _ := json.Marshal(pick)
+			if !strings.Contains(guide, string(match)) {
+				return nil, harness.Stats{}, errors.New("unusable location")
+			}
+			return []string{fmt.Sprintf(`{"lookups":[%s,%s]}`, match, match)}, harness.Stats{Workers: 1, CostUSD: .01}, nil
+		}
+		if err := rn.prepareLookups(t.Context(), workerInput{}, work, 9, out, func(string) {}, launch); err != nil {
+			t.Fatal(err)
+		}
+		stats := out.Sources
+		if !strings.HasPrefix(job.evidence, initial+extraHeader) || strings.Count(job.evidence, body) != 1 || strings.Contains(job.evidence, guide) ||
+			len(job.evidence) > maxEvidenceSource || stats.SearchPlans != 1 || stats.SuggestedLocations != len(choices) ||
+			stats.ChosenLocations != 1 || stats.IncludedLocations != 1 || stats.RepeatedLookups != 1 || stats.Matched != 1 {
+			t.Fatalf("wrong selection %+v", stats)
+		}
+		if raw, err := json.Marshal(stats); err != nil || strings.Contains(string(raw), "handler") || strings.Contains(string(raw), "consumer") {
+			t.Fatal("stored a search or code excerpt")
 		}
 	}
 }

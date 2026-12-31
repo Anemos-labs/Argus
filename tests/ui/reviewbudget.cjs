@@ -148,6 +148,7 @@ test('review outcome distinguishes files outside the PR, excerpts, and search re
   const coverage={paths:2,verified:2,parallel:true,started:2,planned:2,completed:2};
   const sources={searchable:710,changed:3,source:8,tests:2,docs:1,guidance:1,clipped:true,
     searchPlans:2,lookups:3,matched:2,includedLookups:1,earlierEnabled:true,earlier:4,
+    suggestedLocations:8,chosenLocations:2,includedLocations:1,
     files:{edited:2,source:3,tests:1,docs:2,lookupOnly:2}};
   const run=previousReview(state,{findings:[],coverage,sources});
   state.runs=[run,
@@ -172,6 +173,7 @@ test('review outcome distinguishes files outside the PR, excerpts, and search re
   assert.deepEqual(await auditLayout(page),[]);
   await context.getByText('15 excerpts and search details').press('Enter');
   await context.getByText(/15 excerpts prepared/).waitFor();
+  await context.getByText(/suggested 8 locations outside this PR.*requested 2 by file and line.*included code for 1/).waitFor();
   await context.getByText(/2 of 3 lookups/).click();
   await context.getByText('Already included').waitFor();
   assert.deepEqual(await auditLayout(page),[]);
@@ -697,7 +699,11 @@ test('lookup reasons explain new excerpts without guessing about older or incons
     ['measured',data],['legacy',legacy],['bad',{...legacy,includedLookups:-1,unavailableLookups:4}],
     ['total',{...legacy,limitedLookups:4}],['text',{...legacy,includedLookups:'model-text'}],
     ['one',{searchable:1,searchPlans:1,lookups:1,includedLookups:1}],
-    ['complete',{...legacy,matched:4}]
+    ['complete',{...legacy,matched:4}],
+    ['more',{...legacy,suggestedLocations:2,chosenLocations:3}],
+    ['over',{...legacy,suggestedLocations:25}],
+    ['odd',{...legacy,suggestedLocations:1,chosenLocations:1,includedLocations:2}],
+    ['none',{...legacy,suggestedLocations:1}]
   ].map(([id,sources])=>previousReview(state,{id,findings:[],sources}));
   const {page,calls}=await session(t,{state,width:320});
   const context=page.getByRole('region',{name:'Supporting context'});
@@ -717,11 +723,13 @@ test('lookup reasons explain new excerpts without guessing about older or incons
   assert.deepEqual(await auditLayout(page),[]);
   await summary.press('Space');
   assert.equal(await list.isVisible(),false);
-  for (const id of ['legacy','bad','total','text','complete']){
+  await navigate(page,'reviews/none');
+  await context.getByText(/suggested 1 location outside this PR.*None were requested/).waitFor();
+  for (const id of ['legacy','bad','total','text','complete','more','over','odd']){
     await navigate(page,'reviews/'+id);
     await context.getByText(/of 4 lookups added new excerpts/).waitFor();
     assert.equal(await context.locator('details.lookup-summary').count(),0);
-    assert.doesNotMatch(await context.textContent(),/Already included|model-text|No room/);
+    assert.doesNotMatch(await context.textContent(),/Already included|model-text|No room|suggested|file and line/);
   }
   await navigate(page,'reviews/one');
   await context.getByText('One lookup added no new context').click();

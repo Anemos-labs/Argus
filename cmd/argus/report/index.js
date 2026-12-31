@@ -53,6 +53,7 @@ function indexReport(report) {
   for (const item of report.review?.requirements || []) if (item.path) file(item.path).requirements.push(item);
   for (const pass of report.review?.context?.passes || []) {
     for (const sample of pass.excerpts || []) file(sample.path).context.push({...sample,pass:pass.number});
+    for (const spot of pass.suggestions || []) (file(spot.path).suggestions??=[]).push({...spot,pass:pass.number});
   }
   for (const item of report.patterns?.often || []) file(item.path).edits=item.edits;
   for (const pair of report.patterns?.together || []) {
@@ -130,6 +131,7 @@ function indexReport(report) {
     const preview=all.filter(f=>f.context.length);
     group('context','Review input',preview);
     group('outside','Context outside edits',preview.filter(f=>!f.changed));
+    group('suggested','More places to inspect',all.filter(f=>f.suggestions));
   }
   group('pairs','Edited together',all.filter(f=>f.pairs.length));
   if (scan) group('often','Often edited',all.filter(f=>f.edits).sort((a,b)=>b.edits-a.edits||order(a,b)));

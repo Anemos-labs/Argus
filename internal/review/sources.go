@@ -44,6 +44,9 @@ type ReviewSources struct {
 	Together              int    `json:"together,omitempty"`
 	Clipped               bool   `json:"clipped,omitempty"`
 	SearchPlans           int    `json:"searchPlans,omitempty"`
+	SuggestedLocations    int    `json:"suggestedLocations,omitempty"`
+	ChosenLocations       int    `json:"chosenLocations,omitempty"`
+	IncludedLocations     int    `json:"includedLocations,omitempty"`
 	SearchIssue           string `json:"searchIssue,omitempty"`
 	SearchUnavailable     int    `json:"searchUnavailable,omitempty"`
 	Lookups               int    `json:"lookups,omitempty"`

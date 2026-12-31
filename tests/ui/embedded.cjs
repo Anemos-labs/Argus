@@ -532,6 +532,65 @@ test('an unchanged Node test explains how it launches a script and reaches an ed
   await details.getByRole('heading',{name:'format.mjs',exact:true}).waitFor();
 });
 
+test('more locations point to callers and tests beyond the preview without claiming their lines were supplied',async t=>{
+  const {page,open,write,git,button,group,details}=await reportFixture(t);
+  write('prices.ts','export function EstimatePrice() {return 15}\n');
+  for (let i=0;i<36;i++) {
+    const name='store'+String(i).padStart(2,'0')+(i%2?'.test.ts':'.ts');
+    write(name,"import {EstimatePrice} from './prices';\n"+'// other behavior before this call\n'.repeat(100)+
+      'const item'+i+' = EstimatePrice();\n'+'// more of the same module\n'.repeat(100));
+  }
+  git('add','.');
+  git('commit','-qm','All locations');
+  write('prices.ts','export function EstimatePrice() {return 25}\n');
+  await page.addInitScript(()=>{
+    window.copied=[];
+    Object.defineProperty(navigator,'clipboard',{value:{async writeText(value) {
+      if (window.copied.length) throw new Error('Unavailable in this browser');
+      window.copied.push(value);
+    }}});
+  });
+  await open('check');
+  const sample=await page.locator('#data').evaluate(node=>JSON.parse(node.textContent).report.review.context);
+  const {excerpts,suggestions}=sample.passes[0];
+  assert.equal(suggestions.length,12);
+  assert.ok(suggestions.every(s=>s.line===102 && !excerpts.some(e=>e.path===s.path)));
+  assert.deepEqual(new Set(suggestions.map(s=>s.kind)),new Set(['test','caller']));
+  assert.equal(sample.files.source+sample.files.tests+sample.files.docs,excerpts.filter(e=>e.kind!=='changed').length);
+  const path=suggestions[0].path;
+  await page.setViewportSize({width:320,height:700});
+  await page.getByRole('button',{name:/^1 Changed file$/}).click();
+  const toggle=details.getByText('12 more locations to inspect',{exact:true});
+  await toggle.press('Enter');
+  await button('Inspect '+path+' at line 102 in pass 1').click();
+  await details.getByRole('heading',{name:path,exact:true}).waitFor();
+  await details.getByText('Where to look next',{exact:true}).waitFor();
+  await details.getByText(/Pass 1 · (Test|Caller) · Line 102/).waitFor();
+  assert.equal(await group.inputValue(),'suggested');
+  assert.equal(await details.getByText('Review input preview',{exact:true}).count(),0);
+  assert.deepEqual(await page.evaluate(()=>window.copied),[]);
+  const copy=button('Copy location '+path+':102');
+  await copy.press('Enter');
+  await details.getByText('Copied',{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.copied),[path+':102']);
+  await copy.press('Space');
+  await details.getByText('Copy this location manually',{exact:false}).waitFor();
+  assert.equal(await details.locator('.copy-location code').textContent(),path+':102');
+  assert.equal(await page.evaluate(()=>window.getSelection().toString()),path+':102');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await button('Back to prices.ts').click();
+  await button('Inspect '+path+' at line 102 in pass 1').waitFor();
+  await page.locator('#passes summary').click();
+  await button('Show more locations').click();
+  await page.getByLabel('Filter paths',{exact:true}).fill(path);
+  const downloading=page.waitForEvent('download');
+  await button('Save checklist').click();
+  const saved=readFileSync(await (await downloading).path(),'utf8');
+  assert.ok(saved.includes('[ ] '+path));
+  assert.match(saved,/Inspect next · Pass 1 · (Test|Caller) · Line 102/);
+  assert.doesNotMatch(saved,/Preview ·|item\d+|EstimatePrice|store99/);
+});
+
 test('context preview opens exact ranges from outside the change and keeps a filtered checklist',async t=>{
   const {page,open,write,button,group,details}=await reportFixture(t);
   write('price.ts','export const price = 8;\n');
