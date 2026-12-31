@@ -327,13 +327,23 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	if text := invoke(t, dir, 0, "scan", "--base", "HEAD"); !strings.Contains(text, "1 same") || strings.Contains(text, "What to check") {
 		t.Fatal("identical branches should summarize previous issues once", text)
 	}
-	if text := invoke(t, dir, 2, "scan", "--base", "absent", "--json"); !strings.Contains(text, "common ancestor") || strings.Contains(text, "absent") {
+	if text := invoke(t, dir, 2, "scan", "--base", "absent", "--json"); !strings.Contains(text, "--base needs a valid branch or commit") || strings.Contains(text, "absent") {
 		t.Fatal("missing local revision", text)
 	}
 	git("restore", "--source=HEAD^", "--staged", "--worktree", "cart.test.ts", "price.ts")
 	git("commit", "-qm", "Restore tests")
 	// Inspect a pair from the previous PR without changing this checkout.
 	tip, base := git("rev-parse", "HEAD^"), git("rev-parse", "HEAD~2")
+	shallow := filepath.Join(dir, ".git", "shallow")
+	if err := os.WriteFile(shallow, []byte(tip+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if text := invoke(t, dir, 2, "check", "--base", base, "--head", tip, "--tests"); !strings.Contains(text, "shallow clone") || !strings.Contains(text, "Fetch more history") || strings.Contains(text, tip) {
+		t.Fatal("shallow report did not explain missing history", text)
+	}
+	if err := os.Remove(shallow); err != nil {
+		t.Fatal(err)
+	}
 	for _, verb := range []string{"check", "scan"} {
 		var selected localcheck.Report
 		raw := invoke(t, dir, 0, verb, "--base", base, "--head", tip, "--json")

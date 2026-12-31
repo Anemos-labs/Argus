@@ -48,7 +48,7 @@ On parallel Heimdallm reviews, Argus asks reviewers to follow changes through th
 
 - [Preview the evidence locally](docs/offline-report.md#preview-review-context) to see files and line numbers.
 - [Understand a gap](docs/review-trust.md#if-argus-misses-a-file) when Argus could only review part of the PR.
-- [Compare review settings](docs/reviewbench.md) on 91 public pull requests from 71 projects.
+- [Compare review settings](docs/reviewbench.md) on 107 public pull requests from 87 projects.
 
 Public PRs, forks, bots and unverifiable origins need [approval for each revision](docs/how-reviews-work.md#review-access-and-approval).
 

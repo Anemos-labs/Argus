@@ -574,8 +574,16 @@ func Walkthrough(repo string, number int, r *Report, state string) string {
 		w("<sub>Run `%s`</sub>\n\n", r.Scan)
 	}
 	w("</details>\n")
-	if complete(r) && withheld == 0 && len(shown) > 0 && len(locations) == len(shown) {
-		b.WriteString(planSection(repo, number, r.Commit, locations, githubReportLimit-b.Len()))
+	if complete(r) || r.Phase == "partial" {
+		room := githubReportLimit - b.Len()
+		var plan string
+		if complete(r) && withheld == 0 && len(shown) > 0 && len(locations) == len(shown) {
+			plan = planSection(repo, number, r.Commit, locations, room)
+		}
+		if r.brief.head == r.Commit && (complete(r) || r.brief.localGaps) {
+			b.WriteString(r.brief.tests.section(r.Base, r.Commit, c.Files, room-len(plan), r.brief.localGaps))
+		}
+		b.WriteString(plan)
 	}
 	return b.String()
 }

@@ -1,9 +1,11 @@
 # What Argus caught and missed
 
-**A completed review can still miss a real defect.** On one sample, the
-strongest setting caught 13 of 77 reference issues. On another, every
-setting missed all 40 with its confirmed findings. The labels, projects
-and settings differ. Keep the results separate.
+**Giving reviewers the repository helped on some PRs and hurt on
+others.** On the same 16 PRs, Qwen confirmed two more known issues
+with repository context and Hy4 confirmed two fewer. The strongest
+result on a separate sample was 13 of 77. On another, every setting
+missed all 40 with its confirmed findings. The labels, projects and
+settings differ. Keep the results separate.
 
 [Reproduce the studies](reviewbench.md) and compare the two versions of
 each PR before deciding whether a setting is better. A reviewer can match
@@ -11,7 +13,86 @@ a known issue without confirming it. Those concerns stay local. The
 tables count each reference at most once per review even when several
 comments describe it. An unmatched report needs independent assessment.
 
-## First comparison
+## Does seeing other files help?
+
+On 2026-12-31 we tested [16 more PRs](reviewbench.md#does-reading-other-files-help)
+from 16 different projects. ReviewBench labels 22 issues as visible
+from the diff, 45 as needing related files and 8 as needing wider
+project knowledge. We chose PRs with at least one issue in the last
+two groups. This set puts more weight on context than a random sample.
+
+| Same 16 PRs | Qwen diff | Qwen repository | Hy4 diff | Hy4 repository |
+| --- | ---: | ---: | ---: | ---: |
+| Matched by confirmed reports, out of 75 | 0 | 2 | 4 | 2 |
+| Of the 22 visible from the diff | 0 | 1 | 1 | 0 |
+| Of the 45 needing related files | 0 | 1 | 2 | 1 |
+| Of the 8 needing wider knowledge | 0 | 0 | 1 | 1 |
+| PRs with a confirmed match | 0 | 2 | 3 | 2 |
+| Confirmed reports | 2 | 5 | 18 | 17 |
+| Matches including local concerns | 3 | 3 | 8 | 8 |
+| Reports including local concerns | 22 | 22 | 72 | 64 |
+| Fully verified files, out of 118 | 115 | 115 | 115 | 114 |
+| Median time per PR | 27 s | 48 s | 131 s | 243 s |
+| Input tokens | 1,709,733 | 7,050,766 | 1,512,701 | 6,562,314 |
+
+In repository mode Qwen confirmed one issue that a reviewer could
+have seen from the diff and one that needed other files. It used
+over four times the input. The two gains came from different projects.
+If we include local concerns, it gained one match and lost one.
+
+Hy4 took nearly twice as long in repository mode and confirmed two
+fewer issues. It gained one and lost three. Its number of matches
+including local concerns held steady, but only two issues matched
+in both runs. One confirmed report in diff mode and two in repository
+mode matched concerns the dataset labeled false alarms. Access to more
+code helped in some cases and didn’t guarantee a better review.
+
+Each arm had two files withheld and one reviewed in part by privacy
+filters. In repository mode with Hy4, a final check also failed on
+one file after readers had returned answers. Every PR counts.
+
+The two modes alternated order for each model. We used the same
+[review code](https://github.com/Anemos-labs/Argus/pull/101), worker,
+model settings, budget and deadline in each pair. The review binary
+and worker hashes start with `d36ad7a7880e` and `a96230524720`.
+We used deep review with 32 slots, a ten-minute deadline and a $5
+ceiling per PR. Models and sources of variation are described below.
+An assistant graded the reports without seeing the mode, vote count or
+model. We had no independent grader. Jobs overlapped. Times include
+provider delays. A single run per setting can’t prove an improvement.
+
+### What the same build did on other samples
+
+| Sample | Model | Confirmed matches | Including local concerns | Confirmed reports | Median |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ReviewBench development | Qwen | 5 / 58 | 10 / 58 | 6 | 41 s |
+| ReviewBench development | Hy4 | 6 / 58 | 15 / 58 | 8 | 129 s |
+| ReviewBench held out | Qwen | 2 / 77 | 13 / 77 | 3 | 44 s |
+| ReviewBench held out | Hy4 | 13 / 77 | 21 / 77 | 22 | 146 s |
+| SWE-PRBench human comments | Qwen | 0 / 110 | 1 / 110 | 7 | 39 s |
+| CR-BugBench fixed defects | Qwen | 1 / 16 | 2 / 16 | 7 | 47 s |
+| Validation Bench | Qwen | 0 / 40 | 0 / 40 | 1 | 45 s |
+| Validation Bench | Hy4 | 0 / 40 | 3 / 40 | 2 | 151 s |
+
+On the held-out PRs, Hy4 confirmed at least one issue in five projects.
+Eleven of its 13 matches were issues needing related files. Qwen’s two
+matches came from one PR. Hy4 also produced 73 reports including
+unconfirmed concerns, compared with Qwen’s 26. On seven patched
+CR-BugBench comparisons Qwen confirmed the known defect on one
+original and none of the repaired versions. In Validation Bench,
+two of Hy4’s three local matches concerned bugs fixed later. None made
+it through confirmation. We kept the confirmation requirement.
+
+We also tried adding extra caller and definition excerpts based on
+early reports. In three separate development runs, Qwen matched 2 of
+58 issues with those excerpts at the final step, 3 with them before
+the second round, and 3 when we also followed examples suggested by
+the first round. The second run left one file unverified. The builds
+were `2783e36d2331`, `34668455db68` and `754aec25a550`. These were
+experiments. We did not ship them.
+
+## Earlier comparisons
+
 
 On the development set, **neither starting configuration confirmed a known issue**. Providing more code alone did little to help.
 
@@ -120,7 +201,7 @@ predate the larger deep review allowance.
 
 [SWE-PRBench](reviewbench.md#compare-with-human-review-feedback)
 asks whether the reviewer raises the same problem with a comparable
-fix. **No report matched a human comment in this sample.** The
+fix. **No report in these three earlier runs matched a human comment.** The
 110 comments include suggestions about design, tests, wording and style.
 Argus looks for functional regressions. A difference in scope explains
 some misses. We also saw mistakes in the review itself.

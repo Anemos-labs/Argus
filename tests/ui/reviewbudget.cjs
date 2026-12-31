@@ -1103,3 +1103,48 @@ test('desktop metadata is explained without hiding other gaps or implying a Git 
   assert.doesNotMatch(await outcome.innerText(),/desktop metadata/);
   assert.deepEqual(posts(calls),[]);
 });
+
+for (const partial of [false,true]) {
+  test('a verified test sample offers one full PR command with '+(partial?'gaps':'the test list')+' first',async t=>{
+    const state=fixture();
+    const base='b'.repeat(40),head='a'.repeat(40);
+    const testFocus={base,head,tests:3,edits:2,outside:1};
+    state.runs=[previousReview(state,{base,head,findings:[],testFocus,
+      coverage:{paths:5,verified:partial?4:5,withheld:partial?1:0,started:1,planned:1},
+      ...(partial?{status:'partial',gateConclusion:'neutral'}:{})})];
+    const {page,calls}=await session(t,{state,width:partial?320:1240});
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      writeText:async text=>{window.copied=text;}
+    }}));
+    await navigate(page,'reviews/previous');
+    const local=page.locator('.outcome .linked-tests');
+    await local.getByText('Tests for this PR').press('Enter');
+    assert.match(await local.textContent(),/3 test files linked to 2 edited files/);
+    assert.match(await local.textContent(),/1 test file is outside this PR/);
+    assert.equal(await page.locator('.commit-report').count(),0);
+    const command='argus check --base '+base+' --head '+head;
+    await role(local,partial?'Copy local check':'Copy test command').click();
+    assert.equal(await page.evaluate(()=>window.copied),command+(partial?'':' --tests'));
+    await role(local,partial?'Test list':'Summary').press('Space');
+    await role(local,partial?'Copy test command':'Copy local check').click();
+    assert.equal(await page.evaluate(()=>window.copied),command+(partial?' --tests':''));
+    assert.equal(await local.locator('.local-command').count(),1);
+    assert.deepEqual(calls,[]);
+    await page.evaluate(axe.source);
+    assert.deepEqual(await auditLayout(page),[]);
+  });
+}
+
+test('stale and impossible test samples leave the original local check available',async t=>{
+  const state=fixture();
+  const base='b'.repeat(40),head='a'.repeat(40);
+  state.runs=[{head:base},{tests:5},{edits:0},{outside:-1}].map((delta,i)=>
+    previousReview(state,{id:'review'+i,base,head,findings:[],number:31+i,
+      coverage:{paths:3,verified:3},testFocus:{base,head,tests:1,edits:2,outside:0,...delta}}));
+  const {page}=await session(t,{state});
+  for (const r of state.runs) {
+    await navigate(page,'reviews/'+r.id);
+    assert.equal(await page.locator('.linked-tests').count(),0);
+    assert.equal(await page.locator('.commit-report').count(),1);
+  }
+});

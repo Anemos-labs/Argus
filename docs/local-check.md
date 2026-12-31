@@ -132,8 +132,10 @@ of `--worktree` for the project as it would be committed.
 
 1. In **Open PRs**, find an unreviewed PR and choose **Check locally**.
    In a review preview or saved report, expand **Check these commits
-   locally**. Completed reports put this under **Revision and map**.
-2. Leave **Summary** selected and choose **Copy local check**. Run the
+   locally**. If the review linked tests to your changes, open **Tests
+   for this PR** near the top instead. Other completed reports put the
+   local command under **Revision and map**.
+2. Select **Summary** and choose **Copy local check**. Run the
    command in that repository.
    An agent can use the same command. It reads the commits without
    switching branches, changing staged files or uploading code.
@@ -146,6 +148,11 @@ the two full commit IDs. **B** is the target branch commit. **H** is the
 PR commit. The comparison starts at their common ancestor, following
 [GitHub’s three-dot comparison](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/about-comparing-branches-in-pull-requests).
 Later edits on the target branch stay out of the result.
+
+Both commits and their shared history must be present locally. In a
+shallow clone, Git may have both commits and still lack the branch point.
+Fetch more history for both branches or use a full clone. Argus never
+fetches missing history during a local check.
 
 A saved report uses its original commits. The open PR list uses its last
 refresh. The review preview checks GitHub again. To inspect the whole
@@ -168,7 +175,10 @@ for the difference between the two reviewed commits, including edits
 you undid. The command uses the earlier PR commit as `--base`, the newer
 one as `--head` and adds `--tests`. It doesn't run the tests.
 
-For the full PR, use **Copy local check** under **Revision and map**.
+For the full PR, open **Tests for this PR** or **Check these commits
+locally**. Choose **Test list** and **Copy test command**. The review
+suggests tests from a sample of files it saw. The local command checks
+the repository again and can find other links.
 
 ## Follow up on review findings
 

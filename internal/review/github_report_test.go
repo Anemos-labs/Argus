@@ -301,3 +301,84 @@ func TestGitHubReportMentionsLostTestCountsOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestSavedTestActionUsesOnlyCountsAndValidatedCommits(t *testing.T) {
+	t.Parallel()
+	o := savedReportExample()
+	o.Coverage.Binary = 0
+	f := TestFocus{Base: o.Base, Head: o.Head, Tests: 4, Outside: 2, Edits: 3}
+	o.TestFocus = &f
+	command := "argus check --base " + o.Base + " --head " + o.Head + " --tests"
+	plan, err := GitHubThreadPlan("o/r", 7, o)
+	if err != nil || len(plan.Threads) != 2 || !strings.Contains(plan.Body, "\n\n### Discussions") {
+		t.Fatal("invalid discussion plan", err)
+	}
+	check := func(b string) {
+		t.Helper()
+		if strings.Count(b, command) != 1 || !strings.Contains(b, "4 test files → 3 edited files") ||
+			!strings.Contains(b, "2 test files are outside this PR") || !strings.Contains(b, "didn’t run tests") ||
+			strings.Contains(b, "private") || strings.Count(b, "<details>") != strings.Count(b, "</details>") {
+			t.Fatal("incorrect local test action", b)
+		}
+	}
+	check(plan.Body)
+	check(plan.linkedBody(nil))
+	for _, mode := range []string{"findings", "summary"} {
+		body, _, _, err := GitHubReportBody("o/r", 7, o, mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(body)
+		if mode == "summary" && strings.Contains(body, "src/") {
+			t.Fatal("leaked finding path")
+		}
+	}
+	length := len(o.testSection(1024))
+	if length == 0 || o.testSection(length-1) != "" || len(o.testSection(length)) != length {
+		t.Fatal("exceeded comment budget")
+	}
+	for _, bad := range []func(*TestFocus){
+		func(x *TestFocus) { x.Base = strings.Repeat("c", 40) },
+		func(x *TestFocus) { x.Head = "malformed" },
+		func(x *TestFocus) { x.Edits = 0 },
+		func(x *TestFocus) { x.Edits = o.Coverage.Verified },
+		func(x *TestFocus) { x.Outside = -1 },
+		func(x *TestFocus) { x.Outside = x.Tests + 1 },
+		func(x *TestFocus) { x.Tests = codemap.MaxTestRoutes + 1 },
+	} {
+		item := f
+		bad(&item)
+		o.TestFocus = &item
+		if o.testSection(1024) != "" {
+			t.Fatal("accepted invalid or stale counts", item)
+		}
+	}
+	f.Base, f.Head = "invalid", strings.Repeat("0", 40)
+	if f.section(f.Base, f.Head, 13, 1024, true) != "" {
+		t.Fatal("unsafe command")
+	}
+}
+
+func TestStaticGapsNeedTheFullLocalCheck(t *testing.T) {
+	t.Parallel()
+	out := savedReportExample()
+	out.Coverage.Binary = 0
+	out.Coverage.Withheld = 1
+	for _, tests := range []bool{false, true} {
+		if tests {
+			out.TestFocus = &TestFocus{Base: out.Base, Head: out.Head, Tests: 1, Edits: 1}
+		}
+		body, _, _, err := GitHubReportBody("o/r", 7, out, "summary")
+		if err != nil || !strings.Contains(body, "Find skipped files") ||
+			strings.Contains(body, "--tests") || !strings.Contains(body, "argus check --base "+out.Base+" --head "+out.Head+"\n") ||
+			strings.Contains(body, "and related tests") != tests {
+			t.Fatal(err, body)
+		}
+	}
+	out.TestFocus = nil
+	out.Coverage.Withheld = 0
+	out.Coverage.Stop = reviewTimeLimit
+	if out.testSection(1024) != "" {
+		t.Fatal("the local check cannot explain a timeout")
+	}
+}

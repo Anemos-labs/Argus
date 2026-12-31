@@ -92,6 +92,7 @@ type Outcome struct {
 	locations      *LocationChanges       // counts for the current GitHub publication only
 	SinceReview    *ReviewUpdate          `json:"sinceReview,omitempty"`
 	LostTests      *codemap.LostTestLinks `json:"lostTests,omitempty"`
+	TestFocus      *TestFocus             `json:"testFocus,omitempty"`
 	Sources        *ReviewSources         `json:"sources,omitempty"`
 	CheckDecision  *CheckDecision         `json:"checkDecision,omitempty"`
 	DiscussionGate *DiscussionGate        `json:"discussionGate,omitempty"`
@@ -279,6 +280,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 		if out.Status != "completed" && out.Status != "partial" {
 			out.SinceReview = nil
 			out.LostTests = nil
+			out.TestFocus = nil
 		}
 		if walk != 0 && out.Status != "completed" {
 			notify, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)

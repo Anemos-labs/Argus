@@ -15,6 +15,17 @@ The warning suggests a next step when Argus can identify the cause.
 A new review can fetch a missing Git object or retry a failed final check.
 If Argus hid a line, inspect it locally. A rerun applies the same filter.
 
+**Find tests to run** gives you a command for the exact commits. It
+lists related tests in priority order. **Find skipped files** gives you
+the full local check instead, so you can see which changes hit a file
+type, size or privacy limit. Both commands need the [Argus CLI](local-check.md#install-once)
+and a clone with the branch history. Neither runs tests or uploads code.
+
+The test counts describe a sample of links from test files to verified
+edits. Every intermediate file must have a verified edit or have supplied
+a current excerpt. The local command can find additional links. A missing
+suggestion doesn't mean there are no relevant tests.
+
 On an ordinary private review, **Where to test** can show a path like
 `checkout.test.ts` → `cart.ts` → `price.ts`. Start with the checkout test
 when changing the price calculation. Each link opens the highest-priority

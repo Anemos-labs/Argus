@@ -22,7 +22,9 @@ var (
 	errWorkspace = errors.New("could not create the temporary review workspace")
 	errSnapshot  = errors.New("could not snapshot tracked edits. Check local file permissions and available disk space, or use --staged")
 	errMoved     = errors.New("the selected revision or index changed during capture. Run the check again")
-	errRef       = errors.New("could not find a single best common ancestor. Check that both revisions are available locally")
+	errRef       = errors.New("--base needs a valid branch or commit available in this checkout")
+	errHistory   = errors.New("Git could not identify a single branch point. Check that both commits share history")
+	errShallow   = errors.New("both commits are present, but Git could not find a single branch point in this shallow clone. Fetch more history for both branches or use a full clone")
 	errHead      = errors.New("--head needs a full commit ID available in this checkout")
 )
 

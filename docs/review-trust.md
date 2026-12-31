@@ -115,6 +115,10 @@ review the new revision.
 | **Findings and counts** | One report with screened titles, confirmation counts and file links. Creates no inline threads. |
 | **Counts only** | One summary without finding titles or locations. Creates no inline threads. |
 
+Each format can include a local command to identify [skipped files and
+related tests](review-discussions.md#reading-the-pr-comment). It uses
+the two commit IDs. Test suggestions share counts only.
+
 All three formats update the same summary comment. An earlier report with
 file links alone has no individual discussions. To add them, preview the saved
 run with **Inline discussions** and approve that publication. Argus reuses

@@ -243,7 +243,10 @@ func capture(ctx context.Context, req Request, dir string) (snapshot, error) {
 			s.baseCommit = ref
 			s.base, err = src.oid(ctx, "merge-base", "--all", ref, head)
 			if err != nil {
-				return snapshot{}, errRef
+				if shallow, _ := src.line(ctx, "rev-parse", "--is-shallow-repository"); shallow == "true" {
+					return snapshot{}, errShallow
+				}
+				return snapshot{}, errHistory
 			}
 		}
 		if req.Local == "" {

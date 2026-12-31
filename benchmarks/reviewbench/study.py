@@ -312,6 +312,27 @@ def targets(refs, split):
     return {n for n, r in refs.items() if r["tp_fp"] == "tp"}
 
 
+CONTEXT_GROUPS = {"diff-only": "DiffOnly", "diff-plus-related-files": "RelatedFiles",
+                  "broader-project-context": "ProjectContext"}
+
+
+def context_scores(counts, refs, eligible, covered):
+    # Use the reference labels only after grading. Every accepted target
+    # belongs to exactly one group. Multiple reports of one bug count once.
+    require(all(refs[key].get("context_required") in CONTEXT_GROUPS for key in eligible),
+            "Unknown context label")
+    for label, group in CONTEXT_GROUPS.items():
+        targets_in_group = {n for n in eligible if refs[n]["context_required"] == label}
+        counts["target" + group] += len(targets_in_group)
+        counts["found" + group] += len(covered & targets_in_group)
+    beyond = {n for n in eligible if refs[n]["context_required"] != "diff-only"}
+    counts["beyondDiff"] += len(beyond)
+    counts["foundBeyondDiff"] += len(covered & beyond)
+    counts["prsWithTargets"] += int(bool(eligible))
+    counts["prsWithMatches"] += int(bool(covered))
+    counts["prsWithContextMatches"] += int(bool(covered & beyond))
+
+
 def summarize(results, refs, matches, confirmed_only, *, split="dev"):
     counts = collections.Counter(complete=0, partial=0, failed=0, supported=0,
                                  matchesRejected=0, unmatched=0)
@@ -352,9 +373,7 @@ def summarize(results, refs, matches, confirmed_only, *, split="dev"):
         elif split in ("verified", "validation"):
             counts["knownDefects"] += len(eligible)
         else:
-            beyond = {n for n in eligible if refs[key][n]["context_required"] != "diff-only"}
             counts["target"] += len(eligible)
-            counts["beyondDiff"] += len(beyond)
         covered = set()
         claims = trial.get("claims", [])
         exported = 0
@@ -388,7 +407,7 @@ def summarize(results, refs, matches, confirmed_only, *, split="dev"):
             counts["prsWithMatches"] += int(bool(covered))
         else:
             counts["found"] += len(covered)
-            counts["foundBeyondDiff"] += len(covered & beyond)
+            context_scores(counts, refs[key], eligible, covered)
     if split in EXTERNAL:
         del counts["matchesRejected"]
         metric = "reportsMatchingHumans" if split == "swe" else "reportsMatchingDefect"

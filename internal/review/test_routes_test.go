@@ -84,6 +84,25 @@ func TestLiveReviewFollowsTestThroughRenamedCallers(t *testing.T) {
 		ordinary.Coverage = &ReviewCoverage{Paths: 1, Verified: 1}
 		report := &Report{Phase: "done", Commit: head, Base: base, Counts: Counts{Files: 1, Shards: 1, Mapped: 1, Hunted: 1},
 			Changes: []Change{{File: "price.ts", Lines: [][2]int{{1, 1}}}}}
+		// Missing or unfinished ledger entries cannot be counted, even
+		// if the same file already has one verified section.
+		out.Coverage = &ReviewCoverage{Paths: 2, Verified: 1}
+		out.Status = "partial"
+		for _, incomplete := range []map[string]int{nil, {"price.ts": 1}} {
+			cfg.live.prepareTestFocus(report, &out, incomplete)
+			if out.TestFocus != nil {
+				t.Fatal("promoted a partial file")
+			}
+		}
+		verified := map[string]int{"price.ts": 0}
+		cfg.live.prepareTestFocus(report, &out, verified)
+		if out.TestFocus == nil || *out.TestFocus != (TestFocus{Head: head, Base: base, Tests: 1, Outside: 1, Edits: 1}) {
+			t.Fatal("missing restricted test action", out.TestFocus)
+		}
+		thread, e := GitHubThreadPlan("org/shop", 1, out)
+		if e != nil || !strings.Contains(thread.Body, "1 test file is outside this PR.") || strings.Contains(thread.Body, ".ts") {
+			t.Fatal("expected only a count and revision command", e)
+		}
 		cfg.live.prepareBrief(report, &ordinary)
 		body := Walkthrough("org/shop", 1, report, "")
 		if !strings.Contains(body, "Test outside this PR → 2 other files → [`price.ts:1`]") ||
@@ -93,6 +112,10 @@ func TestLiveReviewFollowsTestThroughRenamedCallers(t *testing.T) {
 		// A file appearing only in the graph cannot supply a published hint.
 		report.brief = reviewBrief{}
 		delete(cfg.live.files.paths, "shop/cart.ts")
+		cfg.live.prepareTestFocus(report, &out, verified)
+		if out.TestFocus != nil {
+			t.Fatal("unseen intermediary used in test count")
+		}
 		cfg.live.prepareBrief(report, &ordinary)
 		if len(report.brief.routes) > 0 {
 			t.Error("unseen dependency used in suggested test")
