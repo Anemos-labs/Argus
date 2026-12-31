@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -97,7 +98,8 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		htmlFile = s
 		return nil
 	})
-	var staged, unstaged, worktree, failGaps, testsOnly bool
+	var staged, unstaged, worktree, failGaps bool
+	var tests testDisplay
 	var base, head, plan string
 	options.Func("head", "", func(s string) error {
 		if head != "" || s == "" || strings.HasPrefix(s, "-") {
@@ -115,7 +117,23 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		base = s
 		return nil
 	})
-	options.BoolVar(&testsOnly, "tests", false, "")
+	// Retain bare --tests and boolean flag values for existing scripts.
+	options.BoolFunc("tests", "", func(s string) error {
+		if s == "first" && args[0] == "check" {
+			tests = firstTests
+			return nil
+		}
+		all, err := strconv.ParseBool(s)
+		if err != nil {
+			invalidOption = "tests"
+			return fmt.Errorf("invalid test view")
+		}
+		tests = summaryTests
+		if all {
+			tests = allTests
+		}
+		return nil
+	})
 	options.BoolVar(&staged, "staged", false, "")
 	options.BoolVar(&worktree, "worktree", false, "")
 	if args[0] == "check" {
@@ -150,6 +168,7 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		}
 		return fail(optionAdvice(args[0], invalidOption))
 	}
+	testsOnly := tests != summaryTests
 	if *asTask && (testsOnly || *asJSON || htmlFile != "") {
 		return fail("Use --task on its own as the output format. Leave out --tests, --json and --html.")
 	}
@@ -224,7 +243,7 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 			_, err = fmt.Fprintln(out, "Review evidence is incomplete. Check the gaps in the report.")
 		}
 	} else {
-		_, err = io.WriteString(out, renderText(report, testsOnly))
+		_, err = io.WriteString(out, renderText(report, tests))
 	}
 	if err != nil {
 		return fail("Could not write the report.")

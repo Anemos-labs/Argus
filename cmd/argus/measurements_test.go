@@ -60,7 +60,7 @@ func TestFocusedScanExplainsStaticSignalsWithoutInventingTests(t *testing.T) {
 		report.TestPriorities = append(report.TestPriorities, i)
 	}
 	report.Map.Files = len(report.Files)
-	text := renderText(report, true)
+	text := renderText(report, allTests)
 	for _, part := range []string{"Some files or links may be missing", "3 direct callers",
 		"Often edited together  ·  f.test.ts  ·  4 of 6 edits", "Check behavior through  ·  d.ts", "Look for external tests",
 		"Nearest test in 4 links", "1 more in the full HTML or JSON scan", "--coverage FILE"} {
@@ -83,7 +83,7 @@ func TestScanSeparatesLostRouteAndExecution(t *testing.T) {
 			{Path: "a.ts", State: "measured", Lines: testcoverage.Counts{Hit: 1}},
 		}},
 	}
-	text := renderText(report, true)
+	text := renderText(report, allTests)
 	if !strings.Contains(text, "Lost test link  ·  No recorded misses") || !strings.Contains(text, "old.test.ts → a.ts") {
 		t.Fatal(text)
 	}

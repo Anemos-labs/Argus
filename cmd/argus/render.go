@@ -193,11 +193,7 @@ func gapSummary(c *review.ChangePreview) string {
 	return fmt.Sprintf("Argus can review %d of %d changed files.", available, c.Paths)
 }
 
-func preview(b *strings.Builder, r localcheck.Report) {
-	c := r.Review
-	if c == nil {
-		return
-	}
+func previewGaps(b *strings.Builder, c *review.ChangePreview) bool {
 	if summary := gapSummary(c); summary != "" {
 		b.WriteString("\nReview gaps\n")
 		fmt.Fprintf(b, "  %s\n", summary)
@@ -209,7 +205,17 @@ func preview(b *strings.Builder, r localcheck.Report) {
 			fmt.Fprintf(b, "  %s  ·  %s\n", at, describe(o))
 		}
 		more(b, len(c.Omissions))
+		return true
 	}
+	return false
+}
+
+func preview(b *strings.Builder, r localcheck.Report) {
+	c := r.Review
+	if c == nil {
+		return
+	}
+	previewGaps(b, c)
 	if len(c.Requirements) > 0 {
 		b.WriteString("\nDependency and build changes  ·  One example per category\n")
 		for _, item := range c.Requirements {
@@ -426,7 +432,7 @@ func recentChanges(b *strings.Builder, p *codemap.ChangePatterns, scan bool) {
 }
 
 func render(r localcheck.Report) string {
-	return renderText(r, false)
+	return renderText(r, summaryTests)
 }
 
 func tentativeLinks(b *strings.Builder, m *localcheck.MapStats) {
@@ -465,7 +471,7 @@ func emptyStep(r localcheck.Report) *nextStep {
 	return nil
 }
 
-func renderText(r localcheck.Report, testsOnly bool) string {
+func renderText(r localcheck.Report, tests testDisplay) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Argus  ·  %s", label(r))
 	if r.Review != nil {
@@ -496,19 +502,20 @@ func renderText(r localcheck.Report, testsOnly bool) string {
 			}
 			return b.String()
 		}
-		if testsOnly {
-			if r.Gaps {
+		if tests != summaryTests {
+			gapsShown := tests == firstTests && previewGaps(&b, r.Review)
+			if r.Gaps && !gapsShown {
 				b.WriteString("\nReview evidence is incomplete. Run the same check without --tests to inspect the gaps.\n")
 			}
 			measurements(&b, r.Coverage, false)
-			testExecutions(&b, r.Coverage, false, true)
-			testOrder(&b, r, true)
+			testExecutions(&b, r.Coverage, false, tests == allTests)
+			testOrder(&b, r, tests)
 			tentativeLinks(&b, r.Map)
 			return b.String()
 		}
 		preview(&b, r)
 	} else {
-		if testsOnly {
+		if tests != summaryTests {
 			measurementTotals(&b, r.Coverage, true)
 			testExecutions(&b, r.Coverage, true, true)
 			testPriorities(&b, r, true)
@@ -574,7 +581,7 @@ func renderText(r localcheck.Report, testsOnly bool) string {
 			}
 		}
 	} else {
-		testOrder(&b, r, false)
+		testOrder(&b, r, summaryTests)
 		callerLabel := "Callers to inspect"
 		if r.FollowUp != nil {
 			callerLabel = "Callers near the findings"

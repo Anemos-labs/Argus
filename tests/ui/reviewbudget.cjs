@@ -1151,10 +1151,10 @@ for (const partial of [false,true]) {
     assert.equal(await page.locator('.commit-report').count(),0);
     const command='argus check --base '+base+' --head '+head;
     await role(local,partial?'Copy local check':'Copy test command').click();
-    assert.equal(await page.evaluate(()=>window.copied),command+(partial?'':' --tests'));
+    assert.equal(await page.evaluate(()=>window.copied),command+(partial?'':' --tests=first'));
     await role(local,partial?'Test list':'Summary').press('Space');
     await role(local,partial?'Copy test command':'Copy local check').click();
-    assert.equal(await page.evaluate(()=>window.copied),command+(partial?' --tests':''));
+    assert.equal(await page.evaluate(()=>window.copied),command+(partial?' --tests=first':''));
     assert.equal(await local.locator('.local-command').count(),1);
     assert.deepEqual(calls,[]);
     await page.evaluate(axe.source);

@@ -308,7 +308,7 @@ func TestSavedTestActionUsesOnlyCountsAndValidatedCommits(t *testing.T) {
 	o.Coverage.Binary = 0
 	f := TestFocus{Base: o.Base, Head: o.Head, Tests: 4, Outside: 2, Edits: 3}
 	o.TestFocus = &f
-	command := "argus check --base " + o.Base + " --head " + o.Head + " --tests"
+	command := "argus check --base " + o.Base + " --head " + o.Head + " --tests=first"
 	plan, err := GitHubThreadPlan("o/r", 7, o)
 	if err != nil || len(plan.Threads) != 2 || !strings.Contains(plan.Body, "\n\n### Discussions") {
 		t.Fatal("invalid discussion plan", err)

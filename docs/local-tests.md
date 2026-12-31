@@ -10,32 +10,34 @@ Argus follows links in the code. It doesn't run tests.
 
 ## Choose tests to run first
 
-`argus check` suggests a starting order. For just the test plan, use
-`--tests` with any change scope. The focused view skips history and
-reviewer excerpts. It keeps the same review gap detection.
+Use `--tests=first` for a short list. Use `--tests` for every candidate
+and the path from each test to the code. Both skip history and reviewer
+excerpts. They keep the same review gap detection.
 
 ```sh
-argus check --tests
-argus check --staged --tests
+argus check --tests=first
+argus check --staged --tests=first
 argus check --plan plan.json --tests
 ```
 
 Suppose you changed three checkout calculations and updated a tax test.
-The tax test reaches one calculation. The checkout test reaches both of
-the others. Start with those two, then use the remaining suggestions to
-check scenarios the first tests might miss.
+An existing amount test reaches the same code. Try both to check that the
+older expectation still holds. One checkout test links to the other two edits.
 
 ```text
-Tests to run first (2 of 3)
-  1. tests/tax.test.ts  ·  changed test  ·  1 linked file
-     tests/tax.test.ts → src/amount.ts
-  2. tests/checkout.test.ts  ·  2 linked files
-     tests/checkout.test.ts → src/delivery.ts
-     tests/checkout.test.ts → src/total.ts
-
-Other tests to consider (1)
-  tests/amount.test.ts → src/amount.ts
+Tests to run first  ·  3 of 3 candidates
+  1. tests/tax.test.ts  ·  changed test  → src/amount.ts
+  2. tests/checkout.test.ts  → src/delivery.ts + 1 more
+  3. tests/amount.test.ts  ·  unchanged test → src/amount.ts
 ```
+
+The short list shows up to eight tests. It starts with the first round
+from `--tests` and can include up to two unchanged tests that link to the
+same edits as changed tests. Each suggestion uses a current path to a
+different edit. Argus leaves out links it found only in the old code or
+only through Go embedding when choosing these extra tests. In the offline
+report, choose **Try 1 unchanged test** or **Try 2 unchanged tests** to
+inspect them. A fix plan keeps its own order.
 
 1. Run the suggested files with your project's test runner. Changed tests
    come first. With `--plan`, Argus targets the selected finding locations,

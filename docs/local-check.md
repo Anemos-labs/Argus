@@ -1,6 +1,6 @@
 # Check a change before opening a PR
 
-Run `argus check --tests` in your project to see which tests to try first.
+Run `argus check --tests=first` to see up to eight tests for your edits.
 Use `argus check` for the full report. Both work offline. You need Git and
 a local checkout. Argus doesn't run tests or send code to a model.
 
@@ -14,7 +14,8 @@ for changes or `argus help scan` for the whole project.
 ## Choose what to check
 
 Run these commands in the project you're editing.
-Add `--tests` for a [test plan](local-tests.md) or `--html review.html` for an
+Add `--tests=first` for a [short test plan](local-tests.md), `--tests` for
+the full list or `--html review.html` for an
 [offline report](offline-report.md). Choose a new filename and keep it private.
 
 To copy a command from the console, open a project and expand
@@ -58,7 +59,7 @@ use a report with pytest-cov contexts or a separate report per test file.
 
 | Task | Example |
 | --- | --- |
-| <a name="choose-tests-to-run-first"></a>[Pick tests for an edit](local-tests.md#choose-tests-to-run-first) | `argus check --tests` |
+| <a name="choose-tests-to-run-first"></a>[Pick tests for an edit](local-tests.md#choose-tests-to-run-first) | `argus check --tests=first` |
 | <a name="lost-test-links"></a>[Trace a test link that disappeared](local-tests.md#lost-test-links) | `argus check --staged --tests` |
 | <a name="find-where-to-add-tests"></a>[Find missing tests across the project](local-tests.md#find-where-to-add-tests) | `argus scan --tests` |
 | <a name="open-an-offline-report"></a>[Browse changes and save a checklist](offline-report.md#open-an-offline-report) | `argus check --html review.html` |
@@ -183,7 +184,8 @@ Open [**Since the previous review**](review-workflow.md#after-another-push)
 and choose **Copy test command**. Run it in your checkout to list tests
 for the difference between the two reviewed commits, including edits
 you undid. The command uses the earlier PR commit as `--base`, the newer
-one as `--head` and adds `--tests`. It doesn't run the tests.
+one as `--head` and adds `--tests=first`. It doesn't run the tests.
+For the full list or an older CLI, change `--tests=first` to `--tests`.
 
 For the full PR, open **Tests for this PR** or **Check these commits
 locally**. Choose **Test list** and **Copy test command**. The review

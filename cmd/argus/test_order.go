@@ -25,7 +25,22 @@ func testRoute(route, steps []string) string {
 	return b.String()
 }
 
-func testOrder(b *strings.Builder, r localcheck.Report, full bool) {
+type testDisplay int
+
+const (
+	summaryTests testDisplay = iota
+	allTests
+	firstTests
+)
+
+func testOrderTitle(r localcheck.Report) string {
+	if r.Coverage != nil && r.Coverage.TestReports > 0 || len(r.TestPlan.ViaEmbed) > 0 {
+		return "Static test suggestions"
+	}
+	return "Tests to run first"
+}
+
+func testOrder(b *strings.Builder, r localcheck.Report, view testDisplay) {
 	if r.Review != nil && r.Review.LostTests != nil {
 		loss := r.Review.LostTests
 		fmt.Fprintf(b, "\nLost test links  ·  %s", count(loss.Files, "file"))
@@ -53,6 +68,11 @@ func testOrder(b *strings.Builder, r localcheck.Report, full bool) {
 		}
 		return
 	}
+	if view == firstTests {
+		testShortlist(b, r)
+		return
+	}
+	full := view == allTests
 	if !full && len(r.Tests) == 0 && !slices.ContainsFunc(plan.Unlinked, func(g localcheck.TestGap) bool { return g.Reason != "outside_map" }) {
 		return
 	}
@@ -63,11 +83,7 @@ func testOrder(b *strings.Builder, r localcheck.Report, full bool) {
 		embedded[path] = true
 	}
 	if len(plan.First) > 0 {
-		title := "Tests to run first"
-		if r.Coverage != nil && r.Coverage.TestReports > 0 || len(embedded) > 0 {
-			title = "Static test suggestions"
-		}
-		fmt.Fprintf(b, "\n%s (%d of %d)\n", title, len(plan.First), len(r.Tests))
+		fmt.Fprintf(b, "\n%s (%d of %d)\n", testOrderTitle(r), len(plan.First), len(r.Tests))
 		if len(embedded) > 0 {
 			fmt.Fprintf(b, "  %s linked only through Go embedding. Check runtime behavior separately.\n", count(len(embedded), "file"))
 		}
@@ -125,18 +141,7 @@ func testOrder(b *strings.Builder, r localcheck.Report, full bool) {
 		fmt.Fprintf(b, "\nNo static test path within %d links for %s.\n", r.Depth, count(n, "path"))
 		if full {
 			for _, gap := range plan.Unlinked {
-				reason := "No static test link"
-				switch gap.Reason {
-				case "too_far":
-					reason = "Nearest test is " + count(gap.Distance, "link") + " away"
-				case "outside_map":
-					reason = "Outside the map"
-				case "path_filter":
-					reason = "Skipped because of its file or folder name"
-				case "removed":
-					reason = "Removed or renamed"
-				}
-				fmt.Fprintf(b, "  %s  ·  %s\n", gap.Path, reason)
+				fmt.Fprintf(b, "  %s  ·  %s\n", gap.Path, testGapReason(gap))
 			}
 		}
 	}
@@ -148,4 +153,19 @@ func testOrder(b *strings.Builder, r localcheck.Report, full bool) {
 	} else if len(plan.Unlinked) > 0 || len(picked) > rows || slices.ContainsFunc(plan.First, func(p localcheck.TestPick) bool { return len(p.Routes) > 1 }) {
 		b.WriteString("  Add --tests to see the full test plan.\n")
 	}
+}
+
+func testGapReason(gap localcheck.TestGap) string {
+	reason := "No static test link"
+	switch gap.Reason {
+	case "too_far":
+		reason = "Nearest test is " + count(gap.Distance, "link") + " away"
+	case "outside_map":
+		reason = "Outside the map"
+	case "path_filter":
+		reason = "Skipped because of its file or folder name"
+	case "removed":
+		reason = "Removed or renamed"
+	}
+	return reason
 }

@@ -73,8 +73,8 @@ export function reviewUpdate(ctx,run) {
     paths.length>0 && paths.length<changed && h('small','','Showing '+fmt(paths.length)+' of '+fmt(changed)+' updated files.'),
     !ctx.demo && (changed>0 || dropped>0) && [
       h('strong','','Find tests for just this update'),
-      commandLine(command+' --tests','Copy test command',status,'Show test command'),status,
-      h('small','','Lists tests locally. Requires both commits and their shared history.')
+      commandLine(command+' --tests=first','Copy test command',status,'Show test command'),status,
+      h('small','','Shows up to eight tests to try. Requires both commits and their shared history.')
     ]);
   return comparison(ctx,run,'updateRun','review-update local-report','Since the previous review',title,steps);
 }
@@ -204,9 +204,9 @@ function localOutput({scan=false,filename='',command='',testList=false}) {
       note='Find tests, callers and files Argus may skip. No upload or model call.';
       break;
     case 'Test list':
-      value+=' --tests';
+      value+=scan?' --tests':' --tests=first';
       label='Copy test command';
-      note=scan?'See where to add tests.':'See which tests to run first.';
+      note=scan?'See where to add tests.':'See up to eight tests to try and which edits they reach. Use --tests for the full list.';
       break;
     case 'Agent task':
       value+=' --task';

@@ -110,7 +110,7 @@ function checklist(data,rows,group,viewed) {
 function openReport(data) {
   const $=id=>document.getElementById(id);
   const {report:r,label}=data;
-  const model=indexReport(r);
+  const model=indexReport(r,data.unchangedTests);
   const {groups,files,scan}=model;
   const group=$('group'), find=$('find'), remaining=$('remaining'), list=$('list'), detail=$('detail');
   const metrics=document.querySelector('.metrics');
@@ -157,7 +157,7 @@ function openReport(data) {
     filter();
   }
   if (r.coverage) coverageOverview($('imported'),r.coverage,model,choose);
-  testOverview($('test-plan'),r,choose);
+  testOverview($('test-plan'),r,choose,data.unchangedTests);
   comparisonOverview($('comparison'),r,model);
   passOverview($('passes'),r,model,choose);
   for (const id of keyGroups) {
