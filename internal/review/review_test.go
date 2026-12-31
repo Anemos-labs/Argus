@@ -67,8 +67,8 @@ func TestFormat(t *testing.T) {
 	if strings.Contains(w, "Locale selection") || strings.Contains(w, "Duplicate label") {
 		t.Fatal("published an uncorroborated claim")
 	}
-	for _, want := range []string{WalkthroughMarker, "The catalog \\| filters offers by time", "**1 actionable finding**", "Withheld 1 suggestion", "1 lead was rejected", "`review-abcdef1`",
-		"1 seam where the change meets other code", "| catalog/offers.go ↔ clock/ | The catalog and clock"} {
+	for _, want := range []string{WalkthroughMarker, "## Argus · 1 confirmed finding", "**Suggested fix**", "Withheld 1 suggestion", "1 lead was rejected", "`review-abcdef1`",
+		"Verified interactions", "catalog/offers.go ↔ clock/ · The catalog and clock"} {
 		if !strings.Contains(w, want) {
 			t.Errorf("walkthrough lacks %q:\n%s", want, w)
 		}

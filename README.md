@@ -1,6 +1,6 @@
 # Argus
 
-Argus is a self-hosted code reviewer for GitHub. Use it locally to find tests and callers before you push. Connect a GitHub App to have independent AI reviewers check a pull request, compare their evidence and report which files they verified.
+Argus is a self-hosted code reviewer for GitHub. Use it locally to find tests and callers before you push. Connect a GitHub App to have independent AI reviewers check the change, compare their evidence and [show you what to fix or test](docs/review-discussions.md#reading-the-pr-comment).
 
 [First review](docs/first-review.md) · [Documentation](docs/README.md) · [Local CLI](docs/local-check.md) · [Deployment](docs/isolation.md) · [How reviews work](docs/how-reviews-work.md)
 

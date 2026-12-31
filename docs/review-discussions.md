@@ -2,13 +2,39 @@
 
 A contributor should be able to start from a PR notification, understand the limits of the review, and discuss or close one finding without opening the administration console. A maintainer should be able to tell which code was actually checked after the next push.
 
-The workflow below applies to **manually approved restricted reviews** with GitHub reporting enabled on file-only workers. It also applies when an operator previews and publishes a saved restricted run with discussions. First-party private reviews use the existing inline review and walkthrough. Their comments do not yet have dashboard discussion sync.
+## Reading the PR comment
+
+Start with the result and the linked commit. **Reviewed changes** opens the
+diff Argus saw. Each finding has a severity and a link to the reviewed line.
+When the review has a gap, read the warning before relying on the result.
+For example, another fetch can help with a missing Git object. A retry
+won’t make an oversized line shorter.
+
+On an ordinary private review, **Where to test** can show a path like
+`checkout.test.ts` → `cart.ts` → `price.ts`. Start with the checkout test
+when changing the price calculation. The links open the edits in these
+files. Arrows represent static references. Argus doesn’t run the tests.
+Expand **View dependency diagram** to see how several changed files connect.
+An outside test can appear as an unnamed hint when the review received
+excerpts from the test and each intermediate file.
+
+After another push, **Since the last review** compares the exact commits
+when Argus can verify a shared starting point and forward history.
+The link can disappear after a rebase. The new review still covers the
+full PR.
+
+[Restricted reports](review-trust.md#github-reports-for-restricted-reviews)
+share counts and, when authorized, screened findings. Use **Discuss** to
+go straight to a thread. Expand the coverage line for review details.
+Supporting filenames, diagrams and suggested fixes stay out of this format.
+
+The discussion workflow below applies to **manually approved restricted reviews** with GitHub reporting enabled on file-only workers. It also applies when an operator previews and publishes a saved restricted run with discussions. Ordinary private reviews post inline findings and a walkthrough. Their comments do not yet have dashboard discussion sync.
 
 ## The three GitHub surfaces
 
 | Where | First question | Action |
 |---|---|---|
-| Conversation | What changed in this review and what still needs attention? | Read coverage and severity totals. Expand the index and jump straight to an individual discussion or the file at the reviewed commit. |
+| Conversation | What changed in this review and what still needs attention? | Open the most severe finding first. Expand **More discussions** for additional issues. |
 | Files changed | What did the reviewer flag on this line? | Read the finding in context. Reply, disagree, ask a teammate, or resolve this one conversation. |
 | Checks | Does the current revision meet the configured review policy? | Check the exact commit and remaining requirements. Run a new review after addressing gaps. |
 

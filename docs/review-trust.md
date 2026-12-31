@@ -111,7 +111,7 @@ review the new revision.
 
 | Saved report format | What reaches GitHub |
 | --- | --- |
-| **Inline discussions** (default when available) | One summary with a file index and a separate diff thread per distinct screened finding. Argus groups new threads in one `COMMENT` review. |
+| **Inline discussions** (default when available) | A [summary](review-discussions.md#reading-the-pr-comment) with screened titles when space permits, line links and a separate thread per distinct eligible finding. Argus groups new threads in one `COMMENT` review. |
 | **Findings and counts** | One report with screened titles, confirmation counts and file links. Creates no inline threads. |
 | **Counts only** | One summary without finding titles or locations. Creates no inline threads. |
 

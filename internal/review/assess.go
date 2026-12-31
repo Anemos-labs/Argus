@@ -372,7 +372,7 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 				gaps[file.Path] = "readers"
 			}
 		}
-		r.Map.Nodes = append(r.Map.Nodes, Node{ID: fmt.Sprintf("file-%d", len(r.Map.Nodes)+1), Label: file.Path, Kind: "shard", Summary: fmt.Sprintf("%d independent reviewers reported checking this file.", readers)})
+		r.Map.Nodes = append(r.Map.Nodes, Node{ID: fmt.Sprintf("file-%d", len(r.Map.Nodes)+1), Label: file.Path, Kind: "shard"})
 	}
 	for i, v := range main.Findings {
 		quote, ok := findingQuote(d, v.Path, v.Line)

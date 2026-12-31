@@ -471,6 +471,11 @@ func (rn *Runner) dispatchPasses(ctx context.Context, src, dir, base string, j w
 		limit = len(passes)
 	}
 	combined := &Report{Scan: "review-" + short(out.Head), Commit: out.Head, Base: base, Depth: cfg.Depth, Phase: "done"}
+	if !out.Restricted && j.Number > 0 {
+		// Only the ordinary walkthrough can identify changed paths. Build
+		// its suggestions while the screened HEAD graph is still available.
+		defer func() { cfg.live.prepareBrief(combined, out) }()
+	}
 	remaining := map[string]int{}
 	for _, batch := range passes {
 		for _, f := range batch.Files {

@@ -61,7 +61,7 @@ func TestHostileFormatting(t *testing.T) {
 		Trace:  []Step{{Cite: Cite{File: "file`](https://example.invalid)", Line: 4, Quote: "source-private"}, Note: injected}},
 	}
 	r := &Report{Depth: injected, Phase: injected, Commit: injected, Scan: injected, Findings: []Finding{f}, Seams: []Seam{{A: injected, B: injected, Checked: injected}}}
-	r.Map.Nodes = []Node{{Kind: "shard", Label: injected, Summary: injected}}
+	r.Map.Nodes = []Node{{Kind: "shard", Label: injected}}
 	comment := Comment("o/r", "abcdef1", injected, f)
 	for _, text := range []string{comment, Walkthrough("o/r", 3, r, injected), fallbackBody("o/r", "abcdef1", r.Findings), AgentPrompt(f)} {
 		for _, bad := range []string{"@team", "#123", "https://example.invalid", "<a>", "\u202e", "](https://example.invalid", "<!-- anemos-reviewer:finding 0000000000000000", "source-private", "do-not-echo", "../outside"} {
@@ -115,7 +115,7 @@ func TestBoundedPublication(t *testing.T) {
 		r.Findings = append(r.Findings, f)
 		f.Status = "unproven"
 		r.Findings = append(r.Findings, f)
-		r.Map.Nodes = append(r.Map.Nodes, Node{Kind: "shard", Label: large, Summary: large})
+		r.Map.Nodes = append(r.Map.Nodes, Node{Kind: "shard", Label: large})
 		r.Seams = append(r.Seams, Seam{A: large, B: large, Checked: large})
 	}
 	items, _ := r.actionable()
@@ -155,7 +155,7 @@ func TestCoverageAndSingleCitation(t *testing.T) {
 		Trace: []Step{{Cite: at, Note: "Only earlier times qualify."}}}
 	r := Report{Base: "1111111", Commit: "2222222", Phase: "done", Depth: "standard", Counts: Counts{Files: 1, Lines: 1, Hunted: 1, Shards: 1},
 		Changes: []Change{{File: at.File, Lines: [][2]int{{4, 4}}}}}
-	r.Map.Nodes = []Node{{Label: at.File, Kind: "shard", Summary: "Three reviewers checked this file."}}
+	r.Map.Nodes = []Node{{Label: at.File, Kind: "shard"}}
 	comment := Comment("o/r", r.Commit, "argus", f)
 	for _, want := range []string{f.Claim, "**Evidence**", "1 dissenting vote", "https://github.com/o/r/blob/2222222/catalog/offers.go#L4"} {
 		if strings.Count(comment, want) != 1 {
@@ -163,10 +163,13 @@ func TestCoverageAndSingleCitation(t *testing.T) {
 		}
 	}
 	walk := Walkthrough("o/r", 3, &r, "")
-	for _, want := range []string{"No confirmed findings", "1 file", "1 line", "1/1 section reviewed", "https://github.com/o/r/blob/2222222/catalog/offers.go#L4"} {
+	for _, want := range []string{"No confirmed findings", "1 file", "1 line", "1/1 section reviewed", "https://github.com/o/r/compare/1111111...2222222"} {
 		if !strings.Contains(walk, want) {
 			t.Errorf("missing %q in walkthrough", want)
 		}
+	}
+	if strings.Contains(walk, "| Scope") || strings.Contains(walk, "Three reviewers") || strings.Contains(walk, "catalog/offers.go") {
+		t.Fatal("clean walkthrough repeated a file inventory")
 	}
 	if strings.Contains(walk, "0 functions") {
 		t.Error("unknown counts were printed as zero")
