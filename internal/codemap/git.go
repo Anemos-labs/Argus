@@ -140,7 +140,22 @@ func safePath(s string) bool {
 
 type tree struct {
 	files          []entry
+	selected       bool // baseline entries already filtered in Git path order
 	skipped, total int
+}
+
+// Failure explains an indexing problem without exposing paths, Git errors
+// or cache contents. The repository may still have been fetched in full.
+func Failure(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "The review ran out of time while mapping dependencies."
+	case errors.Is(err, errTree):
+		return "The list of Git paths exceeded the dependency map limits."
+	case errors.Is(err, errObject):
+		return "Git returned missing or invalid data while mapping dependencies."
+	}
+	return "Could not build a verified dependency map."
 }
 
 // tree reads only tree metadata. On PRs diff-tree gives additions, modifications,
@@ -154,12 +169,13 @@ func (g git) tree(ctx context.Context, base, head string) (tree, error) {
 			"--no-ext-diff", "--no-textconv", "--no-renames", base, head, "--"}
 	}
 	var t tree
+	var selection mapInputs
 	err := g.read(ctx, "", func(r *bufio.Reader) error {
 		size := 0
 		next := func() (string, error) {
 			b, err := r.ReadSlice(0)
 			size += len(b)
-			if err == bufio.ErrBufferFull || size > maxTreeBytes {
+			if err == bufio.ErrBufferFull || diff && size > maxTreeBytes {
 				return "", errTree
 			}
 			if err != nil {
@@ -179,7 +195,7 @@ func (g git) tree(ctx context.Context, base, head string) (tree, error) {
 				return err
 			}
 			t.total++
-			if t.total > maxTreeEntries {
+			if diff && t.total > maxTreeEntries {
 				return errTree
 			}
 			var name, mode, id string
@@ -191,6 +207,9 @@ func (g git) tree(ctx context.Context, base, head string) (tree, error) {
 				}
 				mode, id = h[1], h[3]
 				name, err = next()
+				if err == errTree {
+					return errTree
+				}
 				if err != nil {
 					return errObject
 				}
@@ -215,11 +234,19 @@ func (g git) tree(ctx context.Context, base, head string) (tree, error) {
 				}
 				id = ""
 			}
-			if diff || id != "" && language(name) != "" {
+			if diff {
 				t.files = append(t.files, entry{name, id})
+			} else {
+				// Git traverses a full tree in path order. Count omissions as
+				// we go instead of retaining the entire list until parsing.
+				selection.add(entry{name, id})
 			}
 		}
 	}, args...)
+	if !diff {
+		t.files, t.skipped = selection.entries(t.skipped)
+		t.selected = true
+	}
 	return t, err
 }
 

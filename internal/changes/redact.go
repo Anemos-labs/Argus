@@ -65,7 +65,7 @@ func (d Diff) RedactRows(hide func(string) bool) (Diff, int, bool) {
 	}
 	d.Files = []File{f}
 	d.quotes = map[string]map[int]string{f.Path: visible}
-	d.Context, d.OmitExcerpts = text.String(), true
+	d.Context, d.OmitExcerpts, d.expanded = text.String(), true, ""
 	// Never send a section consisting of removals and gaps alone. A hidden
 	// replacement could otherwise be mistaken for a deliberate deletion.
 	d.ContextOnly = !f.Evidence

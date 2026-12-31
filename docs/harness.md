@@ -67,9 +67,22 @@ Every live PR has a limit of eight simultaneous independent reviewers per file. 
 
 In **Models and limits**, **Concurrent reviewers** sets the maximum shared across files for parallel Heimdallm work. It accepts 8–256. For example, five models and a limit of 256 provide up to 52 slots for the first model and 51 each for the others. Every model must contribute. Astra and the Docker gateway run one pass at a time with eight independent readers. Existing higher saved limits stay available when switching back to parallel reviews. The editor warns before a provider change would replace an incompatible saved value. Standalone evaluation profiles keep their own team sizes.
 
-File-only Heimdallm PR reviews use one native Sleipnir queue per model. Freed slots take the next assignment within the queue. The configured team is a ceiling on concurrency. Each wave admits up to four assignments per slot, capped at 512 assignments. Separate sections of the same file never run in one wave. Deep reviews normally use four readers per pass. Other depths use three. Every selected model is represented, so larger rosters can increase these counts. A short wave can use up to eight readers per pass. For example, 128 slots with one model at deep depth can work through 512 assignments across 128 passes.
+File-only Heimdallm PR reviews normally use one native Sleipnir queue per model. Freed slots take the next assignment within the queue. The configured team is a ceiling on concurrency. Each wave admits up to four assignments per slot, capped at 512 assignments. Separate sections of the same file never run in one wave. Deep reviews normally use four readers per pass. Other depths use three. Every selected model is represented, so larger rosters can increase these counts. A short wave can use up to eight readers per pass. For example, 128 slots with one model at deep depth can work through 512 assignments across 128 passes.
+
+Every reader checks all assigned changes. To spread attention across a
+group, Argus gives each file a starting reviewer. Extra readers can
+start at another edit in the same file. When a pass has fewer readers
+than perspectives, one reader can check several aspects, such as a user
+action and what happens when two requests overlap.
 
 **Selecting context** appears before parallel review when the pass has room for supporting code and more than one searchable file. Each eligible pass gets one selection task distributed across the configured models. Argus reserves a proportional share of the remaining budget for those tasks and charges their usage to the same review. Search responses earn no votes and cannot introduce findings. All readers and the verifier get that selection. In deep reviews with six to eight readers per pass and room in the budget, Argus splits the existing assignments into two rounds. Each early reader can request one more supporting excerpt by name or location. The second round and verifier can see that additional code. The second round gets pointers to valid changed lines raised in the first, without the earlier answers or vote counts. See [how lookups work](briefing.md#additional-lookups).
+
+Argus checks the size of each queue before sending it to a worker. If
+the request exceeds 8 MiB in transit or 40 MiB when expanded, Argus
+divides the queue between whole assignments. It validates every part
+before sending the first one. Parts run in order on the same model with
+a shared deadline and budget. This adds no AI requests or votes. Replies,
+including missing answers, keep their original positions.
 
 Each assignment allows one provider completion with a limit of 4,096 output tokens. This ceiling includes reasoning tokens when the provider reports them as part of the output. The review budget stays the same. In native batches, Qwen4 and `heimdallm/tencent/hy4-flash` request direct answers with [reasoning effort](https://staging.heimdallm.com/docs/api/chat) set to `none`. Only Qwen4 also requests JSON object mode. Other models use the adapter’s advertised options. The restricted launcher supplies a compact read-only role. On large diffs Argus groups paths by the space needed to return their names as JSON and limits optional map links to the files in each assignment. This can increase the pass count without excluding any files. Only a reconciled session can retry missing assignments, once, under the same deadline and budget. A process failure, mismatched roster or missing ledger stops further dispatch. Timed-out and truncated answers cannot supply votes.
 

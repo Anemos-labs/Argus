@@ -38,6 +38,8 @@ type ReplayResult struct {
 	Team            int             `json:"team"`
 	Models          []string        `json:"models,omitempty"`
 	Status          string          `json:"status"`
+	StoppedAt       string          `json:"stoppedAt,omitempty"`
+	Explanation     string          `json:"explanation,omitempty"`
 	Coverage        *ReviewCoverage `json:"coverage,omitempty"`
 	Sources         *ReviewSources  `json:"sources,omitempty"`
 	DurationMS      int64           `json:"durationMs"`
@@ -99,6 +101,7 @@ func replay(ctx context.Context, o ReplayOptions, launch batchLauncher, prefligh
 	start := time.Now()
 	r = ReplayResult{Base: base, Head: head, Context: o.Context, Depth: o.Depth, Team: o.Team, Models: o.Models, Status: "failed"}
 	out := Outcome{Base: base, Head: head, Restricted: true}
+	stage := "diff"
 	defer func() {
 		r.DurationMS = time.Since(start).Milliseconds()
 		r.Workers, r.Turns, r.Cutoffs = out.Workers, out.ProviderTurns, out.Cutoffs
@@ -108,11 +111,25 @@ func replay(ctx context.Context, o ReplayOptions, launch batchLauncher, prefligh
 		if r.Coverage != nil {
 			r.Coverage.Omissions = nil
 		}
+		if r.Status == "failed" || r.Coverage != nil && r.Coverage.Stop != "" {
+			r.StoppedAt = stage
+			switch {
+			case errors.Is(ctx.Err(), context.DeadlineExceeded):
+				r.Explanation = reviewTimeLimit
+			case errors.Is(ctx.Err(), context.Canceled):
+				r.Explanation = "The review was canceled."
+			case r.Coverage != nil && r.Coverage.Stop == "Argus could not finish retrying a final check.":
+				r.StoppedAt, r.Explanation = "retry", r.Coverage.Stop
+			case r.Explanation == "":
+				r.Explanation = "Argus could not finish this step."
+			}
+		}
 	}()
 	diff, err := changes.ReadReview(ctx, o.Dir, base, head)
 	if err != nil || len(diff.Files) == 0 {
 		return r, errors.New("could not verify a changed tree")
 	}
+	stage = "workspace"
 	dir, err := os.MkdirTemp("", "argus-replay-")
 	if err != nil {
 		return r, errors.New("could not create a replay workspace")
@@ -120,6 +137,7 @@ func replay(ctx context.Context, o ReplayOptions, launch batchLauncher, prefligh
 	defer os.RemoveAll(dir)
 	cfg := Config{Work: dir, Sleipnir: harness.FileOnlyBinary, FileOnly: true, Restricted: true, Team: o.Team, Depth: o.Depth, Models: o.Models,
 		Timeout: o.Timeout, Budget: o.Budget, replayDiffOnly: o.Context == "diff"}
+	stage = "map"
 	mapping, err := codemap.Analyze(ctx, codemap.Request{
 		Dir: o.Dir, CacheDir: filepath.Join(dir, "cache"), Installation: 1, RepositoryID: 1, Repo: "benchmark/project",
 		Base: base, MergeBase: base, Head: head, RecentChanges: true,
@@ -127,6 +145,7 @@ func replay(ctx context.Context, o ReplayOptions, launch batchLauncher, prefligh
 		ExcludePattern:     func(p string) bool { return !cfg.reportPath(p) },
 	})
 	if err != nil {
+		r.Explanation = codemap.Failure(err)
 		return r, errors.New("could not verify the replay map")
 	}
 	out.Map = &mapping
@@ -136,13 +155,25 @@ func replay(ctx context.Context, o ReplayOptions, launch batchLauncher, prefligh
 		r.Status = "planned"
 		return r, nil
 	}
+	stage = "worker"
 	cfg.HeimdallmKey, err = preflight(ctx)
 	if err != nil {
 		return r, err
 	}
-	rn := Runner{Cfg: cfg}
+	stage = "review"
+	rn := Runner{Cfg: cfg, Stage: func(name string) {
+		switch name {
+		case "search", "review", "synthesis":
+			stage = name
+		}
+	}}
 	report, err := rn.dispatchPasses(ctx, o.Dir, dir, base, webhook.Job{Head: head}, diff, &out, func(string) {}, assessInput, launch)
 	if err != nil {
+		var stopped *batchFailure
+		if errors.As(err, &stopped) {
+			r.Explanation = stopped.Error()
+			return r, stopped
+		}
 		return r, errors.New("replay stopped before completion")
 	}
 	r.Status = "partial"

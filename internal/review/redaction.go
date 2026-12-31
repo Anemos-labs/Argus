@@ -45,7 +45,8 @@ func redactAssignments(parts []changes.Diff) ([]changes.Diff, ReviewOmission) {
 			closed = closed && briefing.ClosedAssignment(text)
 			return true
 		})
-		if !ok || !briefing.SafeContextText(masked.Context) {
+		// The larger allowance only applies to a complete change.
+		if !ok || len(masked.Context) > maxEvidenceDiff || !briefing.SafeContextText(masked.Context) {
 			return nil, ReviewOmission{}
 		}
 		if blocked, _ := screenChange(masked); blocked {
@@ -63,6 +64,11 @@ func redactAssignments(parts []changes.Diff) ([]changes.Diff, ReviewOmission) {
 	}
 	if !hidden || len(admitted) == 0 {
 		return nil, ReviewOmission{}
+	}
+	// Only an isolated, closed assignment can leave the other visible
+	// operations searchable in independent callers. Never mark a prefix.
+	for i := range admitted {
+		admitted[i].Files[0].IsolatedRows = true
 	}
 	return admitted, ReviewOmission{Reason: "redacted", Cause: "rows", Line: line}
 }

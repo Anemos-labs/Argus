@@ -34,12 +34,12 @@ func TestInvestigationsForBothModesKeepExamplesPrivate(t *testing.T) {
 		views := map[string]string{}
 		for i, focus := range investigationFocus {
 			goal := batchPrompt(cfg, d, panelAssignment(cfg, data, i))
-			for _, want := range []string{data, evidenceRule, focus, "consumes it", "new feature contract", "Never claim to have run tests.", `"support"`, "cases, checked and findings", "N|", "performance"} {
+			for _, want := range []string{data, repositoryRule, focus, "consumes it", "new feature contract", "Never claim to have run tests.", `"support"`, "cases, checked and findings", "N|", "performance"} {
 				if !strings.Contains(goal, want) {
 					t.Errorf("missing %q for reader %d", want, i)
 				}
 			}
-			if strings.Contains(goal, "Consult the checkout") || strings.Contains(goal, "correct base result, the incorrect HEAD result") {
+			if strings.Contains(goal, "Consult the checkout") || strings.Contains(goal, "no repository files") || strings.Contains(goal, "correct base result, the incorrect HEAD result") {
 				t.Fatal("contradictory instructions")
 			}
 			views[focus] = `{"cases":[{"input":"privateExample","actual":"privateActual","expected":"privateExpectation","result":"pass","path":"quota.py","line":2,"support":{"path":"privateSupport","line":10}}],"checked":["quota.py"],"findings":[]}`
@@ -62,12 +62,12 @@ func TestExplicitRetractionsCannotNominateOrConfirm(t *testing.T) {
 	w := f
 	w.Claim += " Retracted as not a bug."
 	bad := testNominations(t, w)
-	for _, s := range []string{"Not a bug.", "NO BUG HERE.", "This is correct. No bug.", "Consistent. No bug found.", "No bug - both branches work.", "No bug here. The claim is incorrect.", " No regression confirmed. ", "I withdraw this finding!", "Retracting the original claim — matches the spec.", "No defect found - the guard handles it.", "No bug here — the check is redundant."} {
+	for _, s := range []string{"This is intended behavior, not a bug.", "This is the intended local limit, not a bug.", "Not a bug.", "NO BUG HERE.", "This is correct. No bug.", "Consistent. No bug found.", "No bug - both branches work.", "No bug here. The claim is incorrect.", " No regression confirmed. ", "I withdraw this finding!", "Retracting the original claim — matches the spec.", "No defect found - the guard handles it.", "No bug here — the check is redundant."} {
 		if !withdrawn(observation{Claim: f.Claim + " " + s}) {
 			t.Errorf("kept explicit retraction %q", s)
 		}
 	}
-	for _, s := range []string{"This was not an issue.", "That input is not a bug.", "The message says 'Not a bug.'", "Not a bug. However, retry drops the order.", "No bug here if the user starts over.", "No bug - in the previous code. This edit newly accepts zero.", "No bug — on base, but the edit now skips retries.", "No bug - if all requests succeed.", "This is a performance problem, not a correctness defect."} {
+	for _, s := range []string{"The warning says this is the intended limit, but it skips the calculation, not a bug.", "This was not an issue.", "That input is not a bug.", "The message says 'Not a bug.'", "Not a bug. However, retry drops the order.", "No bug here if the user starts over.", "No bug - in the previous code. This edit newly accepts zero.", "No bug — on base, but the edit now skips retries.", "No bug - if all requests succeed.", "This is a performance problem, not a correctness defect."} {
 		if withdrawn(observation{Claim: f.Claim + " " + s}) {
 			t.Errorf("lost qualified claim %q", s)
 		}
@@ -96,6 +96,50 @@ func TestExplicitRetractionsCannotNominateOrConfirm(t *testing.T) {
 		}
 		if lead == ok && (len(r.Findings) != 1 || r.Findings[0].Confirms != 2) || lead == bad && len(r.Findings) != 0 {
 			t.Fatal("incorrect result when a reviewer or coordinator withdraws")
+		}
+	}
+}
+
+func TestBusyReviewsDistributeAllStartingPointsAndPerspectives(t *testing.T) {
+	t.Parallel()
+	job := batchPass{quotas: []int{2, 2}}
+	for _, file := range []string{"a.py", "b.py", "c.py", "d.py", "e.py", "f.py", "g.py", "h.py", "i.py"} {
+		job.diff.Files = append(job.diff.Files, changes.File{Path: file, Lines: [][2]int{{1, 1}}})
+	}
+	var all string
+	for slot := range 4 {
+		all += job.interactionGuide(slot)
+	}
+	for _, f := range job.diff.Files {
+		if strings.Count(all, `"`+f.Path+`"`) != 1 {
+			t.Fatal("skipped or repeated a starting point", f.Path)
+		}
+	}
+	if strings.Contains(all, `"line"`) {
+		t.Fatal("used a reported range without a verified quote")
+	}
+	for _, focus := range investigationFocus {
+		if strings.Count(all, focus) != 1 {
+			t.Fatal("busy queue lost a perspective")
+		}
+	}
+}
+
+func TestExtraPairsRevisitDifferentHunks(t *testing.T) {
+	t.Parallel()
+	middle := strings.Repeat("    # leave this alone\n", 25)
+	base := replaySnapshot{"fees.py": "first = 3\n" + middle + "second = 4\n"}
+	next := replaySnapshot{"fees.py": "first = 30\n" + middle + "second = 40\n"}
+	repo, b, h := replayHistory(t, base, next)
+	diff, err := changes.ReadReview(t.Context(), repo, b, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := batchPass{diff: diff, quotas: []int{8}}
+	for slot, want := range []string{`"line":1`, `"line":1`, `"line":27`, `"line":27`} {
+		guide := job.interactionGuide(slot)
+		if !strings.Contains(guide, want) || strings.Contains(guide, "first =") || strings.Contains(guide, "second =") {
+			t.Fatal("invalid anchor or repeated source", slot)
 		}
 	}
 }

@@ -18,11 +18,11 @@ identity while updating those references. The commit history, the project's
 
 | Input | Limit | Handling |
 | --- | --- | --- |
-| Numbered change | 24,000 bytes per pass, plus up to 8 KiB in place of optional excerpts for a complete single-file deletion | Full coverage requires every changed line. The formatter normally includes up to two surrounding lines. |
+| Numbered change | 24,000 bytes per pass. A complete single-file deletion or a change with an indivisible line can borrow up to 8 KiB from optional context | Full coverage requires every changed line. The formatter normally includes up to two surrounding lines. |
 | Dependency map and eligible notes | 3 KiB of map hints, 12 KiB combined | Argus reserves space for verified notes first. Optional path and edge hints come from the typed map for this HEAD. The target tip can be newer than the merge base. |
-| Source excerpts | Up to 40 KiB for parallel Heimdallm PR reviews, 24 KiB otherwise | Up to 48 records, each at most 4 KiB. The extra room is for the proposed revision. It does not increase the allowance for discussions or [earlier code](briefing.md#earlier-versions). Each record includes a path and inclusive line range. |
-| Combined evidence | 48 KiB | Includes revision IDs and explanatory text. |
-| Each prompt built by Argus | 96 KiB | Includes instructions, evidence and any proposed observations sent for independent checking. |
+| Source excerpts | Parallel Heimdallm reviews allow up to 72 KiB at deep depth and 40 KiB at other depths. Other reviews allow up to 24 KiB | Up to 48 records, each at most 4 KiB. The extra room is for the proposed revision. It does not increase the allowance for discussions or [earlier code](briefing.md#earlier-versions). Each record includes a path and inclusive line range. |
+| Combined evidence | 80 KiB for deep parallel reviews, 48 KiB otherwise | Includes revision IDs and explanatory text. |
+| Each prompt built by Argus | 124 KiB for deep parallel reviews, 96 KiB otherwise | Includes instructions, evidence and any proposed observations sent for independent checking. |
 
 ### Why part of a file can be missing
 
@@ -35,13 +35,15 @@ Open **View gaps** to see why a file was skipped. Argus distinguishes files Git 
 
 If the only gaps are binary files named like macOS folder settings or Windows thumbnail caches, Argus says so. A retry will skip those files again. Their names never give them credit as reviewed files.
 
+If every hidden edit fits on its own line, reviewers can use visible names to look for callers and tests in other screened files. Argus leaves out the affected file, dependency hints, earlier code and discussion history for that pass. If the hidden part may continue across lines, the whole group skips optional source searches.
+
 A hidden edit always leaves a gap. **Reviewed in part** means every remaining assignment for the file passed. Check [the affected lines](review-trust.md#what-to-do-when-the-privacy-filter-withholds-a-file) locally. Only counts for these gaps go to GitHub.
 
 ### Which edits go together
 
 Each pass gives reviewers one set of numbered changes to check. Argus starts with application code, then tests and supporting files. Parallel passes also reserve room for reviewers to list the paths they checked.
 
-1. Argus tries to group edits with reduced context together. This can add **at most one initial pass** and the associated provider calls. If the group contains a hidden edit, the whole group skips optional source excerpts. If only unchanged lines were removed, Argus can search outside that group. A large deletion can also use any remaining space to show callers that still refer to the deleted file.
+1. Argus tries to put edits with the same search restrictions together. This can add **at most one initial pass** and the associated provider calls. A group follows the restrictions of its most limited file. A large deletion can also use any remaining space to show callers that still refer to the deleted file.
 2. Argus considers up to 512 direct imports, references and embedded resources between edited files in the proposed code map. It can move or swap whole edits when that keeps more links in the same pass. This step adds no passes. It leaves screened groups, split files, deletions and submodule pointers in place.
 3. If the original plan already exceeds the Astra pass limit, Argus keeps the original order and assignments. Any new plan must fit the approved limit. All passes share the existing time and spending limits.
 
@@ -82,7 +84,7 @@ comparison or malformed Git response can still stop a review.
 
 - The first read allows 2 MiB per version, 16 MiB across old and new versions and 400,000 lines in total. Smaller pairs fit first. Ties follow Git order.
 - A one-line fix in a 3 MiB file gets another chance. For modified text files that didn’t fit, Argus reads one pair at a time, up to 8 MiB and 400,000 lines per version. It retains the changes and the lines needed to check findings. This step can read 128 MiB and keep 16 MiB or 400,000 lines, whichever comes first.
-- An unusually long unchanged line can be left out. If the changed line itself or a required deletion anchor cannot fit, the report explains why. An oversized diff or unsupported object also leaves a gap. Argus never follows symbolic links.
+- A long unchanged line can make a small change look huge. Argus first screens the original text, keeps every changed line and any line needed to cite a deletion, then fills remaining space with whole nearby lines. This can avoid splitting a single change across many passes. If the changed line itself or a required deletion anchor cannot fit, the report explains why. An oversized diff or unsupported object also leaves a gap. Argus never follows symbolic links.
 
 These limits apply before pass planning. The order of eligible files in
 the diff stays the same. Workers get screened, numbered changes.

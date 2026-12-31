@@ -841,6 +841,24 @@ test('a failed final answer stays distinct from missing Git content',async t=>{
   assert.deepEqual(await auditLayout(page),[]);
 });
 
+for (const [cause,message] of [
+  ['search','The review stopped while looking for supporting code'],
+  ['review','The independent review stopped before Argus could verify the answers']
+]) test('an interruption identifies the affected step · '+cause,async t=>{
+  const state=fixture();
+  const coverage={parallel:true,paths:2,verified:1,planned:2,started:2,completed:1,
+    stop:'No further work was started.',
+    omissions:[{path:'src/items.go',reason:'unverified',cause,source:revision(31).head}]};
+  state.runs=[previousReview(state,{status:'partial',gateConclusion:'neutral',coverage,findings:[]})];
+  const {page}=await session(t,{state,width:320});
+  await navigate(page,'reviews/previous');
+  const result=page.getByRole('region',{name:'Review outcome'});
+  await result.getByText(message,{exact:true}).waitFor();
+  assert.doesNotMatch(await result.innerText(),/Git couldn’t return|fetch the missing code/);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+});
+
 test('gaps with missing labels or unknown diagnostics never invent a source link or a cause',async t=>{
   const state=fixture();
   const coverage={paths:5,verified:2,planned:1,started:1,partialPasses:1,omissions:[

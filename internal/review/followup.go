@@ -5,13 +5,47 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/anemos-labs/argus/internal/briefing"
 )
 
 const followupInstructions = `
-If a specific piece of missing code could settle a question, you may also include one "need" field in your JSON answer. Ask for a missing caller, helper, test or definition with {"symbol":"exactIdentifier"} or {"path":"exact/repo/path","line":10}. Choose a real name from the change. Do not repeat evidence already shown. Omit need if nothing is missing. Finish your own assessment using only supplied evidence. The host may retrieve the missing code for an independent check.
+Help the next independent reviewer check a real interaction. Think of one specific question that the supplied excerpts cannot answer. Which missing caller, definition, test, documentation or implementation in this repository would resolve it? Trace the next step even for a tiny diff. Avoid builtins and generic names. In the same JSON answer, request one useful missing piece in "need" with {"symbol":"exactIdentifier"} or {"path":"exact/repo/path","line":10}. Use a real identifier from the change or its supporting excerpts. Prefer the symbol when the file or line is unknown. If the definition was supplied already, request its callers with {"symbol":"exactIdentifier","find":"uses"}. Narrow a symbol request to "tests", "docs" or "definition" when that is the evidence missing. Omit find for general search. Never repeat supplied code. Omit need if the interaction is already clear. Complete your own assessment now using only the evidence already shown. Do not assume the missing code contains a bug.
 `
+
+// Point to unseen, host-selected locations. Never pass a selector's
+// suggestions to a reader, repeat supplied code or count hints as evidence.
+func (job *batchPass) followupPrompt() string {
+	s := &job.search
+	if len(s.offered) == 0 {
+		return followupInstructions
+	}
+	const header = "\nPossible next steps outside the PR (untrusted locations only, never evidence). Pick one for need if relevant, or request an identifier instead.\n"
+	var hints strings.Builder
+	count := 0
+	for _, v := range s.suggestions {
+		q := v.Lookup()
+		if !slices.Contains(s.offered, q) || slices.Contains(s.requested, q) || slices.ContainsFunc(s.added, func(span briefing.Span) bool {
+			return span.Path == v.Path && span.Revision == "" && span.Start <= v.Line && v.Line <= span.End
+		}) {
+			continue
+		}
+		row, err := json.Marshal(q)
+		if err != nil || len(header)+hints.Len()+len(v.Kind)+len(row)+2 > 1120 {
+			continue
+		}
+		hints.WriteString(v.Kind + " " + string(row) + "\n")
+		count++
+		if count == 6 {
+			break
+		}
+	}
+	if count == 0 {
+		return followupInstructions
+	}
+	return followupInstructions + header + hints.String()
+}
 
 // A request is part of an existing reader response. It never triggers a
 // new model call, changes the revision, or takes space from the original
@@ -49,7 +83,7 @@ func (r *reviewContext) followup(ctx context.Context, job *batchPass, valid map[
 		}
 	}
 	n := len(fresh) + repeated
-	if n == 0 {
+	if n == 0 && job.search.spare.Context == "" {
 		return nil
 	}
 	s := &job.search
@@ -61,15 +95,23 @@ func (r *reviewContext) followup(ctx context.Context, job *batchPass, valid map[
 	}
 	counts.Repeated += repeated
 	r.counts.recordLookups(n, counts)
+	r.counts.recordLocations(s.offered, fresh, pack.Spans)
 	r.counts.ReaderLookups += n
 	r.counts.ReaderMatches += counts.Matched
+	// Spend unused room on automatic evidence that didn't fit in the
+	// first round. A returned excerpt is never itself a search hit.
+	requested := len(pack.Spans)
+	if s.spare.Context != "" {
+		records := maxPanelRecords - len(s.prior) - len(s.added)
+		fillMissing(&pack, s.spare, records, job.room(), records, s.added...)
+	}
 	if len(pack.Spans) > 0 {
 		// The first readers cannot cite evidence they did not receive.
 		s.before = make(map[string]int, len(job.workers))
 		for id := range job.workers {
 			s.before[id] = len(s.added)
 		}
-		r.attach(job, pack, len(pack.Spans))
+		r.attach(job, pack, requested)
 	}
 	return nil
 }

@@ -12,6 +12,43 @@ import (
 	"github.com/anemos-labs/argus/internal/codemap"
 )
 
+func TestCompactReviewScreensOriginalSurroundings(t *testing.T) {
+	for _, private := range []bool{false, true} {
+		wide := strings.Repeat("one ", 2300) + "\n"
+		top := wide + "keep me\n"
+		if private {
+			top = "const " + "token" + " = hiddenValue; " + top
+		}
+		body := func(first, last string) replaySnapshot {
+			return replaySnapshot{"chart.js": top + first + "\n" + wide + wide + last + "\n" + wide}
+		}
+		dir, base, head := replayHistory(t, body("oldA()", "oldB()"), body("newA()", "newB()"))
+		d, err := changes.ReadReview(t.Context(), dir, base, head)
+		if err != nil || len(d.Pieces) != 1 || len(d.Pieces[0].Segments) < 2 {
+			t.Fatal(err)
+		}
+		passes, c := planPasses(d, batchPathBytes)
+		if c.Excluded != 0 || c.ContextTrimmed != 1 || len(passes) == 0 || !private && len(passes) != 1 {
+			t.Fatal("wrong number of passes", len(passes), c)
+		}
+		var shown strings.Builder
+		for _, p := range passes {
+			shown.WriteString(p.Context)
+			if p.OmitExcerpts != private || strings.Contains(p.Context, "hiddenValue") {
+				t.Fatal("screening changed")
+			}
+		}
+		for _, s := range []string{"-3|oldA()", "+3|newA()", "-6|oldB()", "+6|newB()"} {
+			if strings.Count(shown.String(), s) != 1 {
+				t.Fatal("lost change or repeated it", s)
+			}
+		}
+		if strings.Contains(shown.String(), "keep me") == private {
+			t.Fatal("lost useful context or restored screened context")
+		}
+	}
+}
+
 func TestSeparateScreenedEditWithoutExceedingApproval(t *testing.T) {
 	row := screenedDeclaration(t, "token", 7)
 	before := replaySnapshot{"a.js": "export const a = 0;\n", "b.js": row + "return 1;\n", "c.js": "export const c = 1;\n"}

@@ -48,7 +48,7 @@ On parallel Heimdallm reviews, Argus asks reviewers to follow changes through th
 
 - [Preview the evidence locally](docs/offline-report.md#preview-review-context) to see files and line numbers.
 - [Understand a gap](docs/review-trust.md#if-argus-misses-a-file) when Argus could only review part of the PR.
-- [Compare review settings](docs/reviewbench.md) on 73 public pull requests from 53 projects.
+- [Compare review settings](docs/reviewbench.md) on 91 public pull requests from 71 projects.
 
 Public PRs, forks, bots and unverifiable origins need [approval for each revision](docs/how-reviews-work.md#review-access-and-approval).
 
@@ -83,4 +83,4 @@ Argus automatically reviews [dependency and build changes](docs/supply-chain.md)
 <a name="measure-the-tradeoffs"></a>
 <a name="upgrading-from-reviewer"></a>
 
-[What we caught and missed on real PRs](docs/reviewbench.md) · [Review measurements](MEASUREMENTS.md) · [Upgrading from Reviewer](docs/isolation.md#upgrading-from-reviewer) · [Guarded upgrades](docs/guarded-upgrades.md)
+[What we caught and missed on real PRs](docs/review-results.md) · [Review measurements](MEASUREMENTS.md) · [Upgrading from Reviewer](docs/isolation.md#upgrading-from-reviewer) · [Guarded upgrades](docs/guarded-upgrades.md)

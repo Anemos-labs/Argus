@@ -1,4 +1,4 @@
-"""Evaluate Argus on frozen ReviewBench, SWE-PRBench and CR-Bench Verified samples."""
+"""Evaluate Argus on frozen public PRs, human feedback and paired controls."""
 
 import argparse
 import collections
@@ -17,7 +17,9 @@ import tempfile
 REVISION = "5ad59ee61bcf2030fe0318090d27d31cd2d466d4"
 SWE = runpy.run_path(str(Path(__file__).with_name("swe.py")))
 VERIFIED = runpy.run_path(str(Path(__file__).with_name("verified.py")))
-EXTERNAL = {"swe": SWE, "verified": VERIFIED}
+VALIDATION = runpy.run_path(str(Path(__file__).with_name("validation.py")))
+REPAIRS = runpy.run_path(str(Path(__file__).with_name("repairs.py")))
+EXTERNAL = {"swe": SWE, "verified": VERIFIED, "validation": VALIDATION, "repairs": REPAIRS}
 SUITE = json.loads(Path(__file__).with_name("cases.json").read_text(encoding="utf-8"))
 CATEGORIES = {"correctness", "reliability", "performance", "accessibility"}
 SCOPES = {"introduced-by-pr", "exacerbated-by-pr"}
@@ -29,7 +31,7 @@ def require(valid, message):
         raise ValueError(message)
 
 
-def git(root, *args):
+def git(root, *args, payload=b""):
     # No inherited Git, SSH, proxy, prompt, credential or template settings.
     env = {"PATH": os.environ["PATH"], "HOME": str(root),
            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
@@ -38,12 +40,12 @@ def git(root, *args):
     return subprocess.run(
         ["git", "-c", "core.hooksPath=" + os.devnull, "-c", "http.followRedirects=false",
          "-c", "fetch.fsckObjects=true", *args], check=True, timeout=240,
-        cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        cwd=root, env=env, input=payload, stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     ).stdout
 
 
-def mirror(root, repository, *commits):
+def mirror(root, repository, *commits, finish=None):
     parts = repository.split("/")
     require(len(parts) == 2 and all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", p) for p in parts)
             and all(re.fullmatch("[a-f0-9]{40}", v) for v in commits), "Invalid mirror")
@@ -60,12 +62,14 @@ def mirror(root, repository, *commits):
         git(stage, "update-ref", "--no-deref", "HEAD", commits[-1])
         for commit in commits:
             require(git(stage, "cat-file", "-t", commit) == b"commit\n", "Missing snapshot")
+        if finish:
+            finish(stage)
         stage.rename(root)
 
 
 def load_cases(work, split):
-    if split == "verified":
-        return VERIFIED["PINS"]
+    if split in EXTERNAL and split != "swe":
+        return EXTERNAL[split]["PINS"]
     if split == "swe":
         return SWE["load_cases"](work)
     wanted = SUITE[split]
@@ -96,7 +100,7 @@ def verify_snapshot(repo, task):
 def prepare(work, split):
     if split in EXTERNAL:
         cases = SWE["load_cases"](work, download=True) if split == "swe" else load_cases(work, split)
-        EXTERNAL[split]["references"](work, cases, download=True)
+        refs = EXTERNAL[split]["references"](work, cases, download=True)
     else:
         if not (work / "corpus").exists():
             mirror(work / "corpus", "review-bench/ReviewBench", REVISION)
@@ -107,7 +111,10 @@ def prepare(work, split):
         if split not in EXTERNAL:
             name = "review-bench/" + name.replace("/", "_")
         if not repo.exists():
-            mirror(repo, name, task["base"], task["head"])
+            if split == "repairs":
+                REPAIRS["prepare"](repo, task, refs[key], git, mirror, verify_snapshot)
+            else:
+                mirror(repo, name, task["base"], task["head"])
         verify_snapshot(repo, task)
         print("Prepared", key)
 
@@ -269,7 +276,12 @@ def blind(runs, refs, *, split="dev"):
                 name, item = candidate(key, claim)
                 # Only ReviewBench requires the same file. A later fix
                 # can touch a different file from the originating PR.
-                if split in EXTERNAL:
+                if split == "validation":
+                    # Hide who reported the bug, its severity and whether a
+                    # subsequent commit fixed it until grading is complete.
+                    options = {n: {k: ref[k] for k in ("defect", "locations")}
+                               for n, ref in refs[key].items()}
+                elif split in EXTERNAL:
                     options = refs[key]
                 else:
                     options = {n: {k: ref[k] for k in ("start_line", "end_line", "message")}
@@ -304,6 +316,7 @@ def summarize(results, refs, matches, confirmed_only, *, split="dev"):
     counts = collections.Counter(complete=0, partial=0, failed=0, supported=0,
                                  matchesRejected=0, unmatched=0)
     durations = []
+    control_hits = set()
     for key, trial in results.items():
         counts[trial["status"]] += 1
         for metric in ("paths", "verified"):
@@ -311,6 +324,11 @@ def summarize(results, refs, matches, confirmed_only, *, split="dev"):
         durations.append(trial["durationMs"])
         for metric in ("inputTokens", "outputTokens", "providerTurns", "cutoffs"):
             counts[metric] += trial[metric]
+        # Older runs do not record the last active stage. Only aggregate
+        # known codes. Never echo free text or provider messages.
+        if trial.get("stoppedAt") in ("diff", "workspace", "map", "worker", "search",
+                                      "review", "synthesis", "retry"):
+            counts["stoppedAt" + trial["stoppedAt"].capitalize()] += 1
         sources = trial.get("sources", {})
         for metric in ("lookups", "includedLookups", "repeatedLookups", "unavailableLookups",
                        "matched", "limitedLookups", "skippedLookups"):
@@ -329,7 +347,9 @@ def summarize(results, refs, matches, confirmed_only, *, split="dev"):
         eligible = targets(refs[key], split)
         if split == "swe":
             counts["humanComments"] += len(eligible)
-        elif split == "verified":
+        elif split == "repairs":
+            counts["snapshots"] += 1
+        elif split in ("verified", "validation"):
             counts["knownDefects"] += len(eligible)
         else:
             beyond = {n for n in eligible if refs[key][n]["context_required"] != "diff-only"}
@@ -354,8 +374,15 @@ def summarize(results, refs, matches, confirmed_only, *, split="dev"):
         total = trial["confirmed"] + (0 if confirmed_only else trial["unconfirmed"])
         counts["reported"] += total
         counts["withheld"] += total - exported
-        if split == "verified":
+        if split == "repairs":
+            if covered:
+                control_hits.add(key)
+        elif split in ("verified", "validation"):
             counts["detectedDefects"] += len(covered)
+            if split == "validation":
+                fixed = {n for n in eligible if refs[key][n]["laterFix"]}
+                counts["laterFixed"] += len(fixed)
+                counts["detectedLaterFixed"] += len(covered & fixed)
         elif split == "swe":
             counts["matchedComments"] += len(covered)
             counts["prsWithMatches"] += int(bool(covered))
@@ -365,6 +392,9 @@ def summarize(results, refs, matches, confirmed_only, *, split="dev"):
     if split in EXTERNAL:
         del counts["matchesRejected"]
         metric = "reportsMatchingHumans" if split == "swe" else "reportsMatchingDefect"
+        if split == "repairs":
+            counts.update(REPAIRS["outcomes"](REPAIRS["PINS"], results, control_hits, confirmed_only))
+            metric = "reportsAllegingTarget"
         counts[metric] = counts.pop("supported")
     counts["medianMs"] = statistics.median(durations)
     counts["p90Ms"] = sorted(durations)[math.ceil(.9 * len(durations)) - 1]
@@ -385,6 +415,7 @@ def matched_targets(key, trial, refs, matches, confirmed_only, split):
 
 def contrast(cases, runs, refs, matches, *, split="dev"):
     """Compare matched IDs within each PR, including partial and failed runs."""
+    require(split != "repairs", "Use score for paired fixes")
     names = list(runs)
     require(len(names) >= 2 and cases and cases.keys() == refs.keys()
             and all(r.keys() == cases.keys() for r in runs.values()), "Incomplete pairs")
@@ -420,13 +451,14 @@ def contrast(cases, runs, refs, matches, *, split="dev"):
                 changes[mode]["netWithoutOneProject"] = [
                     net - max(projects.values()), net - min(projects.values())]
         compared[name] = changes
-    unit = {"swe": "human comments", "verified": "known defects"}.get(split, "known issues")
+    unit = "human comments" if split == "swe" else "known defects" if split in EXTERNAL else "known issues"
     return {"baseline": names[0], "unit": unit,
             "comparisons": compared}
 
 
 def repeatability(cases, runs, refs, matches, *, split="dev"):
     """Count repeat detections of the same reference, including misses."""
+    require(split != "repairs", "Use score for paired fixes")
     require(len(runs) >= 2 and cases and cases.keys() == refs.keys()
             and all(run.keys() == cases.keys() for run in runs.values()), "Incomplete repeats")
     profile = None

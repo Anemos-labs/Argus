@@ -11,8 +11,9 @@ confirms the same explanation on the exact line and revision. If GitHub
 hasn’t returned the comment yet, use **Files changed** to find it.
 
 When the review has a gap, read the warning before relying on the result.
-For example, another fetch can help with a missing Git object. A retry
-won’t make an oversized line shorter.
+The warning suggests a next step when Argus can identify the cause.
+A new review can fetch a missing Git object or retry a failed final check.
+If Argus hid a line, inspect it locally. A rerun applies the same filter.
 
 On an ordinary private review, **Where to test** can show a path like
 `checkout.test.ts` → `cart.ts` → `price.ts`. Start with the checkout test

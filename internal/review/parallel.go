@@ -80,7 +80,7 @@ func (rn *Runner) dispatchBatch(ctx context.Context, input workerInput, tasks []
 	}
 	share := math.Floor(budget*1e6/float64(active)) / 1e6
 	if !(share > 0) || math.IsInf(share, 0) {
-		return nil, errors.New("Heimdallm budget exhausted.")
+		return nil, &batchFailure{role, "Heimdallm budget exhausted."}
 	}
 	result := make([]batchResponse, len(tasks))
 	var wg sync.WaitGroup
@@ -124,7 +124,8 @@ func (rn *Runner) dispatchBatch(ctx context.Context, input workerInput, tasks []
 		}
 		if r.err != nil || r.usage.Error || r.usage.Plan || r.usage.CostUSD < 0 || math.IsNaN(r.usage.CostUSD) || r.usage.CostUSD > share ||
 			responded == 0 || r.usage.Workers != responded || len(r.answers) != len(tasks[i]) {
-			return result, fmt.Errorf("Group %d received %d of %d responses. %s", i+1, r.usage.Workers, len(tasks[i]), harness.BatchFailure(r.err))
+			detail := fmt.Sprintf("Group %d received %d of %d responses. %s", i+1, r.usage.Workers, len(tasks[i]), harness.BatchFailure(r.err))
+			return result, &batchFailure{role, detail}
 		}
 	}
 	return result, ctx.Err()
@@ -138,6 +139,26 @@ const (
 	searchRole
 	repairRole
 )
+
+// Only host counts and the fixed harness explanation go into a report.
+// Never include a raw worker error, source, content or a provider reply.
+type batchFailure struct {
+	role   batchRole
+	detail string
+}
+
+func (e *batchFailure) Error() string {
+	step := "The independent review stopped."
+	switch e.role {
+	case searchRole:
+		step = "The search for supporting code stopped."
+	case verificationRole:
+		step = "The final check stopped after the reviewers answered."
+	case repairRole:
+		step = "The retry of the final check stopped."
+	}
+	return step + " " + e.detail
+}
 
 // Only independent reviewers count as workers. Record tokens and spend
 // for all stages, including when a process exits early.
@@ -294,7 +315,7 @@ func finishPrompt(cfg Config, d changes.Diff, goal string, final bool) string {
 		tail = " This assignment covers a deleted file. Review the consequences of removing the supplied code. No HEAD line survives. If assessed and clean, include the path in checked and return empty findings. If insufficient evidence or a regression prevents clearance, abstain with empty checked. Never invent a line." + tail
 	}
 	hints := deletionHints(d)
-	if len(goal)+len(instructions)+len(hints)+len(tail) > maxEvidencePrompt {
+	if len(goal)+len(instructions)+len(hints)+len(tail) > cfg.promptLimit() {
 		hints = ""
 	}
 	return boundedGoal(cfg, goal+instructions+hints+tail)
@@ -465,6 +486,10 @@ waves:
 		c.publish(out)
 		reports, err := rn.evaluateBatch(ctx, input, base, work, out, progress, launch)
 		if err != nil && reports == nil {
+			var stopped *batchFailure
+			if errors.As(err, &stopped) {
+				c.interrupted(work, stopped.role)
+			}
 			if c.timedOut(ctx) {
 				break
 			}

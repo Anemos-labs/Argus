@@ -49,6 +49,7 @@ type Pack struct {
 func (p Pack) String() string {
 	return fmt.Sprintf("briefing: %d files, %d bytes, %d omitted", len(p.Paths), p.Bytes, p.Skipped)
 }
+
 func (p Pack) GoString() string { return p.String() }
 
 type kind int
@@ -67,9 +68,10 @@ type file struct {
 	data []byte
 	// The search index can keep the screened identity and a compact
 	// negative filter instead of keeping an entire Git blob in memory.
-	pages  []uint64
-	before int  // complete lines preceding a retained window
-	masked bool // one or more source lines cannot be searched or shown
+	pages    []uint64
+	screened [32]byte // fingerprint of approved text for on-demand reads
+	before   int      // complete lines preceding a retained window
+	masked   bool     // one or more source lines cannot be searched or shown
 }
 
 // Build reads only the chosen paths from a standalone service checkout.

@@ -18,14 +18,18 @@ type readerAssignment struct {
 	id         string
 }
 
+func (cfg Config) twoRounds(passes, assignments int, balance float64) bool {
+	return cfg.investigate() && cfg.Depth == "deep" && assignments >= 2*quorum(cfg.Depth)*passes &&
+		balance*1e6 >= float64(assignments+passes*len(cfg.Models))
+}
+
 // Index first by round, then by model. When a deep review has enough
 // readers for two independent quorums per pass, split each pair of
 // perspectives across rounds. Leave small teams and budgets intact.
 func (cfg Config) readerPlan(work []batchPass, assignments int, balance float64) [][][]readerAssignment {
 	n := len(cfg.Models)
 	rounds := 1
-	if cfg.investigate() && cfg.Depth == "deep" && assignments >= 2*quorum(cfg.Depth)*len(work) &&
-		balance*1e6 >= float64(assignments+len(work)*n) {
+	if cfg.twoRounds(len(work), assignments, balance) {
 		rounds = 2
 	}
 	plan := make([][][]readerAssignment, rounds)
@@ -82,10 +86,10 @@ func (cfg Config) readerPrompt(job batchPass, slot int, revisit string) string {
 	if goal == "" || !cfg.investigate() {
 		return goal
 	}
-	if guide := job.interactionGuide(slot); len(goal)+len(guide) <= maxEvidencePrompt {
+	if guide := job.interactionGuide(slot); len(goal)+len(guide) <= cfg.promptLimit() {
 		goal += guide
 	}
-	if len(goal)+len(revisit) <= maxEvidencePrompt {
+	if len(goal)+len(revisit) <= cfg.promptLimit() {
 		goal += revisit
 	}
 	return goal
@@ -120,7 +124,7 @@ func (rn *Runner) runReaders(ctx context.Context, cfg Config, input workerInput,
 		} else if len(plan) > 1 {
 			for i := range work {
 				if cfg.allowFollowup(&work[i]) {
-					extra[i] = followupInstructions
+					extra[i] = work[i].followupPrompt()
 				}
 			}
 		}

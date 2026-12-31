@@ -1,8 +1,8 @@
 # Test the reviewer
 
-[Replay 73 public PRs](../docs/reviewbench.md) to see which known defects
-Argus catches and which concerns developers raised. Use the pairs below
-to check how often Argus also flags the working version.
+[Replay 91 public PRs](../docs/reviewbench.md) to see which known defects
+Argus catches and which concerns developers raised. Check whether a report disappears
+[after a real fix](../docs/reviewbench.md#does-a-finding-disappear-after-a-repair).
 
 ## Synthetic pull requests
 

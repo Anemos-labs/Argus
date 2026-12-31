@@ -139,7 +139,8 @@ These are static navigation hints. They can miss generated code, build-tag choic
 
 | Resource | Bound |
 | --- | --- |
-| Git metadata per tree or diff | 150,000 entries or 32 MiB |
+| Base tree | Argus streams the full listing with [`git ls-tree`](https://git-scm.com/docs/git-ls-tree), retaining a limited selection of source files for the map |
+| Changed paths for the dependency map | 150,000 entries or 32 MiB of Git metadata |
 | Individual source | 384 KiB, UTF-8 text with no NUL bytes |
 | Base or overlay | 12,000 records, 64 MiB of source and 500,000 parsed facts |
 | Dependency graph | 100,000 links, at most 192 dependencies per file |

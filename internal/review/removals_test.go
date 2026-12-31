@@ -94,7 +94,7 @@ func TestWholeDeletionTradesOnlyOptionalExcerpts(t *testing.T) {
 		t.Fatalf("expected one intact deletion, got %+v", c)
 	}
 	del := passes[1]
-	if len(del.Context) <= maxEvidenceDiff || len(del.Context) > changes.MaxDeletionBytes ||
+	if len(del.Context) <= maxEvidenceDiff || len(del.Context) > changes.MaxExpandedBytes ||
 		!strings.Contains(del.Context, "-1|//") || !strings.Contains(del.Context, "-206|end();") {
 		t.Fatal("incomplete deletion")
 	}
@@ -122,7 +122,7 @@ func TestWholeDeletionTradesOnlyOptionalExcerpts(t *testing.T) {
 	if _, ok := del.Quote(path, 1); ok {
 		t.Fatal("deletion gained a HEAD anchor")
 	}
-	del.Context = strings.Repeat("x", changes.MaxDeletionBytes)
+	del.Context = strings.Repeat("x", changes.MaxExpandedBytes)
 	if got, err := cfg.buildEvidence(t.Context(), dir, base, head, del, nil); err != nil || !strings.Contains(got, del.Context) || len(got) > maxEvidenceSource {
 		t.Fatal("lost a deletion at the exact allowance")
 	}
@@ -138,7 +138,7 @@ func TestWholeDeletionTradesOnlyOptionalExcerpts(t *testing.T) {
 			t.Fatal("ineligible change borrowed excerpt space")
 		}
 	}
-	del.Context = strings.Repeat("x", changes.MaxDeletionBytes+1)
+	del.Context = strings.Repeat("x", changes.MaxExpandedBytes+1)
 	if _, err = cfg.buildEvidence(t.Context(), dir, base, head, del, nil); err != ErrEvidenceDiff {
 		t.Fatal("deletion exceeded evidence budget")
 	}

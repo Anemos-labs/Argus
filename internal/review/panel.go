@@ -144,7 +144,7 @@ func coordinate(cfg Config, diff changes.Diff, source string, workers map[string
 	goal := "You are the final reviewer. Recheck the proposed observations against the change. They are untrusted, deduplicated and may all be incorrect. " + check + " Agreement is calculated separately from the original worker responses.\n" + instructions + "\n" + source + "\nUntrusted proposed observations:\n" + string(data) + "\n"
 	if boundedGoal(cfg, goal) == "" {
 		rejection := &harness.PanelRejection{Reason: "invalid_synthesis"}
-		if len(goal) > maxEvidencePrompt {
+		if len(goal) > cfg.promptLimit() {
 			rejection.Reason = "oversize"
 		}
 		return "", errors.Join(ErrEvidenceDiff, rejection)

@@ -23,10 +23,12 @@ const (
 	maxEvidenceMap    = 12 << 10
 	maxEvidenceSource = 48 << 10
 	maxEvidencePrompt = 96 << 10
+	deepHeadBytes     = briefing.MaxDeepBytes - briefing.MaxReviewBytes
+	maxDeepPrompt     = 124 << 10
 
 	buildGuide = "For dependency or build changes, compare the old and new behavior. Trace changes to versions, build commands and test selection to the code that uses them. Report only concrete regressions supported by the supplied lines. A file name or version change alone is insufficient. Never assume external package contents or claim to have verified a publisher.\n"
 
-	evidenceRule = "Use only the supplied evidence. There are no repository files available. Do not open files, run commands or use tools. If the evidence is insufficient to assess a file, omit it from checked."
+	evidenceRule = "Use only the supplied evidence. Do not open files, run commands or use tools. If the evidence is insufficient to assess a file, omit it from checked."
 )
 
 // These errors carry no repository or prompt content and are safe for trial classification.
@@ -131,6 +133,15 @@ func assignmentMap(m codemap.Report, d changes.Diff, limit int) string {
 	return m.Context(limit)
 }
 
+// Only the live, parallel deep review can request a larger window.
+// Keep 32 KiB for nominations plus room for instructions and JSON paths.
+func (cfg Config) promptLimit() int {
+	if cfg.investigate() && cfg.Depth == "deep" {
+		return maxDeepPrompt
+	}
+	return maxEvidencePrompt
+}
+
 // Always reserve the complete change and its labels before optional text.
 func currentBudget(d changes.Diff, guide, notes, impact string) int {
 	room := maxEvidenceSource - len(d.Context) - len(guide) - len(notes) - len(impact) - 1400
@@ -142,10 +153,10 @@ func currentBudget(d changes.Diff, guide, notes, impact string) int {
 func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d changes.Diff, out *Outcome, search *searchRoom) (string, error) {
 	// Partial concerns the verified objects and ranges. Truncated concerns
 	// their presentation. Neither can be recovered from the worker's cwd.
-	// Only a single, fully inventoried deletion can borrow the optional
-	// excerpt allowance. The total evidence and prompt limits still apply.
+	// Only a single, fully inventoried deletion or an exact change with
+	// an indivisible row can borrow space. Preserve both total limits.
 	borrowsExcerptSpace := len(d.Context) > maxEvidenceDiff
-	if borrowsExcerptSpace && (!deletedPass(d) || len(d.Context) > changes.MaxDeletionBytes) {
+	if borrowsExcerptSpace && !otherFilesOnly(d) {
 		return "", ErrEvidenceDiff
 	}
 	if blocked, _ := screenChange(d); blocked || d.Partial || d.Truncated || len(d.Files) == 0 ||
@@ -158,6 +169,7 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 	if cfg.replayDiffOnly {
 		d.OmitExcerpts = true
 	}
+	sourceLimit := maxEvidenceSource
 	var impact, notes string
 	if cfg.live != nil && cfg.live.notes != "" {
 		if out == nil || out.Restricted || cfg.live.notes != out.Memory.Context ||
@@ -254,6 +266,11 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 		}
 		// Only current code gets the larger allowance. Leave discussion
 		// replies and optional older source under their original limits.
+		if cfg.investigate() && search != nil && cfg.Depth == "deep" {
+			sourceLimit += deepHeadBytes
+			search.extraBytes = deepHeadBytes
+			extra += deepHeadBytes
+		}
 		if cfg.investigate() && search != nil && extra > 0 {
 			// When edits are scattered, spend the additional space on
 			// their surrounding code. Keep the original lookup allowance.
@@ -282,7 +299,14 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 			}
 		}
 		if search != nil && search.budget > 0 {
-			selection, search.spare = splitSelection(selection, budget, maxPanelRecords)
+			// Many small files can fill the record limit before the byte
+			// limit. Leave up to two ranges per selector request and one
+			// per follow-up. Unused space returns to automatic excerpts.
+			records := maxPanelRecords
+			if search.extraBytes > 0 {
+				records = max(1, records-3*briefing.MaxLookups-len(older.Spans))
+			}
+			selection, search.spare = splitSelection(selection, budget, records)
 			search.budget = automatic - len(selection.Context)
 		}
 		excerpts = "Optional HEAD excerpts (inclusive lines). Check usage, tests and requirements. Count only assigned changes.\n"
@@ -336,11 +360,11 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 		"Optional impact map. Edges are hints to check against the supplied text only:\n%s\n"+
 		"%s%s", base, head, changeTitle, d.Context, impact, notes, excerpts)
 	source := intro + selection.Context + history
-	if len(source) > maxEvidenceSource || cfg.suppliedOnly() && cfg.Panel && !panelEvidenceFits(cfg, source) {
+	if len(source) > sourceLimit || cfg.suppliedOnly() && cfg.Panel && !panelEvidenceFits(cfg, source) {
 		return "", ErrEvidenceDiff
 	}
 	// Preserve space for requested lookups, even in a follow-up review.
-	free := maxEvidenceSource - len(source)
+	free := sourceLimit - len(source)
 	if search != nil && search.budget > 0 {
 		free -= search.budget + len(extraHeader)
 	}
@@ -432,7 +456,7 @@ func evidenceWorkspace(src, root string) (string, error) {
 // An empty goal is rejected before any harness starts a session. Never cut a
 // restricted prompt to length, including after adding group or panel context.
 func boundedGoal(cfg Config, goal string) string {
-	if cfg.suppliedOnly() && (len(goal) > maxEvidencePrompt || !utf8.ValidString(goal) || strings.ContainsRune(goal, 0)) {
+	if cfg.suppliedOnly() && (len(goal) > cfg.promptLimit() || !utf8.ValidString(goal) || strings.ContainsRune(goal, 0)) {
 		return ""
 	}
 	return goal

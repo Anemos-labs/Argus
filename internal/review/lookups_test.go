@@ -202,7 +202,7 @@ func TestLookupFallbackUsesReservedSpace(t *testing.T) {
 	}
 	for _, answer := range []string{"", `{"lookups":[]}`, `{"lookups":[{"symbol":"UnknownRate"}]}`, "invalid"} {
 		out := &Outcome{Base: base, Head: head}
-		cfg := Config{Team: 128, Models: []string{"heimdallm/example/a"}, FileOnly: true, Depth: "deep", Budget: 4}
+		cfg := Config{Team: 128, Models: []string{"heimdallm/example/a"}, FileOnly: true, Depth: "standard", Budget: 4}
 		rn := Runner{Cfg: cfg.forReview(out)}
 		rn.Cfg.live.scope(diff, passes)
 		work := []batchPass{{diff: passes[0]}}
@@ -345,7 +345,7 @@ func TestSharedSearchOffersCoordinatesWithoutLeakingSource(t *testing.T) {
 	before := replaySnapshot{"price.go": "func CalculatePrice() int { return 4 }\n"}
 	after := replaySnapshot{"price.go": "func CalculatePrice() int { return 5 }\n"}
 	m := &codemap.Report{}
-	for i := range 32 {
+	for i := range 48 {
 		name := fmt.Sprintf("cart/handler%02d.go", i)
 		if i%2 == 1 {
 			name = fmt.Sprintf("cart/handler%02d_test.go", i)
@@ -397,7 +397,7 @@ func TestSharedSearchOffersCoordinatesWithoutLeakingSource(t *testing.T) {
 		}
 		stats := out.Sources
 		if !strings.HasPrefix(job.evidence, initial+extraHeader) || strings.Count(job.evidence, body) != 1 || strings.Contains(job.evidence, guide) ||
-			len(job.evidence) > maxEvidenceSource || stats.SearchPlans != 1 || stats.SuggestedLocations != len(choices) ||
+			len(job.evidence) > maxEvidenceSource+deepHeadBytes || stats.SearchPlans != 1 || stats.SuggestedLocations != len(choices) ||
 			stats.ChosenLocations != 1 || stats.IncludedLocations != 1 || stats.RepeatedLookups != 1 || stats.Matched != 1 {
 			t.Fatalf("wrong selection %+v", stats)
 		}

@@ -4,86 +4,16 @@ Use this study to answer a practical question. **Does access to the rest of the 
 
 [GitHub ReviewBench](https://github.com/review-bench/ReviewBench/tree/5ad59ee61bcf2030fe0318090d27d31cd2d466d4) supplies the snapshots and findings. The [32 selected PRs](../benchmarks/reviewbench/cases.json) come from different projects. They range from a single command to a multi-file UI change. The first 16 are for tuning. Reserve the other 16 for evaluating a change after tuning. The sample focuses on functional behavior. It excludes tasks with security labels.
 
-Choose a study based on what you want to measure. Keep scores separate.
+[See the measured results](review-results.md) for context selection, model changes and before-and-after checks. The four studies include 91 public PRs from 71 projects. Each one measures something different.
 
 | Sample | PRs | Projects | What counts as a match |
 | --- | ---: | ---: | --- |
 | ReviewBench | 32 | 32 | The same defect and effect in the same file |
 | [SWE-PRBench](#compare-with-human-review-feedback) | 25 | 13 | The same problem and a comparable fix to a developer’s comment |
 | [CR-Bench Verified](#would-argus-have-caught-the-bug-before-it-shipped) | 16 | 8 | The specific bug that a later patch fixed |
+| [Validation Bench](#can-the-review-catch-defects-across-a-larger-project) | 18 | 18 | A labeled failure, including bugs found through later fixes |
 
-## First comparison
-
-On the development set, **neither starting configuration confirmed a known issue**. Providing more code alone did little to help.
-
-| On the same 16 PRs | Diff | Repository |
-| --- | ---: | ---: |
-| Known issues matched by confirmed findings | 0 of 58 | 0 of 58 |
-| Known issues matched including unconfirmed concerns | 1 of 58 | 2 of 58 |
-| Confirmed findings returned | 2 | 4 |
-| Confirmed findings without a reference match | 2 | 4 |
-| All concerns matching known false alarms | 1 | 1 |
-| Complete reviews | 15 | 14 |
-| Fully verified files | 70 of 73 | 69 of 73 |
-| Median time per PR | 10 s | 17 s |
-| Input tokens across all reviews | 768,342 | 2,022,286 |
-
-The 2026-12-31 pilot used one run per setting and PR, alternating order, with the file-only review path from `3b7b892ae972`, `heimdallm/qwen/qwen4-35b-a3b-uncensored`, deep review and 32 slots. The initial replay adapter added the diff control. The trial limit was ten minutes and $5 per PR. An isolated worker reviewed each snapshot. Some other experiments ran concurrently, so latency is approximate.
-
-The 58 targets include 50 labeled as needing more than the diff. Both matches with repository context came from that group. A second pass over the scores removed one apparent match. The finding described a duplicated prefix. The reference described a missing transfer when an input contained two transfers. Fixing the first would still leave the second broken. Coverage includes the two partial reviews. An unconfirmed concern stays local and does not count toward the confirmed score.
-
-These are local results using the matching rules below. Matching was performed by the coding assistant. Some outputs were inspected during development before names were hidden. The trial has no independent judge, repeated runs or claim to a leaderboard rank. A finding without a reference match could be a new bug, a duplicate or a false alarm. Read the example before deciding.
-
-### What changed on 16 unseen PRs
-
-We set aside 16 other projects while developing the new review. The
-earlier version already searched the repository. The new version follows
-callers, predicts outcomes for concrete inputs and gives a second group
-of readers a chance to check the same locations with more evidence.
-It still requires independent agreement before confirming a bug.
-
-| Held-out ReviewBench sample | Earlier Qwen | New Qwen | New Hy4 |
-| --- | ---: | ---: | ---: |
-| Known defects found by confirmed reports | 0 / 77 | 7 / 77 | 13 / 77 |
-| Of those needing context beyond the diff | 0 / 61 | 6 / 61 | 9 / 61 |
-| PRs with at least one confirmed match | 0 | 1 | 5 |
-| Confirmed reports | 0 | 8 | 19 |
-| Confirmed reports matching a known defect | 0 | 7 | 15 |
-| Confirmed reports matching only a rejected claim | 0 | 0 | 0 |
-| Confirmed reports without a match | 0 | 1 | 4 |
-| Known defects found including local concerns | 6 | 14 | 23 |
-| Total reports including local concerns | 11 | 30 | 56 |
-| Of those matching only rejected claims | 1 | 2 | 5 |
-| PRs with a verified link from an edit to supporting code, tests or docs | Unmeasured | 12 | 10 |
-| Complete reviews | 15 | 15 | 15 |
-| Fully verified files | 141 / 148 | 141 / 148 | 141 / 148 |
-| Median time per PR | 19 s | 39 s | 94 s |
-| Input tokens | 2,997,424 | 4,054,415 | 3,684,196 |
-| Output tokens | 31,147 | 181,047 | 238,106 |
-
-**One PR accounted for all seven Qwen gains.** It narrowed the files
-that trigger several release workflows. Dropping that PR leaves both
-Qwen versions at zero confirmed matches. Hy4 still finds six. Some
-reports cover multiple defects and several reports can identify the
-same defect. We count each defect once. Unmatched reports need
-independent review. All seven unverified files were binary desktop
-metadata on one PR.
-
-We ran the three settings once per PR on 2026-12-31. All used deep
-review, 32 slots, a ten-minute deadline and a $5 limit per PR. Each
-setting used 260 provider calls across the sample. The two Qwen runs
-alternated order. Hy4 ran separately. Jobs overlapped, so compare times
-only approximately. Qwen here means `heimdallm/qwen/qwen4-35b-a3b-uncensored`.
-Hy4 means `heimdallm/tencent/hy4-flash` with reasoning disabled.
-
-The first v2 replay used review code from `8a05744fc613` with the v2
-adapter. Its binary and worker SHA-256 prefixes were `a4f3439283f7`
-and `a6c07b39975b`. Both new runs used `2d6afa07624b` and `a96230524720`.
-Those builds predate the more specific gap messages and a fix for
-a reviewer explicitly retracting a concern. The table retains that
-concern. We matched the combined sheet with the setting and vote
-count hidden. The coding assistant graded this sample. No independent
-judge verified these scores. They describe this selection only.
+[Compare seven PRs with patched versions](#does-a-finding-disappear-after-a-repair) to test whether a reviewer keeps reporting a corrected bug.
 
 ## Prepare and plan offline reviews
 
@@ -193,6 +123,70 @@ matching reports, including duplicates. The
 [paper](https://arxiv.org/html/2611.02566v1) also rates the usefulness of
 other comments using multiple judges. This local study does not rate those
 comments or reproduce the paper’s full evaluation.
+
+## Does a finding disappear after a repair?
+
+The `repairs` sample uses seven of the CR-Bench PRs above. For each one,
+the complete later fix applies to the original PR head with
+`git apply --cached`. The [preparation step](../benchmarks/reviewbench/repairs.py)
+creates a synthetic commit and checks its ID. It never checks out or runs
+the project. The patch may also change tests or unrelated behavior.
+An exact patch match alone cannot prove the repair works.
+
+```sh
+python3 -ISB "$study" "$work" --split repairs prepare
+python3 -ISB "$study" "$work" --split repairs run plan --binary "$work/argus-replay"
+```
+
+Use `--split repairs` for live reviews and scoring. One configuration
+reviews **14 snapshots**. Keep each mirror separate from the annotations
+and the other arm. The matching sheet hides the pair labels. The changed
+code can still give them away. Mark `["0"]` if the reviewer alleges the
+same defect as the reference, even when the patch has corrected it.
+Use `[]` for every other issue.
+
+Read `score` separately for confirmed findings and all reported concerns.
+
+| Counter | What happened to the target defect |
+| --- | --- |
+| `beforeOnly` | Reported on the original change and absent after the patch |
+| `both` | Reported on both versions |
+| `afterOnly` | Reported only after the patch |
+| `neither` | Missed on the original and absent on the patched version |
+| `incompletePairs` | A review failed, had a gap or withheld an issue needed for scoring |
+
+A system that reports nothing scores zero on `beforeOnly`. The seven
+pairs overlap the first study. Never count them as additional original
+PRs. Use the paired counters in `score` for this split. The separate
+`compare` and `repeatability` commands operate on original PRs.
+
+## Can the review catch defects across a larger project?
+
+[Greptile’s Validation Bench v0.1](https://github.com/greptileai/validation-bench/tree/96e5d54709397244b9b21899fdb4e7fa8e823dd3)
+provides the source PRs and annotations. We adapted
+[18 PRs](../benchmarks/reviewbench/validation_cases.json) from 18 projects
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Project code retains its upstream licenses. The sample focuses on
+functional changes, favoring about 115 lines of edits and at most nine
+files. It includes 40 reported defects. Later fixes identified 18.
+
+```sh
+python3 -ISB "$study" "$work" --split validation prepare
+python3 -ISB "$study" "$work" --split validation run plan --binary "$work/argus-replay"
+```
+
+Use `--split validation` before `run`, `blind`, `score` and `compare`.
+A paired live run starts **36 paid reviews**. Preparation verifies the
+annotation digest, revisions, file list and line counts. Keep
+`validation-bench-v0.1.jsonl` on the grading machine. The model receives
+only the screened evidence from the review.
+
+Match the failure, trigger and cause. A shared line or component
+alone earns no credit. Enter the matching reference IDs as strings,
+for example `["1"]`, or `[]` for none. The sheet hides how each label
+was discovered. Check both `detectedDefects` out of `knownDefects` and
+`detectedLaterFixed` out of `laterFixed`. The latter is a subset of the
+first. This local scoring procedure differs from the upstream judge.
 
 ## Match issues, then score
 
