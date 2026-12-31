@@ -101,8 +101,8 @@ func (f *TestFocus) section(base, head string, verified, room int, gaps bool) st
 			label = "Find skipped files and related tests"
 		} else {
 			label = "Find tests to run"
-			detail = "List related tests in priority order. Local search can find more links."
-			flags = " --tests"
+			detail = "See up to eight tests to try first and which edits they reach. Local results can differ."
+			flags = " --tests=first"
 		}
 		label += fmt.Sprintf(" · %d test %s → %d edited %s",
 			f.Tests, plural(f.Tests, "file", "files"), f.Edits, plural(f.Edits, "file", "files"))

@@ -434,7 +434,7 @@ test('fix plan follows search, keeps titles out of agent tasks and recovers from
   await role(dialog,'Test list').click();
   await role(dialog,'Copy test command').click();
   await dialog.getByText('Command copied.').waitFor();
-  assert.equal(await page.evaluate(()=>window.copied),'argus check --plan argus-41-aaaaaaaa.json --tests');
+  assert.equal(await page.evaluate(()=>window.copied),'argus check --plan argus-41-aaaaaaaa.json --tests=first');
   await role(dialog,'Agent task').click();
   await role(dialog,'Copy task command').click();
   assert.equal(await page.evaluate(()=>window.copied),'argus check --plan argus-41-aaaaaaaa.json --task');
@@ -497,7 +497,7 @@ test('the update compares the exact pushes and copies a test plan for only that 
   assert.equal(await diff.getAttribute('href'),'https://github.com/Lyra/merchant/compare/'+prior.head+'..'+current.head);
   const text=card.locator('.command-source code');
   assert.equal(await text.isVisible(),false);
-  const expected='argus check --base '+prior.head+' --head '+current.head+' --tests';
+  const expected='argus check --base '+prior.head+' --head '+current.head+' --tests=first';
   await role(card,'Copy test command').press('Enter');
   await card.getByText('Command copied.').waitFor();
   assert.equal(await page.evaluate(()=>window.copied),expected);

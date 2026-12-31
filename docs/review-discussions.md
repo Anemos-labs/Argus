@@ -16,7 +16,9 @@ A new review can fetch a missing Git object or retry a failed final check.
 If Argus hid a line, inspect it locally. A rerun applies the same filter.
 
 **Find tests to run** gives you a command for the exact commits. It
-lists related tests in priority order. **Find skipped files** gives you
+suggests up to eight [tests to try first](local-tests.md) and shows which
+edits they reach. For the full list or an older CLI, replace `--tests=first`
+with `--tests`. **Find skipped files** gives you
 the full local check instead, so you can see which changes hit a file
 type, size or privacy limit. Both commands need the [Argus CLI](local-check.md#install-once)
 and a clone with the branch history. Neither runs tests or uploads code.

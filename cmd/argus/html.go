@@ -69,14 +69,15 @@ func writeHTML(out io.Writer, r localcheck.Report) error {
 	// report values in a non-executable JSON block. Replacer is single-pass
 	// so a filename resembling an asset placeholder stays literal.
 	data, err := json.Marshal(struct {
-		Report         localcheck.Report `json:"report"`
-		Label          string            `json:"label"`
-		Reasons        map[string]string `json:"reasons"`
-		GapSummary     string            `json:"gapSummary,omitempty"`
-		PreviewReasons map[string]string `json:"previewReasons"`
-		Next           *nextStep         `json:"next,omitempty"`
-		Tasks          reviewTasks       `json:"tasks"`
-	}{r, label(r), omissions, gapSummary(r.Review), previewReasons, emptyStep(r), prepareTasks(r)})
+		Report         localcheck.Report   `json:"report"`
+		Label          string              `json:"label"`
+		Reasons        map[string]string   `json:"reasons"`
+		GapSummary     string              `json:"gapSummary,omitempty"`
+		PreviewReasons map[string]string   `json:"previewReasons"`
+		Next           *nextStep           `json:"next,omitempty"`
+		UnchangedTests []localcheck.Impact `json:"unchangedTests,omitempty"`
+		Tasks          reviewTasks         `json:"tasks"`
+	}{r, label(r), omissions, gapSummary(r.Review), previewReasons, emptyStep(r), unchangedTests(r), prepareTasks(r)})
 	if err != nil {
 		return err
 	}

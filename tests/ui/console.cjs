@@ -157,7 +157,7 @@ test('file-only runtime is visible before starting work and the license opens on
   await role(picker,'Test list').press('Enter');
   await role(picker,'Copy test command').click();
   await picker.getByText(/Command selected/).waitFor();
-  assert.equal(await page.evaluate(()=>getSelection().toString()),'argus check --tests');
+  assert.equal(await page.evaluate(()=>getSelection().toString()),'argus check --tests=first');
   await role(picker,'Agent task').press('Space');
   await role(picker,'Copy task command').click();
   await picker.getByText(/Command selected/).waitFor();
@@ -192,9 +192,9 @@ test('local change commands stay separate from the review form on a phone',async
     await role(local,'Copy command').press('Enter');
     assert.equal(await page.evaluate(()=>window.copied),cmd+' --html review.html');
     await role(local,'Test list').click();
-    assert.deepEqual(await output.allTextContents(),[cmd+' --tests']);
+    assert.deepEqual(await output.allTextContents(),[cmd+' --tests=first']);
     await role(local,'Copy test command').click();
-    assert.equal(await page.evaluate(()=>window.copied),cmd+' --tests');
+    assert.equal(await page.evaluate(()=>window.copied),cmd+' --tests=first');
     await role(local,'Agent task').click();
     assert.deepEqual(await output.allTextContents(),[cmd+' --task']);
     assert.equal(await role(local,'Agent task').getAttribute('aria-pressed'),'true');

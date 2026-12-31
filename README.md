@@ -22,7 +22,7 @@ Install the CLI with `go install ./cmd/argus` from this checkout. Run `argus` fo
 
 | I want to… | Run |
 | --- | --- |
-| Find tests for my edits | `argus check --tests` |
+| [Find tests for my edits](docs/local-tests.md) | `argus check --tests=first` |
 | Check the next commit | `argus check --staged` |
 | [Prepare a review for my coding agent](docs/local-check.md#prepare-a-review-for-your-coding-agent) | `argus check --staged --task` |
 | Review the last commit | `argus check --base HEAD~1` |

@@ -63,7 +63,7 @@ function viewTests(id,label,choose) {
   return item;
 }
 
-function testOverview(parent,r,choose) {
+function testOverview(parent,r,choose,unchanged=[]) {
   if (r.testPriorities?.length) {
     const order=[r.coverage && 'measured misses',r.comparison && 'lost test links',
       'shared or often edited files with a missing, distant or packaging-only test link'].filter(Boolean);
@@ -107,6 +107,10 @@ function testOverview(parent,r,choose) {
     actions.append(viewTests('lost','View lost test links',choose));
   }
   if (first) actions.append(viewTests('first','View test order',choose));
+  if (unchanged.length) {
+    copy.append(element('small','','Compare with unchanged tests that link to the same code as an edited test.'));
+    actions.append(viewTests('unchanged','Try '+amount(unchanged.length,'unchanged test'),choose));
+  }
   if (other) actions.append(viewTests('unlinked',amount(other,'unmatched path'),choose));
   parent.append(copy,actions);
   parent.hidden=false;

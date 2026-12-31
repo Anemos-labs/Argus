@@ -13,7 +13,9 @@ argus scan --json
 
 `--json` writes one versioned object to standard output. Errors go to
 standard error. The default text view limits long sections to eight entries.
-`check --tests` shows the complete candidate test list. `scan --tests`
+`check --tests=first` shows up to eight suggestions, including unchanged
+tests for the same edits when available. `check --tests` shows the complete
+candidate test list and routes. `scan --tests`
 focuses on the first eight files to check. Use these options separately
 from `--html` or `--json`, which include the full suggested order.
 Use [`--task`](local-check.md#prepare-a-review-for-your-coding-agent)

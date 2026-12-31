@@ -68,7 +68,7 @@ func TestGitHubShowsConnectedEditsOnly(t *testing.T) {
 	r := exampleImpact(t, false)
 	r.brief.citations = &ContextCitations{Edits: 2, Source: 1}
 	body := Walkthrough("sample/shop", 2, r, "")
-	for _, want := range []string{"No confirmed findings", "### Where to test", "Find tests to run · 1 test file → 2 edited files", "argus check --base " + r.Base + " --head " + r.Commit + " --tests", "Test path", "checkout.test.ts:2", "cart.ts:2", "price.ts:1",
+	for _, want := range []string{"No confirmed findings", "### Where to test", "Find tests to run · 1 test file → 2 edited files", "argus check --base " + r.Base + " --head " + r.Commit + " --tests=first", "Test path", "checkout.test.ts:2", "cart.ts:2", "price.ts:1",
 		"/blob/" + r.Commit + "/price.ts#L1", "Argus didn’t run tests.", "```mermaid\nflowchart TD", "n1 --> n2", "n2 --> n3", "Excerpts from outside the diff", "Reviewers cited 1 of 1 outside file in predictions about 2 edited lines."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q in %s", want, body)

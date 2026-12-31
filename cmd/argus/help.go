@@ -2,10 +2,10 @@ package main
 
 const overview = `Argus  ·  Review your work locally
 
-  argus check --tests    Find tests for your edits
-  argus check --staged   Check your next commit
-  argus scan             Look for test gaps, copies and import loops
-  argus demo             Explore a sample review in your browser
+  argus check --tests=first  Find tests to run first
+  argus check --staged       Check your next commit
+  argus scan                 Look for test gaps, copies and import loops
+  argus demo                 Explore a sample review in your browser
 
 Run check and scan in a Git checkout. Neither runs tests or calls a model.
 New files enter scope after git add.
@@ -25,6 +25,10 @@ What to check
   argus check --base main --worktree
                                     Branch commits plus all tracked edits
 
+Tests for these changes
+  --tests=first         Show up to eight starting points and explain review gaps
+  --tests               Include all test candidates and links
+
 For a pull request
   --base B --head H    Compare commit H from the branch point with B
   --plan plan.json     Follow up on findings using later commits and local edits
@@ -42,6 +46,9 @@ Which version to scan
   argus scan --worktree        Project with staged and unstaged edits
   argus scan --head H          Commit H using its full local commit ID
 
+Tests across the project
+  --tests                Show where to add tests
+
 Compare two scans
   argus scan --base main       What changed since the split from main
   argus scan --base main --worktree --html branch.html
@@ -51,7 +58,6 @@ Replace main with a local branch or commit. Add --base to any version.
 
 const outputHelp = `
 Results
-  --tests               Focus on tests in the terminal
   --task                Prepare a read-only review for your coding agent
   --html review.html    Save a new offline report or use --html - for stdout
   --json                Print the full report as JSON
@@ -88,6 +94,8 @@ func commandHelp(name string) string {
 func optionAdvice(command, name string) string {
 	if command == "scan" {
 		switch name {
+		case "tests":
+			return "Use argus scan --tests for project priorities or argus check --tests=first for your edits."
 		case "unstaged":
 			return "To see edits since staging, use argus check --unstaged. To scan all tracked edits, use argus scan --worktree."
 		case "plan":
@@ -97,6 +105,8 @@ func optionAdvice(command, name string) string {
 		}
 	}
 	switch name {
+	case "tests":
+		return "Use --tests=first for the short list or --tests for all candidates."
 	case "head":
 		return "Use --head once with a full local commit ID."
 	case "base":

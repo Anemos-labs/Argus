@@ -2,7 +2,7 @@
 
 // Keep one row per exact path across views. A previous route and a current
 // route must never be spliced into a dependency chain that did not exist.
-function indexReport(report) {
+function indexReport(report,unchanged=[]) {
   const files=new Map();
   function file(path) {
     if (!files.has(path)) files.set(path,{
@@ -125,6 +125,7 @@ function indexReport(report) {
     const distinguish=report.coverage?.testReports || report.testPlan?.viaEmbed?.length;
     group('tests',distinguish?'Static suggestions':'Tests to try',[...first,...more]);
     if (first.length) group('first',distinguish?'First static suggestions':'Tests to run first',first);
+    if (unchanged.length) group('unchanged','Unchanged tests to try',unchanged.map(t=>files.get(t.path)));
     if (report.testPlan?.unlinked.length) group('unlinked','No nearby static test',report.testPlan.unlinked.map(g=>files.get(g.path)));
     group('callers','Callers',report.callers.map(i=>files.get(i.path)));
     group('gaps','Review gaps',all.filter(f=>f.gaps.length));

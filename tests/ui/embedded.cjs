@@ -1045,6 +1045,13 @@ test('suggested test order explains shared changes, other tests and unmatched pa
   const card=page.getByRole('region',{name:'Suggested test order'});
   await card.getByRole('heading',{name:'Start with 2 of 4 tests'}).waitFor();
   await card.getByText(/4 of 5 paths matched/).waitFor();
+  const unchanged=button('Try 1 unchanged test');
+  await unchanged.press('Enter');
+  assert.equal(await group.inputValue(),'unchanged');
+  assert.equal(await unchanged.getAttribute('aria-pressed'),'true');
+  assert.equal(await page.evaluate(()=>document.activeElement.title),'cart.test.ts');
+  await details.getByRole('heading',{name:'Route to an edit'}).waitFor();
+  await details.getByRole('button',{name:'price.ts',exact:true}).first().waitFor();
   await button('View test order').press('Enter');
   assert.equal(await group.inputValue(),'first');
   assert.equal(await page.evaluate(()=>document.activeElement.title),'z.test.ts');

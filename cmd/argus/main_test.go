@@ -54,6 +54,7 @@ func TestOptionsDoNotRunAnImplicitCheck(t *testing.T) {
 		{"check", "--test-coverage", "=file.info"}, {"check", "--test-coverage", "test.py="},
 		{"demo", "--json"}, {"demo", "--port", "9999"}, {"demo", "anything"},
 		{"scan", "--tests", "--json"}, {"scan", "--tests", "--html", "-"}, {"check", "--tests", "--json"}, {"check", "--tests", "--html", "-"},
+		{"check", "--tests=first", "--json"}, {"check", "--tests=first", "--html", "-"}, {"check", "--tests=first", "--task"},
 	} {
 		dir := t.TempDir()
 		if out := invoke(t, dir, 2, args...); strings.Contains(out, dir) {
@@ -193,6 +194,10 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 	write("price.ts", "export const amount = 4;\n")
 	write("local.xml", `<coverage><packages><package><classes><class filename="price.ts"><lines><line number="1" hits="1"/></lines></class></classes></package></packages></coverage>`)
 	write("only.info", "TN:private-run\nSF:price.ts\nDA:1,1\nend_of_record\n")
+	short := invoke(t, dir, 0, "check", "--tests=first", "--test-coverage", "cart.test.ts=only.info")
+	if !strings.Contains(short, "Tests that reached edits (1)") || !strings.Contains(short, "Static test suggestions") || strings.Contains(short, "private-run") {
+		t.Fatal(short)
+	}
 	observed := invoke(t, dir, 0, "check", "--tests", "--test-coverage", "cart.test.ts=local.xml", "--test-coverage", "cart.test.ts=only.info")
 	for _, text := range []string{"Tests that reached edits (1)", "cart.test.ts  ·  1 file", "price.ts:1  ·  1 line", "Static test suggestions"} {
 		if !strings.Contains(observed, text) || strings.Contains(observed, "private-run") {
@@ -272,6 +277,10 @@ func TestCLITextJSONAndExitCodes(t *testing.T) {
 			}
 		}
 		raw := invoke(t, dir, 1, append(args, "--json", "--fail-on-gaps")...)
+		short := invoke(t, dir, 1, append(args, "--tests=first", "--fail-on-gaps")...)
+		if !strings.Contains(short, "Review gaps") || !strings.Contains(short, "Binary or invalid text.") || !strings.Contains(short, "Removed or renamed") || strings.Contains(short, "opaque") {
+			t.Fatal(short)
+		}
 		focused := invoke(t, dir, 1, append(args, "--tests", "--fail-on-gaps")...)
 		for _, s := range []string{"evidence is incomplete", "image.bin  ·  Outside the map", "price.ts  ·  Removed or renamed",
 			"snapshot.go  ·  Skipped because of its file or folder name", "previous revision"} {
@@ -385,7 +394,7 @@ func TestHistoryTextDoesNotAddStaticTests(t *testing.T) {
 			t.Fatal(text)
 		}
 	}
-	for _, output := range []string{text, renderText(p, true)} {
+	for _, output := range []string{text, renderText(p, allTests)} {
 		if !strings.Contains(output, "2 possible Go links left out because multiple files matched.") || strings.Contains(output, "incomplete") {
 			t.Fatal(output)
 		}
