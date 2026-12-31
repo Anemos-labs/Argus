@@ -182,6 +182,10 @@ test('repository scan handles missing maps, stale reports, failed reads and samp
   await role(page,'Import loops').waitFor();
   await role(page,'Explore sample data').click();
   await navigate(page,'scan');
+  await role(page,'Compare scans').click();
+  await page.getByText('Lost test link',{exact:true}).waitFor();
+  assert.equal(await page.locator('.scan-rows a').count(),0);
+  await role(page,'All files').click();
   await selectScan(page,'src/orders/service.go').click();
   await role(page,'View plan').click();
   assert.equal(await page.locator('.scan-rows a').count(),0);
@@ -586,4 +590,142 @@ test('recorded tests page long lists only when expanded and keep their keyboard 
   assert.deepEqual(await auditLayout(page),[]);
   await role(money,'Previous hits').press('Enter');
   assert.equal(await money.getByRole('link',{name:tests[0]}).evaluate(el=>el===document.activeElement),true);
+});
+
+function comparison() {
+  return {...scanData(),changes:{base:'b'.repeat(40),files:9,tests:1,links:14,rows:[
+    {file:0,consumers:2,testDistance:2,earlierCaller:1},
+    {file:1,consumers:1,testDistance:1,earlierCaller:6},
+    {file:2,consumers:4},
+    {file:6,test:true,kind:'edited'},
+    {file:8,kind:'edited'}
+  ]}};
+}
+
+test('scan comparison groups a broken connection and opens plans, paths and filters in place',async t=>{
+  const data=comparison();
+  const {page,calls}=await session(t,{state:scanState(),respond:()=>({json:data})});
+  await navigate(page,'scan/p1');
+  const compare=role(page,'Compare scans');
+  await compare.press('Enter');
+  assert.equal(await compare.getAttribute('aria-pressed'),'true');
+  assert.match(await compare.innerText(),/2 lost test links/);
+  assert.match(await compare.innerText(),/1 gained test link/);
+  const description=await compare.evaluate(el=>el.getAttribute('aria-describedby').split(' ')
+    .map(id=>document.getElementById(id).innerText).join(' '));
+  assert.match(description,/Since b{8}.*2 lost test links/s);
+  const filter=page.getByRole('combobox',{name:'Change',exact:true});
+  const search=page.getByRole('searchbox',{name:'Filter by path'});
+  const root=page.locator('.scan-break');
+  assert.equal(await root.count(),1);
+  assert.match(await root.innerText(),/2 affected files/);
+  assert.deepEqual(await root.locator('code').allTextContents(),['tests/order.test.ts','app/view.ts']);
+  assert.equal(await root.getByRole('link').first().getAttribute('href'),'https://github.com/Lyra/merchant/blob/'+base+'/tests/order.test.ts');
+  const visible=()=>page.locator('.scan-change .scan-record > .scan-link code').allTextContents();
+  assert.deepEqual((await visible()).slice(0,2),['app/preview.ts','app/view.ts']);
+  await filter.focus();
+  await filter.selectOption('lost');
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Change');
+  await search.fill('ORDer.te');
+  assert.equal(await page.locator('.scan-status').innerText(),'2 files');
+  await selectScan(page,'app/view.ts').press('Space');
+  await search.fill('no-match');
+  await role(page,'Reset filters').click();
+  assert.equal(await filter.inputValue(),'all');
+  assert.equal(await selectScan(page,'app/view.ts').isChecked(),true);
+  await filter.selectOption('callers');
+  assert.deepEqual(await visible(),['lib/money.ts']);
+  await page.getByText(/Callers 4 → 5/).waitFor();
+  await filter.selectOption('gained');
+  await role(page,'Test in 2 links for lib/money.ts').click();
+  assert.deepEqual(await page.locator('.scan-route code').allTextContents(),['tests/order.test.ts','lib/orders.ts','lib/money.ts']);
+  await filter.selectOption('unchanged');
+  assert.deepEqual(await visible(),['app/preview.ts','app/view.ts','lib/money.ts']);
+  await role(page,'View plan').click();
+  await role(page,'Clear').click();
+  await compare.click();
+  assert.deepEqual((await downloadJSON(page,'Download JSON')).changes,data.changes);
+  assert.deepEqual(calls,[{target:'/api/projects/p1/map/scan',method:'POST',data:{base,policyRevision:'policy-one'}}]);
+  await page.evaluate(axe.source);
+  for (const width of [320,768,1366]) {
+    await page.setViewportSize({width,height:760});
+    assert.deepEqual(await auditLayout(page),[],'Changes at '+width);
+  }
+});
+
+test('scan comparison keeps partial maps and packaging links out of lost and gained counts',async t=>{
+  const data=comparison();
+  data.changes.partial=true;
+  data.changes.rows[4].kind='new';
+  const {page}=await session(t,{state:scanState(),respond:()=>({json:data})});
+  await navigate(page,'scan/p1');
+  await role(page,'Compare scans').click();
+  await page.getByText('Limited comparison').waitFor();
+  await page.getByText(/1 earlier file is absent from this map/).waitFor();
+  assert.equal(await page.locator('.scan-break').count(),0);
+  const filter=page.getByRole('combobox',{name:'Change',exact:true});
+  assert.doesNotMatch(await filter.innerText(),/Lost|Gained/);
+  await filter.selectOption('new');
+  assert.deepEqual(await scanPaths(page),['web/receipt.ts']);
+  await filter.selectOption('other');
+  assert.equal(await page.locator('.scan-change').count(),3);
+  await navigate(page,'reviews');
+  await role(page,'Run review').waitFor();
+  data.changes.partial=false;
+  data.changes.rows[0].testViaEmbed=true;
+  data.changes.rows[1].testViaEmbed=true;
+  data.files[2].testViaEmbed=true;
+  await navigate(page,'scan/p1');
+  await role(page,'Compare scans').click();
+  assert.equal(await page.getByText('Limited comparison').count(),0);
+  assert.doesNotMatch(await filter.innerText(),/Lost|Gained/);
+  assert.match(await page.locator('.scan-rows').innerText(),/Previously linked only by Go embed/);
+});
+
+test('scan comparison keeps current files when comparison data is missing or invalid',async t=>{
+  const data=comparison();
+  data.changes.rows[0].earlierCaller=99999;
+  const {page}=await session(t,{state:scanState(),respond:()=>({json:data})});
+  await navigate(page,'scan/p1');
+  await role(page,'All files').waitFor();
+  assert.equal(await role(page,'Compare scans').count(),0);
+  assert.equal((await scanPaths(page)).length,9);
+  await navigate(page,'reviews');
+  await role(page,'Run review').waitFor();
+  data.changes.rows=[];
+  data.changes.files++;
+  await navigate(page,'scan/p1');
+  await page.getByText(/1 earlier file is absent/).waitFor();
+  assert.equal(await role(page,'Compare scans').count(),0);
+  assert.equal((await scanPaths(page)).length,9);
+});
+
+test('scan comparison follows 12,000 files without recursion and repeats group context on the next page',async t=>{
+  const n=12000,last=n-1;
+  const path=i=>i===last?'test/check.test.ts':'src/file'+String(i).padStart(5,'0')+'.ts';
+  const files=Array.from({length:n},(_,i)=>({
+    path:path(i),test:i===last,bytes:100,dependencies:i>0 && i<last?1:0,
+    callers:i<last-1?[i+1]:[],consumers:i<last-1?1:0
+  }));
+  files[last].path='test/long <tag>/'+ 'x'.repeat(100)+'.test.ts';
+  const rows=files.map((f,file)=>file===last?{file,kind:'edited',test:true}:
+    {file,consumers:f.consumers,testDistance:last-file,earlierCaller:file+1});
+  const data={...scanData(),files,indexed:n,excluded:0,tests:1,links:n-2,cycles:[],copies:[],
+    changes:{base:'b'.repeat(40),files:n,tests:1,links:n-1,rows}};
+  const {page,calls}=await session(t,{width:320,height:740,state:scanState(),respond:()=>({json:data})});
+  await navigate(page,'scan/p1');
+  await role(page,'Compare scans').click();
+  await page.getByText('11,999 affected files').waitFor();
+  assert.equal(await page.locator('.scan-break').count(),1);
+  assert.equal(await page.locator('.scan-break tag').count(),0);
+  assert.equal(await page.locator('.scan-change').count(),12);
+  await role(page,'Next').click();
+  assert.equal(await page.locator('.scan-break').count(),1);
+  await selectScan(page,path(12)).check();
+  await page.getByRole('searchbox',{name:'Filter by path'}).fill(path(0));
+  await page.getByText('11,999 affected files').waitFor();
+  assert.equal(await page.locator('.scan-change').count(),1);
+  await page.evaluate(axe.source);
+  assert.deepEqual(await auditLayout(page),[]);
+  assert.equal(calls.length,1);
 });

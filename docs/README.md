@@ -10,6 +10,7 @@
 | Use Argus in a script | [JSON fields and exit codes](local-output.md) |
 | See which edits your test run missed | [Import test coverage](test-coverage.md) |
 | Decide where to add tests across a repository | [Test priorities](repository-scan.md#where-to-add-tests-first) or [scan locally](local-tests.md#find-where-to-add-tests) |
+| Find files that lost their last link to a test | [Compare scans](repository-scan.md#compare-scans) or [compare a local branch](offline-report.md#compare-scans-across-a-branch) |
 | Explore changes without a server | [Offline report and checklist](offline-report.md#open-an-offline-report) |
 | Check which files can inform a review | [Preview context locally](offline-report.md#preview-review-context) and [write project guidance](briefing.md#project-guidance) |
 | Find who calls a file | [Code map](codemap.md) and [C# projects](codemap-dotnet.md) |

@@ -418,6 +418,9 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 	scope := memory.Scope{Installation: j.Installation, RepositoryID: j.RepositoryID, Repo: j.Repo}
 	req := codemap.Request{Dir: src, CacheDir: rn.Cfg.CacheDir, RepositoryID: j.RepositoryID,
 		Repo: j.Repo, Installation: j.Installation, Base: trusted, Progress: rn.MapProgress}
+	if maintenance || repo.Private == rn.Cfg.ReportPrivate {
+		req.SavedScan = SavedScanFilter(defaultBranch, rn.Cfg.ReportPrivate, rn.Cfg.FixturePaths)
+	}
 	var reviewGraph codemap.ReviewLinks
 	if pr != nil {
 		// Keep the default branch's reusable index separate from other targets.
@@ -427,6 +430,7 @@ func (rn *Runner) run(parent, ctx context.Context, j webhook.Job) (out Outcome) 
 		req.ExcludePattern = func(p string) bool { return !rn.Cfg.reportPath(p) }
 		if pr.Base.Ref != repo.DefaultBranch || advanced {
 			req.CacheDir = filepath.Join(dir, "target-cache")
+			req.SavedScan = nil
 		}
 	}
 	mapping, err := codemap.Analyze(ctx, req)

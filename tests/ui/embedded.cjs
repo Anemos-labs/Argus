@@ -324,6 +324,10 @@ test('argus demo opens a read-only workspace without any server API or repositor
   await page.getByLabel('Example guide').waitFor();
   await page.getByRole('link',{name:'What should I test?'}).click();
   await page.getByLabel('Search depth').waitFor();
+  await has('Compare scans').click();
+  assert.deepEqual(await page.locator('.scan-break code').allTextContents(),
+    ['src/orders/service_test.go','src/receipts/render.go']);
+  assert.equal(await page.locator('.scan-rows a').count(),0);
   await has('Restart demo').click();
   await page.getByRole('radio',{name:'What blocks this PR?',checked:true}).waitFor();
   assert.equal(await has('Sign out').count(),0);

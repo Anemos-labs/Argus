@@ -18,6 +18,10 @@ func TestScanProjectEndpoint(t *testing.T) {
 	p := f.state().project(t, "71-701").Project
 	in := map[string]string{"base": strings.Repeat("f", 40), "policyRevision": p.PolicyRevision}
 	f.call(endpoint, in, 409)
+	previous := archivedMapWith(t, f, p, map[string]string{
+		"old.test.js": "import {Value} from './value'; Value()",
+		"value.js":    "export function Value() { return 4 }",
+	})
 	req := archivedMapWith(t, f, p, map[string]string{
 		"app.js":      "import {Value} from './value'; export function App(){return Value()}",
 		"value.js":    "export function Value() { return 4 }",
@@ -59,13 +63,18 @@ func TestScanProjectEndpoint(t *testing.T) {
 		if err := json.Unmarshal(data, &report); err != nil || report.Base != req.Base || report.Indexed != 4 || len(report.Files) != files || report.Links != links {
 			t.Fatal(report, err)
 		}
-		for _, v := range []string{"fixture.go", "Value", "export function", req.CacheDir, req.Dir} {
+		for _, v := range []string{"fixture.go", "Value", "export function", req.CacheDir, req.Dir, "old.test.js", "scanKey", "scanChanges"} {
 			if bytes.Contains(data, []byte(v)) {
 				t.Fatal("unexpected response field", v)
 			}
 		}
-		if files == 2 && bytes.Contains(data, []byte("demo/ref.js")) {
-			t.Fatal("included configured fixture")
+		if files == 2 {
+			if bytes.Contains(data, []byte("demo/ref.js")) || report.Changes != nil {
+				t.Fatal("included configured fixture or a comparison from another scope")
+			}
+		} else if c := report.Changes; c == nil || c.Base != previous.Base || len(c.Rows) != 3 ||
+			c.Rows[2].TestDistance != 1 || c.Rows[2].EarlierCaller != nil || report.Files[c.Rows[2].File].Path != "value.js" {
+			t.Fatal("missing comparison with earlier map", c)
 		}
 	}
 	scan(3, 2)
