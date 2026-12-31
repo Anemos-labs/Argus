@@ -2,18 +2,43 @@
 
 Use this study to answer a practical question. **Does access to the rest of the repository help Argus catch bugs?** Run the same PRs with the same model and change one setting. No GitHub installation, pull request comments or check runs are involved.
 
-[GitHub ReviewBench](https://github.com/review-bench/ReviewBench/tree/5ad59ee61bcf2030fe0318090d27d31cd2d466d4) supplies the snapshots and findings. The [32 selected PRs](../benchmarks/reviewbench/cases.json) come from different projects. They range from a single command to a multi-file UI change. The first 16 are for tuning. Reserve the other 16 for evaluating a change after tuning. The sample focuses on functional behavior. It excludes tasks with security labels.
+[GitHub ReviewBench](https://github.com/review-bench/ReviewBench/tree/5ad59ee61bcf2030fe0318090d27d31cd2d466d4) supplies the snapshots and findings. The [48 selected PRs](../benchmarks/reviewbench/cases.json) come from different projects. They range from a single command to a multi-file UI change. Use `dev` for tuning. Save `holdout` for a separate comparison. Choose `context` to focus on changes that need evidence from other files. Each set contains 16 PRs. The sample focuses on functional behavior. It excludes tasks with security labels.
 
-[See the measured results](review-results.md) for context selection, model changes and before-and-after checks. The four studies include 91 public PRs from 71 projects. Each one measures something different.
+[See the measured results](review-results.md) for context selection, model changes and before-and-after checks. The four studies include 107 public PRs from 87 projects. Each one measures something different.
 
 | Sample | PRs | Projects | What counts as a match |
 | --- | ---: | ---: | --- |
-| ReviewBench | 32 | 32 | The same defect and effect in the same file |
+| ReviewBench | 48 | 48 | The same defect and effect in the same file |
 | [SWE-PRBench](#compare-with-human-review-feedback) | 25 | 13 | The same problem and a comparable fix to a developer’s comment |
 | [CR-Bench Verified](#would-argus-have-caught-the-bug-before-it-shipped) | 16 | 8 | The specific bug that a later patch fixed |
 | [Validation Bench](#can-the-review-catch-defects-across-a-larger-project) | 18 | 18 | A labeled failure, including bugs found through later fixes |
 
 [Compare seven PRs with patched versions](#does-a-finding-disappear-after-a-repair) to test whether a reviewer keeps reporting a corrected bug.
+
+## Does reading other files help?
+
+Use `--split context` before each action, including `prepare`, `run`,
+`blind` and `score`. Use `--context paired` for the live run. These flags
+answer two different questions. The split chooses **which PRs** to
+review. The paired run changes **what the reviewers can read**.
+
+The [ReviewBench labels](https://github.com/review-bench/ReviewBench/blob/5ad59ee61bcf2030fe0318090d27d31cd2d466d4/docs/METHODOLOGY.md)
+estimate what evidence a reviewer would need. We chose projects outside
+the two earlier sets with at least one accepted issue that needs context.
+All target files appear in the frozen changes. The split intentionally
+favors these issues and cannot estimate their frequency in other PRs.
+
+| Reference evidence | Issues | Score counters |
+| --- | ---: | --- |
+| The diff alone | 22 | `foundDiffOnly` of `targetDiffOnly` |
+| Files related to the diff | 45 | `foundRelatedFiles` of `targetRelatedFiles` |
+| Wider project knowledge | 8 | `foundProjectContext` of `targetProjectContext` |
+
+`prsWithContextMatches` counts distinct PRs with a hit in either of
+the last two rows. Check this alongside the total so one PR with many
+findings doesn't dominate the comparison. A matching finding alone
+cannot show which file helped. Compare paired runs and repeat them.
+Keep incomplete reviews in the denominator.
 
 ## Prepare and plan offline reviews
 

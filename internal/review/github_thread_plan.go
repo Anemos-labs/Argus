@@ -35,7 +35,7 @@ func githubDiscussionKey(repo string, number int, f Summary) string {
 
 const (
 	threadCounts      = "\n**Finding details** · %d shown · %d withheld.\n\n"
-	threadIndex       = "### Discussions\n\n[Open the diff](https://github.com/%s/pull/%d/files) · %d %s with findings\n\n"
+	threadIndex       = "\n### Discussions\n\n[Open the diff](https://github.com/%s/pull/%d/files) · %d %s with findings\n\n"
 	threadRow         = "- %s%s  \n  [`%s:%d`](%s) · %s\n"
 	threadMore        = "\n<details>\n<summary>More discussions</summary>\n\n"
 	threadEnd         = "\n</details>\n"
@@ -108,7 +108,6 @@ func GitHubThreadPlan(repo string, number int, out Outcome) (plan ThreadPlan, er
 		}
 		b.WriteString(threadFooter)
 	}
-	b.WriteString(footer.String())
 	if len(files) > 0 {
 		status := "Completed review"
 		if out.Status == "partial" {
@@ -120,10 +119,12 @@ func GitHubThreadPlan(repo string, number int, out Outcome) (plan ThreadPlan, er
 			}
 			// Remaining already reserves every final URL and delivery warning.
 			plan.localPlan = planSection(repo, number, out.Head, locations, remaining)
-			b.WriteString(plan.localPlan)
 		}
 		plan.ReviewBody = fmt.Sprintf("**Argus · %s** at [`%s`](https://github.com/%s/commit/%s). Discuss each finding in its inline thread.", status, out.Head[:12], repo, out.Head)
 	}
+	b.WriteString(out.testSection(remaining - len(plan.localPlan)))
+	b.WriteString(footer.String())
+	b.WriteString(plan.localPlan)
 	if b.Len() > githubReportLimit {
 		return ThreadPlan{}, errGitHubReport
 	}

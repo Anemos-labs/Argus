@@ -228,5 +228,6 @@ export function reviewOutcome(run,newer,sections,view) {
       run.status!=='completed' && run.gateConclusion==='action_required' && jump(sections.check,'branch','GitHub · Action required'),
       jump(sections.sources,'file',sections.sourceLabel),
       jump(sections.details,'clock','Run details and usage')),
+    sections.tests,
     compareChecks(run,view,check));
 }

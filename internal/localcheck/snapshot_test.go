@@ -263,6 +263,41 @@ func TestSelectedHeadRequiresExactCommit(t *testing.T) {
 	}
 }
 
+func TestCommitComparisonExplainsMissingHistory(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	r.write("app.py", "subtotal = 1\n")
+	r.save()
+	base := r.cmd("rev-parse", "HEAD")
+	r.write("app.py", "subtotal = 2\n")
+	r.save()
+	head := r.cmd("rev-parse", "HEAD")
+	// Keep both commits locally but stop parent walks at the tip.
+	r.write(".git/shallow", head+"\n")
+	for _, scope := range []Scope{Base, Scan} {
+		req := Request{Dir: r.dir, Scope: scope, Ref: base, Head: head}
+		if _, err := Run(t.Context(), req); !errors.Is(err, errShallow) {
+			t.Fatal(scope, err)
+		}
+		req.Ref = "missing"
+		if _, err := Run(t.Context(), req); !errors.Is(err, errRef) {
+			t.Fatal(scope, err)
+		}
+	}
+	if err := os.Remove(filepath.Join(r.dir, ".git/shallow")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(t.Context(), Request{Dir: r.dir, Scope: Base, Ref: base, Head: head}); err != nil {
+		t.Fatal(err)
+	}
+	r.cmd("checkout", "--orphan", "separate")
+	r.write("app.py", "subtotal = 3\n")
+	r.save()
+	if _, err := Run(t.Context(), Request{Dir: r.dir, Scope: Base, Ref: base}); !errors.Is(err, errHistory) {
+		t.Fatal(err)
+	}
+}
+
 func TestLinkedWorktreeAndNonDefaultObjectFormat(t *testing.T) {
 	for _, format := range []string{"sha1", "sha256"} {
 		t.Run(format, func(t *testing.T) {

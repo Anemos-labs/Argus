@@ -102,9 +102,11 @@ func withdrawn(o observation) bool {
 	}
 	switch claim {
 	case "not a bug", "this is not a bug", "no bug", "no bug here", "no bug found",
-		"no defect found", "no defect here", "no issue found",
-		"retracted as not a bug", "the claim is incorrect", "no regression confirmed",
-		"i retract this finding", "i withdraw this finding", "i retract the original claim":
+		"no defect", "no defect found", "no defect here", "no defect at this line", "no issue found",
+		"no regression", "no regression confirmed", "no regression demonstrated",
+		"the claim is incorrect", "this claim is incorrect", "this proposal is incorrect", "this finding is incorrect",
+		"retracted as not a bug", "i retract this finding", "i withdraw this finding", "i retract the original claim",
+		"withdrawing this finding", "retracting this finding", "i retract this proposal":
 		return true
 	}
 	// A reason can follow a final dismissal. Keep a mixed verdict such

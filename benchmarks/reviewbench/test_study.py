@@ -34,10 +34,10 @@ def fixture():
 class StudyTest(unittest.TestCase):
     def test_suite(self):
         suite = STUDY["SUITE"]
-        self.assertEqual(list(suite), ["dev", "holdout"])
-        self.assertEqual([len(v) for v in suite.values()], [16, 16])
-        keys = suite["dev"] + suite["holdout"]
-        self.assertEqual(len(set(keys)), 32)
+        self.assertEqual(list(suite), ["dev", "holdout", "context"])
+        self.assertEqual([len(v) for v in suite.values()], [16, 16, 16])
+        keys = [key for group in suite.values() for key in group]
+        self.assertEqual(len(set(keys)), 48)
         self.assertEqual(len({k.rsplit("_", 1)[0] for k in keys}), len(keys))
 
     def test_blind_and_score(self):
@@ -60,12 +60,44 @@ class StudyTest(unittest.TestCase):
             self.assertEqual(stats["target"], 2)
             self.assertEqual(stats["found"], 1)
             self.assertEqual(stats["foundBeyondDiff"], 1)
+            self.assertEqual(stats["targetDiffOnly"], 1)
+            self.assertEqual(stats["foundDiffOnly"], 0)
+            self.assertEqual(stats["targetRelatedFiles"], 1)
+            self.assertEqual(stats["foundRelatedFiles"], 1)
+            self.assertEqual(stats["targetProjectContext"], 0)
+            self.assertEqual(stats["foundProjectContext"], 0)
+            self.assertEqual(stats["prsWithMatches"], 1)
+            self.assertEqual(stats["prsWithContextMatches"], 1)
             self.assertEqual(stats["partial"], 1)
             self.assertEqual(stats["matchesRejected"], int(not confirmed_only))
         for bad in (["3"], [1], ["1", "1"], "1", None):
             sheet[next(iter(rows))]["matches"] = bad
             with self.assertRaises(ValueError):
                 STUDY["decisions"](rows, sheet)
+
+    def test_context_scores_count_distinct_issues_after_matching(self):
+        _, refs, run = fixture()
+        refs["task"]["1"]["context_required"] = "broader-project-context"
+        issue = run["task"]["claims"][0]
+        run["task"]["claims"].append(dict(issue))
+        run["task"]["confirmed"] += 1
+        sheet = STUDY["blind"]({"a": run}, refs, split="context")
+        self.assertNotIn("context_required", json.dumps(sheet))
+        self.assertNotIn("broader-project-context", json.dumps(sheet))
+        key, _ = STUDY["candidate"]("task", issue)
+        stats = STUDY["summarize"](run, refs, {key: {"1"}}, True, split="context")
+        self.assertEqual(stats["found"], 1)
+        self.assertEqual(stats["foundProjectContext"], 1)
+        self.assertEqual(stats["foundBeyondDiff"], 1)
+        self.assertEqual(stats["prsWithContextMatches"], 1)
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                if missing:
+                    del refs["task"]["1"]["context_required"]
+                else:
+                    refs["task"]["1"]["context_required"] = "unrecognized"
+                with self.assertRaisesRegex(ValueError, "Unknown context label"):
+                    STUDY["summarize"](run, refs, {key: {"1"}}, True, split="context")
 
     def test_alternating_pairs(self):
         jobs = list(STUDY["schedule"](["one", "two"], "v1", "paired"))

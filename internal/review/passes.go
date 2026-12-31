@@ -512,16 +512,21 @@ func (rn *Runner) dispatchPasses(ctx context.Context, src, dir, base string, j w
 		limit = len(passes)
 	}
 	combined := &Report{Scan: "review-" + short(out.Head), Commit: out.Head, Base: base, Depth: cfg.Depth, Phase: "done"}
-	if !out.Restricted && j.Number > 0 {
-		// Only the ordinary walkthrough can identify changed paths. Build
-		// its suggestions while the screened HEAD graph is still available.
-		defer func() { cfg.live.prepareBrief(combined, out) }()
-	}
 	remaining := map[string]int{}
 	for _, batch := range passes {
 		for _, f := range batch.Files {
 			remaining[f.Path]++
 		}
+	}
+	if j.Number > 0 {
+		// The ledger distinguishes a fully verified path (zero) from
+		// an excluded one (absent), including after a targeted retry.
+		defer func() {
+			cfg.live.prepareTestFocus(combined, out, remaining)
+			if !out.Restricted {
+				cfg.live.prepareBrief(combined, out)
+			}
+		}()
 	}
 	if cfg.nativeBatch() {
 		batch := *rn

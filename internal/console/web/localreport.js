@@ -30,12 +30,14 @@ function commitCommand({base,head},scan=false) {
   return (scan?'argus scan':'argus check')+' --base '+base.toLowerCase()+' --head '+head.toLowerCase();
 }
 
-function localSteps(pair) {
+function localSteps(pair,focus=null) {
   const command=commitCommand(pair);
   if (!command) return null;
   return h('div','stack',
-    h('p','','Run in a checkout with both commits. Your branch and edits stay untouched.'),
-    localOutput({command}).view);
+    focus && h('p','',focus.outside>0 && fmt(focus.outside)+(focus.outside===1?' test file is ':' test files are ')+'outside this PR. ',
+      'Argus found these links without running tests.'),
+    h('p','','Use a clone with both commits and their shared history.',!focus && ' Your branch and edits stay untouched.'),
+    localOutput({command,testList:!!focus && pair.status==='completed'}).view);
 }
 
 // Only the review service compares history. Check that the exact earlier
@@ -72,7 +74,7 @@ export function reviewUpdate(ctx,run) {
     !ctx.demo && (changed>0 || dropped>0) && [
       h('strong','','Find tests for just this update'),
       commandLine(command+' --tests','Copy test command',status,'Show test command'),status,
-      h('small','','Lists tests locally. Requires both commits.')
+      h('small','','Lists tests locally. Requires both commits and their shared history.')
     ]);
   return comparison(ctx,run,'updateRun','review-update local-report','Since the previous review',title,steps);
 }
@@ -125,6 +127,21 @@ export function lostTestLinks(ctx,run) {
   return comparison(ctx,run,'lostTestsRun','lost-tests local-report','Lost test links',title,steps);
 }
 
+// The local command covers the full PR. Never use the previous review's
+// commit pair, proposed file names or counts from another revision.
+export function linkedTests(ctx,run) {
+  const f=run.testFocus, c=run.coverage;
+  if (!f || !c || !['completed','partial'].includes(run.status) ||
+      f.base!==run.base || f.head!==run.head || !commitCommand(run) ||
+      f.base.toLowerCase()===f.head.toLowerCase() ||
+      ![c.paths,c.verified,f.tests,f.edits,f.outside].every(validCount) ||
+      !f.tests || !f.edits || f.tests>48 || f.edits>48 || f.outside>f.tests ||
+      c.verified>c.paths || f.edits+f.tests-f.outside>c.verified) return null;
+  const title=fmt(f.tests)+(f.tests===1?' test file':' test files')+' linked to '+
+    fmt(f.edits)+(f.edits===1?' edited file':' edited files');
+  return comparison(ctx,run,'linkedTestsRun','linked-tests local-report','Tests for this PR',title,localSteps(run,f));
+}
+
 export function localComparison(pair,panel=false) {
   const steps=localSteps(pair);
   return steps && h('details',panel?'local-report commit-report panel':'local-report',
@@ -165,13 +182,13 @@ const scanTargets=[
 
 // Keep the format selection independent of the local Git scope. Only
 // render one command, including during manual clipboard fallback.
-function localOutput({scan=false,filename='',command=''}) {
+function localOutput({scan=false,filename='',command='',testList=false}) {
   const target=h('p'), controls=h('div',{class:scan?'local-output scan-output':'local-output',role:'group','aria-label':'Local output'});
   const result=h('div','stack local-options');
   const view=h('div','stack local-options',target,controls,result);
   const formats=[command?'Summary':'Offline report','Test list','Agent task'];
   if (scan) formats.push('Compare branch');
-  let flags='', selected=formats[0];
+  let flags='', selected=testList?'Test list':formats[0];
   const buttons=formats.map(name=>h('button',{type:'button',onclick:()=>{
     selected=name;
     render();

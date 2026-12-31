@@ -92,6 +92,9 @@ func (r ReviewLinks) Consumers(head, name string) []string {
 	return slices.Clone(r.callers[name])
 }
 
+// MaxTestRoutes bounds the sample of test paths returned by Routes.
+const MaxTestRoutes = 48
+
 // Routes returns short paths from a test to an assigned change. The caller
 // supplies the screened revision's membership check. No hop may bypass it.
 // Limit both the work per assignment and the share of a single busy file.
@@ -100,7 +103,6 @@ func (r ReviewLinks) Routes(head string, edits []string, eligible func(string) b
 		return nil
 	}
 	const (
-		maxRoutes = 48
 		perEdit   = 8
 		maxVisits = 16_384
 	)
@@ -117,7 +119,7 @@ func (r ReviewLinks) Routes(head string, edits []string, eligible func(string) b
 	var rounds [perEdit][][]string
 	remaining := maxVisits
 	for j, edit := range roots {
-		if len(rounds[0]) == maxRoutes || remaining == 0 {
+		if len(rounds[0]) == MaxTestRoutes || remaining == 0 {
 			break
 		}
 		visits := max(1, remaining/(len(roots)-j))
@@ -163,7 +165,7 @@ func (r ReviewLinks) Routes(head string, edits []string, eligible func(string) b
 	}
 	var routes [][]string
 	for _, row := range rounds {
-		routes = append(routes, row[:min(len(row), maxRoutes-len(routes))]...)
+		routes = append(routes, row[:min(len(row), MaxTestRoutes-len(routes))]...)
 	}
 	return routes
 }

@@ -12,6 +12,8 @@ import (
 // Built only for an ordinary PR. Never serialize supporting paths, source,
 // replies or graph data. A location points to an edit, not to a call site.
 type reviewBrief struct {
+	tests     *TestFocus
+	localGaps bool
 	threads   walkthroughThreads
 	head      string
 	locations *LocationChanges
@@ -106,6 +108,14 @@ func (r *reviewContext) prepareBrief(report *Report, out *Outcome) {
 	}
 	brief := &report.brief
 	brief.head = r.head
+	brief.localGaps = out.Coverage.localGaps()
+	brief.tests = nil
+	if out.Coverage != nil && out.TestFocus.valid(out.Base, report.Commit, out.Coverage.Verified) {
+		// Ordinary walkthroughs compare from the PR fork point.
+		focus := *out.TestFocus
+		focus.Base = report.Base
+		brief.tests = &focus
+	}
 	brief.outside = r.files.counts
 	brief.citations = r.cited.snapshot(r.files)
 	if s := out.SinceReview; s != nil {

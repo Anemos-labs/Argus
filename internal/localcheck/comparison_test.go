@@ -194,9 +194,14 @@ func TestScanRequiresOneLocalMergeBase(t *testing.T) {
 	b := r.cmd("commit-tree", tree, "-p", base, "-m", "b")
 	r.cmd("update-ref", "HEAD", r.cmd("commit-tree", tree, "-p", a, "-p", b, "-m", "left"))
 	other := r.cmd("commit-tree", tree, "-p", b, "-p", a, "-m", "right")
-	for _, ref := range []string{other, "--all", "missing", "HEAD^{tree}", "unsafe value", r.cmd("commit-tree", tree, "-m", "unrelated")} {
+	for _, ref := range []string{other, r.cmd("commit-tree", tree, "-m", "unrelated")} {
+		if _, err := Run(t.Context(), Request{Scope: Scan, Dir: r.dir, Ref: ref}); !errors.Is(err, errHistory) {
+			t.Fatalf("expected a branch point error for %s, got %v", ref, err)
+		}
+	}
+	for _, ref := range []string{"--all", "missing", "HEAD^{tree}", "unsafe value"} {
 		if _, err := Run(t.Context(), Request{Scope: Scan, Dir: r.dir, Ref: ref}); !errors.Is(err, errRef) {
-			t.Fatalf("expected a single common ancestor for %s, got %v", ref, err)
+			t.Fatalf("expected an invalid revision error for %s, got %v", ref, err)
 		}
 	}
 }

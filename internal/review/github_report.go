@@ -86,10 +86,14 @@ func GitHubReportBody(repo string, number int, out Outcome, mode string) (body s
 	if withheld > 0 {
 		fmt.Fprintf(&b, "\n**Finding details** · %d shown · %d withheld.\n", shown, withheld)
 	}
-	b.WriteString(footer.String())
+	room := githubReportLimit - b.Len() - footer.Len()
+	var plan string
 	if out.Status == "completed" && shown > 0 {
-		b.WriteString(planSection(repo, number, out.Head, locations, githubReportLimit-b.Len()))
+		plan = planSection(repo, number, out.Head, locations, room)
 	}
+	b.WriteString(out.testSection(room - len(plan)))
+	b.WriteString(footer.String())
+	b.WriteString(plan)
 	return b.String(), shown, withheld, nil
 }
 
