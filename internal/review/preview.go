@@ -12,14 +12,15 @@ import (
 // objects, independent of any project's provider, path rules or budget.
 // It contains no source text and never asserts successful verification.
 type ChangePreview struct {
-	InventoryComplete bool             `json:"inventoryComplete"`
-	Paths             int              `json:"paths"`
-	ParallelPasses    int              `json:"parallelPasses"`
-	StandardPasses    int              `json:"standardPasses"`
-	Binary            int              `json:"binary"`
-	Excluded          int              `json:"excluded"`
-	Trimmed           int              `json:"trimmed"`
-	Omissions         []ReviewOmission `json:"omissions"`
+	InventoryComplete  bool             `json:"inventoryComplete"`
+	FileListIncomplete bool             `json:"fileListIncomplete,omitempty"`
+	Paths              int              `json:"paths"`
+	ParallelPasses     int              `json:"parallelPasses"`
+	StandardPasses     int              `json:"standardPasses"`
+	Binary             int              `json:"binary"`
+	Excluded           int              `json:"excluded"`
+	Trimmed            int              `json:"trimmed"`
+	Omissions          []ReviewOmission `json:"omissions"`
 	// The JSON key is retained for existing CLI consumers. These are categories only.
 	Requirements []policy.InputChange   `json:"requirements"`
 	RemovedTests int                    `json:"removedTests"`
@@ -37,11 +38,11 @@ func PreviewChange(ctx context.Context, dir, base, head string, d changes.Diff, 
 	out := Outcome{Head: head}
 	(&Runner{}).checkRequirements(ctx, dir, base, &out, d)
 	p := ChangePreview{
-		InventoryComplete: d.InventoryComplete, Paths: len(d.Files), Binary: d.BinaryFiles,
+		InventoryComplete: d.InventoryComplete, FileListIncomplete: !d.CanPlanReview(), Paths: len(d.Files), Binary: d.BinaryFiles,
 		Omissions: []ReviewOmission{}, Requirements: append([]policy.InputChange{}, out.SupplyChain...),
 		RemovedTests: out.RemovedTestCount,
 	}
-	if !d.InventoryComplete || p.Paths == 0 {
+	if p.FileListIncomplete || p.Paths == 0 {
 		var gaps ReviewCoverage
 		for _, f := range d.Files {
 			if f.Omission != "" {
@@ -58,7 +59,7 @@ func PreviewChange(ctx context.Context, dir, base, head string, d changes.Diff, 
 	limited := true
 	if after.Base == head && head != "" {
 		links, limited = editedLinks(d, after)
-		if maps.Before.Base == base && base != "" {
+		if d.InventoryComplete && maps.Before.Base == base && base != "" {
 			edited := make(map[string]bool, len(d.Files))
 			for _, f := range d.Files {
 				edited[f.Path] = true

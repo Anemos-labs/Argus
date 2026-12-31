@@ -270,17 +270,6 @@ func (g git) blobSizes(ids []string) (map[string]int, error) {
 	return sizes, nil
 }
 
-// Ask for sizes first, before expanding any blobs. Unavailable entries are
-// reported as partial and never gain line anchors.
-func (g git) blobs(changes []change) (map[string][]byte, error) {
-	ids := blobIDs(changes, false)
-	sizes, err := g.blobSizes(ids)
-	if err != nil {
-		return nil, err
-	}
-	return g.readBlobs(ids, sizes, maxBlob, maxTotal)
-}
-
 func (g git) readBlobs(ids []string, sizes map[string]int, limit, budget int) (map[string][]byte, error) {
 	var total int
 	var selected []string

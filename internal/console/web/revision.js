@@ -77,6 +77,10 @@ export function finishedWithGaps(run) {
 
 const omissionReasons = new Map([
   ['binary','Binary or non-UTF-8 file'],
+  ['size','File or PR exceeded the byte limit'],
+  ['lines','Change exceeded the line limit'],
+  ['diff','Git diff exceeded the review limit'],
+  ['unsupported','Unsupported file type, such as a symbolic link'],
   ['withheld','Withheld by the privacy filter'],
   ['incomplete','Incomplete change evidence'],
   ['unverified','Review did not verify this path']
@@ -97,7 +101,9 @@ export function coverageCaution(run) {
       c.verified<0 || c.verified>=c.paths) return '';
   const reasons=new Set(Array.isArray(c.omissions)?c.omissions.map(item=>item?.reason):[]);
   const problem=reasons.has('withheld') ? 'Argus withheld content that looks like a credential from the model.' :
-    c.binary>0 || reasons.has('binary') ? 'Binary or non-UTF-8 files need manual inspection.' :
+    c.overLimit>0 || ['size','lines','diff'].some(reason=>reasons.has(reason)) ? 'Part of the change exceeded a review limit.' :
+    c.unsupported>0 || reasons.has('unsupported') ? 'Argus skipped unsupported file types.' :
+    c.binary>0 || reasons.has('binary') ? 'Argus skipped binary or non-UTF-8 files.' :
     c.excluded>0 || reasons.has('incomplete') ? 'Some changes could not be supplied in full.' : '';
   if (problem) return problem+' Check the diff. A retry on the same revision may leave the same gaps.';
   return reviewTimedOut(run) ? 'Argus ran out of time. A new review starts over.' : '';
@@ -124,15 +130,19 @@ export function coverageOmissions(run) {
   function location(item) {
     const line=item.reason==='withheld' && Number.isSafeInteger(item.line) && item.line>0 && item.line<=400000 ? item.line : 0;
     const path=h('code','',item.path+(line?':'+line:''));
-    const file=item.reason==='unverified';
-    const href=file ? sourceURL(run.repo,item.source,item.path) : sourceURL(run.repo,run.head,item.path,line);
+    if (item.reason==='unsupported') return path;
+    const limit=['size','lines','diff'].includes(item.reason);
+    const source=limit && item.source===undefined ? run.head : item.source;
+    const file=limit || item.reason==='unverified' || Boolean(item.source);
+    const href=file ? sourceURL(run.repo,source,item.path) : sourceURL(run.repo,run.head,item.path,line);
     if (!href) return path;
-    const title=!file?'Open line in the reviewed revision':item.source===run.head?'Open file in the reviewed revision':'Open file before deletion';
+    const title=!file?'Open line in the reviewed revision':source===run.head?'Open file in the reviewed revision':'Open file before deletion';
     return h('a',{href,
       class:'omission-link',target:'_blank',rel:'noopener noreferrer',title},path);
   }
   const inline=run.status==='partial' && run.number>0 && items.length===total && total<=3 &&
-    items.every(item=>item.reason==='unverified' && (item.source || gapReasons.has(item.cause)));
+    items.every(item=>['size','lines','diff','unsupported','binary'].includes(item.reason) ||
+      item.reason==='unverified' && (item.source || gapReasons.has(item.cause)));
   const list=h('ul',{class:'revision-categories',tabindex:inline?undefined:0,'aria-label':'Paths without verified coverage'},
     items.map(item=>h('li','',location(item),h('span','',omissionReason(item)))));
   if (inline) return {inline:h('div','coverage-omissions inline-gaps',list)};

@@ -23,7 +23,7 @@ function treeLine(r) {
   return r.scope==='scan' && !r.comparison?'Scanned Git tree · '+r.afterTree:'Git trees · '+r.beforeTree+' → '+r.afterTree;
 }
 
-function overview(r,scan) {
+function overview(r,scan,gapSummary) {
   const notice=message=>document.getElementById('notices').append(element('p','',message));
   const info=text=>document.getElementById('coverage').append(element('p','',text));
   const {review:v,map:m,patterns:p}=r;
@@ -33,14 +33,13 @@ function overview(r,scan) {
   subtitle.textContent=scopeSummary(r,scan)+' '+note;
   if (r.workspace?.unavailable) notice('Could not separate the edits. Check the staging area in Git.');
   if (r.filtered) notice('Git filters affect '+amount(r.filtered,'path')+'. Argus kept the staged versions. Stage the intended edits and check again.');
-  if (v && !v.inventoryComplete) notice('The change list is incomplete. A live review would stop before the first pass.');
-  if (v && v.binary+v.excluded) notice('Inspect '+amount(v.binary+v.excluded,'omitted path')+' manually.');
+  if (gapSummary) notice(gapSummary);
   if (r.gaps && !r.filtered && v?.inventoryComplete && !v.excluded && !v.binary) notice('Review evidence is incomplete. Compare against the Git changes directly.');
   if (m?.partial || m?.previousPartial || m?.importLimit) notice(r.comparison?
     'One or both maps are incomplete. Missing files or links can explain a difference.':
     'The static map is incomplete. Check unlisted dependencies manually.');
   if (v?.removedTests) info(amount(v.removedTests,'test file')+' removed. Check that the same scenarios still run.');
-  if (v?.inventoryComplete && !r.followUp) info('Estimated review size · '+amount(v.parallelPasses,'parallel pass','parallel passes')+
+  if (v?.parallelPasses && !r.followUp) info('Estimated review size · '+amount(v.parallelPasses,'parallel pass','parallel passes')+
     ' or '+amount(v.standardPasses,'standard pass','standard passes')+'. Project rules still apply on GitHub.');
   if (v?.trimmed) info('Reduced surrounding text for '+amount(v.trimmed,'file')+'.');
   if (m) info('Static map · '+amount(m.files,'file')+' including '+amount(m.tests,'test file')+' · '+amount(m.links,'link')+' · '+
@@ -119,7 +118,7 @@ function openReport(data) {
 
   $('title').textContent=label;
   $('kind').textContent=scan?'Repository scan':r.followUp?'Fix plan':'Local review';
-  overview(r,scan);
+  overview(r,scan,data.gapSummary);
   workspaceOverview($('workspace'),r,files,openFile);
   const passOptions=element('optgroup');
   passOptions.label='Estimated parallel passes';

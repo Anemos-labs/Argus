@@ -118,6 +118,7 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 	}
 	if c := out.Coverage; c != nil {
 		if c.Verified < 0 || c.Paths < c.Verified || c.Fixtures < 0 || c.Paths+c.Fixtures < c.Paths || c.Excluded < 0 || c.Binary < 0 ||
+			c.OverLimit < 0 || c.Unsupported < 0 || c.OverLimit > c.Excluded-c.Unsupported ||
 			c.ContextTrimmed < 0 || c.ContextTrimmed > c.Paths {
 			return errGitHubReport
 		}
@@ -157,10 +158,13 @@ func githubReportHeader(b *strings.Builder, repo string, number int, out Outcome
 			write("- Optional surrounding lines omitted for **%d** %s. Changed lines and anchors remain required.\n", c.ContextTrimmed, plural(c.ContextTrimmed, "path", "paths"))
 		}
 		if c.Binary > 0 {
-			write("- Binary or non-UTF-8 files requiring manual inspection · **%d**\n", c.Binary)
+			write("- Binary or non-UTF-8 files skipped · **%d**\n", c.Binary)
 		}
-		if c.Excluded > 0 {
-			write("- Changes excluded from full review · **%d**\n", c.Excluded)
+		if why := c.inputNotice(); why != "" {
+			write("- %s\n", why)
+		}
+		if other := c.Excluded - c.OverLimit - c.Unsupported; other > 0 {
+			write("- Changes excluded from full review · **%d**\n", other)
 		}
 	} else {
 		write("Path coverage was not recorded.\n\n")

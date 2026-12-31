@@ -31,7 +31,7 @@ type contextPath struct {
 }
 
 func newContextTally(diff changes.Diff) contextTally {
-	if !diff.InventoryComplete {
+	if !diff.CanPlanReview() {
 		return contextTally{}
 	}
 	t := contextTally{paths: make(map[string]contextPath, len(diff.Files))}

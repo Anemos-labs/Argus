@@ -122,7 +122,7 @@ func testOrder(b *strings.Builder, r localcheck.Report, full bool) {
 	}
 	impacts(b, label, other, full)
 	if n := len(plan.Unlinked); n > 0 {
-		fmt.Fprintf(b, "\nNo static test path within %d links for %s. Check manually.\n", r.Depth, count(n, "path"))
+		fmt.Fprintf(b, "\nNo static test path within %d links for %s.\n", r.Depth, count(n, "path"))
 		if full {
 			for _, gap := range plan.Unlinked {
 				reason := "No static test link"
@@ -142,7 +142,7 @@ func testOrder(b *strings.Builder, r localcheck.Report, full bool) {
 	}
 	if full {
 		if m := r.Map; m != nil && (m.Partial || m.PreviousPartial || m.ImportLimit || m.Unresolved > 0) {
-			b.WriteString("\nSome connections may be missing. Check unlisted dependencies manually.\n")
+			b.WriteString("\nSome connections may be missing. A test outside the map can still reach these files.\n")
 		}
 		b.WriteString("\nStatic links suggest where to start. Run the full suite before merging. No tests ran.\n")
 	} else if len(plan.Unlinked) > 0 || len(picked) > rows || slices.ContainsFunc(plan.First, func(p localcheck.TestPick) bool { return len(p.Routes) > 1 }) {

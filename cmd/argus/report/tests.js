@@ -24,7 +24,7 @@ function indexTests(plan,files) {
 function testGapReason(gap) {
   switch (gap.reason) {
     case 'removed': return 'Removed or renamed. Check the previous behavior in a surviving test.';
-    case 'outside_map': return 'Outside the code map. Check this path manually.';
+    case 'outside_map': return 'This file is outside the code map, so Argus cannot trace its tests.';
     case 'path_filter': return 'Argus skips this file or folder name when looking for tests. Check which tests cover the change.';
     case 'too_far': return 'The nearest test is '+amount(gap.distance,'link')+' away. Follow it in a repository scan.';
     default: return 'No static link to a test. Check dynamic calls and external tests.';
@@ -114,7 +114,9 @@ function testOverview(parent,r,choose) {
 
 function testDetails(f,r,block,pathList,route) {
   if (f.testGap && !f.checks.some(c=>['check_tests','test_link_lost','removed_test'].includes(c.kind))) {
-    block('No nearby static test',element('p','',testGapReason(f.testGap)));
+    if (f.testGap.reason!=='outside_map' || !f.gaps.length) {
+      block(f.testGap.reason==='outside_map'?'Test links unavailable':'No nearby static test',element('p','',testGapReason(f.testGap)));
+    }
   }
   if (!f.pick) return;
   const {rank,self,routes,packaged}=f.pick;

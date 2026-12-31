@@ -127,6 +127,9 @@ func (o Outcome) coverageNotice() string {
 	missed := c.Paths - c.Verified
 	notice := fmt.Sprintf("Argus verified %d of %d %s %s. It could not verify %d %s.",
 		c.Verified, c.Paths, scope, plural(c.Paths, "file", "files"), missed, plural(missed, "file", "files"))
+	if why := c.inputNotice(); why != "" {
+		notice += " " + why
+	}
 	if c.Stop == reviewTimeLimit {
 		return "Time limit reached. " + notice
 	}

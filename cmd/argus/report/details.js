@@ -201,14 +201,14 @@ function details(parent,f,model,data,visit,selection) {
     if (!src.test) facts.push(f.viaEmbed?'Go embed only':src.testDistance===1?'Direct test link':src.testDistance?
       'Nearest test is '+amount(src.testDistance,'link')+' away':'No static test link');
     if (facts.length) parent.append(element('p','',(src.deleted?'Before removal · ':'')+facts.join('  ·  ')));
-  } else if (src && !f.testGap) {
-    parent.append(element('p','','Outside the static map. Check callers and tests manually.'));
+  } else if (src && !f.testGap && !f.gaps.length) {
+    parent.append(element('p','','Argus cannot trace callers or tests for files outside the map.'));
   }
 
   if (f.gaps.length) {
     const section=block('Review gaps');
     for (const g of f.gaps) section.append(element('p','alert',
-      (g.line?'Line '+g.line+' · ':'')+(reasons[g.reason] || 'Check the omitted change manually.')));
+      (g.line?'Line '+g.line+' · ':'')+(reasons[g.reason] || 'Argus could not review this change.')));
   }
   if (f.requirements.length) {
     const section=block('Dependencies and builds');
@@ -319,6 +319,7 @@ function details(parent,f,model,data,visit,selection) {
       'No maintenance checks for this file. Inspect any connections the static map could miss.':
       'No specific checks for this path. Review its behavior and run the relevant tests.'));
   }
+  if (f.testGap?.reason==='outside_map') return;
   parent.append(element('p','detail-help',model.scan?
     'Test paths follow static links. Direct caller counts exclude tests.':
     'Argus follows up to three links. Run the tests to check what they cover.'));

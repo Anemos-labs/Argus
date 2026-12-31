@@ -293,15 +293,21 @@ on that evidence.
 
 **Partial coverage** means some changes still need review. When Argus can name the missed files, the report shows short lists next to the result. Open **View gaps** for longer lists or older reports. Check the full diff if the list is incomplete.
 
-A file can lack independent readers, a final review or a valid line reference. Click a file link to see the reviewed revision. For a deleted file the link opens the version before deletion. Binary files and changes withheld by the privacy filter may still be missing after a retry.
+A file can lack independent readers, a final review or a valid line reference. Click a file link to see the reviewed revision. For a deleted file the link opens the version before deletion.
+
+Argus can still review the other files when one exceeds a [size or line
+limit](evidence.md#large-changes), is binary or has an unsupported type.
+Retries on the same revision generally leave those gaps unchanged.
+If Git cannot list every changed path, Argus cannot start a review.
 
 If Argus verifies 11 of 12 files, it keeps the results from those 11 even when reviewers checked all 12 together. On parallel Heimdallm reviews, Argus can retry just the missing file within the original time and budget. Starting a new review from the dashboard starts over.
 
 The usual sharing and blocking rules apply. A confirmed finding in one of the 11 files can still block the check. A restricted review with sharing off keeps findings and counts local.
 
-The GitHub check explains what the result means for merging. Omitted path labels
-and omission reasons stay in the console. If a review failed, check the run
-error in Argus before retrying.
+The GitHub check explains what the result means for merging.
+Unrestricted reviews and authorized PR reports can include counts of
+files over a limit or with unsupported types. Restricted checks stay
+generic. Open Argus for omitted file names and individual reasons.
 
 ### If time runs out
 
