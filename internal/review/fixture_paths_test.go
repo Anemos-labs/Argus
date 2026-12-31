@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/webhook"
 )
 
@@ -78,5 +79,31 @@ func TestFixtureReportSeparatesCoverage(t *testing.T) {
 	body, _, _, err := GitHubReportBody("o/r", 3, out, "findings")
 	if err != nil || !strings.Contains(body, "13 of 16 in-scope paths") || !strings.Contains(body, "38 total changed paths") || !strings.Contains(body, "**22** fixture paths outside model scope") || !strings.Contains(out.Coverage.description(), "22 fixture paths outside model scope") {
 		t.Fatal("coverage conflated fixtures and unverified files")
+	}
+}
+
+func TestSavedScanFilter(t *testing.T) {
+	patterns := []string{"fixtures/**"}
+	f := SavedScanFilter("main", true, patterns)
+	patterns[0] = "source/**"
+	if !f.Exclude("fixtures/in.js") || f.Exclude("source/in.js") || f.Key == "" ||
+		f.Key != SavedScanFilter("main", true, []string{"fixtures/**"}).Key {
+		t.Fatal("scan configuration changed after creation")
+	}
+	for _, changed := range []*codemap.ScanFilter{
+		SavedScanFilter("other", true, []string{"fixtures/**"}),
+		SavedScanFilter("main", false, []string{"fixtures/**"}),
+		SavedScanFilter("main", true, patterns),
+		SavedScanFilter("main", true, nil),
+	} {
+		if f.Key == changed.Key {
+			t.Fatal("comparison shared across settings")
+		}
+	}
+	if g := SavedScanFilter("", true, patterns); g.Key != "" || !g.Exclude("source/in.js") {
+		t.Fatal("missing branch changed exclusions")
+	}
+	if g := SavedScanFilter("main", true, []string{"?"}); g.Key != "" || !g.Exclude("app.ts") {
+		t.Fatal("invalid policy")
 	}
 }

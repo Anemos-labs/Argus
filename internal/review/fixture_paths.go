@@ -1,12 +1,33 @@
 package review
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/anemos-labs/argus/internal/changes"
+	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/webhook"
 )
+
+// SavedScanFilter binds both sides of a comparison to the same trusted
+// default branch, visibility and path settings. Keep the patterns themselves
+// out of the map. Installation and repository IDs already scope its cache.
+func SavedScanFilter(branch string, private bool, patterns []string) *codemap.ScanFilter {
+	if !ValidFixturePaths(patterns) {
+		return &codemap.ScanFilter{Exclude: func(string) bool { return true }}
+	}
+	patterns = slices.Clone(patterns)
+	filter := &codemap.ScanFilter{Exclude: func(p string) bool { return IsFixturePath(patterns, p) }}
+	if branch == "" {
+		return filter
+	}
+	key := fmt.Sprintf("%t\x00%s\x00%s", private, branch, strings.Join(patterns, "\x00"))
+	filter.Key = fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+	return filter
+}
 
 var fixtureDirectory = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 

@@ -4,6 +4,7 @@ import {sampleScan} from './sample.js';
 import {localReport} from './localreport.js';
 import {changePlan, fileOrder, nearestTest, planExport, sharedWithoutTest, testPriorities} from './scanplan.js';
 import {coverageTools, missedSummary, recordedHits} from './scancoverage.js';
+import {changeDetails, changeRows, changeSummary, scanChanges} from './scanchanges.js';
 import {fileLink, historySuggestions, scanHistory} from './patterns.js';
 
 const count = (n,word,plural=word+'s')=>fmt(n)+' '+(n===1?word:plural);
@@ -67,8 +68,9 @@ export function repositoryScan(ctx,id) {
 function scanReport(project,report,demo,selection,signal) {
   const {files,cycles,copies}=report;
   const order=fileOrder(files);
-  const link=id=>fileLink(project.repo,report.base,files[id].path);
+  const link=id=>fileLink(demo?'':project.repo,report.base,files[id].path);
   const history=scanHistory(report);
+  const changes=scanChanges(report,demo);
   const stem='argus-'+report.base.slice(0,12);
   const saveReport=()=>saveJSON({version:1,repository:project.repo,branch:project.branch,...report},stem+'-scan.json');
   const limits = h('details','scan-limits',
@@ -93,6 +95,7 @@ function scanReport(project,report,demo,selection,signal) {
     note('Some connections may be missing. '+(gaps.length ? gaps.join(', ')+'. ' : '')+
       'Check the source before ruling out an impact.','amber') : null;
   if (!files.length) return h('div','scan-body',intro,warning,
+    changes && changeSummary(changes),
     panel(null,null,empty('file','No eligible source files','Check the supported file types and path exclusions for this project.')));
   const selected=new Set();
   const windows=new Map();
@@ -148,6 +151,7 @@ function scanReport(project,report,demo,selection,signal) {
     const priorityText=measurements?'Misses first. Then check shared or often edited files that lack results and have only distant, missing or packaging links.':
       'Check '+(history?'often edited or ':'')+'shared files with distant, missing or packaging-only test links.';
     const categories=[
+      changes && ['changes','Compare scans',changes.groups.get(section==='changes'?kind:'all'),changes.description],
       ['files','All files',order,'Open a test link to see the path to a file. Select files to plan a change across their tests and callers.'],
       ['leads','Check tests',leads,custom?'Shared files with no test within '+steps(depth)+' or only Go embedding links. This filter uses the map alone.':
         testList==='observed'?'Test files ordered by how many source files they reached. Search either path. Counts can overlap.':priorityText],
@@ -159,21 +163,26 @@ function scanReport(project,report,demo,selection,signal) {
         'No linked tests or callers within '+steps(depth)+'. Check files that changed together.' :
         'Follow each route back to a selected file. Run the relevant tests and check callers for behavior changes.']
     ].filter(Boolean);
-    cards.replaceChildren(...categories.map(([key,name,items])=>h('button',{
-      type:'button','aria-pressed':String(key===section),'aria-label':name,disabled:key==='plan' && !selected.size,
-      onclick:()=>{
-        section=key;kind='all';page=0;query='';search.value='';redraw();
-        if (matchMedia('(max-width:760px)').matches && rows.getBoundingClientRect().top>innerHeight-120) {
-          cards.scrollIntoView({block:'start'});
+    cards.replaceChildren(...categories.map(([key,name,items])=>{
+      const attrs={
+        type:'button','aria-pressed':String(key===section),'aria-label':name,disabled:key==='plan' && !selected.size,
+        onclick:()=>{
+          section=key;kind='all';page=0;query='';search.value='';redraw();
+          if (matchMedia('(max-width:760px)').matches && rows.getBoundingClientRect().top>innerHeight-120) {
+            cards.scrollIntoView({block:'start'});
+          }
         }
-      }
-    },h('span','',name),h('strong','',fmt(items.length+(key==='plan'?extra:0))),
-    key==='plan' && h('small','',extra ? fmt(extra)+' suggested' : count(plan.tests.length,'test')))));
+      };
+      if (key==='changes') return changeSummary(changes,attrs);
+      return h('button',attrs,h('span','',name),h('strong','',fmt(items.length+(key==='plan'?extra:0))),
+        key==='plan' && h('small','',extra ? fmt(extra)+' suggested' : count(plan.tests.length,'test')));
+    }));
     const current=categories.find(([key])=>key===section);
     results=current[2];
     explanation.textContent=current[3];
     const update=fn=>value=>{fn(value);page=0;redraw();};
     const controls=[
+      section==='changes' && options('Change',changes.filters,kind,update(v=>kind=v)),
       ['files','plan','history'].includes(section) && options('Show',[['all','All files'],['source','Source only'],['tests','Tests only']],kind,update(v=>kind=v)),
       section==='leads' && options('Test list',[['ranked','Priorities'],['custom','By callers'],
         ...(measurements?.observed.length?[['observed','Recorded tests']]:[])],testList,update(v=>testList=v)),
@@ -286,6 +295,13 @@ function scanReport(project,report,demo,selection,signal) {
   function fileRow(i) {
     const f=files[i];
     const hits=measurements?.data.get(i)?.byTest;
+    if (section==='changes') {
+      const {change}=changes.rows.get(i);
+      return h('article',{class:'scan-row scan-file scan-change','aria-label':f.path},checkbox(i),
+        h('div','scan-record',link(i),changeDetails(changes,f,i),
+          recordedHits(project,report,hits || measurements?.reached.get(i),link,f.test)),
+        change==='lost'?h('small','scan-lost','Lost test link'):testLink(i));
+    }
     if (section==='leads' && testList==='observed') {
       const all=measurements.reached.get(i);
       const shown=query && !matchesPath(i)?all.filter(hit=>matchesPath(hit.id)):all;
@@ -391,6 +407,10 @@ function scanReport(project,report,demo,selection,signal) {
     const grouped=section==='cycles' || section==='copies';
     const found=results.filter(item=>{
       if (grouped) return !query || (item.members || item).some(matchesPath);
+      if (section==='changes') {
+        const {gap}=changes.rows.get(item);
+        return !query || matchesPath(item) || gap && (matchesPath(gap.end) || gap.start!==undefined && matchesPath(gap.start));
+      }
       if (!matchesKind(item)) return false;
       return !query || matchesPath(item) || section==='leads' && testList==='observed' &&
         measurements.reached.get(item).some(hit=>matchesPath(hit.id));
@@ -407,7 +427,8 @@ function scanReport(project,report,demo,selection,signal) {
       page+=delta;renderList();status.focus({preventScroll:true});status.scrollIntoView({block:'nearest'});
     };
     status.tabIndex=-1;
-    rows.replaceChildren(...found.slice(start,end).map(grouped?groupRow:fileRow));
+    const subset=found.slice(start,end);
+    rows.replaceChildren(...(section==='changes'?changeRows(changes,subset,link,fileRow):subset.map(grouped?groupRow:fileRow)));
     if (!found.length && !suggested) {
       const reset=()=>{query='';search.value='';kind='all';page=0;redraw();search.focus();};
       const description={
@@ -417,7 +438,7 @@ function scanReport(project,report,demo,selection,signal) {
           'No files match these caller and test-link limits. Adjust the filters to check more files.',
         plan:'No linked callers or tests within '+steps(depth)+'. Try a wider search or check the source.'
       };
-      rows.append(query || kind!=='all' ? empty('file','No matching paths','Try a different path or file type.',
+      rows.append(query || kind!=='all' ? empty('file','No matching paths',section==='changes'?'Try a different path or change.':'Try a different path or file type.',
         button('Reset filters',reset,'refresh','small')) : h('p','scan-description',description[section]));
     }
     pager.hidden=!last;

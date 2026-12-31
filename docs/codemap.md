@@ -171,6 +171,22 @@ Keep the cache on service-owned storage outside checkouts and agent mounts. The 
 
 Each scope has a single versioned snapshot containing both the lookup index and the validated base metadata. The first scan after a format upgrade rebuilds the old snapshot. A project removal unlinks only the selected scope’s regular file. It rejects symlinks and waits for active writers in the same process. The service must keep new project work paused during removal. Updates use a private temporary file and atomic replacement. A checksum detects damaged data, and the next analysis rebuilds missing or incompatible snapshots. Concurrent requests can finish in either order. Each request verifies its own base and rechecks any reused records against the current tree when the ID differs. A forced rebuild bypasses reuse. Snapshots contain private source metadata, so keep them out of logs and public artifacts.
 
+### What survives a map refresh
+
+[Compare scans](repository-scan.md#compare-scans) uses both graphs while
+Argus replaces the trusted base. It retains one optional summary with
+the earlier commit, totals and differences keyed to current file numbers.
+It keeps neither the earlier graph nor former names for this feature.
+Both graphs use the same path filters. A settings tag binds them to one
+default branch, visibility and fixture configuration. A separate check
+binds the file numbers to the current list of eligible paths.
+
+An earlier map without a tag needs a verified build before it can serve
+as a starting point. A forced rebuild starts over. Argus skips the comparison
+near a review deadline, limits the extra graph work to half a second and
+drops the optional summary first if storage is tight. This feature adds no
+checkout, provider request or merge rule.
+
 ## Reproduce the tests
 
 Run these commands from the repository root with Go and Git installed.

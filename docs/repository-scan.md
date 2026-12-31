@@ -19,6 +19,43 @@ with `--head`. Add [coverage from the same files](test-coverage.md) to see
 which lines your tests missed. Use [`argus check`](local-check.md) to
 focus on the files you changed.
 
+## Compare scans
+
+In **Repository scan**, look for **Since** and the earlier commit. Choose
+**Compare scans** to see which files changed, gained or lost a test link,
+or have a different number of direct callers.
+
+1. Set **Change** to **Lost test link**. Argus groups files by a missing
+   step on an earlier path from a test. A file marked **Unchanged code**
+   has the same contents at the same path in both maps.
+2. Check the two files under **Missing connection**. In the sample project,
+   `service_test.go` stopped calling `render.go`. The renderer didn't
+   change. Searching for the test also finds the files affected by that step.
+   Links open today's code. If an earlier caller is absent, Argus shows
+   only the file it used to call.
+3. Select files and choose **View plan** to find current callers and
+   possible tests. [Import local results](#use-local-test-results) to
+   see which lines actually ran.
+
+**Lost test link** means the map no longer shows any route from a test.
+A longer route still counts. **Gained test link** means a first route
+appeared. A new file has no earlier result to compare. Both counts skip
+links that only package a file with Go embedding. Argus hides both counts
+if either map is incomplete. A lost link alone can't prove a drop in coverage.
+
+Argus compares consecutive distinct default-branch maps automatically.
+The first map starts the comparison. Building the same commit again keeps
+the result. A PR can refresh the default branch, but proposed code never
+becomes either side of this comparison. A map can span several merges.
+
+If **Compare scans** is missing, there may be no earlier compatible map
+or no current files to list. Branch, visibility and fixture changes start
+over. A file that disappears from the scan may have moved or fallen outside
+the scan. Argus recognizes a move only when the old and new files have
+identical contents, the same parser and role, and one unambiguous match.
+Use the [local comparison](offline-report.md#compare-scans-across-a-branch)
+to choose specific commits or see earlier names.
+
 ## Where to add tests first
 
 Open **Repository scan → Check tests**. Start with the first file.
@@ -160,3 +197,10 @@ Each loop group shows a single route, which can be shorter than the group. Searc
 Opening the page reads the saved map through an authenticated request. The scan creates no review run, comments, check or memory. Filters, file selection and change planning work in the page. Opening a source link takes you to GitHub. Downloads include repository paths and relationships. Keep these files with the project.
 
 The scan export identifies files by their zero-based position in the alphabetical `files` array. The `callers`, `testPriorities`, `cycles[].members`, `cycles[].route` and `copies` arrays use those positions. The plan export expands paths so another tool can read it independently. Both exports are versioned. Neither contains source code, symbols or Git blob IDs.
+
+When present, `changes.base` is the earlier commit and `changes.rows`
+lists differences. Both `file` and `earlierCaller` use positions in the
+**current** scan. Zero is a valid position. `kind` is `new`, `edited` or
+`moved`. An omitted kind means the contents and path stayed the same.
+The row's test role, distance and caller count describe the earlier map.
+Omitted counts are zero. New files have no earlier measurements.

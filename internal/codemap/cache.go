@@ -35,6 +35,8 @@ type snapshot struct {
 	Files    map[string]*file `json:"files"`
 	Skipped  int              `json:"skipped"`
 	Recent   *changeWindow    `json:"recent,omitempty"`
+	ScanKey  string           `json:"scanKey,omitempty"`
+	Changes  *savedChanges    `json:"scanChanges,omitempty"`
 	parser   int              // stored in the compact search index
 }
 
@@ -225,7 +227,13 @@ func (c *cache) write(s *snapshot) error {
 	if err != nil {
 		return err
 	}
-	if len(data)+len(index)+sha256.Size > maxCacheBytes {
+	if len(data)+len(index)+sha256.Size+4 > maxCacheBytes {
+		if s.ScanKey != "" || s.Changes != nil {
+			// Never displace the graph or co-edit counts for a comparison.
+			without := *s
+			without.ScanKey, without.Changes = "", nil
+			return c.write(&without)
+		}
 		if s.Recent != nil {
 			// Optional counts must never displace existing dependency data.
 			without := *s

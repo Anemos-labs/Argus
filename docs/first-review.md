@@ -33,6 +33,11 @@ Choose **What should I test?** from the guide, or choose **Trace the test path**
 
 Change **Search depth** to one link. The test disappears because the service sits between the two files. Try two links to bring it back. Use [local checks](local-check.md) to do this for your work before a PR exists.
 
+Choose **Compare scans** to see an effect outside the edited file.
+The sample test changed. The receipt renderer stayed the same, but the
+map no longer connects the two. [Follow the missing connection](repository-scan.md#compare-scans)
+to decide what to test next.
+
 ### What changed after a push?
 
 Choose **Compare the two reviews**. In orbit-api #824, expand **Since

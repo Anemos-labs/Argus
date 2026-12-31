@@ -179,11 +179,12 @@ func (g git) lostTests(ctx context.Context, req Request, base, head *snapshot, d
 	if base.Skipped != 0 || base.resolved.partial {
 		return nil
 	}
-	before, err := scanGraph(ctx, base, req.ExcludePattern, true)
+	selection := scanSelection{req.ExcludePattern, make(map[string]bool, len(base.Files))}
+	before, err := scanGraph(ctx, base, selection, true)
 	if err != nil || before.Partial || before.Tests == 0 {
 		return nil
 	}
-	after, err := scanGraph(ctx, head, req.ExcludePattern, true)
+	after, err := scanGraph(ctx, head, selection, true)
 	if err != nil || after.Partial {
 		return nil
 	}

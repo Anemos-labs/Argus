@@ -14,6 +14,8 @@ go run ./cmd/argus demo
 
 Open the local URL in the terminal. Choose **Try an example** to inspect a failed check, find a relevant test, compare two reviews or watch reviewer progress. The demo uses sample data and needs no account, Docker or model credits. Press Ctrl+C to stop it.
 
+Try **Repository scan → Compare scans**. See [how an unchanged file lost its test link](docs/repository-scan.md#compare-scans) when someone edited a test.
+
 ## Before opening a PR
 
 Install the CLI with `go install ./cmd/argus` from this checkout. Run `argus` for a quick start. Try these commands in the project you're editing.

@@ -184,5 +184,10 @@ export function sampleScan(base) {
   for (const row of [tests,service,pricing,receipt]) files.find(f=>f.path===row.path).recentEdits=row.edits;
   const patterns={compared:36,broad:1,often:[tests,service,pricing,receipt],together:[
     {file:pricing,other:tests,shared:7},{file:service,other:tests,shared:7},{file:pricing,other:receipt,shared:5}]};
-  return {base,files,indexed:9,excluded:1,links:9,tests:1,skipped:0,unresolved:0,partial:false,cycles:[],copies:[],patterns,testPriorities:[7]};
+  const changes={base:'57ce29df',files:8,tests:1,links:9,rows:[
+    {file:2,consumers:2,testDistance:3},{file:4,consumers:2,testDistance:2},
+    {file:5,kind:'edited',test:true},{file:6,consumers:1,testDistance:3},
+    {file:7,testDistance:1,earlierCaller:5}
+  ]};
+  return {base,files,indexed:9,excluded:1,links:9,tests:1,skipped:0,unresolved:0,partial:false,cycles:[],copies:[],patterns,changes,testPriorities:[7]};
 }

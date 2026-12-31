@@ -39,7 +39,8 @@ func (s *Service) scanMap(w http.ResponseWriter, r *http.Request) {
 	defer s.scanMu.Unlock()
 	result, err := codemap.Scan(r.Context(), codemap.Request{
 		CacheDir: s.cfg.Review.CacheDir, Installation: p.Installation, RepositoryID: p.RepositoryID, Repo: p.Repo, Base: input.Base,
-	}, func(name string) bool { return review.IsFixturePath(p.FixturePaths, name) })
+		SavedScan: review.SavedScanFilter(p.Branch, p.Private, p.FixturePaths),
+	}, nil)
 	if r.Context().Err() != nil {
 		return
 	}

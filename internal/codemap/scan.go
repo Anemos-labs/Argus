@@ -30,6 +30,7 @@ type ScanReport struct {
 	Cycles         []ScanCycle     `json:"cycles"`
 	Copies         [][]int         `json:"copies"`
 	Patterns       *ChangePatterns `json:"patterns,omitempty"`
+	Changes        *ScanChanges    `json:"changes,omitempty"`
 	TestPriorities []int           `json:"testPriorities,omitempty"` // indices into Files
 }
 
@@ -77,11 +78,22 @@ func Scan(ctx context.Context, req Request, exclude func(string) bool) (ScanRepo
 	if err != nil {
 		return ScanReport{}, err
 	}
+	// An extra filter changes the graph and its numbering. Never reuse a
+	// comparison for a narrower view or a different project's settings.
+	saved := req.SavedScan
+	compare := saved != nil && exclude == nil && saved.Key != "" && saved.Key == base.ScanKey && base.parser == parserRevision
+	if saved != nil && saved.Exclude != nil {
+		extra := exclude
+		exclude = func(name string) bool { return saved.Exclude(name) || extra != nil && extra(name) }
+	}
 	report, err := scanSnapshot(ctx, base, exclude)
 	if err != nil {
 		return ScanReport{}, err
 	}
 	report.TestPriorities = TestPriorities(report.Files, nil)
+	if compare && base.Changes.valid(report) {
+		report.Changes = &base.Changes.ScanChanges
+	}
 	return report, nil
 }
 
@@ -98,13 +110,32 @@ func scanSource(p string) bool {
 }
 
 func scanSnapshot(ctx context.Context, base *snapshot, exclude func(string) bool) (ScanReport, error) {
-	return scanGraph(ctx, base, exclude, false)
+	return scanGraph(ctx, base, scanSelection{exclude: exclude}, false)
+}
+
+// A comparison uses one set of path rules for both revisions. Check each
+// distinct name once. File contents, roles and links still belong to their
+// own revision. The memo never crosses a request or a filter change.
+type scanSelection struct {
+	exclude func(string) bool
+	memo    map[string]bool
+}
+
+func (s scanSelection) allows(p string) bool {
+	if allowed, ok := s.memo[p]; ok {
+		return allowed
+	}
+	allowed := scanSource(p) && briefing.SourceCandidate(p) && (s.exclude == nil || !s.exclude(p))
+	if s.memo != nil {
+		s.memo[p] = allowed
+	}
+	return allowed
 }
 
 // Live reviews only need test reachability. Resolve eligibility, direct
 // links and shortest paths once here for both uses. Skip unrelated scans
 // for copies, co-edits and import loops on the review path.
-func scanGraph(ctx context.Context, base *snapshot, exclude func(string) bool, linksOnly bool) (ScanReport, error) {
+func scanGraph(ctx context.Context, base *snapshot, selection scanSelection, linksOnly bool) (ScanReport, error) {
 	g := base.resolved
 	out := ScanReport{
 		Base: base.Base, Indexed: len(g.paths), Skipped: base.Skipped,
@@ -119,7 +150,7 @@ func scanGraph(ctx context.Context, base *snapshot, exclude func(string) bool, l
 			return ScanReport{}, err
 		}
 		f := base.Files[p]
-		if !scanSource(p) || !briefing.SourceCandidate(p) || exclude != nil && exclude(p) {
+		if !selection.allows(p) {
 			out.Excluded++
 			continue
 		}

@@ -32,6 +32,7 @@ type Request struct {
 	SupportingInputs bool              `json:"-"` // opt-in, in-memory offline replay hints
 	RecentChanges    bool              `json:"-"` // count file changes using the verified PR base
 	ExcludePattern   func(string) bool `json:"-"`
+	SavedScan        *ScanFilter       `json:"-"` // service default branch only
 	// Live review only. The callback receives an ephemeral index of the
 	// requested head. Never use the PR overlay when the target has advanced.
 	CaptureReviewLinks func(ReviewLinks) `json:"-"`
@@ -150,6 +151,7 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 	}
 	report := Report{Base: req.Base, Head: req.Head, Languages: map[string]int{}, Paths: []string{}, Links: []Link{}}
 	warm := base != nil && base.Base == req.Base
+	previous := base
 	if warm {
 		report.Reused = len(base.Files)
 	} else {
@@ -188,11 +190,13 @@ func Analyze(ctx context.Context, req Request) (Report, error) {
 		}
 		base.resolved.partial = base.resolved.partial || report.Partial || report.Skipped != 0
 	}
+	// Compare only trusted bases, before building any in-memory PR overlay.
+	tagged := base.trackScan(ctx, previous, req.SavedScan)
 	enrich := req.RecentChanges && compare && base.Recent == nil
 	if enrich {
 		base.Recent = g.recent(ctx, req.Base, base.resolved.paths)
 	}
-	if !warm || enrich && base.Recent != nil {
+	if !warm || tagged || enrich && base.Recent != nil {
 		if err := ctx.Err(); err != nil {
 			return Report{}, err
 		}

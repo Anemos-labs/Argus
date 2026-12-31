@@ -123,6 +123,7 @@ func archivedMapWith(t *testing.T, f *githubConsole, p Project, sources map[stri
 	req := codemap.Request{
 		Dir: dir, CacheDir: f.s.cfg.Review.CacheDir, Installation: p.Installation,
 		RepositoryID: p.RepositoryID, Repo: p.Repo, Base: git("rev-parse", "HEAD"),
+		SavedScan: review.SavedScanFilter(p.Branch, p.Private, p.FixturePaths),
 	}
 	index, err := codemap.Analyze(t.Context(), req)
 	if err != nil {
