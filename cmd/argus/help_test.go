@@ -21,9 +21,9 @@ func TestHelpIsSpecificToTheTask(t *testing.T) {
 	for _, test := range []struct {
 		command, show, omit string
 	}{
-		{"check", "--staged --unstaged --worktree --tests --base HEAD~1 --head --plan --fail-on-gaps --html --json --coverage --test-coverage", "scan"},
-		{"scan", "--staged --worktree --tests --base --head --html --json --coverage --test-coverage", "--plan --unstaged --fail-on-gaps"},
-		{"demo", "browser sample Ctrl+C", "--staged --base --tests --html --json --coverage --plan"},
+		{"check", "--staged --unstaged --worktree --tests --task --base HEAD~1 --head --plan --fail-on-gaps --html --json --coverage --test-coverage", "scan"},
+		{"scan", "--staged --worktree --tests --task --base --head --html --json --coverage --test-coverage", "--plan --unstaged --fail-on-gaps"},
+		{"demo", "browser sample Ctrl+C", "--staged --base --tests --task --html --json --coverage --plan"},
 	} {
 		text := invoke(t, dir, 0, "help", test.command)
 		if !strings.Contains(text, "argus "+test.command) || text != invoke(t, dir, 0, test.command, "--help") ||

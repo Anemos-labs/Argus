@@ -111,6 +111,7 @@ function openReport(data) {
   const group=$('group'), find=$('find'), remaining=$('remaining'), list=$('list'), detail=$('detail');
   const metrics=document.querySelector('.metrics');
   const viewed=new Set();
+  const taskSelection=agentTasks($,data.tasks);
   const pageSize=30;
   const wide=matchMedia('(min-width:721px)');
   let rows=[], index=0, back=[];
@@ -175,7 +176,7 @@ function openReport(data) {
     $('count').textContent=counts;
     $('clear').hidden=group.value==='all' && !find.value && !remaining.checked;
     $('download').disabled=!rows.length;
-    $('saveCount').textContent=amount(rows.length,'path')+' in this view';
+    $('saveCount').textContent=amount(rows.length,'path')+' in this view'+taskSelection(rows);
     for (const metric of document.querySelectorAll('button[data-group]')) metric.setAttribute('aria-pressed',String(group.value===metric.dataset.group));
   }
   function showList(focus) {

@@ -200,6 +200,15 @@ body:has(dialog[open]) {overflow:hidden}
 .local-report summary:hover {color:var(--gold)}
 .local-report>.stack {padding:10px 0 3px;gap:7px}
 .local-options {gap:7px}
+.local-output {display:flex;gap:3px;flex-wrap:wrap;width:fit-content;max-width:100%;padding:3px;border:1px solid var(--rule);border-radius:10px;background:var(--canvas)}
+.local-output button {flex:1 0 auto;color:var(--soft);font:inherit;font-weight:550;border:1px solid transparent;padding:6px 10px;background:none;border-radius:7px;cursor:pointer}
+.local-output button:hover {color:var(--text);background:var(--panel)}
+.local-output button[aria-pressed=true] {color:var(--gold);border-color:var(--rule);background:var(--panel)}
+@media(max-width:460px) {
+  .local-output {width:100%}
+  .local-output button {font-size:12px;padding-inline:5px}
+  .scan-output button {flex-basis:44%}
+}
 .local-report .field {max-width:26rem}
 .local-report .cli-help {border-top:1px solid var(--rule);padding-top:3px}
 .local-report small {font-size:12px;color:var(--muted)}

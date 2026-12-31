@@ -28,7 +28,7 @@ you checked. A new commit can change the result.
 
 In the console, expand **Scan a local checkout** under **Repository scan**.
 Choose **Version to scan** to include staged or working changes.
-**Copy comparison** adds the comparison with `main`. Substitute your
+Choose **Compare branch**, then **Copy comparison** to compare with `main`. Substitute your
 local base branch if it has another name. A [change check](local-check.md)
 or a [fix plan](local-check.md#follow-up-on-review-findings) also has a
 command you can copy.
@@ -51,14 +51,32 @@ command you can copy.
 
 The report is a snapshot. Run the command again after editing. The CLI
 creates a new file with owner-only permissions on Unix and refuses to
-overwrite existing files. Use `--html -` for standard output. Choose either
-`--html` or `--json`. Both respect `check --fail-on-gaps`.
+overwrite existing files. Use `--html -` for standard output. Pick one
+output format per command. All respect `check --fail-on-gaps`.
 
 **Keep exports private.** HTML, JSON and checklists can contain paths,
 relationships, Git IDs and review locations. They omit source text. Save
 them outside the checkout or remove them before staging unrelated files.
 Open only HTML you generated or trust. The interactive report runs embedded
 JavaScript. Without scripts you can still read the text summary.
+
+## Prepare an agent task
+
+1. Filter the paths you want a coding agent to review. For example,
+   choose **Hide viewed** to leave out work you've already checked.
+2. Choose **Prepare agent task**. Check the file list and preview the
+   text. A change report offers eligible edits, a fix plan offers
+   selected locations and a scan offers indexed files. Argus groups
+   files with nearby tests where possible. An unedited caller or test
+   can appear beside a change for context.
+3. Choose **Copy task** and paste it into your agent in this checkout.
+   If copying fails, copy the selected text manually. Choose **Next task**
+   for the next group of up to 16 files.
+
+Argus sends nothing. Tasks include paths and Git IDs. Check
+[what the agent needs](local-check.md#prepare-a-review-for-your-coding-agent)
+before sharing a task. If the current filter leaves no eligible files,
+try **All paths** or clear the filter.
 
 ## Compare scans across a branch
 

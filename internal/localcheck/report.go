@@ -62,6 +62,9 @@ type Change struct {
 	Deleted bool   `json:"deleted,omitempty"`
 	Test    bool   `json:"test,omitempty"`
 	Mapped  bool   `json:"mapped,omitempty"`
+	// A short list of starting points, including surviving anchors for
+	// deletions. Only the Git comparison identifies the full change.
+	AfterLines []int `json:"afterLines,omitempty"`
 	// As in ScanFile, zero means no known route or a test itself. For a
 	// deletion these counts describe the file before the change.
 	TestDistance int  `json:"testDistance,omitempty"`

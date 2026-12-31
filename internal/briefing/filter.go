@@ -39,9 +39,17 @@ func safePath(s string) bool {
 // library. Callers still need to check project-specific exclusions.
 func SourceCandidate(name string) bool { return sourcePath(name, true) }
 
-// Live reviews also consider project documentation and interface source.
-// Standalone assessments retain their versioned file selection.
-func sourcePath(s string, live bool) bool {
+// TaskPath checks the name alone. Only allow a hidden directory for a
+// workflow name. This does not expand the evidence library's file types
+// or authorize reading a file.
+func TaskPath(s string) bool {
+	if strings.HasPrefix(s, ".github/workflows/") && (strings.HasSuffix(s, ".yml") || strings.HasSuffix(s, ".yaml")) {
+		return len(s) <= maxPath && referencePath(s[1:])
+	}
+	return referencePath(s)
+}
+
+func referencePath(s string) bool {
 	if len(s) > maxPath || !fs.ValidPath(s) || strings.ContainsAny(s, "\\:*?[]") ||
 		strings.TrimSpace(s) != s || blockedName.MatchString(s) {
 		return false
@@ -55,6 +63,15 @@ func sourcePath(s string, live bool) bool {
 		if strings.HasPrefix(segment, ".") || strings.HasPrefix(segment, "-") || privateText([]byte(segment)) {
 			return false
 		}
+	}
+	return true
+}
+
+// Live reviews also consider project documentation and interface source.
+// Standalone assessments retain their versioned file selection.
+func sourcePath(s string, live bool) bool {
+	if !referencePath(s) {
+		return false
 	}
 	if documentation(path.Base(s)) {
 		return true

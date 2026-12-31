@@ -19,9 +19,8 @@ Add `--tests` for a [test plan](local-tests.md) or `--html review.html` for an
 
 To copy a command from the console, open a project and expand
 **Check changes before opening a PR**. Choose **What to check locally**.
-**Copy command** prepares a browser report. **Copy test command** gives you
-a test plan in the terminal. Paste and run the command in your checkout.
-This choice doesn't change a GitHub review.
+Pick **Offline report**, **Test list** or **Agent task**. Copy the command
+and run it in your checkout. This choice doesn't change a GitHub review.
 
 | What to check | Command | What's included |
 | --- | --- | --- |
@@ -70,6 +69,39 @@ use a report with pytest-cov contexts or a separate report per test file.
 | <a name="read-the-report"></a>[Understand gaps and warnings](offline-report.md#read-the-report) | `argus check` |
 | <a name="use-in-an-editor-or-script"></a>[Read JSON fields and exit codes](local-output.md#use-in-an-editor-or-script) | `argus check --json` |
 
+## Prepare a review for your coding agent
+
+Run `argus check --staged --task` to review the next commit. Read the
+output, then paste it into a coding agent with access to the same
+checkout and the Argus CLI. **Argus doesn't start the agent.** Only
+share tasks with tools you trust with this project.
+
+| What to review | Run |
+| --- | --- |
+| Changes made since staging | `argus check --unstaged --task` |
+| The last commit | `argus check --base HEAD~1 --task` |
+| The branch and uncommitted edits | `argus check --base main --worktree --task` |
+| The project at the last commit | `argus scan --task` |
+
+Each task covers up to 16 files. Argus tries to keep an edit and its
+test together. Copy one task at a time, or
+[filter the list first](offline-report.md#prepare-an-agent-task).
+A task points to places to start reading. These can include changed
+lines, a caller or test, and gaps in imported coverage. A scan uses
+the current files Argus indexed. A fix plan limits the list to its
+targets and gives the original and current line when known.
+
+The task asks for a read-only review. It tells the agent to check the
+two Git tree IDs before it starts and stop if the versions differ.
+If they differ, run the original command again. The check verifies
+the code versions only. It won't reread a private plan or coverage file.
+The agent controls what it actually reads, runs or sends.
+
+Tasks include paths and Git IDs. They omit source text, finding
+descriptions and local report filenames. Argus skips ineligible changes
+and some paths, including hidden files, with an exception for GitHub
+workflow names. Review any [gaps](local-output.md#exit-codes) separately.
+
 ## Preview a branch before committing
 
 Suppose you committed a cart change, staged a new price, then undid the
@@ -101,12 +133,13 @@ of `--worktree` for the project as it would be committed.
 1. In **Open PRs**, find an unreviewed PR and choose **Check locally**.
    In a review preview or saved report, expand **Check these commits
    locally**. Completed reports put this under **Revision and map**.
-2. Choose **Copy local check** and run the command in that repository.
+2. Leave **Summary** selected and choose **Copy local check**. Run the
+   command in that repository.
    An agent can use the same command. It reads the commits without
    switching branches, changing staged files or uploading code.
-3. Check the file list, callers and suggested tests. Add `--tests` for
-   just the test plan, `--json` for scripts or `--html review.html` for
-   an offline report.
+3. Check the file list, callers and suggested tests. Pick **Test list**
+   or **Agent task** to copy a different command for these commits.
+   For scripts, add `--json` to the summary command.
 
 The command is `argus check --base B --head H`. The console fills in
 the two full commit IDs. **B** is the target branch commit. **H** is the

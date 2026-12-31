@@ -33,10 +33,33 @@
     <div class="intro">
       <div><h1 id="title"></h1><p id="subtitle"></p></div>
       <div class="save">
+        <button id="prepare" aria-haspopup="dialog" aria-describedby="saveCount">Prepare agent task</button>
         <button id="download" class="primary" aria-describedby="saveCount downloadHint">Save checklist</button>
         <small id="saveCount"></small>
       </div>
     </div>
+    <dialog id="task" aria-labelledby="task-title" aria-describedby="task-help">
+      <div class="bounds">
+        <h2 id="task-title">Agent review task</h2>
+        <button id="task-close">Close</button>
+      </div>
+      <p id="task-help">Paste into your coding agent in this checkout. The task includes paths and Git IDs. Argus sends nothing.</p>
+      <div class="bounds task-nav">
+        <button id="task-back">Previous task</button>
+        <strong id="task-position" aria-live="polite"></strong>
+        <button id="task-next">Next task</button>
+      </div>
+      <p id="task-scope"></p>
+      <ul id="task-files" aria-label="Files in this task" tabindex="0"></ul>
+      <details id="task-preview">
+        <summary>Preview text to copy</summary>
+        <textarea id="task-text" aria-label="Review task" readonly spellcheck="false"></textarea>
+      </details>
+      <div class="bounds">
+        <span id="task-message" role="status"></span>
+        <button class="primary" id="task-copy">Copy task</button>
+      </div>
+    </dialog>
     <div id="notices"></div>
     <details id="workspace" hidden></details>
     <div class="metrics" role="group" aria-label="Show paths"></div>

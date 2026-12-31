@@ -60,6 +60,7 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 	options := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	options.SetOutput(io.Discard)
 	asJSON := options.Bool("json", false, "")
+	asTask := options.Bool("task", false, "")
 	var reports []testcoverage.Input
 	var invalidOption string
 	addReport := func(test, name string) error {
@@ -149,6 +150,9 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 		}
 		return fail(optionAdvice(args[0], invalidOption))
 	}
+	if *asTask && (testsOnly || *asJSON || htmlFile != "") {
+		return fail("Use --task on its own as the output format. Leave out --tests, --json and --html.")
+	}
 	if testsOnly && (*asJSON || htmlFile != "") {
 		return fail("Use --tests for terminal output. HTML and JSON already include test suggestions.")
 	}
@@ -200,7 +204,11 @@ func run(ctx context.Context, dir string, args []string, out, errOut io.Writer) 
 	if err != nil {
 		return fail(err.Error())
 	}
-	if *asJSON {
+	if *asTask {
+		tasks := prepareTasks(report)
+		report.Gaps = report.Gaps || tasks.Omitted > 0
+		err = tasks.write(out, report.Gaps)
+	} else if *asJSON {
 		err = json.NewEncoder(out).Encode(report)
 	} else if htmlFile == "-" {
 		err = writeHTML(out, report)
