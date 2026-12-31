@@ -43,7 +43,7 @@ func list(t testing.TB, store *Store, sc Scope) []Entry {
 
 func validate(t testing.TB, store *Store, sc Scope, dir, sha string) Result {
 	t.Helper()
-	r, err := store.Validate(t.Context(), sc, dir, sha)
+	r, err := store.ValidateFor(t.Context(), sc, dir, sha, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestValidationFailsClosed(t *testing.T) {
 		t.Fatal("expected valid baseline")
 	}
 	for _, bad := range []string{"", "HEAD", "HEAD~1", "--work-tree=.", sha[:12], sha + ":p", sha + "\n"} {
-		if r, err := s.Validate(t.Context(), project, dir, bad); !errors.Is(err, ErrInvalid) || r != (Result{}) {
+		if r, err := s.ValidateFor(t.Context(), project, dir, bad, nil); !errors.Is(err, ErrInvalid) || r != (Result{}) {
 			t.Errorf("bad revision %q returned %+v %v", bad, r, err)
 		}
 	}
@@ -238,13 +238,13 @@ func TestValidationFailsClosed(t *testing.T) {
 		{"", sha}, {t.TempDir(), sha}, {dir, strings.Repeat("f", 40)},
 		{dir, git(t, dir, "rev-parse", "HEAD^{tree}")},
 	} {
-		if r, err := s.Validate(t.Context(), project, bad.dir, bad.sha); !errors.Is(err, ErrEvidence) || r != (Result{}) {
+		if r, err := s.ValidateFor(t.Context(), project, bad.dir, bad.sha, nil); !errors.Is(err, ErrEvidence) || r != (Result{}) {
 			t.Errorf("missing evidence returned %+v %v", r, err)
 		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if r, err := s.Validate(ctx, project, dir, sha); !errors.Is(err, context.Canceled) || r != (Result{}) {
+	if r, err := s.ValidateFor(ctx, project, dir, sha, nil); !errors.Is(err, context.Canceled) || r != (Result{}) {
 		t.Fatalf("canceled check returned %+v %v", r, err)
 	}
 	if after := validate(t, s, project, dir, sha); before != after {

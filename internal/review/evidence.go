@@ -130,10 +130,6 @@ func assignmentMap(m codemap.Report, d changes.Diff, limit int) string {
 	return m.Context(limit)
 }
 
-func (cfg Config) buildEvidence(ctx context.Context, src, base, head string, d changes.Diff, out *Outcome) (string, error) {
-	return cfg.prepareEvidence(ctx, src, base, head, d, out, nil)
-}
-
 // Always reserve the complete change and its labels before optional text.
 func currentBudget(d changes.Diff, guide, notes, impact string) int {
 	return min(briefing.MaxBytes, maxEvidenceSource-len(d.Context)-len(guide)-len(notes)-len(impact)-1400)

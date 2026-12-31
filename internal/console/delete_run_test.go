@@ -85,7 +85,7 @@ func TestDeleteRunPersistsOnlySelectedHistoryRemoval(t *testing.T) {
 	p.Private, p.Automatic, p.Polling, p.MapRefresh = true, true, true, true
 	p.Map, p.MapAt = &codemap.Report{Files: 12, Base: r.Head}, &now
 	r.GitHubReport = &review.GitHubReport{Mode: "threads", URL: "https://github.com/Demo/Basket/pull/17#issuecomment-42"}
-	r.SupplyChain = policy.SupplyChain([]string{"go.mod"})
+	r.SupplyChain = policy.SupplyChainWithGitlinks([]string{"go.mod"}, nil)
 	prior := next.run("older")
 	prior.Status, prior.SupplyReviewed = "completed", r.ID
 	prior.SupplyChain, prior.SupplyChecks = r.SupplyChain, []string{"full_diff", "versions_integrity"}

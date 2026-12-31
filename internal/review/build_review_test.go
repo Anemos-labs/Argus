@@ -10,7 +10,7 @@ import (
 )
 
 func TestInputChangesNeverReplaceTheReviewDecision(t *testing.T) {
-	categories := policy.SupplyChain([]string{".github/workflows/build.yml", "package-lock.json", ".npmrc", "vendor/parser.go"})
+	categories := policy.SupplyChainWithGitlinks([]string{".github/workflows/build.yml", "package-lock.json", ".npmrc", "vendor/parser.go"}, nil)
 	if len(categories) != 4 {
 		t.Fatal("expected four change categories")
 	}
@@ -70,7 +70,7 @@ func TestBuildGuidanceFollowsTheAssignedChanges(t *testing.T) {
 		}
 		for _, panel := range []bool{false, true} {
 			for _, restricted := range []bool{false, true} {
-				out := Outcome{Base: base, Head: head, Restricted: restricted, SupplyChain: policy.SupplyChain([]string{"go.mod"})}
+				out := Outcome{Base: base, Head: head, Restricted: restricted, SupplyChain: policy.SupplyChainWithGitlinks([]string{"go.mod"}, nil)}
 				cfg := Config{FileOnly: true, Restricted: restricted, Team: 8, Depth: "standard", Panel: panel}
 				cfg = cfg.forReview(&out)
 				for _, omit := range []bool{false, true} {

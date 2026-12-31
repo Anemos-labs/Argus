@@ -259,10 +259,6 @@ function layout(nodes,links,prior) {
   return {positions,slots,centers,clusters,membership};
 }
 
-export function layoutTopology(nodes=[],links=[]) {
-  return layout(nodes,links).positions;
-}
-
 export function topologyCache() {
   let signature,current;
   return scene=>{

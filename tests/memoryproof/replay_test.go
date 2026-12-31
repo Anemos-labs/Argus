@@ -53,7 +53,7 @@ func list(t *testing.T, s *memory.Store, scope memory.Scope) map[string]memory.E
 
 func validate(t *testing.T, s *memory.Store, scope memory.Scope, h history, branch string) memory.Result {
 	t.Helper()
-	r, err := s.Validate(t.Context(), scope, h.dir, h.tips[branch])
+	r, err := s.ValidateFor(t.Context(), scope, h.dir, h.tips[branch], nil)
 	if err != nil {
 		t.Fatalf("validate %s: %v", branch, err)
 	}
@@ -267,7 +267,7 @@ func TestUnavailableRevisionPreservesProof(t *testing.T) {
 		{strings.Repeat("0", 40), memory.ErrEvidence},
 		{h.blobs["a/rate"], memory.ErrEvidence},
 	} {
-		r, err := s.Validate(t.Context(), project, h.dir, tc.sha)
+		r, err := s.ValidateFor(t.Context(), project, h.dir, tc.sha, nil)
 		if !errors.Is(err, tc.err) || r != (memory.Result{}) {
 			t.Fatalf("revision %s: expected an empty result with %v, got %v", tc.sha, tc.err, err)
 		}

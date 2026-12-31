@@ -97,39 +97,43 @@ func NewWithLimits(workers int, run func(context.Context, webhook.Job), limits L
 	return q
 }
 
-// Add is the fire-and-forget API. HTTP handlers should use TryAdd so they can
-// report backpressure instead of acknowledging a delivery that was dropped.
-func (q *Queue) Add(j webhook.Job) { q.TryAdd(j) }
-
-// TryAdd accepts a job or coalesces a duplicate. It returns false when the
-// queue is closed or cannot admit this work.
-func (q *Queue) TryAdd(j webhook.Job) bool {
-	ok, _, _ := q.TryAddDetail(j)
-	return ok
+// Admission tells the caller whether to keep the new run and whether
+// an older queued run needs to be marked as replaced.
+type Admission struct {
+	Accepted     bool
+	Duplicate    bool // The existing job stays. The incoming ID will not start.
+	SupersededID string
 }
 
-// TryAddDetail also identifies a waiting job replaced by this request. When
-// duplicate is true the existing job was retained and j.ID will not start.
-// Explicit commands always request another run, even for the same commit.
-func (q *Queue) TryAddDetail(j webhook.Job) (accepted bool, supersededID string, duplicate bool) {
+// TryAdd serves callers such as webhook.Handler.Admit that need only
+// an acknowledgement. Bookkeeping for the console uses Submit directly.
+func (q *Queue) TryAdd(j webhook.Job) bool {
+	return q.Submit(j).Accepted
+}
+
+// Submit returns an empty result if the queue is closed, the ID is in
+// use by another job, or a new job would exceed capacity. A duplicate
+// delivery is accepted without using a slot.
+func (q *Queue) Submit(j webhook.Job) Admission {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.closed {
-		return false, "", false
+		return Admission{}
 	}
 	k := identity(j)
 	prev, waiting := q.waiting[k]
 	cur, running := q.running[k]
 	// An ID identifies one job, even while its worker is still canceling.
 	if other, exists := q.ids[j.ID]; exists {
-		return other == k, "", other == k
+		return Admission{Accepted: other == k, Duplicate: other == k}
 	}
 	if (j.Reason == "synchronize" || j.Reason == "push") && j.Head != "" {
 		if (waiting && prev.Head == j.Head) ||
 			(running && cur.ctx.Err() == nil && cur.job.Head == j.Head) {
-			return true, "", true
+			return Admission{Accepted: true, Duplicate: true}
 		}
 	}
+	var supersededID string
 	if waiting {
 		// Replacements consume no new slot, even when the lane is full.
 		supersededID = prev.ID
@@ -137,7 +141,7 @@ func (q *Queue) TryAddDetail(j webhook.Job) (accepted bool, supersededID string,
 	} else {
 		lane := q.lanes[k.installation]
 		if len(q.waiting) >= q.limits.Waiting || len(lane) >= q.limits.PerInstallation {
-			return false, "", false
+			return Admission{}
 		}
 		if len(lane) == 0 {
 			q.turns = append(q.turns, k.installation)
@@ -152,7 +156,7 @@ func (q *Queue) TryAddDetail(j webhook.Job) (accepted bool, supersededID string,
 		cur.stop(ErrSuperseded)
 	}
 	q.cond.Signal()
-	return true, supersededID, false
+	return Admission{Accepted: true, SupersededID: supersededID}
 }
 
 // Len is how many reviews wait.
@@ -178,14 +182,6 @@ func (q *Queue) Snapshot() (waiting, running []webhook.Job) {
 		running = append(running, q.running[k].job)
 	}
 	return waiting, running
-}
-
-// Cancel removes waiting work and stops running work by installation and
-// repository name. Prefer CancelJob when the immutable repository ID is known.
-func (q *Queue) Cancel(installation int64, repo string, number int) bool {
-	return q.cancel(func(j webhook.Job) bool {
-		return j.Installation == installation && j.Number == number && strings.EqualFold(j.Repo, repo)
-	})
 }
 
 // CancelJob cancels both waiting and running work for a pull request.

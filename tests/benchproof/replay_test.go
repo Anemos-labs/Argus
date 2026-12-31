@@ -57,7 +57,7 @@ func (f fixture) open(t testing.TB) *memory.Store {
 
 func (f fixture) validate(t testing.TB, trusted string) memory.Result {
 	t.Helper()
-	r, err := f.open(t).Validate(t.Context(), f.scope, f.dir, trusted)
+	r, err := f.open(t).ValidateFor(t.Context(), f.scope, f.dir, trusted, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,6 +16,10 @@ import (
 	"github.com/anemos-labs/argus/internal/review"
 )
 
+func (e *Evaluator) Status() (available, running bool, message string, summary *bench.Summary) {
+	return e.status(e.snapshot())
+}
+
 // Direct dispatch for synthetic runner and storage tests only. Production
 // submissions must use a current, one-use evaluation preview.
 func (e *Evaluator) Start(configs, split string, limit int) error {
@@ -458,11 +462,11 @@ func TestEvaluationResumeIdentity(t *testing.T) {
 	} {
 		opts := e.defaults
 		change(&opts)
-		id, err := bench.PlanID(opts)
+		preview, err := bench.Preview(opts)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resumeEvaluation(old, id, true) {
+		if resumeEvaluation(old, preview.PlanID, true) {
 			t.Fatal("changed matrix reused old results")
 		}
 	}

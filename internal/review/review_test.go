@@ -11,8 +11,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -37,18 +35,20 @@ const findingsJSON = `{"scan":"review-abcdef1","commit":"abcdef1234567","base":"
 
 const mapJSON = `{"nodes":[{"id":"S1","label":"catalog/offers.go","kind":"shard","summary":"The catalog | filters offers by time"},{"id":"P1","kind":"point","label":"p"}]}`
 
-func writeReport(t *testing.T) string {
-	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "findings.json"), []byte(findingsJSON), 0o644)
-	_ = os.WriteFile(filepath.Join(dir, "map.json"), []byte(mapJSON), 0o644)
-	return dir
+func sampleReport(t testing.TB) *Report {
+	t.Helper()
+	var r Report
+	if err := json.Unmarshal([]byte(findingsJSON), &r); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(mapJSON), &r.Map); err != nil {
+		t.Fatal(err)
+	}
+	return &r
 }
 
 func TestFormat(t *testing.T) {
-	r, err := Load(writeReport(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	r := sampleReport(t)
 	in := r.Inline()
 	if len(in) != 1 || in[0].ID != "L1" || len(r.Unproven()) != 1 {
 		t.Fatalf("inline %d, unproven %d", len(in), len(r.Unproven()))
@@ -136,7 +136,7 @@ func TestPostSkipsWhatWasPosted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, _ := Load(writeReport(t))
+	rep := sampleReport(t)
 	rn := &Runner{App: app, Cfg: Config{Bot: "reviewer"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	pr := &github.PullRequest{Number: 3, State: "open"}
 	pr.Head.SHA = rep.Commit

@@ -176,12 +176,6 @@ func (c *check) record(file string, parts []string, eligible bool) {
 	c.evidence = c.evidence || proof
 }
 
-// Evaluate treats every supplied change as eligible evidence. If files were
-// removed, use EvaluateWithEvidence and exclude those paths from evidence.
-func Evaluate(rules []Rule, changed []string) []Failure {
-	return evaluate(rules, changed, nil)
-}
-
 // EvaluateWithEvidence intersects evidence with changed. Include deletions
 // and old names in changed so moving a file cannot bypass a manual check.
 func EvaluateWithEvidence(rules []Rule, changed, evidence []string) []Failure {
@@ -192,17 +186,10 @@ func EvaluateWithEvidence(rules []Rule, changed, evidence []string) []Failure {
 	for _, p := range evidence {
 		allowed[p] = true
 	}
-	return evaluate(rules, changed, allowed)
-}
-
-func evaluate(rules []Rule, changed []string, allowed map[string]bool) []Failure {
 	if err := Validate(rules); err != nil {
 		return []Failure{{Name: "Invalid review policy", Reason: err.Error()}}
 	}
 	out := []Failure{}
-	if len(rules) == 0 {
-		return out
-	}
 	checks := make([]check, len(rules))
 	for i, r := range rules {
 		checks[i] = check{rule: r, when: compile(r.When), require: compile(r.Require)}
@@ -216,7 +203,7 @@ func evaluate(rules []Rule, changed []string, allowed map[string]bool) []Failure
 		for part := range strings.SplitSeq(file, "/") {
 			parts = append(parts, part)
 		}
-		eligible := allowed == nil || allowed[file]
+		eligible := allowed[file]
 		for i := range checks {
 			checks[i].record(file, parts, eligible)
 		}

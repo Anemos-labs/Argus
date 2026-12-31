@@ -59,10 +59,6 @@ func panelSource(ctx context.Context, cfg Config, dir, base, head string, diff c
 		base, head, diff.Context, bound(hints, 21000), excerpts)
 }
 
-func panelTask(source string, worker int) string {
-	return panelAssignment(Config{}, source, worker)
-}
-
 func panelAssignment(cfg Config, source string, worker int) string {
 	return boundedGoal(cfg, fmt.Sprintf("Independent review %d. %s\n%s\n%s", worker+1, panelPerspectives[worker%len(panelPerspectives)], panelInstructions(cfg), source))
 }

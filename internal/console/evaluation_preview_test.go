@@ -80,7 +80,8 @@ func TestEvaluationPreviewOffline(t *testing.T) {
 	ready := e.snapshot().evaluationReadiness
 	ready.available = false
 	e.applyReadiness(ready)
-	if ids := e.snapshot().planCorpora(); !slices.Equal(ids, []string{"fixtures", "challenge", "selfreview", "constraints", "continuity", "ledger"}) || len(e.Corpora()) != 0 {
+	snapshot := e.snapshot()
+	if ids := snapshot.planCorpora(); !slices.Equal(ids, []string{"fixtures", "challenge", "selfreview", "constraints", "continuity", "ledger"}) || len(snapshot.corpora()) != 0 {
 		t.Fatal("planning and provider state are not independent")
 	}
 	h, cookie := historyHandler(t, e)

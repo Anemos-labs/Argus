@@ -1,9 +1,9 @@
 import {h, icon, button, anchor, heading, panel, badge, note, muted, date, fmt,
   runtimeLabel, fileOnlyInfo} from './ui.js';
-import {connectButton, organizationButton, setup, reviewerAvailable} from './projects.js';
+import {connectButton, organizationButton, setup} from './projects.js';
 import {registrationButton} from './registration.js';
 import {emergencyPause} from './pause.js';
-import {reviewProviders, managedProviders} from './providers.js';
+import {reviewProviders} from './providers.js';
 
 const setting = (name, value) => h('div', 'setting', h('dt', '', name), h('dd', '', value));
 const code = value => h('code', '', value);

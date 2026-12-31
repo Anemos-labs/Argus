@@ -78,7 +78,7 @@ func TestRequirements(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Evaluate(rules, tc.changed)
+			got := EvaluateWithEvidence(rules, tc.changed, tc.changed)
 			names := make([]string, 0, len(got))
 			for _, f := range got {
 				names = append(names, f.Name)
@@ -141,9 +141,9 @@ func TestBoundedDeterministicOutput(t *testing.T) {
 		rules[i] = Rule{Name: fmt.Sprintf("Manual %d", i), When: "**"}
 	}
 	files := []string{"z", "a\n" + strings.Repeat("Ω", 1000), "b"}
-	a := Evaluate(rules, files)
+	a := EvaluateWithEvidence(rules, files, files)
 	slices.Reverse(files)
-	b := Evaluate(rules, files)
+	b := EvaluateWithEvidence(rules, files, files)
 	if len(a) != MaxRules || !slices.Equal(a, b) {
 		t.Fatal("output depends on input path order or exceeds one record per rule")
 	}
@@ -153,14 +153,14 @@ func TestBoundedDeterministicOutput(t *testing.T) {
 		}
 	}
 	for _, invalid := range []string{"", "/", "../file", "a//b", ".", "a\x00b", "\xff", strings.Repeat("x", 4097)} {
-		if got := Evaluate(rules, []string{invalid}); len(got) != 1 || got[0].Name != "Manual review" {
+		if got := EvaluateWithEvidence(rules, []string{invalid}, nil); len(got) != 1 || got[0].Name != "Manual review" {
 			t.Errorf("invalid path did not fail closed: %+v", got)
 		}
 	}
-	if got := Evaluate(append(rules, Rule{}), nil); len(got) != 1 || got[0].Name != "Invalid review policy" {
+	if got := EvaluateWithEvidence(append(rules, Rule{}), nil, nil); len(got) != 1 || got[0].Name != "Invalid review policy" {
 		t.Error("invalid policy did not fail closed")
 	}
-	encoded, err := json.Marshal(Evaluate(nil, nil))
+	encoded, err := json.Marshal(EvaluateWithEvidence(nil, nil, nil))
 	if err != nil || string(encoded) != "[]" {
 		t.Fatal("empty policy must produce an empty JSON list")
 	}
@@ -219,7 +219,7 @@ func BenchmarkEvaluate(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if len(Evaluate(rules, changed)) != MaxRules {
+		if len(EvaluateWithEvidence(rules, changed, changed)) != MaxRules {
 			b.Fatal("incomplete evaluation")
 		}
 	}

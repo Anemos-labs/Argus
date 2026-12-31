@@ -204,13 +204,7 @@ func busy(w http.ResponseWriter) {
 	http.Error(w, "temporarily unavailable, redeliver later", http.StatusServiceUnavailable)
 }
 
-// Valid authenticates a delivery's X-Hub-Signature-256 in constant time.
-// An empty secret accepts nothing.
-func Valid(secret, body []byte, header string) bool {
-	_, ok := verify(secret, body, header)
-	return ok
-}
-
+// verify authenticates a delivery and returns its digest for deduplication.
 func verify(secret, body []byte, header string) (digest, bool) {
 	var signature digest
 	sig, ok := strings.CutPrefix(header, "sha256=")
@@ -336,16 +330,7 @@ func validBranch(branch string) bool {
 	return true
 }
 
-// Parse turns a review delivery into a job. Cancellation and push events do
-// not request reviews and are handled separately by Handler.
-func Parse(event string, body []byte, bot string) (Job, bool, string) {
-	j, action, why := parse(event, body, bot)
-	if action != review {
-		return Job{}, false, why
-	}
-	return j, true, ""
-}
-
+// parse selects the handler for an event. Only the review route can start a PR review.
 func parse(event string, body []byte, bot string) (Job, route, string) {
 	var p payload
 	if err := json.Unmarshal(body, &p); err != nil {

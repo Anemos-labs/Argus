@@ -1,4 +1,4 @@
-import {h, svg, icon, anchor, button, badge, table, muted, hash, capitalize, date,
+import {h, svg, icon, anchor, badge, table, muted, hash, capitalize, date,
   relative, fmt, duration, formDialog} from './ui.js';
 import {followUpFindings} from './feedback.js';
 import {findingLevel, severity} from './findings.js';

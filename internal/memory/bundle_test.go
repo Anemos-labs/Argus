@@ -156,7 +156,7 @@ func TestProofCostAndFailureAtCapacity(t *testing.T) {
 			}
 			// A failed Git read cannot fall back to a previous active prompt.
 			t.Setenv("PATH", t.TempDir())
-			failed, err := s.Validate(t.Context(), project, dir, sha)
+			failed, err := s.ValidateFor(t.Context(), project, dir, sha, nil)
 			if !errors.Is(err, ErrEvidence) || failed != (Result{}) {
 				t.Fatal("returned old claims when Git was unavailable")
 			}

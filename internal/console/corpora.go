@@ -111,12 +111,8 @@ func (e *Evaluator) corpusPath(id string) string {
 	return ""
 }
 
-// Corpora returns a fresh list of IDs for the authenticated console. Offline
+// corpora returns a fresh list of IDs for the authenticated console. Offline
 // deployments can view archives but never advertise runnable selections.
-func (e *Evaluator) Corpora() []string {
-	return e.snapshot().corpora()
-}
-
 func (e evaluationSnapshot) corpora() []string {
 	if !e.available {
 		return []string{}

@@ -46,7 +46,7 @@ func changeDelivery(t *testing.T, body, path string, value any) string {
 
 func requireIgnored(t *testing.T, event, body string) {
 	t.Helper()
-	if j, ok, _ := Parse(event, []byte(body), "argus"); ok || j != (Job{}) {
+	if j, action, _ := parse(event, []byte(body), "argus"); action != ignore || j != (Job{}) {
 		t.Fatal("parse returned an ineligible review")
 	}
 	var callbacks int

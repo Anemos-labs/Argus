@@ -18,15 +18,15 @@ func sign(secret, body string) string {
 
 func TestValid(t *testing.T) {
 	body := `{"a":1}`
-	if !Valid([]byte("s"), []byte(body), sign("s", body)) {
+	if _, ok := verify([]byte("s"), []byte(body), sign("s", body)); !ok {
 		t.Error("a good signature was refused")
 	}
 	for _, h := range []string{sign("other", body), "", "sha1=abc", "sha256=zz"} {
-		if Valid([]byte("s"), []byte(body), h) {
+		if _, ok := verify([]byte("s"), []byte(body), h); ok {
 			t.Errorf("%q was accepted", h)
 		}
 	}
-	if Valid(nil, []byte(body), sign("", body)) {
+	if _, ok := verify(nil, []byte(body), sign("", body)); ok {
 		t.Error("an empty secret accepted a delivery")
 	}
 }
@@ -54,7 +54,8 @@ func TestParse(t *testing.T) {
 		{"push", `{"installation":{"id":7},"repository":{"id":22,"full_name":"o/r"}}`, false, "event push"},
 	}
 	for _, c := range cases {
-		j, ok, why := Parse(c.event, []byte(c.body), "reviewer")
+		j, action, why := parse(c.event, []byte(c.body), "reviewer")
+		ok := action == review
 		if ok != c.ok || !strings.Contains(why, c.why) {
 			t.Errorf("%s %s: %v %q", c.event, c.body, ok, why)
 		}

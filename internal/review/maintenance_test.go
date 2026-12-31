@@ -161,7 +161,7 @@ func newMaintenanceFixture(t *testing.T, h pipelineHistory) *maintenanceFixture 
 			t.Fatal(err)
 		}
 	}
-	if old, err := store.Validate(t.Context(), f.scope, h.origin, h.fork); err != nil || old.Active != 2 {
+	if old, err := store.ValidateFor(t.Context(), f.scope, h.origin, h.fork, nil); err != nil || old.Active != 2 {
 		t.Fatal("failed to establish original evidence")
 	}
 	f.runner = Runner{App: maintenanceApp(t), Memory: store, MaintenanceBranch: "main",

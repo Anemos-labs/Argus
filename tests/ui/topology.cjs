@@ -8,6 +8,10 @@ const {join}=require('node:path');
 // layout as such without changing the CommonJS browser test package.
 const source=readFileSync(join(__dirname,'../../internal/console/web/topology.js'));
 const moduleReady=import('data:text/javascript;base64,'+source.toString('base64'));
+// Exercise the same layout entry point as the map. Each comparison
+// starts without coordinates cached by a previous scene.
+const freshLayout=moduleReady.then(({topologyCache})=>
+  (nodes,links)=>topologyCache()({nodes,links}));
 const distance=(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]));
 const radial=([x,,z])=>Math.hypot(x,z);
 const pair=(from,to)=>({from,to,kind:'uses'});
@@ -19,7 +23,7 @@ function neighborhood() {
 }
 
 test('cross-directory neighbors follow their actual hub and move when those links change',async()=>{
-  const {layoutTopology}=await moduleReady;
+  const layoutTopology=await freshLayout;
   const {nodes,links}=neighborhood();
   const before=layoutTopology(nodes,links);
   for (let i=0;i<8;i++) {
@@ -37,7 +41,7 @@ test('cross-directory neighbors follow their actual hub and move when those link
 });
 
 test('permutations, reciprocal edges, repeats, self links and missing endpoints do not change positions',async()=>{
-  const {layoutTopology}=await moduleReady;
+  const layoutTopology=await freshLayout;
   const {nodes,links}=neighborhood();
   const before=layoutTopology(nodes,links);
   const other=links.slice().reverse().map(({from,to})=>({a:{path:to},b:{path:from}}));
@@ -47,7 +51,7 @@ test('permutations, reciprocal edges, repeats, self links and missing endpoints 
 });
 
 test('unlinked paths have an outer belt and cannot displace a linked neighborhood',async()=>{
-  const {layoutTopology}=await moduleReady;
+  const layoutTopology=await freshLayout;
   const {nodes,links}=neighborhood();
   const before=layoutTopology(nodes,links);
   const extras=Array.from({length:45},(_,i)=>({path:'archive/'+i}));
@@ -74,7 +78,7 @@ test('the scene signature caches topology across state refreshes without sharing
 });
 
 test('full snapshots, high-degree stars and dense networks stay finite and clear of the eye',async()=>{
-  const {layoutTopology}=await moduleReady;
+  const layoutTopology=await freshLayout;
   const nodes=Array.from({length:900},(_,i)=>({path:'p/'+String(i).padStart(3,'0')}));
   const dense=Array.from({length:2000},(_,i)=>pair(nodes[i%900].path,
     nodes[(i+[1,37,173][Math.floor(i/900)])%900].path));
@@ -93,7 +97,7 @@ test('full snapshots, high-degree stars and dense networks stay finite and clear
 });
 
 test('dense groups stay distinct across shared manifests and cross-package bridges',async()=>{
-  const {layoutTopology}=await moduleReady;
+  const layoutTopology=await freshLayout;
   const nodes=['go.mod'],links=[];
   const packages=['a','b','c','d'].map(dir=>Array.from({length:12},(_,i)=>dir+'/'+i));
   for(const group of packages) {

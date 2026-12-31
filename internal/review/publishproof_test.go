@@ -113,7 +113,7 @@ func TestPublicationProofRestrictedConclusions(t *testing.T) {
 					out.PolicyFailures = []policy.Failure{issue}
 				}
 				if tc.build {
-					out.SupplyChain = policy.SupplyChain([]string{private + "/package.json"})
+					out.SupplyChain = policy.SupplyChainWithGitlinks([]string{private + "/package.json"}, nil)
 				}
 				if tc.unresolved {
 					out.Unresolved = 1

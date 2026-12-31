@@ -258,20 +258,6 @@ func (o Options) selectCases(all []fixture) ([]fixture, error) {
 	return out, nil
 }
 
-// PlanID binds selections, labels, snapshots, harness version, review policy,
-// budget and timeout to the exact matrix. It neither writes files nor starts
-// a process. Concurrency, wall timeout and MaxNewTrials can change on resume.
-func PlanID(o Options) (string, error) {
-	if err := o.validate(); err != nil {
-		return "", err
-	}
-	p, _, err := o.prepareMatrix()
-	if err != nil {
-		return "", err
-	}
-	return digest(p), nil
-}
-
 // Preview returns the empty dashboard for an upcoming matrix. It reads
 // synthetic fixtures only, never starts a model and never touches the output.
 func Preview(o Options) (Summary, error) {

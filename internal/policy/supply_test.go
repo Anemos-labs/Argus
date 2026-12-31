@@ -52,7 +52,7 @@ func TestSupplyChainInputs(t *testing.T) {
 	}
 	for _, group := range groups {
 		for _, name := range strings.Fields(group.paths) {
-			got := SupplyChain([]string{name})
+			got := SupplyChainWithGitlinks([]string{name}, nil)
 			if len(got) != 1 || got[0].Name != group.name || got[0].Path != name || !IsBuildInput(name) || got[0].Reason == "" || strings.Contains(got[0].Reason, "required") {
 				t.Errorf("%q got %+v, want category %s", name, got, group.name)
 			}
@@ -72,7 +72,7 @@ func TestSupplyChainOrdinaryPaths(t *testing.T) {
 		"tools/ci_notes/task.yaml", "infra/diagram.svg", "scripts/explain.js", "hooks/ci.go", "docs/模型/模型.md",
 	}
 	for _, paths := range [][]string{nil, {}, names} {
-		if got := SupplyChain(paths); got == nil || len(got) != 0 {
+		if got := SupplyChainWithGitlinks(paths, nil); got == nil || len(got) != 0 {
 			t.Errorf("expected non-nil empty result, got %+v", got)
 		}
 	}
@@ -80,7 +80,7 @@ func TestSupplyChainOrdinaryPaths(t *testing.T) {
 
 func TestGitlinkPolicyMergesCustomAndConventionalPaths(t *testing.T) {
 	custom := []string{"engine/runtime", "assets/other"}
-	if got := SupplyChain(custom); len(got) != 0 {
+	if got := SupplyChainWithGitlinks(custom, nil); len(got) != 0 {
 		t.Fatal("ordinary paths alone were treated as submodules")
 	}
 	paths := append(slices.Clone(custom), "vendor/one", "pkg/package.json", "modules/.gitmodules")
@@ -115,7 +115,7 @@ func TestSupplyChainAggregation(t *testing.T) {
 		{"Vendored code and submodules", "lib/vendor/acme/.npmrc"},
 	}
 	before := slices.Clone(changed)
-	got := SupplyChain(changed)
+	got := SupplyChainWithGitlinks(changed, nil)
 	if !slices.Equal(changed, before) {
 		t.Fatal("mutated caller's slice")
 	}
@@ -128,12 +128,12 @@ func TestSupplyChainAggregation(t *testing.T) {
 		}
 	}
 	slices.Reverse(changed)
-	if reversed := SupplyChain(changed); !slices.Equal(got, reversed) {
+	if reversed := SupplyChainWithGitlinks(changed, nil); !slices.Equal(got, reversed) {
 		t.Fatal("output depends on path order")
 	}
 	got[0].Name = "new value"
 	got[1].Path = "adjusted"
-	if fresh := SupplyChain(changed); fresh[0].Name != want[0].name || fresh[1].Path != want[1].path {
+	if fresh := SupplyChainWithGitlinks(changed, nil); fresh[0].Name != want[0].name || fresh[1].Path != want[1].path {
 		t.Fatal("results share mutable state")
 	}
 }
@@ -145,7 +145,7 @@ func TestSupplyChainMovesAndCompanionFiles(t *testing.T) {
 		{"app/project.txt", "app/go.mod"},
 		{"app/requirements.txt", "app/go.mod", "app/go.sum", "app/reviewer_test.go"},
 	} {
-		got := SupplyChain(paths)
+		got := SupplyChainWithGitlinks(paths, nil)
 		if len(got) != 1 || got[0].Path != "app/go.mod" {
 			t.Errorf("%v: lost category %+v", paths, got)
 		}
@@ -157,7 +157,7 @@ func TestSupplyChainInvalidPathsAreNotEchoed(t *testing.T) {
 		"D:/tools/Cargo.toml", "C:file.txt", `dir\go.mod`, "name/", "not\x00allowed", "bad\xff",
 		"p\nq", "p\tq", "a\u202eb", "a\u200bb", "a\u2028b", "a\u2029b", " a/ok", "a/ b", "a /b",
 		strings.Repeat("x", 4097)} {
-		got := SupplyChain([]string{name})
+		got := SupplyChainWithGitlinks([]string{name}, nil)
 		if len(got) != 1 || got[0].Path != "" || got[0].Name != "Invalid changed path" || got[0].Reason == "" {
 			t.Errorf("unexpected response for invalid path of %d bytes: %+v", len(name), got)
 		}
@@ -170,7 +170,7 @@ func TestSupplyChainDisplay(t *testing.T) {
 		strings.Repeat("a", 4096-len("/package.json")) + "/package.json",
 		"src/" + strings.Repeat("模組😀/", 300) + "package.json",
 	} {
-		got := SupplyChain([]string{file})
+		got := SupplyChainWithGitlinks([]string{file}, nil)
 		if len(got) != 1 {
 			t.Fatal("expected a dependency check")
 		}
@@ -206,7 +206,7 @@ func BenchmarkSupplyChain(b *testing.B) {
 			b.SetBytes(size)
 			b.ReportAllocs()
 			for b.Loop() {
-				if len(SupplyChain(paths)) != tc.failures {
+				if len(SupplyChainWithGitlinks(paths, nil)) != tc.failures {
 					b.Fatal("unexpected classification")
 				}
 			}

@@ -151,12 +151,8 @@ func evaluationDirectory(path string) error {
 	return nil
 }
 
-// Status returns only validated reports. Each poll reads the latest atomic
+// status returns only validated reports. Each poll reads the latest atomic
 // snapshot, so no progress goroutine or copy of a model response is needed.
-func (e *Evaluator) Status() (available, running bool, message string, summary *bench.Summary) {
-	return e.status(e.snapshot())
-}
-
 func (e *Evaluator) status(v evaluationSnapshot) (available, running bool, message string, summary *bench.Summary) {
 	available, running, message = v.available, v.running, v.message
 	if v.preparing || e.dir == "" {
