@@ -2,6 +2,7 @@ package review
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/anemos-labs/argus/internal/harness"
@@ -50,7 +51,7 @@ func (out *Outcome) recordTeams(cfg Config, stats harness.Stats, answers map[str
 				continue
 			}
 			if id == "main" {
-				t.Nominated = len(distinctNominations(b.Findings))
+				t.Nominated = len(cfg.distinctNominations(b.Findings))
 			} else {
 				t.Usable++
 			}
@@ -59,14 +60,27 @@ func (out *Outcome) recordTeams(cfg Config, stats harness.Stats, answers map[str
 	}
 }
 
-func distinctNominations(findings []observation) []observation {
+func (cfg Config) distinctNominations(findings []observation) []observation {
 	var out []observation
 next:
 	for _, v := range findings {
 		for _, other := range out {
-			if corroborates(v, other) {
-				continue next
+			if !corroborates(v, other) {
+				continue
 			}
+			if cfg.investigate() && !sameImpact(v, other) {
+				continue
+			}
+			// Two problems can share terms and a line. Preserve separate
+			// diagnoses when the coordinator tied them to disjoint proposals.
+			// Never combine the lists of supporters from different leads.
+			if cfg.investigate() && v.Claim != other.Claim &&
+				v.Matches != nil && other.Matches != nil &&
+				len(*v.Matches) != 0 && len(*other.Matches) != 0 &&
+				!slices.ContainsFunc(*v.Matches, func(id int) bool { return slices.Contains(*other.Matches, id) }) {
+				continue
+			}
+			continue next
 		}
 		out = append(out, v)
 	}

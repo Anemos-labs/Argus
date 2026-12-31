@@ -89,6 +89,8 @@ func languageGroup(name string) string {
 		return ".c"
 	case ".pyi":
 		return ".py"
+	case ".phpt":
+		return ".php"
 	default:
 		return ext
 	}
@@ -205,7 +207,7 @@ func (l *Library) find(ctx context.Context, q Lookup, prior []Span, hints lookup
 			return r, nil
 		}
 		read := func(data []byte) {
-			if pos := lineOffset(data, q.Line); pos >= 0 {
+			if pos := lineOffset(data, q.Line); pos >= 0 && pos < len(data) && data[pos] != 0 {
 				if includes(prior, q.Path, "", q.Line) {
 					r.included = true
 					return
@@ -350,7 +352,7 @@ func (l *Library) Resolve(ctx context.Context, queries []Lookup, scope LookupSco
 				continue
 			}
 			remaining := b.limit - b.body.Len()
-			results[i].take(&b, min(2560, remaining/(active+pairs)), min(maxExcerpt, remaining/active))
+			results[i].take(&b, min(maxExcerpt, remaining/(active+pairs)), min(maxExcerpt, remaining/active))
 			active--
 		}
 	}

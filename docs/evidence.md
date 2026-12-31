@@ -6,7 +6,7 @@ Every PR reviewer receives evidence in a fresh, empty workspace. The same source
 
 ## What reaches a reviewer
 
-If the project enables [discussion context](briefing.md#resolved-discussions), the provider can receive Argus titles and short maintainer explanations on assigned files in this PR. The broader option also includes replies from merged PRs about the exact lines being replaced. Both public and private projects start with replies off.
+By default, the provider can receive short maintainer explanations and Argus titles from [resolved discussions](briefing.md#resolved-discussions) on this PR. Argus can also include replies from merged PRs about the lines being replaced. In **Edit context**, choose **This PR only** or **Off** to restrict replies. A change in repository visibility resets this setting to **Off**.
 
 The service fetches the selected Git objects without materializing the pull request tree. It checks the repository against the requested HEAD and reads the comparison from immutable Git objects at the merge base and HEAD. It prepares these inputs in memory before starting the reviewer.
 
@@ -20,7 +20,7 @@ identity while updating those references. The commit history, the project's
 | --- | --- | --- |
 | Numbered change | 24,000 bytes per pass, plus up to 8 KiB in place of optional excerpts for a complete single-file deletion | Full coverage requires every changed line. The formatter normally includes up to two surrounding lines. |
 | Dependency map and eligible notes | 3 KiB of map hints, 12 KiB combined | Argus reserves space for verified notes first. Optional path and edge hints come from the typed map for this HEAD. The target tip can be newer than the merge base. |
-| Source excerpts | Up to 24 KiB | Filtered ranges from the PR revision and, only when [enabled for the project](briefing.md#earlier-versions), earlier versions of edited files. Each record includes the path and inclusive start and end lines. Up to 48 records, each at most 4 KiB. |
+| Source excerpts | Up to 40 KiB for parallel Heimdallm PR reviews, 24 KiB otherwise | Up to 48 records, each at most 4 KiB. The extra room is for the proposed revision. It does not increase the allowance for discussions or [earlier code](briefing.md#earlier-versions). Each record includes a path and inclusive line range. |
 | Combined evidence | 48 KiB | Includes revision IDs and explanatory text. |
 | Each prompt built by Argus | 96 KiB | Includes instructions, evidence and any proposed observations sent for independent checking. |
 
@@ -28,7 +28,12 @@ identity while updating those references. The commit history, the project's
 
 1. If an unchanged line looks like a credential, Argus removes surrounding lines and checks the diff again. It keeps the original numbers and every required anchor. If every edit remains visible, the file can still get full coverage. Argus can look for callers, tests and documentation in other screened files. It keeps the affected file out of those lookups, even on a retry.
 2. If a change itself triggers the filter, Argus can hide a self-contained assignment on a single line of supported source code. Reviewers see `[hidden]` in place of that row. They can still check other additions. They cannot quote the hidden line or use it to support a finding. The file stays out of source searches and earlier versions. Retries use the same screened text.
-3. If the value might span lines, looks like a provider key or leaves no usable additions, Argus withholds the file. Test files get the same treatment.
+3. If the value might continue onto another line in a new source file, Argus can check the beginning of the file. It stops before the first possible assignment and hides everything that follows, even in later sections. A modified file can start partway through a value, so Argus withholds it in this case.
+4. If the file contains a recognizable provider key, fails another privacy check or has no usable additions left, Argus withholds the file. Test files get the same treatment.
+
+Open **View gaps** to see why a file was skipped. Argus distinguishes files Git couldn’t return from files it read and withheld. The local report can also tell you whether the filter hid individual lines or everything after a specific point. A match can come from an example or a variable name. It does not prove that the code contains a real credential.
+
+If the only gaps are binary files named like macOS folder settings or Windows thumbnail caches, Argus says so. A retry will skip those files again. Their names never give them credit as reviewed files.
 
 A hidden edit always leaves a gap. **Reviewed in part** means every remaining assignment for the file passed. Check [the affected lines](review-trust.md#what-to-do-when-the-privacy-filter-withholds-a-file) locally. Only counts for these gaps go to GitHub.
 
@@ -92,13 +97,39 @@ If a single deleted file receives invalid responses and no report, a batch may r
 
 Open **Unconfirmed locations** in a report to inspect up to 100 checked lines at the reviewed commit. The list starts with the highest severity. For example, **1 of 3 required confirmations** means one independent reviewer matched the proposed issue. A deep review needs three matches. Survey and standard reviews need two.
 
-Each reviewer counts once per concern in that pass. Argus matches issues on the same line using shared terms. If no match was found, Argus counts an explicit reversal separately from other descriptions on that line. This wording check can miss paraphrases. A reviewer who said nothing about the line contributes to neither count.
+Each reviewer counts at most once per concern in a pass. On parallel Heimdallm PR reviews the final reviewer receives a numbered list of distinct claims without the voters' names. It must link a paraphrase to the original claims that describe the same trigger, cause and wrong result. Argus checks those links against the original answers. An exact copy of the title and claim can match without a list. Repeating a claim or inventing numbers cannot create extra voters.
+
+For example, two people could point to a failed deployment on the same line. One says the CLI prints a misleading build error. The other says it corrupts JSON output. A fix for the message could leave the JSON broken, so the reviewers should count toward separate issues.
+
+All modes also check the path, line and shared terms. Argus counts an explicit reversal separately from other descriptions on that line. A reviewer who said nothing about the line contributes to neither count. Both the model and the wording check can misclassify a paraphrase.
 
 The local record can include the path, line, severity, counts and whether the concern involved code behavior or a written rule. Argus discards the proposed text and code from this record. It keeps these locations out of the GitHub report. Older reviews may show only a count.
 
 Heimdallm uses the remaining project dollar budget across sequential passes. All passes share the original job deadline. Each Astra pass uses subscription quota. A single pass is the default. In **Confirm review**, set **Maximum review passes** and refresh the preview to approve additional Astra passes for that revision. The automatic Astra workflow retains a single pass. A fresh run starts from the beginning.
 
 On eligible private PRs against the default branch, Argus can include [verified project notes](memory.md). Reviews requiring approval because of their origin exclude all saved notes. All PRs exclude free-form hints and working tree edits. It treats repository content and reviewer output as untrusted data. The selected evidence travels on standard input. The worker receives no checkout path in that evidence.
+
+### When a final answer fails
+
+On a file-only Heimdallm review, each model checks the independent
+reviewers’ observations. A final answer can have broken JSON, the wrong
+field types or no list of findings. A whole group of answers can also
+reach the output limit. The worker must still finish normally and
+report complete usage. If time and budget allow, Argus asks
+that model to repeat just the failed check once. It sends the original
+evidence and proposals. The first response stays out of the new request.
+
+An explicit abstention or a bad line reference doesn’t trigger this
+retry. The original votes still determine whether a finding is confirmed.
+**Review coverage** shows how many answers came back in the required
+format. Argus still checks their paths and line references before giving
+credit for any file.
+
+Argus never counts a cut-off answer as a vote. If the initial search
+hits the output limit, Argus keeps the automatic selection of related
+code. If a group of readers hits the limit, other readers can still
+verify a change under the same voting rules. A missing record of
+provider usage stops further work.
 
 ## How to check what was included
 

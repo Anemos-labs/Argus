@@ -512,3 +512,23 @@ func TestPreviewRedactedFileIsStillReviewable(t *testing.T) {
 		t.Fatal("suggested reviewing a withheld file")
 	}
 }
+
+func TestPreviewGapDetailsStayWithTheirFiles(t *testing.T) {
+	gaps := []review.ReviewOmission{
+		{Path: "one.go", Reason: "withheld", Cause: "assignment"},
+		{Path: "two.go", Reason: "withheld", Cause: "removed"},
+		{Path: "three.go", Reason: "redacted", Cause: "tail", Line: 21},
+		{Path: "four.go", Reason: "redacted", Cause: "rows", Line: 17},
+	}
+	r := localcheck.Report{Map: &localcheck.MapStats{}, Review: &review.ChangePreview{Paths: 4, Excluded: 4, Redacted: 2, Omissions: gaps}}
+	var doc bytes.Buffer
+	if err := writeHTML(&doc, r); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"password or token", "removed line", "stops before", "visible edits"} {
+		msg := describe(gaps[i])
+		if !strings.Contains(msg, want) || !strings.Contains(doc.String(), `"`+gaps[i].Path+`":"`+msg+`"`) {
+			t.Fatal("wrong file advice", msg)
+		}
+	}
+}

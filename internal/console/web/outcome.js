@@ -1,5 +1,5 @@
 import {h, icon, anchor, fmt} from './ui.js';
-import {oldBuildCheck,coverageCaution,privacySummary,missingSourceSummary,partlyReviewed,reviewTimedOut,recordedCheck,checkProblem} from './revision.js';
+import {oldBuildCheck,coverageCaution,privacySummary,missingSourceSummary,desktopSummary,partlyReviewed,reviewTimedOut,recordedCheck,checkProblem} from './revision.js';
 
 // These are the PR-wide counts captured by the merge check. The per-finding
 // discussion sync describes a different scope and can be more recent.
@@ -75,7 +75,7 @@ function verdict(run,newer,urgent,sections,check) {
   if (run.status==='partial' || run.status==='failed') {
     if (run.gateConclusion==='neutral') {
       const c=run.coverage;
-      const missing=run.status==='partial' && missingSourceSummary(c);
+      const missing=run.status==='partial' && (desktopSummary(c) || missingSourceSummary(c));
       if (missing) return ['Partial review · Not blocking',missing+' GitHub accepts this check as neutral.','amber'];
       const privacy=privacySummary(c);
       const missed=privacy ? privacy+' ' : Number.isSafeInteger(c?.paths) && Number.isSafeInteger(c.verified) && c.verified>=0 && c.verified<c.paths ?

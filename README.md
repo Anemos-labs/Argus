@@ -42,17 +42,21 @@ Use a [live installation](docs/isolation.md#live-review), connect a [provider](d
 
 ## How a review works
 
-Argus reviews the combined changes across all commits in the PR. It looks for related code, tests and docs in the proposed version of the repository. When a large change splits across reviewers, Argus can [show both sides of a change](docs/offline-report.md#see-which-edits-reviewers-read-together), such as a price calculation and the checkout code that uses it.
+Argus checks the combined changes across all commits in the PR. A one-line change to a price calculation can affect checkout. Argus [searches the reviewed commit](docs/briefing.md#search-limits) for callers, tests and docs, including eligible files that didn’t fit in the cache. Each isolated reviewer gets the assigned edits and selected supporting lines.
 
-Argus can [search across the repository](docs/briefing.md#search-limits), including source that doesn’t fit in memory. Each AI reviewer works in isolation. It sees the assigned changes and selected lines from the reviewed commit. If Git can’t return [one file](docs/evidence.md#large-changes), Argus tells you what it missed and reviews the rest. Public PRs, forks, bots and unverifiable origins need approval to start each revision.
+On parallel Heimdallm reviews, Argus asks reviewers to follow changes through the code and predict what happens for specific inputs. Open **Supporting context** to see [how many outside files they cited](docs/briefing.md#what-did-argus-include). Argus checks that the lines exist. Run your tests to verify the behavior.
 
-Open a result under **Reviews** to see [how many other files supplied extra lines](docs/briefing.md#what-did-argus-include). For a local preview with file names and line numbers, run [`argus check --html review.html`](docs/offline-report.md#preview-review-context).
+- [Preview the evidence locally](docs/offline-report.md#preview-review-context) to see files and line numbers.
+- [Understand a gap](docs/review-trust.md#if-argus-misses-a-file) when Argus could only review part of the PR.
+- [Compare review settings](docs/reviewbench.md) on 73 public pull requests from 53 projects.
+
+Public PRs, forks, bots and unverifiable origins need [approval for each revision](docs/how-reviews-work.md#review-access-and-approval).
 
 <a name="will-argus-remember-a-developers-explanation"></a>
 
 [**Seen before**](docs/finding-history.md#see-earlier-matches) shows earlier ratings and discussions on matching code in a PR. **File history** includes other PRs on that path. Ratings stay in Argus.
 
-Under **Edit context**, let reviewers [check maintainer replies](docs/briefing.md#resolved-discussions) on this PR or include merged PRs that discussed the same code. Argus can follow an unchanged line when its number changes. [Earlier code](docs/briefing.md#earlier-versions) has a separate switch. Both start off.
+Reviewers can [check maintainer replies](docs/briefing.md#resolved-discussions) from resolved discussions on this PR and relevant merged PRs by default. Argus can follow an unchanged line when its number changes. Under **Edit context**, you can limit replies to the current PR or turn them off. [Earlier code](docs/briefing.md#earlier-versions) stays off unless you enable it for the project.
 
 <a name="why-eight-reviewers-on-a-project-with-128-slots"></a>
 

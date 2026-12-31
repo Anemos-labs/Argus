@@ -2,14 +2,17 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHelpAndInvalidFlags(t *testing.T) {
@@ -59,5 +62,19 @@ func TestOfflinePlan(t *testing.T) {
 	}
 	if json.Unmarshal(out.Bytes(), &plan) != nil || plan.Status != "planned" || plan.Coverage.Paths != 1 || plan.Coverage.Planned != 1 || plan.Coverage.Verified != 0 || plan.ProviderTurns != 0 || strings.Contains(out.String(), "amount.py") || diag.Len() != 0 {
 		t.Fatal("offline replay leaked a path or claimed a live review")
+	}
+	path, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trial result
+	if json.Unmarshal(out.Bytes(), &trial) != nil || trial.Protocol != "argus-replay/v2" ||
+		trial.Binary != fmt.Sprintf("%x", sha256.Sum256(data)) || trial.Timeout != 10*time.Minute ||
+		trial.Budget != 5 || trial.Export || trial.Worker != "" || strings.Contains(out.String(), path) {
+		t.Fatal("incomplete configuration or leaked binary path")
 	}
 }

@@ -115,6 +115,75 @@ func TestRedactedPathNeedsEveryVisibleSectionAndNeverClaimsFullReview(t *testing
 	}
 }
 
+func TestNewFileStopsBeforeFirstMatchWhenEndIsUnclear(t *testing.T) {
+	t.Parallel()
+	const visible = "render(total);\n"
+	field := "token"
+	private := "const " + field + " = load(\n   'example-value');\n"
+	closed := "const " + field + " = read();\n"
+	for _, n := range []int{1, 2300} {
+		for _, body := range []string{private, closed + strings.Repeat(visible, 2300) + private} {
+			file := "panel.ts"
+			source := strings.Repeat(visible, n) + body + strings.Repeat("after();\n", 2700)
+			d, dir, _, head := changeHistory(t, map[string]string{file: source})
+			passes, c := planPasses(d, batchPathBytes)
+			if len(passes) == 0 || c.Excluded != 1 || c.Redacted != 1 || len(c.Omissions) != 1 || c.Omissions[0].Line != n+1 || c.Omissions[0].Cause != "tail" {
+				t.Fatal("lost prefix or gap", c)
+			}
+			var live reviewContext
+			live.scope(d, passes)
+			if err := live.open(t.Context(), dir, head, nil, nil); err != nil || live.library.Contains(file) {
+				t.Fatal("unfiltered file was searchable", err)
+			}
+			total := 0
+			for _, group := range passes {
+				if !group.OmitExcerpts || live.canSupport(group) {
+					t.Fatal("wrong access for prefix")
+				}
+				for _, piece := range append([]changes.Diff{group}, group.Pieces...) {
+					if !piece.Files[0].Redacted || strings.Contains(piece.Context, field) ||
+						strings.Contains(piece.Context, "example-value") || strings.Contains(piece.Context, "after") {
+						t.Fatal("hidden text in assignment")
+					}
+					if _, ok := piece.Quote(file, n+1); ok {
+						t.Fatal("anchored a hidden assignment")
+					}
+					if _, ok := piece.Quote(file, n+3); ok {
+						t.Fatal("anchored the hidden suffix")
+					}
+				}
+				total += strings.Count(group.Context, visible)
+			}
+			if total != n {
+				t.Fatalf("got %d visible rows, want %d", total, n)
+			}
+		}
+	}
+}
+
+func TestPrefixStillRequiresNewFileAndWholeFileScreening(t *testing.T) {
+	t.Parallel()
+	field := "token"
+	visible := "render(total);\n"
+	addition := visible + "const " + field + " = load(\n 'example');\n"
+	dir, base, head := replayHistory(t,
+		replaySnapshot{"edit.ts": "export const id = 1;\n"},
+		replaySnapshot{
+			"edit.ts":         addition + "export const id = 1;\n",
+			"late.ts":         addition + strings.Repeat(visible, 2700) + "// Bearer " + strings.Repeat("a", 20) + "\n",
+			"other.ts":        addition + strings.Repeat(visible, 2700) + "notify('example" + "@example.invalid');\n",
+			"data.yaml":       addition,
+			"private/path.ts": addition,
+		})
+	d, err := changes.ReadReview(t.Context(), dir, base, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, c := planPasses(d, batchPathBytes); len(p) != 0 || c.Withheld != 5 || c.Redacted != 0 {
+		t.Fatal("unsafe prefix", c)
+	}
+}
+
 func TestRedactionWithholdsUnboundedValuesAndUnusableFiles(t *testing.T) {
 	const safe = "handle(42);\n"
 	field := "password"
@@ -139,5 +208,17 @@ func TestRedactionWithholdsUnboundedValuesAndUnusableFiles(t *testing.T) {
 	passes, c := planPasses(d, batchPathBytes)
 	if len(passes) != 0 || c.Redacted != 0 || c.Withheld != len(files) || c.HasReviewedFiles() {
 		t.Fatal("should withhold entire file", c)
+	}
+}
+
+func TestFirstHiddenLineCanPrecedeTheBlockingMatch(t *testing.T) {
+	name := "widget.ts"
+	initial := fmt.Sprintf("let %s: string;\n", "password")
+	body := "draw();\n" + initial + "draw();\n" + fmt.Sprintf("const %s = read(\n  value);\n", "token")
+	d, _, _, _ := changeHistory(t, map[string]string{name: body})
+	passes, c := planPasses(d, batchPathBytes)
+	if len(passes) != 1 || len(c.Omissions) != 1 || c.Omissions[0].Line != 2 || c.Omissions[0].Cause != "tail" ||
+		strings.Contains(passes[0].Context, "+3|") {
+		t.Fatal("reported a later boundary than the withheld text", c)
 	}
 }

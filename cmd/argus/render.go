@@ -119,10 +119,30 @@ func workspaceSummary(b *strings.Builder, r localcheck.Report) {
 func describe(o review.ReviewOmission) string {
 	switch o.Reason {
 	case "withheld":
+		switch o.Cause {
+		case "format":
+			return "A value matches a credential format. Argus skips this file."
+		case "assignment":
+			return "A field appears to set a password or token. Argus skips this file."
+		case "removed":
+			return "A removed line may contain a credential. Argus skips this file."
+		}
 		return "Withheld by the privacy filter. Inspect the change before sharing it."
 	case "redacted":
+		switch o.Cause {
+		case "tail":
+			return "Argus cannot tell where a private value ends. It stops before this line."
+		case "rows":
+			return "Argus hides lines that appear to set passwords or tokens. It can review the visible edits."
+		}
 		return "Possible credential. Argus can review the visible edits."
 	case "binary":
+		switch o.Cause {
+		case "finder":
+			return "This looks like macOS folder settings. Argus skips the binary contents."
+		case "thumbnails":
+			return "This looks like a Windows thumbnail cache. Argus skips the binary contents."
+		}
 		return "Binary or invalid text. Argus skips the contents."
 	case "size":
 		return "The file or combined change exceeded the byte limit."
@@ -266,6 +286,9 @@ func contextPreview(b *strings.Builder, c *review.ChangePreview) {
 	fmt.Fprintf(b, "\nContext preview  ·  Parallel passes %d/%d  ·  %s\n", len(p.Passes), c.ParallelPasses, search)
 	if p.OnDemand > 0 {
 		fmt.Fprintf(b, "  Search includes %s available on demand from Git.\n", count(p.OnDemand, "file"))
+	}
+	if p.PartlySearchable > 0 {
+		fmt.Fprintf(b, "  Argus hid potentially sensitive lines in %s outside the changes.\n", count(p.PartlySearchable, "file"))
 	}
 	if p.Oversized > 0 {
 		fmt.Fprintf(b, "  Related code search skipped %s over 8 MiB.\n", count(p.Oversized, "file"))

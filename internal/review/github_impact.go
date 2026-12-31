@@ -12,10 +12,13 @@ import (
 // Built only for an ordinary PR. Never serialize supporting paths, source,
 // replies or graph data. A location points to an edit, not to a call site.
 type reviewBrief struct {
-	head    string
-	routes  []impactRoute
-	outside ContextFiles
-	since   *ReviewUpdate
+	threads   walkthroughThreads
+	head      string
+	locations *LocationChanges
+	routes    []impactRoute
+	outside   ContextFiles
+	citations *ContextCitations
+	since     *ReviewUpdate
 }
 
 type impactRoute struct {
@@ -26,9 +29,43 @@ type impactRoute struct {
 
 const maxImpactRoutes = 3
 
+// Point at the highest-ranked finding in each file, then an edit that a
+// reviewer checked against an outside excerpt. An earlier import is often
+// a poor starting point. Keep only the line number, including across passes
+// that cover separate hunks of the same file.
+func impactLines(locations map[string]Cite, changes []Change, items []Finding, cited citations) map[string]int {
+	ranges := make(map[string][][2]int, len(locations))
+	for _, edit := range changes {
+		if locations[edit.File].File != "" {
+			ranges[edit.File] = append(ranges[edit.File], edit.Lines...)
+		}
+	}
+	priority := make(map[string]int)
+	prefer := func(file string, line, rank int) {
+		at, ok := locations[file]
+		if !ok || line < 1 || line >= 1<<30 || rank < priority[file] ||
+			rank == priority[file] && line >= at.Line {
+			return
+		}
+		if slices.ContainsFunc(ranges[file], func(r [2]int) bool { return r[0] <= line && line <= r[1] }) {
+			at.Line = line
+			locations[file] = at
+			priority[file] = rank
+		}
+	}
+	for i, f := range items {
+		at := f.at()
+		prefer(at.File, at.Line, len(items)-i+1)
+	}
+	for at := range cited.locations {
+		prefer(at.Path, at.Line, 1)
+	}
+	return priority
+}
+
 // Only counts of distinct files outside the diff may leave this function.
 // An excerpt is evidence supplied to a review, never a test execution.
-func extraSources(files ContextFiles) string {
+func extraSources(files ContextFiles, cited *ContextCitations) string {
 	var parts []string
 	for _, group := range []struct {
 		n         int
@@ -48,7 +85,19 @@ func extraSources(files ContextFiles) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return "**Excerpts from outside the diff** · " + strings.Join(parts, " · ") + "\n\n"
+	summary := "**Excerpts from outside the diff** · " + strings.Join(parts, " · ") + "\n\n"
+	if cited == nil || cited.Edits < 1 || cited.Edits > 1_000_000 ||
+		cited.Source < 0 || cited.Source > files.Source ||
+		cited.Tests < 0 || cited.Tests > files.Tests ||
+		cited.Docs < 0 || cited.Docs > files.Docs {
+		return summary
+	}
+	n := cited.Source + cited.Tests + cited.Docs
+	if n > 0 {
+		summary += fmt.Sprintf("Reviewers cited %d of %d outside %s in predictions about %d edited %s. Argus checked the references without running tests.\n\n",
+			n, files.Outside(), plural(files.Outside(), "file", "files"), cited.Edits, plural(cited.Edits, "line", "lines"))
+	}
+	return summary
 }
 
 func (r *reviewContext) prepareBrief(report *Report, out *Outcome) {
@@ -58,6 +107,7 @@ func (r *reviewContext) prepareBrief(report *Report, out *Outcome) {
 	brief := &report.brief
 	brief.head = r.head
 	brief.outside = r.files.counts
+	brief.citations = r.cited.snapshot(r.files)
 	if s := out.SinceReview; s != nil {
 		brief.since = &ReviewUpdate{From: s.From, Files: s.Files, Changed: s.Changed, Dropped: s.Dropped}
 	}
@@ -91,12 +141,7 @@ func (r *reviewContext) prepareBrief(report *Report, out *Outcome) {
 	}
 	eligible := func(name string) bool { return locations[name].File != "" }
 	items, _ := report.actionable()
-	priority := map[string]int{}
-	for i, f := range items {
-		if at := f.at(); eligible(at.File) && priority[at.File] == 0 {
-			priority[at.File] = len(items) - i
-		}
-	}
+	priority := impactLines(locations, report.Changes, items, r.cited)
 	slices.SortFunc(roots, func(a, b string) int { return cmp.Or(cmp.Compare(priority[b], priority[a]), strings.Compare(a, b)) })
 	candidates := r.links.Routes(r.head, roots, eligible)
 	// The impact map also has edges from the old version. Use only the

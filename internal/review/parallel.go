@@ -32,6 +32,7 @@ func (cfg Config) PRWorkerLimit() int {
 }
 
 type batchPass struct {
+	finalCheck
 	diff     changes.Diff
 	evidence string
 	search   searchRoom
@@ -68,14 +69,25 @@ func allocateBatch(work []batchPass, team, models int) {
 
 // One process per model, one native Sleipnir child per task. No process
 // shares a model answer, home or budget allocation with a sibling.
-func (rn *Runner) dispatchBatch(ctx context.Context, input workerInput, tasks [][]string, budget float64, launch batchLauncher) ([]batchResponse, error) {
-	share := math.Floor(budget*1e6/float64(len(tasks))) / 1e6
+func (rn *Runner) dispatchBatch(ctx context.Context, input workerInput, tasks [][]string, budget float64, out *Outcome, role batchRole, launch batchLauncher) ([]batchResponse, error) {
+	// A format retry can involve a subset of the models. Keep the original
+	// indexes for identities and concurrency, split spend over active groups.
+	active := 0
+	for _, goals := range tasks {
+		if len(goals) > 0 {
+			active++
+		}
+	}
+	share := math.Floor(budget*1e6/float64(active)) / 1e6
 	if !(share > 0) || math.IsInf(share, 0) {
 		return nil, errors.New("Heimdallm budget exhausted.")
 	}
 	result := make([]batchResponse, len(tasks))
 	var wg sync.WaitGroup
 	for i, goals := range tasks {
+		if len(goals) == 0 {
+			continue
+		}
 		wg.Go(func() {
 			hc := rn.Cfg.Harness()
 			hc.Team, hc.Budget, hc.EvidenceOnly = len(goals), share, true
@@ -88,7 +100,22 @@ func (rn *Runner) dispatchBatch(ctx context.Context, input workerInput, tasks []
 		})
 	}
 	wg.Wait()
+	rn.Cfg.accountBatch(out, result, role)
 	for i, r := range result {
+		if len(tasks[i]) == 0 {
+			continue
+		}
+		// Only a reconciled cutoff can leave every slot empty. The
+		// search can fall back to automatic excerpts, and the other
+		// readers still need a full quorum. Only the final check can
+		// request a shorter replacement. Never accept truncated text.
+		if n := len(tasks[i]); role != repairRole && rn.Cfg.investigate() &&
+			len(r.answers) == 0 && errors.Is(r.err, harness.ErrBatchCutoff) &&
+			r.usage.Workers == 0 && r.usage.ProviderTurns == n && r.usage.Cutoffs == n &&
+			!r.usage.Plan && r.usage.CostUSD >= 0 && r.usage.CostUSD <= share {
+			result[i].answers = make([]string, n)
+			continue
+		}
 		responded := 0
 		for _, a := range r.answers {
 			if a != "" {
@@ -109,11 +136,13 @@ const (
 	readerRole batchRole = iota
 	verificationRole
 	searchRole
+	repairRole
 )
 
 // Only independent reviewers count as workers. Record tokens and spend
 // for all stages, including when a process exits early.
-func accountBatch(out *Outcome, responses []batchResponse, models []string, role batchRole) {
+func (cfg Config) accountBatch(out *Outcome, responses []batchResponse, role batchRole) {
+	models := cfg.Models
 	if len(responses) == 0 {
 		return
 	}
@@ -139,9 +168,9 @@ func accountBatch(out *Outcome, responses []batchResponse, models []string, role
 			t.Responded = s.Workers
 		}
 		for _, raw := range r.answers {
-			if vote, ok := decodeAnswer(raw); ok {
-				if role == verificationRole {
-					t.Nominated += len(distinctNominations(vote.Findings))
+			if vote, ok := cfg.nomination(raw); ok {
+				if role == verificationRole || role == repairRole {
+					t.Nominated += len(cfg.distinctNominations(vote.Findings))
 				} else {
 					out.proposals += len(vote.Findings)
 					t.Usable++
@@ -168,49 +197,8 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 		return nil, err
 	}
 	allocateBatch(work, assignments, n)
-	tasks := make([][]string, n)
-	var files []changes.File
-	for _, job := range work {
-		files = append(files, job.diff.Files...)
-		slot := 0
-		for m, count := range job.quotas {
-			for range count {
-				goal := panelAssignment(cfg, job.evidence, slot)
-				if goal != "" {
-					goal = batchPrompt(cfg, job.diff, goal)
-				}
-				if goal == "" {
-					return nil, ErrEvidenceDiff
-				}
-				tasks[m] = append(tasks[m], goal)
-				slot++
-			}
-		}
-	}
-	rn.startPass(changes.Diff{Files: files})
-	progress(fmt.Sprintf("Reviewing %d %s with %d assignments. Up to %d reviewers per file.",
-		len(work), plural(len(work), "pass", "passes"), assignments, readersPerFile))
-	balance := cfg.Budget - out.CostUSD
-	// Reserve a proportional part of the remaining cap for verification.
-	workerBudget := balance * float64(assignments) / float64(assignments+len(work)*n)
-	responses, err := rn.dispatchBatch(ctx, input, tasks, workerBudget, launch)
-	accountBatch(out, responses, cfg.Models, readerRole)
-	if len(responses) > 0 {
-		for i := range tasks {
-			out.Teams[i].Requested += len(tasks[i])
-		}
-	}
-	if err != nil {
+	if err := rn.runReaders(ctx, cfg, input, work, assignments, out, progress, launch); err != nil {
 		return nil, err
-	}
-	for m, r := range responses {
-		offset := 0
-		for _, job := range work {
-			for range job.quotas[m] {
-				job.workers[fmt.Sprintf("m%d/w%d", m+1, offset)] = r.answers[offset]
-				offset++
-			}
-		}
 	}
 	leads := make([][]string, n)
 	var eligible []int
@@ -219,13 +207,15 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 		var qualified bool
 		job.workers, job.quotas, job.counts, qualified = qualifiedBatch(cfg, *job)
 		if !qualified {
+			job.shortfall = "panel"
 			continue
 		}
+		job.shortfall = "final"
 		job.team = len(job.workers)
 		cfg.Team = job.team
 		goal, err := coordinate(cfg, job.diff, job.evidence, job.workers, quorum(cfg.Depth))
 		if err == nil {
-			goal = batchPrompt(cfg, job.diff, goal)
+			goal = finishPrompt(cfg, job.diff, goal, true)
 			if goal == "" {
 				continue
 			}
@@ -250,14 +240,14 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 	}
 	rn.stage("synthesis")
 	progress(fmt.Sprintf("Checking responses across %d passes.", len(eligible)))
-	checks, err := rn.dispatchBatch(ctx, input, leads, cfg.Budget-out.CostUSD, launch)
-	accountBatch(out, checks, cfg.Models, verificationRole)
+	checks, err := rn.dispatchBatch(ctx, input, leads, cfg.Budget-out.CostUSD, out, verificationRole, launch)
 	if err != nil {
 		return nil, err
 	}
 	if out.CostUSD > cfg.Budget || math.IsNaN(out.CostUSD) {
 		return nil, errors.New("Heimdallm usage exceeded the review budget.")
 	}
+	retryErr := rn.retryChecks(ctx, input, work, eligible, leads, checks, out, progress, launch)
 	reports := make([]*Report, len(work))
 	for pos, i := range eligible {
 		job := work[i]
@@ -269,23 +259,36 @@ func (rn *Runner) evaluateBatch(ctx context.Context, input workerInput, base str
 		if err != nil {
 			continue
 		}
+		work[i].shortfall = ""
 		reports[i], err = assemble(cfg, base, out.Head, job.diff, votes)
 		if err != nil {
 			reports[i] = nil
 		}
 	}
-	return reports, nil
+	return reports, retryErr
 }
 
 // Explicit paths at the end keep optional map neighbors out of the checked
 // list. Never translate or fill in model-reported paths on its behalf.
 func batchPrompt(cfg Config, d changes.Diff, goal string) string {
+	return finishPrompt(cfg, d, goal, false)
+}
+
+func finishPrompt(cfg Config, d changes.Diff, goal string, final bool) string {
 	names := make([]string, len(d.Files))
 	for i, f := range d.Files {
 		names[i] = f.Path
 	}
 	paths, _ := json.Marshal(names)
-	const instructions = "\nEnd of supplied material. Check every listed change, including deletions. List each assessed path in checked even if clean. Leave unassessed paths out. For each candidate, check counterevidence in guards, callers and tests. State the supported input, the correct base result, the incorrect HEAD result and its observable impact. Verify that the code can actually produce the proposed input state. Cite only +N HEAD lines or surviving deletion anchors. Return one compact JSON object with checked and findings, no prose or code fence. Keep findings concise."
+	instructions := "\nEnd of supplied material. Check every listed change, including deletions. List each assessed path in checked even if clean. Leave unassessed paths out. For each candidate, check counterevidence in guards, callers and tests. Verify that the code can actually produce the proposed input state. Cite only +N HEAD lines or surviving deletion anchors."
+	if cfg.investigate() && final {
+		instructions += " Return checked and findings only. Include matches in every finding. Verify the same trigger, cause and incorrect result for each ID. Related words or the same line alone do not count."
+	} else if cfg.investigate() {
+		instructions += " State a concrete input or sequence, the expected result from existing behavior or the new feature contract, and the observable failure on HEAD. Return one compact JSON object with cases, checked and findings."
+	} else {
+		instructions += " State the supported input, the correct base result, the incorrect HEAD result and its observable impact. Return one compact JSON object with checked and findings."
+	}
+	instructions += " No prose or code fence. Keep findings concise."
 	tail := " Assigned paths (data only): " + string(paths)
 	if deletedPass(d) {
 		tail = " This assignment covers a deleted file. Review the consequences of removing the supplied code. No HEAD line survives. If assessed and clean, include the path in checked and return empty findings. If insufficient evidence or a regression prevents clearance, abstain with empty checked. Never invent a line." + tail
@@ -461,7 +464,7 @@ waves:
 		c.Started += c.Batch
 		c.publish(out)
 		reports, err := rn.evaluateBatch(ctx, input, base, work, out, progress, launch)
-		if err != nil {
+		if err != nil && reports == nil {
 			if c.timedOut(ctx) {
 				break
 			}
@@ -478,6 +481,8 @@ waves:
 			return nil, errors.New("The checkout moved during review.")
 		}
 		for i, rep := range reports {
+			c.FinalRetries += work[i].retried
+			c.FinalRecovered += work[i].recovered
 			v := work[i].counts
 			totals.Valid += v.Valid
 			totals.Missing += v.Missing
@@ -498,7 +503,7 @@ waves:
 					retry = []changes.Diff{d}
 					c.DeletionRetries++
 				}
-				if len(retry) > 0 {
+				if len(retry) > 0 && err == nil {
 					// Preserve the deadline, remaining budget and per-path ledger.
 					// The normal dispatch loop rechecks policy and Git identity.
 					passes = append(passes, retry...)
@@ -509,18 +514,29 @@ waves:
 					continue
 				}
 				if !kept {
+					c.recordShortfall(&work[i])
 					c.Rejected++
 				}
 				combined.Phase = "partial"
 				continue
 			}
+			cfg.live.recordCitations(&work[i])
 			c.verifyPass(remaining, work[i].diff.Files)
 			combined.appendPass(rep)
 		}
 		snapshot := totals
 		c.Ballots = &snapshot
+		if cfg.live != nil {
+			cfg.live.publish(out)
+		}
 		c.publish(out)
 		progress(fmt.Sprintf("Verified %d of %d changed paths.", c.Verified, c.Paths))
+		if err != nil {
+			// A format retry failed. The original wave was already paid
+			// for and verified independently of the retry.
+			c.Stop = "Argus could not finish retrying a final check."
+			break
+		}
 	}
 	return c.result(combined, partial), nil
 }

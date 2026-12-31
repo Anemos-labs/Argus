@@ -32,6 +32,14 @@ func TestReviewTestRoutesStayOnOneRevision(t *testing.T) {
 	want := [][]string{{"submit.test.ts", "submit.ts", "cart.ts", "price.ts"}}
 	edits := []string{"price.ts"}
 	for _, g := range []ReviewLinks{live, local.After.ReviewLinks} {
+		consumers := g.Consumers(r.req.Head, "price.ts")
+		if !reflect.DeepEqual(consumers, []string{"cart.ts"}) || len(g.Consumers(r.req.Base, "price.ts")) != 0 {
+			t.Fatal("expected direct consumers of this commit only", consumers)
+		}
+		consumers[0] = "mutated"
+		if !g.Links(r.req.Head, "cart.ts", "price.ts") {
+			t.Fatal("consumer list aliases the graph")
+		}
 		if got := g.Routes(r.req.Head, edits, allow); !reflect.DeepEqual(got, want) {
 			t.Fatal(got)
 		}
@@ -53,6 +61,9 @@ func TestReviewTestRoutesStayOnOneRevision(t *testing.T) {
 	r.req.Head = r.commit(map[string]string{"cart.ts": "import {tax} from './tax'; export const total = tax"})
 	report := readReport(t, r.req)
 	assertLink(t, report, "cart.ts", "price.ts", "imports")
+	if len(live.Consumers(r.req.Head, "price.ts")) != 0 {
+		t.Fatal("old edge was offered as a current consumer")
+	}
 	if got := live.Routes(r.req.Head, edits, allow); len(got) != 0 {
 		t.Fatalf("stale route %v", got)
 	}

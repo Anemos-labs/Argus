@@ -8,7 +8,8 @@ const searchIssues=new Map([
   ['shape','The reply used unsupported fields.'],
   ['review','Argus ignored review votes submitted during search.'],
   ['missing','The reply had no lookup list.'],
-  ['limit','The model requested more than four lookups in a pass.'],
+  ['limit','The initial search requested more than four lookups.'],
+  ['cutoff','The search reply hit its length limit. Argus kept the automatic selection.'],
   ['provider','The provider did not complete the search.']
 ]);
 
@@ -39,14 +40,17 @@ function locationSummary(s) {
 }
 
 function searchSummary(s) {
-  const {searchPlans:plans,searchUnavailable:failed=0,searchIssue:issue,lookups=0,matched=0,skippedLookups:skipped=0}=s;
-  if (![plans,failed,lookups,matched,skipped].every(validCount) || !plans || failed>plans ||
-      matched>lookups || lookups+skipped>4*plans) return null;
+  const {searchPlans:plans,searchUnavailable:failed=0,searchIssue:issue,lookups=0,matched=0,skippedLookups:skipped=0,
+    readerLookups:later=0,readerMatches:added=0}=s;
+  if (![plans,failed,lookups,matched,skipped,later,added].every(validCount) || !plans || failed>plans ||
+      later>Math.min(lookups,4*plans) || added>Math.min(later,matched) ||
+      matched-added>lookups-later || lookups-later+skipped>4*plans) return null;
   const reasons=lookupReasons(s,lookups-matched);
   const result=lookups===1 ? (matched?'One lookup added context':'One lookup added no new context') :
     lookups ? fmt(matched)+' of '+fmt(lookups)+' lookups added new excerpts' :
     failed===plans || skipped ? 'Argus used the automatic selection alone.' : 'The model requested no additional excerpts.';
   const notes=[
+    later>0 && ' Reviewers asked for '+fmt(later)+(later===1?' follow-up lookup. ':' follow-up lookups. ')+fmt(added)+' added code for the next round.',
     failed>0 && ' No usable search response for '+fmt(failed)+(failed===1?' pass.':' passes.'),
     failed>0 && searchIssues.has(issue) && ' '+searchIssues.get(issue),
     skipped>0 && ' Argus skipped '+fmt(skipped)+(skipped===1?' unsupported request.':' unsupported requests.')];
@@ -55,7 +59,7 @@ function searchSummary(s) {
     h('summary','',result),
     h('ul',{'aria-label':'Lookups without new excerpts'},reasons),
     h('p','result-reasons','Argus saves lookup counts without the requested names or source text.')),
-    (failed>0 || skipped>0) && h('p','result-reasons',notes),locationSummary(s)];
+    (later>0 || failed>0 || skipped>0) && h('p','result-reasons',notes),locationSummary(s)];
 }
 
 export function discussionSummary(s) {
@@ -82,6 +86,16 @@ function earlierDiscussions(s) {
     !s.mergedUnavailable && s.shiftLimited===true && ' Argus couldn’t check every line shift.');
 }
 
+function citedFiles({citations:c,files},outside) {
+  if (!c || ![c.edits,c.source,c.tests,c.docs].every(validCount) || !c.edits || c.edits>1_000_000 ||
+      c.source>files.source || c.tests>files.tests || c.docs>files.docs) return null;
+  const cited=c.source+c.tests+c.docs;
+  if (!cited) return null;
+  return h('p','result-reasons','Reviewers cited ',h('strong','',fmt(cited)+' of '+fmt(outside)),
+    outside===1?' outside file':' outside files',' in predictions about '+fmt(c.edits),
+    c.edits===1?' edited line.':' edited lines.',' Argus checked the references without running tests.');
+}
+
 // One path can supply several excerpts and appear in multiple passes.
 // Neither old excerpt counts nor the dependency map can recover this split.
 function fileSummary(s,total) {
@@ -105,6 +119,7 @@ function fileSummary(s,total) {
       lookupOnly>0 && (outside===1?' An AI follow-up search found it.':' AI follow-up searches found '+fmt(lookupOnly)+' of them.')),
     outside>0 && h('dl',{class:'context-files','aria-label':'Files outside this PR'},
       groups.map(([name,n])=>h('div','',h('dt','',name),h('dd','',fmt(n))))),
+    outside>0 && citedFiles(s,outside),
     h('p','result-reasons',
       outside>0 && edited>0 && 'Argus also included extra lines from '+edits+'. ',
       validCount(linkedEdits) && linkedEdits>0 && linkedEdits<=edited &&
@@ -140,6 +155,8 @@ export function reviewSources(run,view) {
       s.clipped===true && ' Only a selection fit alongside the changes.'),
     validCount(s.onDemand) && s.onDemand>0 && s.onDemand<=s.searchable && h('p','result-reasons',
       'The search includes '+fmt(s.onDemand)+(s.onDemand===1?' file':' files')+' Argus can read on demand from the reviewed commit.'),
+    validCount(s.partlySearchable) && s.partlySearchable>0 && s.partlySearchable<=s.searchable && h('p','result-reasons',
+      'Argus hid potentially sensitive lines in '+fmt(s.partlySearchable)+(s.partlySearchable===1?' file':' files')+' outside the changes.'),
     searchSummary(s),
     validCount(s.testRoutes) && s.testRoutes>0 && total>0 && s.searchable>1 && h('p','result-reasons',
       'Argus traced '+fmt(s.testRoutes)+(s.testRoutes===1?' path from a test to an edit.':' paths from tests to edits.')+

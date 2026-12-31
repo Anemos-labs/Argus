@@ -199,3 +199,48 @@ func TestLongRowOnlySkipsFilesThatRequireIt(t *testing.T) {
 		t.Fatal("lost or shortened mandatory evidence")
 	}
 }
+
+func TestDesktopFilesExplainOnlyMatchingBinaryGaps(t *testing.T) {
+	d := changes.Diff{InventoryComplete: true, BinaryFiles: 2, Files: []changes.File{
+		{Path: "code.go"}, {Path: "assets/.DS_Store", Omission: "binary"}, {Path: "Thumbs.db", Omission: "binary"},
+	}}
+	_, c := planPasses(d, batchPathBytes)
+	c.Verified = 1
+	if c.DesktopFiles != 2 || c.Binary != 2 || !c.desktopOnly() || len(c.Omissions) != 2 ||
+		c.Omissions[0].Cause != "finder" || c.Omissions[1].Cause != "thumbnails" {
+		t.Fatal("desktop file was counted as reviewed or missing", c)
+	}
+	out := savedReportExample()
+	out.Coverage = &c
+	body, _, _, err := GitHubReportBody("o/r", 3, out, "summary")
+	if err != nil || !strings.Contains(body, "2 binary files that look like desktop metadata") ||
+		strings.Contains(body, ".DS_Store") || strings.Contains(body, "assets") || strings.Contains(body, "unverified") ||
+		!strings.Contains(body, "whether these files belong") || out.coverageNotice() != "Partial review." {
+		t.Fatal("unexpected report or restricted check", err)
+	}
+	out.Restricted = false
+	if !strings.Contains(out.coverageNotice(), "desktop metadata") || strings.Contains(out.coverageNotice(), "could not verify") {
+		t.Fatal("misleading check")
+	}
+	for _, v := range []ReviewCoverage{
+		{Paths: 3, Verified: 1, Binary: 2, DesktopFiles: 1},
+		{Paths: 3, Verified: 1, Binary: 1, DesktopFiles: 1, Excluded: 1},
+		{Paths: 3, Verified: 1, Binary: 2, DesktopFiles: 2, Stop: reviewTimeLimit},
+	} {
+		if v.desktopOnly() {
+			t.Fatal("misstated gaps", v)
+		}
+	}
+	out.Restricted = true
+	c.DesktopFiles++
+	if _, _, _, err = GitHubReportBody("o/r", 3, out, "summary"); err == nil {
+		t.Fatal("invalid binary counts accepted")
+	}
+	d.Files[1].Omission = "missing"
+	d.Files[2].Path = "a/not.Thumbs.db"
+	d.BinaryFiles = 1
+	_, c = planPasses(d, batchPathBytes)
+	if c.DesktopFiles != 0 || c.Missing != 1 || c.Binary != 1 || len(c.Omissions) != 2 || c.Omissions[0].Cause != "" || c.Omissions[1].Cause != "" {
+		t.Fatal("filename influenced the review", c)
+	}
+}

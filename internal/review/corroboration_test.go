@@ -49,7 +49,7 @@ func TestOppositeWorkersCannotSupplyQuorum(t *testing.T) {
 	claim := observation{Path: "quota.py", Line: 2, Severity: "high", Category: "correctness", Title: "Quota boundary", Claim: "The quota check rejects equal orders.", Fix: "Include equality."}
 	opposite := claim
 	opposite.Claim = "The quota check accepts equal orders."
-	if got := distinctNominations([]observation{claim, opposite, claim}); len(got) != 2 {
+	if got := (Config{}).distinctNominations([]observation{claim, opposite, claim}); len(got) != 2 {
 		t.Fatal("opposite nominations were merged or a duplicate was retained")
 	}
 	vote := testNominations(t, claim)

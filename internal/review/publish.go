@@ -67,8 +67,8 @@ func (rn *Runner) update(ctx context.Context, gh *github.Client, j webhook.Job, 
 // marker into a comment, so match the authenticated app before honoring one.
 // Filter the local candidate slice in place and avoid fetching review bodies
 // when all candidates already have inline threads.
-func unposted(ctx context.Context, gh *github.Client, repo string, number int, items []Finding) ([]Finding, error) {
-	for _, list := range []func(context.Context, string, int) ([]github.Comment, error){gh.ReviewComments, gh.ReviewBodies} {
+func unposted(ctx context.Context, gh *github.Client, repo string, number int, items []Finding, index *walkthroughThreads) ([]Finding, error) {
+	for i, list := range []func(context.Context, string, int) ([]github.Comment, error){gh.ReviewComments, gh.ReviewBodies} {
 		cs, err := list(ctx, repo, number)
 		if err != nil {
 			return nil, err
@@ -83,6 +83,9 @@ func unposted(ctx context.Context, gh *github.Client, repo string, number int, i
 				return nil, err
 			}
 			if own {
+				if i == 0 {
+					index.observe(c)
+				}
 				bodies = append(bodies, c.Body)
 			}
 		}
@@ -160,7 +163,8 @@ func (rn *Runner) post(ctx context.Context, gh *github.Client, pr *github.PullRe
 		return 0, nil
 	}
 	repo := pr.Base.Repo.FullName
-	fresh, err := unposted(ctx, gh, repo, pr.Number, items)
+	rep.brief.threads = rep.threadIndex(repo, pr.Number, rn.Cfg.Bot, items)
+	fresh, err := unposted(ctx, gh, repo, pr.Number, items, &rep.brief.threads)
 	if err != nil || len(fresh) == 0 {
 		return 0, err
 	}
@@ -190,5 +194,6 @@ func (rn *Runner) post(ctx context.Context, gh *github.Client, pr *github.PullRe
 	if err != nil {
 		return 0, err
 	}
+	rep.brief.threads.refresh(ctx, gh, rv.Comments)
 	return len(fresh), nil
 }

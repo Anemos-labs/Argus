@@ -102,6 +102,9 @@ func TestOptionalContextWithholdsRequiredEvidence(t *testing.T) {
 			if len(passes) != 0 || c.Excluded != 1 || c.ContextTrimmed != 0 || len(c.Omissions) != 1 || c.Omissions[0].Path != "widget.js" {
 				t.Fatalf("required or malformed evidence admitted, coverage %+v", c)
 			}
+			if tc.name == "deletion" && (c.Omissions[0].Cause != "removed" || c.Omissions[0].Line != 0) {
+				t.Fatal("deleted value was linked to the new version", c)
+			}
 		})
 	}
 }

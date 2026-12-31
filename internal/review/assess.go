@@ -221,13 +221,14 @@ type ballot struct {
 	Findings []observation `json:"findings"`
 }
 type observation struct {
-	Path     string `json:"path"`
-	Line     int    `json:"line"`
-	Severity string `json:"severity"`
-	Category string `json:"category"`
-	Title    string `json:"title"`
-	Claim    string `json:"claim"`
-	Fix      string `json:"fix"`
+	Path     string       `json:"path"`
+	Line     int          `json:"line"`
+	Severity string       `json:"severity"`
+	Category string       `json:"category"`
+	Title    string       `json:"title"`
+	Claim    string       `json:"claim"`
+	Fix      string       `json:"fix"`
+	Matches  *proposalIDs `json:"matches,omitempty"`
 }
 
 func decodeAnswer(raw string) (ballot, bool) {
@@ -235,17 +236,22 @@ func decodeAnswer(raw string) (ballot, bool) {
 	return a, issue == ballotOK
 }
 
-func decodeAnswerDetailed(raw string) (ballot, ballotIssue) {
-	var a ballot
-	if len(raw) > 64<<10 {
-		return a, ballotSize
-	}
+func answerBody(raw string) string {
 	// Tolerate a markdown code fence, not unrelated JSON from tool calls.
 	raw = strings.TrimSpace(raw)
 	if strings.HasPrefix(raw, "```") && strings.HasSuffix(raw, "```") {
 		_, raw, _ = strings.Cut(raw, "\n")
 		raw = strings.TrimSpace(strings.TrimSuffix(raw, "```"))
 	}
+	return raw
+}
+
+func decodeAnswerDetailed(raw string) (ballot, ballotIssue) {
+	var a ballot
+	if len(raw) > 64<<10 {
+		return a, ballotSize
+	}
+	raw = answerBody(raw)
 	if err := json.Unmarshal([]byte(raw), &a); err != nil {
 		if _, syntax := err.(*json.SyntaxError); syntax {
 			return ballot{}, ballotJSON
@@ -307,7 +313,7 @@ func usableFindingLine(q string) bool {
 }
 
 func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]string) (*Report, error) {
-	main, ok := decodeAnswer(answers["main"])
+	main, ok := cfg.nomination(answers["main"])
 	if !ok {
 		return nil, errors.New("The coordinator returned no valid structured assessment.")
 	}
@@ -317,7 +323,7 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 		if id == "main" || id == "" {
 			continue
 		}
-		if a, ok := decodeAnswer(raw); ok {
+		if a, ok := cfg.nomination(raw); ok {
 			workers[id] = a
 			ids = append(ids, id)
 		}
@@ -374,6 +380,10 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 		}
 		r.Map.Nodes = append(r.Map.Nodes, Node{ID: fmt.Sprintf("file-%d", len(r.Map.Nodes)+1), Label: file.Path, Kind: "shard"})
 	}
+	var proposals proposalIndex
+	if cfg.investigate() && len(main.Findings) > 0 {
+		proposals = proposalsFrom(workers)
+	}
 	for i, v := range main.Findings {
 		quote, ok := findingQuote(d, v.Path, v.Line)
 		if !ok || !assigned[v.Path] {
@@ -394,7 +404,7 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 			// first match, otherwise count at most one reason it fell short.
 			best := unrelatedLine
 			for _, other := range workers[id].Findings {
-				best = max(best, compareClaims(v, other))
+				best = max(best, proposals.compare(v, other))
 				if best == sharedClaim {
 					f.Verdicts = append(f.Verdicts, Verdict{By: id, Role: "reviewer", Confirm: true, Note: other.Claim})
 					break
@@ -412,7 +422,8 @@ func assemble(cfg Config, base, head string, d changes.Diff, answers map[string]
 			f.Status = "confirmed"
 			r.Counts.Confirmed++
 		} else {
-			if f.Category == "policy" || f.Category == "correctness" {
+			switch f.Category {
+			case "policy", "correctness", "reliability", "performance":
 				evidence.Kind = f.Category
 			}
 			f.evidence = &evidence
@@ -541,7 +552,7 @@ func combineQuotas(cfg Config, answers map[string]string, quotas []int) (map[str
 	out := map[string]string{}
 	for i := range cfg.Models {
 		prefix := fmt.Sprintf("m%d/", i+1)
-		c, ok := decodeAnswer(answers[prefix+"main"])
+		c, ok := cfg.nomination(answers[prefix+"main"])
 		if !ok {
 			return nil, errors.New("A model coordinator omitted its structured review.")
 		}
@@ -588,7 +599,7 @@ func combineQuotas(cfg Config, answers map[string]string, quotas []int) (map[str
 				strings.Compare(a.Title, b.Title), strings.Compare(a.Claim, b.Claim),
 				strings.Compare(a.Category, b.Category), strings.Compare(a.Fix, b.Fix))
 		})
-		combined.Findings = append(combined.Findings, distinctNominations(group)...)
+		combined.Findings = append(combined.Findings, cfg.distinctNominations(group)...)
 	}
 	raw, err := json.Marshal(combined)
 	if err != nil || len(raw) > 64<<10 {

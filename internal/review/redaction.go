@@ -1,7 +1,6 @@
 package review
 
 import (
-	"path"
 	"regexp"
 	"strings"
 
@@ -12,90 +11,45 @@ import (
 // This also catches an assignment split at a section boundary, where
 // the first byte of the value is absent from the current prompt.
 var openAssignment = regexp.MustCompile(`(?im)` + privateField + `[ \t]*[:=][ \t]*$`)
-var fieldProperty = regexp.MustCompile(`(?i)` + privateField + `[ \t]*:[^=]`)
 
-// Only a complete, closed line in source code qualifies. A prefix,
-// key block, template, unfinished string or multi-line expression still
-// withholds the file. Mask the whole row, including names and comments.
-func closedAssignment(text string) bool {
-	text = strings.TrimSpace(text)
-	if text == "" || strings.ContainsAny(text, "\x60\r\n") || strings.Contains(text, "'''") ||
-		strings.Contains(text, "\"\"\"") || strings.Contains(text, "<<") || strings.Contains(text, "/*") ||
-		strings.Contains(text, "//") || strings.Contains(text, "#") || !strings.ContainsAny(text[len(text)-1:], ";,") {
-		return false
-	}
-	if strings.HasSuffix(text, ",") && !fieldProperty.MatchString(text) {
-		return false
-	}
-	var quote rune
-	var nesting []rune
-	escaped := false
-	for _, r := range text {
-		switch {
-		case escaped:
-			escaped = false
-		case r == '\\':
-			if quote == 0 {
-				return false
-			}
-			escaped = true
-		case r == quote:
-			quote = 0
-		case quote == 0 && (r == '\'' || r == '"'):
-			quote = r
-		case quote == 0 && strings.ContainsRune("([{", r):
-			nesting = append(nesting, r)
-		case quote == 0 && strings.ContainsRune(")]}", r):
-			n := len(nesting)
-			if n == 0 || strings.IndexRune("([{", nesting[n-1]) != strings.IndexRune(")]}", r) {
-				return false
-			}
-			nesting = nesting[:n-1]
-		}
-	}
-	return quote == 0 && !escaped && len(nesting) == 0
-}
-
-func redactAssignments(parts []changes.Diff) ([]changes.Diff, int, bool) {
+func redactAssignments(parts []changes.Diff) ([]changes.Diff, ReviewOmission) {
 	if len(parts) == 0 || len(parts[0].Files) != 1 {
-		return nil, 0, false
+		return nil, ReviewOmission{}
 	}
 	file := parts[0].Files[0]
 	if !briefing.SourceCandidate(file.Path) || file.Deleted || file.Gitlink {
-		return nil, 0, false
+		return nil, ReviewOmission{}
 	}
-	switch path.Ext(file.Path) {
-	case ".js", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".cjs", ".mjs", ".go", ".py", ".java", ".kt", ".rs", ".cs", ".swift", ".cpp", ".c", ".h", ".hpp", ".php":
-	default:
-		return nil, 0, false
+	if !briefing.CanMaskAssignments(file.Path) {
+		return nil, ReviewOmission{}
 	}
 	var admitted []changes.Diff
 	hidden := false
+	closed := true
 	line := 0
 	for _, part := range parts {
 		if len(part.Files) != 1 || part.Files[0].Path != file.Path || sensitive.prefixed.MatchString(part.Context) || sensitive.long.MatchString(part.Context) || openAssignment.MatchString(part.Context) {
-			return nil, 0, false
+			return nil, ReviewOmission{}
 		}
 		for _, hit := range sensitive.assignment.FindAllString(part.Context, -1) {
 			if strings.ContainsAny(hit, "\r\n") {
-				return nil, 0, false
+				return nil, ReviewOmission{}
 			}
 		}
 		part, _ = part.WithoutSurrounding()
-		safe := true
 		masked, n, ok := part.RedactRows(func(text string) bool {
 			if !sensitive.assignment.MatchString(text) {
 				return false
 			}
 			hidden = true
-			safe = safe && closedAssignment(text)
+			closed = closed && briefing.ClosedAssignment(text)
 			return true
 		})
-		if !ok || !safe || !briefing.SafeContextText(masked.Context) {
-			return nil, 0, false
+		if !ok || !briefing.SafeContextText(masked.Context) {
+			return nil, ReviewOmission{}
 		}
 		if blocked, _ := screenChange(masked); blocked {
-			return nil, 0, false
+			return nil, ReviewOmission{}
 		}
 		if line == 0 {
 			line = n
@@ -104,5 +58,93 @@ func redactAssignments(parts []changes.Diff) ([]changes.Diff, int, bool) {
 			admitted = append(admitted, masked)
 		}
 	}
-	return admitted, line, hidden && len(admitted) > 0
+	if !closed {
+		return beforeAssignment(parts, file.Path, line)
+	}
+	if !hidden || len(admitted) == 0 {
+		return nil, ReviewOmission{}
+	}
+	return admitted, ReviewOmission{Reason: "redacted", Cause: "rows", Line: line}
+}
+
+// A value may continue across lines or review sections. Never guess where
+// it ends. For a new file only, keep the contiguous prefix before the first
+// match. A modified file's diff could start halfway through a value.
+// The entire file must already have passed the other screening rules.
+func beforeAssignment(parts []changes.Diff, path string, first int) ([]changes.Diff, ReviewOmission) {
+	if first <= 1 {
+		return nil, ReviewOmission{}
+	}
+	var admitted []changes.Diff
+	next := 1
+	for _, part := range parts {
+		if !strings.HasPrefix(part.Context, "--- /dev/null\n+++ b/"+path+"\n") {
+			return nil, ReviewOmission{}
+		}
+		hidden := false
+		masked, n, ok := part.RedactRows(func(text string) bool {
+			hidden = hidden || sensitive.assignment.MatchString(text)
+			return hidden
+		})
+		if !ok || hidden && n != first {
+			return nil, ReviewOmission{}
+		}
+		if hidden {
+			start, _, found := strings.Cut(masked.Context, "\n[hidden]\n")
+			if !found {
+				return nil, ReviewOmission{}
+			}
+			masked.Context = start + "\n[hidden]\n"
+		}
+		for _, span := range masked.Files[0].Lines {
+			if span[0] != next || span[1] < next || span[1] >= first {
+				return nil, ReviewOmission{}
+			}
+			next = span[1] + 1
+		}
+		if !masked.ContextOnly {
+			admitted = append(admitted, masked)
+		}
+		if hidden {
+			if next == first && len(admitted) > 0 {
+				return admitted, ReviewOmission{Reason: "redacted", Cause: "tail", Line: first}
+			}
+			break
+		}
+	}
+	return nil, ReviewOmission{}
+}
+
+// Describe why the change was withheld using fixed labels. Never copy
+// matched text (or a base-side line number) into the local report.
+func withheldChange(part changes.Diff, line int) ReviewOmission {
+	o := ReviewOmission{Reason: "withheld", Line: line}
+	if line > 0 {
+		o.Cause = "assignment"
+		return o
+	}
+	if len(part.Files) != 1 || !part.InventoryComplete || part.Partial || part.Truncated {
+		return o
+	}
+	if sensitive.prefixed.MatchString(part.Context) || sensitive.long.MatchString(part.Context) {
+		o.Cause = "format"
+		file := ""
+		for row := range strings.Lines(part.Context) {
+			if row == "+++ b/"+part.Files[0].Path+"\n" {
+				file = part.Files[0].Path
+			}
+			if sensitive.prefixed.MatchString(row) || sensitive.long.MatchString(row) {
+				o.Line, _ = addedSource(part, file, row)
+				break
+			}
+		}
+		return o
+	}
+	for row := range strings.Lines(part.Context) {
+		if strings.HasPrefix(row, "-") && !strings.HasPrefix(row, "--- ") && sensitive.assignment.MatchString(row) {
+			o.Cause = "removed"
+			break
+		}
+	}
+	return o
 }

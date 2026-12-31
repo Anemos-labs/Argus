@@ -208,7 +208,7 @@ function details(parent,f,model,data,visit,selection) {
   if (f.gaps.length) {
     const section=block('Review gaps');
     for (const g of f.gaps) section.append(element('p','alert',
-      (g.line?'Line '+g.line+' · ':'')+(reasons[g.reason] || 'Argus could not review this change.')));
+      (g.line?'Line '+g.line+' · ':'')+(reasons[g.path] || 'Argus could not review this change.')));
   }
   if (f.requirements.length) {
     const section=block('Dependencies and builds');

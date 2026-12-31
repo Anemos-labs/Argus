@@ -84,11 +84,13 @@ const omissionReasons = new Map([
   ['diff','Git diff exceeded the review limit'],
   ['unsupported','Unsupported file type, such as a symbolic link'],
   ['withheld','Withheld by the privacy filter'],
-  ['redacted','Possible credential hidden. Only visible edits were eligible for review.'],
+  ['redacted','Possible credential hidden. Check this line and the rest of the file locally.'],
   ['incomplete','Incomplete change evidence'],
   ['unverified','Review did not verify this path']
 ]);
 const gapReasons = new Map([
+  ['panel','Too few valid independent reviews to run the final check'],
+  ['final','Reviewers returned answers, but the final check failed'],
   ['readers','Too few independent reviewers checked this file'],
   ['lead','The final reviewer didn’t confirm this file'],
   ['line','Argus couldn’t verify a cited line']
@@ -108,6 +110,14 @@ export function privacySummary(c) {
   return 'Argus reviewed '+fmt(count)+(count===1?' file':' files')+' in part. The privacy filter hid lines that may contain credentials.';
 }
 
+export function desktopSummary(c) {
+  if (!Number.isSafeInteger(c?.desktopFiles) || c.desktopFiles<=0 || c.desktopFiles!==c.binary ||
+      !Number.isSafeInteger(c.paths) || !Number.isSafeInteger(c.verified) || c.verified<0 ||
+      c.paths-c.verified!==c.binary || c.excluded!==0 || c.stop) return '';
+  return 'Argus skipped '+fmt(c.binary)+(c.binary===1?' binary file that looks':' binary files that look')+
+    ' like desktop metadata. Check whether '+(c.binary===1?'it belongs':'they belong')+' in this PR.';
+}
+
 export function missingSourceSummary(c) {
   if (!Number.isSafeInteger(c?.paths) || !Number.isSafeInteger(c.verified) || c.verified<0 ||
       !Number.isSafeInteger(c.missing) || c.missing<=0 || c.missing!==c.paths-c.verified ||
@@ -122,7 +132,7 @@ export function coverageCaution(run) {
   if (run?.status!=='partial' || !Number.isSafeInteger(c?.paths) || !Number.isSafeInteger(c.verified) ||
       c.verified<0 || c.verified>=c.paths) return '';
   const reasons=new Set(Array.isArray(c.omissions)?c.omissions.map(item=>item?.reason):[]);
-  const missing=missingSourceSummary(c);
+  const missing=desktopSummary(c) || missingSourceSummary(c);
   if (missing) return missing;
   const problem=privacySummary(c) || (reasons.has('withheld') || reasons.has('redacted') || c.withheld>0 || c.redacted>0 ?
     'Argus withheld content that looks like a credential from the model.' :
@@ -131,6 +141,7 @@ export function coverageCaution(run) {
     c.binary>0 || reasons.has('binary') ? 'Argus skipped binary or non-UTF-8 files.' :
     c.excluded>0 || reasons.has('incomplete') ? 'Some changes could not be supplied in full.' : '');
   if (problem) return problem+' Check the diff. A retry on the same revision may leave the same gaps.';
+  if (c.finalFailures>0 && c.finalFailures<=c.rejected) return 'Reviewers returned answers, but a final check failed. A new review can try again.';
   return reviewTimedOut(run) ? 'Argus ran out of time. A new review starts over.' : '';
 }
 
@@ -143,7 +154,24 @@ export function omittedPaths(coverage) {
     !/[<>:\\\p{C}]/u.test(item.path) && !/www\./i.test(item.path) &&
     item.path.split('/').every(part=>part && part!=='.' && part!=='..'));
 }
-export const omissionReason=item=>item.reason==='unverified' && gapReasons.get(item.cause) || omissionReasons.get(item.reason);
+const screeningReasons=new Map([
+  ['assignment','A field appeared to set a password or token. The AI skipped this file.'],
+  ['format','A value matched a credential format. The AI skipped this file.'],
+  ['removed','A removed line may contain a credential. The AI skipped this file.']
+]);
+const hiddenReasons=new Map([
+  ['tail','Argus couldn’t tell where a private value ended. It hid this line and everything after it.'],
+  ['rows','Argus hid lines that appeared to set passwords or tokens. Reviewers could still see other edits.']
+]);
+const binaryReasons=new Map([
+  ['finder','This looks like macOS folder settings. Argus skipped the binary contents.'],
+  ['thumbnails','This looks like a Windows thumbnail cache. Argus skipped the binary contents.']
+]);
+export function omissionReason(item) {
+  const reasons=item.reason==='unverified'?gapReasons:item.reason==='withheld'?screeningReasons:
+    item.reason==='redacted'?hiddenReasons:item.reason==='binary'?binaryReasons:null;
+  return reasons?.get(item.cause) || omissionReasons.get(item.reason);
+}
 
 export function coverageOmissions(run) {
   const coverage = run.coverage;
@@ -175,7 +203,7 @@ export function coverageOmissions(run) {
   return {details:h('details','coverage-omissions discussion-details',
     h('summary','','Paths without verified coverage · ' + shown + ' shown'),
     withheld && h('p','result-reasons',
-      'The privacy filter found a possible credential. Inspect the diff locally. A line number points to the first match Argus could locate in that revision. ',
+      'The privacy filter found a possible credential. Inspect the diff locally. Argus could read the file. It kept the flagged text away from the AI. ',
       'Check test data and variable names as well as real values. Keep any sensitive text out of comments.'),
     list)};
 }

@@ -30,6 +30,7 @@ func TestLookupNeverVotesOrPublishesModelText(t *testing.T) {
 		{"nothing needed", `{"lookups":[]}`, 0, 0, false},
 		{"invalid vote", `{"checked":["docs/guide.md"],"findings":[],"lookups":[{"symbol":"MissingName"}]}`, 0, 1, false},
 		{"malformed", `{"lookups":[],"extra":"MissingName"}`, 0, 1, false},
+		{"cutoff", "", 0, 1, false},
 		{"stopped before voting", "", 0, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,6 +61,10 @@ func TestLookupNeverVotesOrPublishesModelText(t *testing.T) {
 					if tc.failed {
 						return nil, stats, errors.New("failed")
 					}
+					if tc.name == "cutoff" {
+						stats.Cutoffs, stats.Error, stats.Workers = 1, true, 0
+						return nil, stats, harness.ErrBatchCutoff
+					}
 					return []string{tc.plan}, stats, nil
 				}
 				answers := make([]string, len(goals))
@@ -70,7 +75,7 @@ func TestLookupNeverVotesOrPublishesModelText(t *testing.T) {
 					if tc.name == "four requests" && (strings.Count(goal, call) != 1 || strings.Count(goal, content) != 1) {
 						t.Error("did not share one definition and one caller")
 					}
-					answers[i] = `{"checked":["docs/guide.md"],"findings":[]}`
+					answers[i] = `{"checked":["docs/guide.md"],"findings":[],"cases":[{"input":"ExampleRequest","expected":"14","actual":"14","result":"pass","path":"docs/guide.md","line":1,"support":{"path":"core/units.go","line":801}}]}`
 				}
 				return answers, stats, nil
 			}
@@ -87,7 +92,7 @@ func TestLookupNeverVotesOrPublishesModelText(t *testing.T) {
 				tc.name == "four requests" && (s.IncludedLookups != 1 || s.RepeatedLookups != 1 || s.UnavailableLookups != 1 || s.Source != 2) {
 				t.Fatalf("lookup counts did not match source records %+v", s)
 			}
-			expected := map[string]string{"invalid vote": "review", "malformed": "shape", "stopped before voting": "provider"}[tc.name]
+			expected := map[string]string{"invalid vote": "review", "malformed": "shape", "stopped before voting": "provider", "cutoff": "cutoff"}[tc.name]
 			if s.SearchIssue != expected {
 				t.Fatal("unexpected search failure category")
 			}
@@ -100,15 +105,22 @@ func TestLookupNeverVotesOrPublishesModelText(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || !complete(result) || !slices.Equal(phases, []string{"search", "review", "synthesis"}) || out.Coverage.Verified != 1 {
+			if err != nil || !complete(result) || !slices.Equal(phases, []string{"search", "review", "review", "synthesis"}) || out.Coverage.Verified != 1 {
 				t.Fatal("review did not complete", err, phases)
 			}
-			if out.CostUSD != .375 || out.InputTokens != 90 || out.OutputTokens != 36 || out.ProviderTurns != 10 ||
-				out.Workers != 8 || len(out.Teams) != 1 || out.Teams[0].Requested != 8 || out.Teams[0].Responded != 8 || out.Teams[0].Usable != 8 || out.Teams[0].CostUSD != .375 {
+			if out.CostUSD != .5 || out.InputTokens != 120 || out.OutputTokens != 48 || out.ProviderTurns != 10 ||
+				out.Workers != 8 || len(out.Teams) != 1 || out.Teams[0].Requested != 8 || out.Teams[0].Responded != 8 || out.Teams[0].Usable != 8 || out.Teams[0].CostUSD != .5 {
 				t.Error("query confused with reviewer or excluded from usage")
 			}
 			js, err := json.Marshal(out)
-			if err != nil || strings.Contains(string(js), "MissingName") || strings.Contains(string(js), content) || strings.Contains(string(js), "core/units.go") {
+			if tc.matched > 0 {
+				if s.Citations == nil || *s.Citations != (ContextCitations{Edits: 1, Source: 1}) {
+					t.Fatalf("missing lookup citation or counted a duplicate %+v", s.Citations)
+				}
+			} else if s.Citations != nil {
+				t.Error("counted evidence never supplied in this pass")
+			}
+			if err != nil || strings.Contains(string(js), "ExampleRequest") || strings.Contains(string(js), "MissingName") || strings.Contains(string(js), content) || strings.Contains(string(js), "core/units.go") {
 				t.Error("transient text or query in outcome")
 			}
 		})
@@ -212,7 +224,12 @@ func TestLookupFallbackUsesReservedSpace(t *testing.T) {
 		if err := rn.prepareLookups(t.Context(), workerInput{}, work, 9, out, func(string) {}, launch); err != nil {
 			t.Fatal(err)
 		}
-		if job.evidence != initial+extraHeader+job.search.spare.Context || len(job.evidence) > maxEvidenceSource ||
+		available := maxEvidenceSource - len(initial) - len(extraHeader) - len(job.search.spare.Context)
+		fallback := job.search.spare.Numbered(available)
+		if !strings.Contains(initial, "101|var cart") || len(initial)+len(fallback) <= briefing.MaxBytes {
+			t.Fatal("missing numbered caller or larger selection")
+		}
+		if job.evidence != initial+extraHeader+fallback || len(job.evidence) > maxEvidenceSource ||
 			out.Sources.Source+out.Sources.Changed != len(job.search.prior)+len(job.search.spare.Spans) ||
 			(answer == "") != (out.Sources.SearchPlans == 0) || (answer == "invalid") != (out.Sources.SearchUnavailable == 1 && out.Sources.SearchIssue == "format") {
 			t.Fatal("lost or double-counted automatic fallback")

@@ -453,8 +453,7 @@ func Walkthrough(repo string, number int, r *Report, state string) string {
 		if commitRE.MatchString(r.Base) {
 			w(" · [Reviewed changes](https://github.com/%s/compare/%s...%s)", repo, r.Base, r.Commit)
 		}
-		if prev := r.brief.since; prev != nil && r.brief.head == r.Commit && objectID.MatchString(prev.From) && prev.From != r.Commit &&
-			len(prev.From) == len(r.Commit) && prev.Changed >= 0 && prev.Changed <= prev.Files && prev.Dropped >= 0 {
+		if prev := r.brief.since; r.brief.head == r.Commit && prev.validFor(r.Commit) {
 			w(" · [Since the last review](https://github.com/%s/compare/%s..%s)", repo, prev.From, r.Commit)
 			w(" (%d of %d PR files changed", prev.Changed, prev.Files)
 			if prev.Dropped > 0 {
@@ -463,6 +462,9 @@ func Walkthrough(repo string, number int, r *Report, state string) string {
 			w(")")
 		}
 		w("\n\n")
+		if state == "" && complete(r) && withheld == 0 && r.brief.head == r.Commit && r.brief.since.validFor(r.Commit) {
+			b.WriteString(r.brief.locations.markdown(len(items)))
+		}
 	}
 	if state != "" || r.Phase != "done" || withheld > 0 {
 		w("> [!WARNING]\n")
@@ -491,6 +493,7 @@ func Walkthrough(repo string, number int, r *Report, state string) string {
 				locations = append(locations, locationItem(at.File, at.Line, f.Severity))
 			}
 			w("%d. %s · **%s**  \n   %s", i+1, severity(f.Severity), markdown(f.Title, 180), label)
+			b.WriteString(r.brief.threads.link(repo, number, r.Commit, f))
 			if fix := strings.TrimSpace(f.Fix); fix != "" && fix != strings.TrimSpace(f.Title) {
 				// Never truncate a proposed correction into a misleading instruction.
 				if safe := markdown(fix, 260); safe != "Sensitive text omitted" && !strings.HasSuffix(safe, "…") {
@@ -536,7 +539,7 @@ func Walkthrough(repo string, number int, r *Report, state string) string {
 	}
 	w("<details>\n<summary>%s</summary>\n\n", label)
 	if r.brief.head == r.Commit {
-		b.WriteString(extraSources(r.brief.outside))
+		b.WriteString(extraSources(r.brief.outside, r.brief.citations))
 	}
 	w("`%s` → `%s`", short(r.Base), short(r.Commit))
 	if r.Depth != "" {

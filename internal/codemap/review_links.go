@@ -82,6 +82,16 @@ func (r ReviewLinks) Links(head, from, to string) bool {
 	return found
 }
 
+// Consumers returns the files that directly import, use or launch a file
+// on this revision, even when they fall outside the impact map sample.
+// Callers still have to screen both ends before supplying any excerpts.
+func (r ReviewLinks) Consumers(head, name string) []string {
+	if head == "" || head != r.head {
+		return nil
+	}
+	return slices.Clone(r.callers[name])
+}
+
 // Routes returns short paths from a test to an assigned change. The caller
 // supplies the screened revision's membership check. No hop may bypass it.
 // Limit both the work per assignment and the share of a single busy file.

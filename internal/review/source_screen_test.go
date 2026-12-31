@@ -145,13 +145,20 @@ func TestSourceScreenKeepsAmbiguousChangesPrivate(t *testing.T) {
 			t.Fatal("the private row leaked in the partial review")
 		}
 	}
-	want := map[string]int{"literal.test.ts": 2, "extra.ts": 2, "notes.md": 1, "split.ts": 952, "prefix.ts": 0}
+	want := map[string]int{"literal.test.ts": 2, "extra.ts": 2, "notes.md": 1, "split.ts": 952, "prefix.ts": 2}
 	for _, item := range c.Omissions {
 		reason := "withheld"
 		if item.Path == "split.ts" {
 			reason = "redacted"
 		}
-		if line, ok := want[item.Path]; !ok || item.Line != line || item.Reason != reason {
+		cause := "assignment"
+		switch item.Path {
+		case "prefix.ts":
+			cause = "format"
+		case "split.ts":
+			cause = "rows"
+		}
+		if line, ok := want[item.Path]; !ok || item.Line != line || item.Reason != reason || item.Cause != cause {
 			t.Fatal("wrong local position", item)
 		}
 	}

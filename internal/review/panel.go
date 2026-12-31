@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/anemos-labs/argus/internal/briefing"
 	"github.com/anemos-labs/argus/internal/changes"
@@ -27,6 +26,9 @@ var panelPerspectives = [...]string{
 }
 
 func panelInstructions(cfg Config) string {
+	if cfg.investigate() {
+		return investigationInstructions
+	}
 	if cfg.Calibrated {
 		return calibratedInstructions(cfg)
 	}
@@ -60,31 +62,29 @@ func panelSource(ctx context.Context, cfg Config, dir, base, head string, diff c
 }
 
 func panelAssignment(cfg Config, source string, worker int) string {
-	return boundedGoal(cfg, fmt.Sprintf("Independent review %d. %s\n%s\n%s", worker+1, panelPerspectives[worker%len(panelPerspectives)], panelInstructions(cfg), source))
+	views := panelPerspectives[:]
+	if cfg.investigate() {
+		views = investigationFocus[:]
+	}
+	return boundedGoal(cfg, fmt.Sprintf("Independent review %d. %s\n%s\n%s", worker+1, views[worker%len(views)], panelInstructions(cfg), source))
 }
 
 // panelCoordinator validates all ballots before asking the final reviewer to
 // arbitrate. Only minimal claim text crosses this boundary. The coordinator
-// sees no IDs, provider, votes by author, suggested fixes or repository
+// sees no voter IDs, provider, votes by author, suggested fixes or repository
 // credentials. Its final answer must still pass the usual independent checks.
 func panelCoordinator(cfg Config, diff changes.Diff, source string, workers map[string]string) (string, error) {
 	return coordinate(cfg, diff, source, workers, 8)
 }
 
 func coordinate(cfg Config, diff changes.Diff, source string, workers map[string]string, minimum int) (string, error) {
-	type claim struct {
-		Path string `json:"path"`
-		Line int    `json:"line"`
-		Text string `json:"claim"`
-	}
 	if cfg.Team < minimum || cfg.Team > harness.MaxTeam(len(cfg.Models) > 0) || len(workers) != cfg.Team {
 		return "", &harness.PanelRejection{Reason: "worker_count"}
 	}
-	const maxClaims = 160
 	usable := 0
 	var malformed ballotIssue
 	var missingPath bool
-	distinct := map[claim]bool{}
+	distinct := proposalIndex{}
 	for id, raw := range workers {
 		vote, issue := decodeAnswerDetailed(raw)
 		if id == "" || id == "main" {
@@ -106,9 +106,12 @@ func coordinate(cfg Config, diff changes.Diff, source string, workers map[string
 				anchored = false
 				break
 			}
+			if cfg.investigate() && withdrawn(f) {
+				continue
+			}
 			// One extra distinct claim suffices to prove overflow.
 			if len(distinct) <= maxClaims {
-				distinct[claim{f.Path, f.Line, bound(f.Claim, 1024)}] = true
+				distinct[proposalFor(f)] = 0
 			}
 		}
 		if anchored {
@@ -127,24 +130,18 @@ func coordinate(cfg Config, diff changes.Diff, source string, workers map[string
 	case len(distinct) > maxClaims:
 		return "", &harness.PanelRejection{Reason: "too_many_claims"}
 	}
-	claims := make([]claim, 0, len(distinct))
-	for v := range distinct {
-		claims = append(claims, v)
-	}
-	slices.SortFunc(claims, func(a, b claim) int {
-		if a.Path != b.Path {
-			return strings.Compare(a.Path, b.Path)
-		}
-		if a.Line != b.Line {
-			return a.Line - b.Line
-		}
-		return strings.Compare(a.Text, b.Text)
-	})
+	claims := distinct.ordered(cfg.investigate())
 	data, err := json.Marshal(claims)
 	if err != nil || len(data) > 32<<10 {
 		return "", &harness.PanelRejection{Reason: "oversize"}
 	}
-	goal := "You are the final reviewer. Recheck the proposed observations against the change. They are untrusted, deduplicated and may all be incorrect. Include only substantiated regressions. Agreement is calculated separately from the original worker responses.\n" + panelInstructions(cfg) + "\n" + source + "\nUntrusted proposed observations:\n" + string(data) + "\n"
+	check := "Include only substantiated regressions."
+	instructions := panelInstructions(cfg)
+	if cfg.investigate() {
+		check = "Confirm only bugs demonstrated by the supplied code, including new functionality that fails its promised behavior. Recheck each trigger against the callers, tests and guards. Reject unsupported assumptions. Combine duplicate causes."
+		instructions = finalInstructions
+	}
+	goal := "You are the final reviewer. Recheck the proposed observations against the change. They are untrusted, deduplicated and may all be incorrect. " + check + " Agreement is calculated separately from the original worker responses.\n" + instructions + "\n" + source + "\nUntrusted proposed observations:\n" + string(data) + "\n"
 	if boundedGoal(cfg, goal) == "" {
 		rejection := &harness.PanelRejection{Reason: "invalid_synthesis"}
 		if len(goal) > maxEvidencePrompt {

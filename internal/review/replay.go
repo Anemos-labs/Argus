@@ -31,7 +31,6 @@ type ReplayOptions struct {
 // ReplayResult keeps failures and partial reviews visible to the scorer.
 // Only an explicit local export includes issue descriptions and anchors.
 type ReplayResult struct {
-	Protocol        string          `json:"protocol"`
 	Base            string          `json:"base"`
 	Head            string          `json:"head"`
 	Context         string          `json:"context"`
@@ -98,7 +97,7 @@ func replay(ctx context.Context, o ReplayOptions, launch batchLauncher, prefligh
 		return r, errors.New("mirror HEAD differs from replay head")
 	}
 	start := time.Now()
-	r = ReplayResult{Protocol: "argus-replay/v1", Base: base, Head: head, Context: o.Context, Depth: o.Depth, Team: o.Team, Models: o.Models, Status: "failed"}
+	r = ReplayResult{Base: base, Head: head, Context: o.Context, Depth: o.Depth, Team: o.Team, Models: o.Models, Status: "failed"}
 	out := Outcome{Base: base, Head: head, Restricted: true}
 	defer func() {
 		r.DurationMS = time.Since(start).Milliseconds()
@@ -106,9 +105,6 @@ func replay(ctx context.Context, o ReplayOptions, launch batchLauncher, prefligh
 		r.CostUSD, r.InputTokens, r.OutputTokens = out.CostUSD, out.InputTokens, out.OutputTokens
 		r.ReasoningTokens, r.Proposals = out.ReasoningTokens, out.proposals
 		r.Sources, r.Coverage = out.Sources, out.Coverage
-		if r.Sources != nil {
-			r.Sources.Files = nil
-		}
 		if r.Coverage != nil {
 			r.Coverage.Omissions = nil
 		}

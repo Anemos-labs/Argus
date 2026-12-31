@@ -34,7 +34,7 @@ func (l *Library) Before(ctx context.Context, dir, base string, targets []string
 	var names []string
 	seen := map[string]bool{}
 	for _, name := range targets {
-		if !l.Contains(name) || seen[name] {
+		if !l.Contains(name) || l.byPath[name].masked || seen[name] {
 			continue
 		}
 		if len(names) == maxEarlierFiles {

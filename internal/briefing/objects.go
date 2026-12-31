@@ -81,7 +81,12 @@ func (l *Library) readObjects(ctx context.Context, files []*file, use func(int, 
 			return err
 		}
 		for _, f := range batch {
-			if !safeText(f.data) {
+			if f.masked {
+				f.data = maskedSupport(f.data)
+				if f.data == nil {
+					return errGit
+				}
+			} else if !safeText(f.data) {
 				return errGit
 			}
 			for _, i := range rows[f.id] {

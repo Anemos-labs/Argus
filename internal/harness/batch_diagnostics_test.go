@@ -2,12 +2,63 @@ package harness
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"strings"
 	"testing"
 )
+
+func TestBatchNativeSingleCutoffNeedsReconciledLedger(t *testing.T) {
+	const prefix = `{"type":"argus_started","agent":"r1","index":0}
+{"type":"argus_turn","agent":"r1","stop":"max_tokens","usage":{"input_tokens":12,"output_tokens":100,"reasoning_tokens":95}}
+{"type":"argus_failed","agent":"r1"}
+`
+	const ledger = `{"type":"argus_partial","agents":["r1"],"failed":["r1"],"cost_usd":0.125}`
+	for _, tc := range []struct {
+		events      string
+		runErr      error
+		recoverable bool
+	}{
+		{prefix + ledger, nil, true},
+		{prefix, nil, false},
+		{prefix + ledger, io.ErrUnexpectedEOF, false},
+		{prefix + strings.Replace(ledger, "0.125", "1.125", 1), nil, false},
+		{strings.Replace(prefix, `"stop":"max_tokens",`, "", 1) + ledger, nil, false},
+		{prefix + strings.Replace(ledger, `["r1"]`, `["r2"]`, 1), nil, false},
+	} {
+		g, s := nativeBatchReader(1, nil)
+		io.WriteString(s, tc.events)
+		err := g.accept(s, []byte("fixture-only-key"), tc.runErr)
+		if err == nil || errors.Is(g.failure(err), ErrBatchCutoff) != tc.recoverable || len(g.answers) != 0 {
+			t.Errorf("unexpected treatment of a missing answer: %v, %+v", err, g.stats)
+		}
+		if tc.recoverable && (!errors.Is(err, errNoBatchReplies) || g.stats.CostUSD != 0.125 || g.stats.OutputTokens != 100) {
+			t.Error("lost usage or terminal status")
+		}
+	}
+}
+
+func TestBatchCutoffsRequireEverySlotToHaveOneRecordedTurn(t *testing.T) {
+	const first = `{"type":"argus_started","agent":"r1","index":0}
+{"type":"argus_started","agent":"r2","index":1}
+`
+	const turn = `{"type":"argus_turn","agent":"r1","stop":"max_tokens","usage":{"input_tokens":12,"output_tokens":100}}
+`
+	const last = `{"type":"argus_failed","agent":"r1"}
+{"type":"argus_failed","agent":"r2"}
+{"type":"argus_partial","agents":["r1","r2"],"failed":["r1","r2"],"cost_usd":0.125}`
+	other := strings.Replace(turn, "r1", "r2", 1)
+	for _, prefix := range []string{turn + other, turn, turn + turn, turn + strings.Replace(other, `"stop":"max_tokens",`, "", 1)} {
+		g, s := nativeBatchReader(2, nil)
+		io.WriteString(s, first+prefix+last)
+		err := g.accept(s, []byte("fixture-only-key"), nil)
+		if err == nil || errors.Is(err, ErrBatchCutoff) != (prefix == turn+other) || len(g.answers) != 0 {
+			t.Errorf("unexpected recovery: %v", err)
+		}
+	}
+}
 
 func TestBatchNativeCountDiscardedUsage(t *testing.T) {
 	const events = `{"type":"argus_started","agent":"r1","index":0}

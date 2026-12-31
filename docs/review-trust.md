@@ -338,7 +338,9 @@ Starting another review begins from scratch and can use more credits.
 ### What to do when the privacy filter withholds a file
 
 1. Open **View gaps** in the local report. **Possible credential hidden**
-   means Argus could send the other edits. **Withheld by the privacy filter**
+   means Argus could send some edits. In a new file, the filter may have
+   hidden everything from the linked line to the end of the file.
+   **Withheld by the privacy filter**
    means the whole file stayed out of the review. The report counts a file
    as reviewed in part once all its visible sections pass.
    When Argus can verify the location, the path links to a line at

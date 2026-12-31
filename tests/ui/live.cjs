@@ -737,6 +737,8 @@ test('the saved strict decision distinguishes same-line reports, matches and adv
   const extra={unresolved:5,unresolvedHigh:2,unconfirmed:[
     {path:'src/'+('long-').repeat(25)+'item.js',line:20,severity:'medium',confirms:0,evidence:{required:3,different:1,kind:'policy'}},
     {path:'src/b.js',line:12,severity:'high',confirms:2,evidence:{required:3,kind:'correctness'}},
+    {path:'src/retry.js',line:6,severity:'low',confirms:0,evidence:{required:3,kind:'reliability'}},
+    {path:'src/order.js',line:17,severity:'low',confirms:0,evidence:{required:3,kind:'performance'}},
     {path:'src/a.js',line:19,severity:'critical',confirms:1,evidence:{required:3,different:2,opposite:1,kind:'unexpected-value'}}]};
   state.runs=[checkedRun(state,'high-strict','strict','action_required',extra)];
   const {page,calls}=await session(t,{state});
@@ -750,6 +752,9 @@ test('the saved strict decision distinguishes same-line reports, matches and adv
   await list.getByText('1 of 3 required confirmations').waitFor();
   assert.match(await rows.first().innerText(),/1 other review described the opposite result.*2 other reviews/);
   assert.doesNotMatch(await list.innerText(),/unexpected-value/);
+  for (const label of ['Written rule','Code behavior','Performance','Reliability']) {
+    assert.ok((await list.innerText()).includes(label));
+  }
   await rows.nth(1).getByText('Blocking',{exact:true}).waitFor();
   await rows.last().getByText('Advisory',{exact:true}).waitFor();
   assert.equal(await rows.first().getByRole('link').getAttribute('href'),

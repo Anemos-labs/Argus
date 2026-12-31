@@ -68,7 +68,8 @@ type file struct {
 	// The search index can keep the screened identity and a compact
 	// negative filter instead of keeping an entire Git blob in memory.
 	pages  []uint64
-	before int // complete lines preceding a retained window
+	before int  // complete lines preceding a retained window
+	masked bool // one or more source lines cannot be searched or shown
 }
 
 // Build reads only the chosen paths from a standalone service checkout.

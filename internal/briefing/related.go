@@ -18,7 +18,8 @@ type Focus struct {
 	Changed      []string      // admitted edits across all passes, including this assignment
 	RelatedEdits []RelatedEdit // whole edits assigned to another pass
 	Neighbors    []string
-	LostTests    []string // current files where an assigned edit may affect a test path
+	Consumers    map[string][]string // outside file to the edits it references on HEAD
+	LostTests    []string            // current files where an assigned edit may affect a test path
 	Tests        []string
 	Links        func(string, string) bool        // direct code reference in the proposed revision
 	LaunchOffset func(string, string) (int, bool) // anchor within an already selected script launcher
@@ -37,7 +38,7 @@ func category(name string, test bool) string {
 		return "docs"
 	}
 	stem := strings.TrimSuffix(path.Base(lower), ext)
-	if test || strings.HasPrefix(stem, "test_") || strings.HasSuffix(stem, "_test") ||
+	if test || ext == ".phpt" || strings.HasPrefix(stem, "test_") || strings.HasSuffix(stem, "_test") ||
 		strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec") ||
 		strings.Contains("/"+lower, "/tests/") || strings.Contains("/"+lower, "/__tests__/") ||
 		strings.Contains("/"+lower, "/test/") {
@@ -87,6 +88,90 @@ func distinctCalls(list []candidate) {
 	}
 }
 
+// Surface direct consumers of several edits before spending all the
+// available room on one popular function. Favor a real call over a file
+// reference when coverage ties. Preserve the relevance order on ties.
+func prioritizeConsumers(list []candidate, edges map[string][]string) {
+	if len(edges) == 0 {
+		return
+	}
+	seen := make(map[string]bool)
+	for i := range min(4, len(list)) {
+		best, coverage, calls := -1, 0, 0
+		for j := i; j < len(list); j++ {
+			targets := edges[list[j].f.name]
+			if len(targets) == 0 {
+				continue
+			}
+			fresh := 0
+			for _, name := range targets {
+				if !seen[name] {
+					fresh++
+				}
+			}
+			n := bits.OnesCount32(list[j].calls)
+			if best < 0 || fresh > coverage || fresh == coverage && n > calls {
+				best, coverage, calls = j, fresh, n
+			}
+		}
+		if best < 0 {
+			break
+		}
+		promote(list[i:], best-i)
+		for _, name := range edges[list[i].f.name] {
+			seen[name] = true
+		}
+	}
+}
+
+// Collect edits that can share a window. A dense group of changes
+// outranks an isolated import. Give each file one turn before spending
+// more space on other parts of that file.
+func (l *Library) editLocations(files []changes.File) []candidate {
+	var rounds [maxOutputFiles][]candidate
+	for _, edit := range files {
+		f := l.byPath[edit.Path]
+		if f == nil || len(f.data) == 0 {
+			continue
+		}
+		var picks []candidate
+		line, offset := 1, 0
+		first, start := 0, 0
+		for _, r := range edit.Lines {
+			// HEAD ranges arrive in order. Don't rescan long files.
+			if r[0] < line {
+				continue
+			}
+			next := lineOffset(f.data[offset:], r[0]-line+1)
+			if next < 0 {
+				break
+			}
+			line, offset = r[0], offset+next
+			// Allow some space on both sides of each group for the
+			// enclosing code. Cap the work even on generated patches.
+			if len(picks) == 0 || line-first > 48 || offset-start > 1536 {
+				if len(picks) == len(rounds) {
+					break
+				}
+				picks = append(picks, candidate{location: location{f: f, kind: "changed"}})
+				first, start = line, offset
+			}
+			p := &picks[len(picks)-1]
+			p.offset = start + lineOffset(f.data[start:], 1+(line-first)/2)
+			p.score++
+		}
+		slices.SortStableFunc(picks, compareCandidates)
+		for i, p := range picks {
+			rounds[i] = append(rounds[i], p)
+		}
+	}
+	var out []candidate
+	for _, group := range rounds {
+		out = append(out, group...)
+	}
+	return out
+}
+
 // Collect one match per symbol per file. Rank uncommon names above generic
 // helpers. Sharing the scan between all terms keeps memory independent of
 // the number of occurrences in any individual blob.
@@ -96,13 +181,8 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 	assigned := make(map[string]bool)
 	for _, target := range focus.Patch.Files {
 		assigned[target.Path] = true
-		f := l.byPath[target.Path]
-		if f == nil || len(target.Lines) == 0 {
-			continue
-		}
-		offset := lineOffset(f.data, target.Lines[0][0])
-		group["changed"] = append(group["changed"], candidate{location: location{f: f, offset: offset, kind: "changed"}})
 	}
+	group["changed"] = l.editLocations(focus.Patch.Files)
 	links := l.testLinks(focus, assigned)
 	guidance, err := l.guidance(ctx, focus, terms, assigned)
 	if err != nil {
@@ -147,7 +227,7 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 			// a caller outside the cache doesn't point at an import.
 			h.code = h.offset
 			if !h.call && (links.tests[f.name] != nil || links.via[f.name] ||
-				slices.Contains(focus.Neighbors, f.name) || slices.Contains(focus.LostTests, f.name)) &&
+				len(focus.Consumers[f.name]) > 0 || slices.Contains(focus.Neighbors, f.name) || slices.Contains(focus.LostTests, f.name)) &&
 				!codeLine(data, h.offset) {
 				h.code = term.nextCode(data, h.offset)
 			}
@@ -198,7 +278,7 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 				best, offset, anchor = strength, h.offset, j
 			}
 		}
-		neighbor := slices.Contains(focus.Neighbors, f.name)
+		neighbor := len(focus.Consumers[f.name]) > 0 || slices.Contains(focus.Neighbors, f.name)
 		lost := slices.Contains(focus.LostTests, f.name)
 		recurring := slices.Contains(focus.Together, f.name)
 		match := links.tests[f.name]
@@ -243,6 +323,7 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 		slices.SortFunc(group[k], compareCandidates)
 		distinctCalls(group[k])
 	}
+	prioritizeConsumers(group["source"], focus.Consumers)
 	links.prioritize(group, focus.LaunchOffset)
 	group["related"], err = l.relatedChanges(ctx, focus, assigned, terms)
 	if err != nil {
@@ -257,13 +338,17 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 	return group, nil
 }
 
+// MaxReviewBytes is shared between current code and requested excerpts.
+// The separate Build and standalone assessment limits stay unchanged.
+const MaxReviewBytes = 40 << 10
+
 // Related alternates between edits, callers or dependencies, tests, local
 // guidance and docs. Many changes or callers cannot crowd out every test.
 func (l *Library) Related(ctx context.Context, focus Focus, budget int) (RelatedSelection, error) {
 	if err := ctx.Err(); err != nil {
 		return RelatedSelection{}, err
 	}
-	b := selectionBuilder{limit: min(MaxBytes, budget)}
+	b := selectionBuilder{limit: min(MaxReviewBytes, budget)}
 	if budget <= 0 || focus.Patch.OmitExcerpts || focus.Patch.Truncated || focus.Patch.Partial || len(focus.Patch.Files) == 0 {
 		return RelatedSelection{}, nil
 	}
@@ -276,7 +361,7 @@ func (l *Library) Related(ctx context.Context, focus Focus, budget int) (Related
 		return RelatedSelection{}, err
 	}
 	result := RelatedSelection{source: groups["source"], tests: groups["test"]}
-	share := min(2800, max(768, b.limit/6))
+	share := min(maxExcerpt, max(1024, b.limit/6))
 	shown := b.addRelated(groups["related"])
 	normal := share
 	if len(shown) > 0 {
@@ -305,13 +390,16 @@ fill:
 			// competing with other files. Keep more lines around multiple
 			// calls and let a single long line use its original allowance.
 			room := normal
-			if len(focus.TestRoutes) > 0 && len(list) > 1 {
+			if (len(focus.TestRoutes) > 0 || k == "changed") && len(list) > 1 {
 				switch {
 				case k == "changed":
-					room = min(room, 1280)
+					room = min(room, 2048)
 				case (k == "test" || k == "source") && bits.OnesCount32(list[0].calls) < 2:
-					room = min(room, 1664)
+					room = min(room, 3264)
 				}
+			}
+			if k == "source" && len(list) > 1 && len(focus.Consumers[list[0].f.name]) != 0 && bits.OnesCount32(list[0].calls) < 2 {
+				room = min(room, 1600)
 			}
 			limited := b.limited
 			if !b.add(list[0].location, room) && room < share {

@@ -75,7 +75,7 @@ func (f *argusBatchProvider) Do(ctx context.Context, r *provider.Request, on fun
 	valid := r != nil && i > 0 && i <= f.n && r.Label == fmt.Sprintf("review-%d.1", i) &&
 		r.Prompt != nil && r.Prompt.Model == argusFixtureModel && len(r.Prompt.Tools) == 0 &&
 		len(r.Prompt.System) == 1 && r.Prompt.System[0].Text == argusBatchRules && len(argusBatchRules) < 1024 &&
-		r.Prompt.Params.MaxTokens == 2048 && r.Prompt.Params.Thinking == "off"
+		r.Prompt.Params.MaxTokens == 4096 && r.Prompt.Params.Thinking == "off"
 	if valid {
 		var msg strings.Builder
 		for _, m := range r.Prompt.Messages {
@@ -414,7 +414,7 @@ func TestArgusBatchOneGenerationPerAssignment(t *testing.T) {
 	if f.invalid || f.calls != 3 || bytes.Count(out.Bytes(), []byte(`"type":"argus_turn"`)) != 3 ||
 		bytes.Count(out.Bytes(), []byte(`"stop":"max_tokens"`)) != 2 ||
 		bytes.Count(out.Bytes(), []byte(`"type":"argus_answer"`)) != 1 ||
-		!bytes.Contains(out.Bytes(), []byte(`"reasoning_tokens":2044`)) ||
+		!bytes.Contains(out.Bytes(), []byte(`"reasoning_tokens":4092`)) ||
 		!bytes.Contains(out.Bytes(), []byte(`"failed":["review-1","review-2"]`)) ||
 		!bytes.Contains(out.Bytes(), []byte(`"type":"argus_partial"`)) {
 		t.Fatal("cutoff lost usage, got retried, or became a vote")
@@ -426,7 +426,7 @@ func TestArgusBatchBlocksDuplicateTransportCalls(t *testing.T) {
 	f := &argusBatchProvider{n: 1, fail: true, seen: map[int]bool{}, ready: make(chan struct{})}
 	once := &argusSingleRequest{Provider: f, label: "review-1.1"}
 	req := &provider.Request{Label: "review-1.1", Prompt: &core.Prompt{
-		Model: argusFixtureModel, Params: core.Params{MaxTokens: 2048, Thinking: "off"},
+		Model: argusFixtureModel, Params: core.Params{MaxTokens: 4096, Thinking: "off"},
 		System:   []core.Block{core.Text(argusBatchRules)},
 		Messages: []core.Message{{Blocks: []core.Block{core.Text(argusAssignment(0))}}},
 	}}
@@ -476,6 +476,24 @@ func TestArgusBatchPromptScope(t *testing.T) {
 	checkOriginal(build("review-2"))
 }
 
+func TestArgusBatchDirectResponseScope(t *testing.T) {
+	for model, want := range map[string]bool{
+		"heimdallm/qwen/qwen4-example":     true,
+		"heimdallm/tencent/hy4-flash":      true,
+		"heimdallm/tencent/hy4-flash-next": false,
+		"heimdallm/tencent/hy4":            false,
+		"other/tencent/hy4-flash":          false,
+		"heimdallm/qwen/qwen40":            false,
+	} {
+		if argusDirectResponse(model) != want {
+			t.Errorf("wrong effort override for %s", model)
+		}
+	}
+	if argusQwen4("heimdallm/tencent/hy4-flash") {
+		t.Fatal("unexpected JSON override")
+	}
+}
+
 func TestArgusBatchQwenWireScope(t *testing.T) {
 	ref := ModelRef{Provider: "heimdallm", Model: "qwen/qwen4-example"}
 	original := &config.Config{}
@@ -497,7 +515,7 @@ func TestArgusBatchQwenWireScope(t *testing.T) {
 			Type string `json:"type"`
 		} `json:"response_format"`
 	}
-	if err != nil || json.Unmarshal(raw, &request) != nil || request.Max != 2048 || request.Effort != "none" || request.Format.Type != "json_object" {
+	if err != nil || json.Unmarshal(raw, &request) != nil || request.Max != 4096 || request.Effort != "none" || request.Format.Type != "json_object" {
 		t.Fatal("missing bounded JSON generation settings")
 	}
 	for _, other := range []ModelRef{{Provider: "other", Model: ref.Model}, {Provider: "heimdallm", Model: "qwen/qwen40"}, {Provider: "heimdallm", Model: "qwen/qwen3"}} {
