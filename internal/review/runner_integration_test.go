@@ -606,10 +606,10 @@ func (a *pipelineAPI) run(t *testing.T, key []byte) {
 	if _, err := s.Add(other, memory.Input{Text: pipelineOther, Paths: []string{"quota.py"}}); err != nil {
 		t.Fatal(err)
 	}
-	if sibling, err := s.Validate(t.Context(), other, a.h.origin, a.h.fork); err != nil || sibling.Included != 1 {
+	if sibling, err := s.ValidateFor(t.Context(), other, a.h.origin, a.h.fork, nil); err != nil || sibling.Included != 1 {
 		t.Fatal("sibling context was not active for the isolation test")
 	}
-	if prior, err := s.Validate(t.Context(), scope, a.h.origin, a.h.fork); err != nil || prior.Active != 2 {
+	if prior, err := s.ValidateFor(t.Context(), scope, a.h.origin, a.h.fork, nil); err != nil || prior.Active != 2 {
 		t.Fatal("could not establish the two original project memories")
 	}
 	server := httptest.NewServer(a)

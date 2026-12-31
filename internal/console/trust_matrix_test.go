@@ -285,7 +285,7 @@ func TestTrustMatrixBotDependencyReviews(t *testing.T) {
 	bot.live(f)
 	// Even two bot PRs with identical dependency changes require distinct
 	// permission to run the review. Neither needs a second approval.
-	alerts := policy.SupplyChain([]string{"package-lock.json", ".npmrc"})
+	alerts := policy.SupplyChainWithGitlinks([]string{"package-lock.json", ".npmrc"}, nil)
 	a, b := f.preview(atlasAPI, 51), f.preview(atlasAPI, 52)
 	if a.Head != b.Head || a.Base != b.Base || a.BaseRef != b.BaseRef || !a.Restricted || !b.Restricted ||
 		!a.Allowed || !b.Allowed || a.Permit == b.Permit {

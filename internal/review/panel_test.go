@@ -19,7 +19,7 @@ func TestPanelPromptsUseTheIntendedSnapshot(t *testing.T) {
 	source := panelSource(t.Context(), cfg, h.origin, h.fork, h.head, d, "verified hint")
 	seen := map[string]bool{}
 	for i := range cfg.Team {
-		goal := panelTask(source, i)
+		goal := panelAssignment(Config{}, source, i)
 		if seen[goal] {
 			t.Fatal("shared assignment")
 		}

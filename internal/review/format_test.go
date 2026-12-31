@@ -4,78 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
 )
-
-func TestReportBoundaries(t *testing.T) {
-	for _, component := range []string{".sleipnir", "scan", "run", "findings.json", "map.json"} {
-		t.Run(component, func(t *testing.T) {
-			dir := filepath.Join(t.TempDir(), ".sleipnir", "scan", "run")
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			for _, name := range []string{"findings.json", "map.json"} {
-				if err := os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if _, err := Load(dir); err != nil {
-				t.Fatal(err)
-			}
-			path := filepath.Join(dir, component)
-			if !strings.HasSuffix(component, ".json") {
-				path = dir
-				for filepath.Base(path) != component {
-					path = filepath.Dir(path)
-				}
-			}
-			if err := os.Rename(path, path+"-real"); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(filepath.Base(path)+"-real", path); err != nil {
-				t.Skipf("symlinks unavailable: %v", err)
-			}
-			if _, err := Load(dir); err == nil {
-				t.Fatal("accepted a symlink in the report path")
-			}
-		})
-	}
-
-	dir := t.TempDir()
-	name := filepath.Join(dir, "findings.json")
-	for _, s := range []string{"null", "{}", "[]", `{"findings":[null`, `{"findings":[` + strings.Repeat("null,", 250_001) + "null]}"} {
-		if err := os.WriteFile(name, []byte(s), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		_, err := Load(dir)
-		if s == "{}" {
-			if err != nil {
-				t.Fatalf("map.json should be optional: %v", err)
-			}
-		} else if err == nil {
-			t.Fatalf("accepted malformed or excessive report (%d bytes)", len(s))
-		}
-	}
-	if err := os.Truncate(name, maxReportBytes+1); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(dir); err == nil {
-		t.Fatal("accepted oversized findings")
-	}
-	if err := os.WriteFile(name, []byte(findingsJSON), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "map.json"), []byte(`{"commit":"aaaaaaa"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(dir); err == nil {
-		t.Fatal("accepted inconsistent map")
-	}
-}
 
 func TestIndependentEvidence(t *testing.T) {
 	var r Report
@@ -261,16 +193,10 @@ func TestActionableOrderingAndFallbackIdentity(t *testing.T) {
 }
 
 func BenchmarkFormatReview(b *testing.B) {
-	var r Report
-	if err := json.Unmarshal([]byte(findingsJSON), &r); err != nil {
-		b.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(mapJSON), &r.Map); err != nil {
-		b.Fatal(err)
-	}
+	r := sampleReport(b)
 	b.ReportAllocs()
 	for b.Loop() {
-		if Walkthrough("o/r", 3, &r, "") == "" || Comment("o/r", r.Commit, "argus", r.Findings[0]) == "" {
+		if Walkthrough("o/r", 3, r, "") == "" || Comment("o/r", r.Commit, "argus", r.Findings[0]) == "" {
 			b.Fatal("empty review")
 		}
 	}

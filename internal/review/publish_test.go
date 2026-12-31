@@ -53,10 +53,7 @@ func testPublisher(t *testing.T, handler http.HandlerFunc) (*Runner, *github.Cli
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, err := Load(writeReport(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	rep := sampleReport(t)
 	rn := &Runner{App: app, Cfg: Config{Bot: "alias"}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	pr := &github.PullRequest{Number: 3, State: "open"}
 	pr.Head.SHA = rep.Commit

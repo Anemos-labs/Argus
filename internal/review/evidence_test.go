@@ -1,6 +1,7 @@
 package review
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,10 @@ import (
 	"github.com/anemos-labs/argus/internal/codemap"
 	"github.com/anemos-labs/argus/internal/harness"
 )
+
+func (cfg Config) buildEvidence(ctx context.Context, src, base, head string, d changes.Diff, out *Outcome) (string, error) {
+	return cfg.prepareEvidence(ctx, src, base, head, d, out, nil)
+}
 
 func evidenceHistory(t *testing.T) (pipelineHistory, changes.Diff, Outcome) {
 	t.Helper()
@@ -176,7 +181,7 @@ func TestRestrictedPromptContracts(t *testing.T) {
 	}
 	ordinary := Config{Team: 8, Depth: "standard"}
 	if !strings.Contains(prompt(ordinary, h.fork, h.head, d, "ordinary hint"), "ordinary hint") ||
-		!strings.Contains(panelTask("source", 0), "Consult the checkout") || boundedGoal(ordinary, oversize) != oversize {
+		!strings.Contains(panelAssignment(Config{}, "source", 0), "Consult the checkout") || boundedGoal(ordinary, oversize) != oversize {
 		t.Fatal("normal review changed")
 	}
 }

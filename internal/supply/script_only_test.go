@@ -7,6 +7,11 @@ import (
 	"testing"
 )
 
+func scriptsOnly(before, after []byte) bool {
+	only, _ := InspectScripts(before, after)
+	return only
+}
+
 func TestScriptOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name, before, after string
@@ -34,7 +39,7 @@ func TestScriptOnly(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before, after := []byte(tc.before), []byte(tc.after)
-			if ScriptOnly(before, after) != tc.want || ScriptOnly(after, before) != tc.want {
+			if scriptsOnly(before, after) != tc.want || scriptsOnly(after, before) != tc.want {
 				t.Fatalf("expected script-only classification %t in both directions", tc.want)
 			}
 		})
@@ -57,7 +62,7 @@ func TestScriptOnlyRejectsAmbiguousManifests(t *testing.T) {
 		[]byte(`{"scripts":{},"\u0073cripts":{"test":"old"}}`),
 		[]byte(`{"scripts":{"test":"old","te\u0073t":"other"}}`),
 	} {
-		if ScriptOnly(bad, valid) || ScriptOnly(valid, bad) {
+		if scriptsOnly(bad, valid) || scriptsOnly(valid, bad) {
 			t.Errorf("accepted malformed side %d", i)
 		}
 	}
@@ -71,7 +76,7 @@ func TestScriptOnlyRejectsAmbiguousManifests(t *testing.T) {
 	} {
 		before := []byte(`{` + metadata + `,"scripts":{"test":"old"}}`)
 		after := bytes.Replace(before, []byte("old"), []byte("new"), 1)
-		if ScriptOnly(before, after) {
+		if scriptsOnly(before, after) {
 			t.Errorf("accepted invalid shared metadata %d", i)
 		}
 	}
@@ -81,11 +86,11 @@ func TestScriptOnlyBounds(t *testing.T) {
 	before := []byte(`{"scripts":{"test":"old"}}`)
 	after := []byte(`{"scripts":{"test":"new"}}`)
 	full := append(before, bytes.Repeat([]byte(" "), MaxInputBytes-len(before))...)
-	if !ScriptOnly(full, after) {
+	if !scriptsOnly(full, after) {
 		t.Fatal("rejected a complete manifest at the byte limit")
 	}
 	large := append(full, ' ')
-	if ScriptOnly(large, after) || ScriptOnly(after, large) {
+	if scriptsOnly(large, after) || scriptsOnly(after, large) {
 		t.Fatal("accepted an oversized manifest")
 	}
 	var scripts strings.Builder
@@ -97,7 +102,7 @@ func TestScriptOnlyBounds(t *testing.T) {
 		fmt.Fprintf(&scripts, `"cmd%d":"x"`, i)
 	}
 	scripts.WriteString("}}")
-	if scripts.Len() > MaxInputBytes || ScriptOnly(before, []byte(scripts.String())) {
+	if scripts.Len() > MaxInputBytes || scriptsOnly(before, []byte(scripts.String())) {
 		t.Fatal("failed to enforce the independent script count limit")
 	}
 }

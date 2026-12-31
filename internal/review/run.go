@@ -771,17 +771,6 @@ func complete(r *Report) bool {
 	return r != nil && r.Phase == "done" && r.Counts.Shards > 0 && r.Counts.Mapped >= r.Counts.Shards && r.Counts.Hunted >= r.Counts.Shards && r.Counts.Open == 0
 }
 
-func (rn *Runner) scan(ctx context.Context, src, dir string, pr *github.PullRequest, mergeBase string, out *Outcome) (*Report, error) {
-	hints := out.Map.Context(12288) + "\n" + out.Memory.Context
-	cfg := rn.Cfg
-	cfg.Restricted = out.Restricted
-	cfg.RelatedPaths = out.Map.ImpactedPaths
-	report, stats, err := assess(ctx, cfg, src, dir, mergeBase, pr.Head.SHA, hints, out)
-	out.Workers, out.InputTokens, out.OutputTokens, out.CostUSD = stats.Workers, stats.InputTokens, stats.OutputTokens, stats.CostUSD
-	out.ReasoningTokens, out.ProviderTurns, out.Cutoffs = stats.ReasoningTokens, stats.ProviderTurns, stats.Cutoffs
-	return report, err
-}
-
 type limited struct {
 	w io.Writer
 	n int

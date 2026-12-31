@@ -147,7 +147,7 @@ func TestCorruptProofAndOversize(t *testing.T) {
 		if err := os.WriteFile(src, b, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if r, err := s.Validate(t.Context(), project, dir, sha); !errors.Is(err, ErrStorage) || r != (Result{}) {
+		if r, err := s.ValidateFor(t.Context(), project, dir, sha, nil); !errors.Is(err, ErrStorage) || r != (Result{}) {
 			t.Fatalf("malformed proof produced %+v %v", r, err)
 		}
 	}
@@ -199,7 +199,7 @@ func TestRepeatedValidationReducesWritesButStillRequiresEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = now.Add(15 * time.Minute)
-	if _, err := s.Validate(t.Context(), project, t.TempDir(), sha); !errors.Is(err, ErrEvidence) {
+	if _, err := s.ValidateFor(t.Context(), project, t.TempDir(), sha, nil); !errors.Is(err, ErrEvidence) {
 		t.Fatalf("cached proof bypassed trusted repository: %v", err)
 	}
 	validate(t, s, project, dir, sha)
@@ -246,7 +246,7 @@ func TestConcurrentTransactionsAndRevocation(t *testing.T) {
 		})
 		if i%4 == 0 {
 			wg.Go(func() {
-				if _, err := s1.Validate(t.Context(), project, dir, sha); err != nil {
+				if _, err := s1.ValidateFor(t.Context(), project, dir, sha, nil); err != nil {
 					t.Error(err)
 				}
 			})

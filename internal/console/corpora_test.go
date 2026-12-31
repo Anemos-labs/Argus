@@ -52,11 +52,11 @@ func packagedEvaluator(t *testing.T) (*Evaluator, <-chan bench.Options) {
 			return bench.Summary{}, ctx.Err()
 		}
 	}
-	if !slices.Equal(e.Corpora(), []string{"fixtures"}) || e.StartMatrix("A", "holdout", 2, "challenge", false) != ErrEvaluationDisabled {
+	if !slices.Equal(e.snapshot().corpora(), []string{"fixtures"}) || e.StartMatrix("A", "holdout", 2, "challenge", false) != ErrEvaluationDisabled {
 		t.Fatal("a custom directory exposed its siblings")
 	}
 	e.bundles = evaluationBundles(fixtures, root)
-	if !slices.Equal(e.Corpora(), []string{"fixtures", "challenge", "selfreview", "constraints", "continuity", "ledger"}) {
+	if !slices.Equal(e.snapshot().corpora(), []string{"fixtures", "challenge", "selfreview", "constraints", "continuity", "ledger"}) {
 		t.Fatal("missing packaged holdouts")
 	}
 	return e, called
@@ -76,9 +76,9 @@ func selectedOptions(t *testing.T, e *Evaluator, called <-chan bench.Options) be
 
 func TestEvaluationMatrixSelection(t *testing.T) {
 	e, called := packagedEvaluator(t)
-	ids := e.Corpora()
+	ids := e.snapshot().corpora()
 	ids[0] = "other"
-	if e.Corpora()[0] != "fixtures" {
+	if e.snapshot().corpora()[0] != "fixtures" {
 		t.Fatal("returned corpus IDs are shared mutable state")
 	}
 	for id, total := range map[string]int{"challenge": 12, "selfreview": 12, "constraints": 8, "ledger": 16} {
@@ -116,12 +116,12 @@ func TestEvaluationMatrixSelection(t *testing.T) {
 		}
 	}
 	e.Close()
-	if ids := e.Corpora(); ids == nil || len(ids) != 0 || e.StartMatrix("B", "holdout", 0, "challenge", false) != ErrEvaluationDisabled {
+	if ids := e.snapshot().corpora(); ids == nil || len(ids) != 0 || e.StartMatrix("B", "holdout", 0, "challenge", false) != ErrEvaluationDisabled {
 		t.Fatal("closed evaluator advertised a runnable corpus")
 	}
 	offline := NewEvaluator(t.TempDir(), e.defaults.Corpus, review.Config{}, false)
 	defer offline.Close()
-	if ids := offline.Corpora(); ids == nil || len(ids) != 0 {
+	if ids := offline.snapshot().corpora(); ids == nil || len(ids) != 0 {
 		t.Fatal("offline deployment advertised runnable corpora")
 	}
 }
@@ -179,7 +179,7 @@ func TestEvaluationMatrixIdentityAndRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	o = selectedOptions(t, e, called)
-	if got, err := bench.PlanID(o); err != nil || got != original.PlanID || o.RetryFailed {
+	if got, err := bench.Preview(o); err != nil || got.PlanID != original.PlanID || o.RetryFailed {
 		t.Fatal("legacy selection changed its plan identity")
 	}
 	list, _, err := e.history(t.Context(), "")
@@ -255,7 +255,7 @@ func TestEvaluationBundleReplaced(t *testing.T) {
 	if err := e.StartMatrix("A", "holdout", 2, "challenge", false); err != ErrEvaluationDisabled {
 		t.Fatal("a replacement directory ran under a prior selection")
 	}
-	if got := e.Corpora(); !slices.Equal(got, []string{"fixtures", "selfreview", "constraints", "continuity", "ledger"}) {
+	if got := e.snapshot().corpora(); !slices.Equal(got, []string{"fixtures", "selfreview", "constraints", "continuity", "ledger"}) {
 		t.Fatal("missing or changed packages affected unrelated choices")
 	}
 }

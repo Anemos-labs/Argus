@@ -549,7 +549,7 @@ func TestBuildChangesNeedOnlyTheCurrentRevisionPermit(t *testing.T) {
 	prior := f.next()
 	prior.result <- review.Outcome{
 		Status: "completed", Head: v.Head, Base: v.Base, BaseRef: v.BaseRef, Restricted: v.Restricted,
-		SupplyChain: policy.SupplyChain([]string{"package-lock.json", ".npmrc", ".github/workflows/test.yml"}),
+		SupplyChain: policy.SupplyChainWithGitlinks([]string{"package-lock.json", ".npmrc", ".github/workflows/test.yml"}, nil),
 	}
 	if old := f.idle().Runs[0]; old.ID != prior.job.ID || len(old.SupplyChain) != 3 {
 		t.Fatal("missing build change summary")

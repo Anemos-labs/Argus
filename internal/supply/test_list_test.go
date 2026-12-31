@@ -55,7 +55,7 @@ func TestRemovedNodeTests(t *testing.T) {
 			if got := removedNodeTests(before, after); !slices.Equal(got, tc.want) {
 				t.Fatalf("removed paths = %v, want %v", got, tc.want)
 			}
-			if !ScriptOnly(before, after) || removedNodeTests(after, before) != nil {
+			if !scriptsOnly(before, after) || removedNodeTests(after, before) != nil {
 				t.Fatal("additions cannot count as removals")
 			}
 		})
@@ -134,7 +134,7 @@ func TestRemovedNodeTestsRequiresEntireManifestAndSingleScriptEdit(t *testing.T)
 			return bytes.Replace(data, []byte(`"scripts":{`), []byte(`"scripts":{"`+hook+`":"unchanged",`), 1)
 		}
 		a, b := addHook(before), addHook(after)
-		if !ScriptOnly(a, b) || removedNodeTests(a, b) != nil {
+		if !scriptsOnly(a, b) || removedNodeTests(a, b) != nil {
 			t.Errorf("did not retain ordinary automation review with %s", hook)
 		}
 	}

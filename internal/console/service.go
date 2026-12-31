@@ -364,11 +364,11 @@ func (s *Service) enqueueDetail(p Project, j webhook.Job) enqueueResult {
 	if !s.commit(next) {
 		return enqueueFailed
 	}
-	accepted, superseded, duplicate := s.q.TryAddDetail(j)
-	if !accepted || duplicate {
+	admission := s.q.Submit(j)
+	if !admission.Accepted || admission.Duplicate {
 		s.db.MapChecks = priorChecks
 		s.db.Runs = s.db.Runs[1:]
-		if !accepted {
+		if !admission.Accepted {
 			// No worker received this head. Service.mu still excludes other
 			// admissions, so rewind the copy-on-write ledger together with
 			// the tentative run and let a later observation retry.
@@ -383,7 +383,7 @@ func (s *Service) enqueueDetail(p Project, j webhook.Job) enqueueResult {
 		s.persist()
 		return enqueueDuplicate
 	}
-	if superseded != "" {
+	if superseded := admission.SupersededID; superseded != "" {
 		s.endMaintenance(superseded, "busy")
 		s.db.finish(superseded, "canceled", "A newer request replaced this queued job.")
 		s.persist()

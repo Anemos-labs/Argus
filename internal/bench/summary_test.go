@@ -8,6 +8,12 @@ import (
 	"github.com/anemos-labs/argus/internal/harness"
 )
 
+// Use the same plan identity the preview actually exposes.
+func PlanID(o Options) (string, error) {
+	preview, err := Preview(o)
+	return preview.PlanID, err
+}
+
 func testOptions(t *testing.T) Options {
 	t.Helper()
 	o := Defaults()

@@ -279,8 +279,8 @@ func FuzzParse(f *testing.F) {
 	f.Add("issue_comment", "{}")
 	f.Add("push", "")
 	f.Fuzz(func(t *testing.T, event, body string) {
-		j, ok, _ := Parse(event, []byte(body), "argus")
-		if !ok {
+		j, action, _ := parse(event, []byte(body), "argus")
+		if action != review {
 			return
 		}
 		if j.Installation <= 0 || j.RepositoryID <= 0 || !ValidRepo(j.Repo) || j.Number <= 0 || j.ID != "" || j.Approval != nil ||

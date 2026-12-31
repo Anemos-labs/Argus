@@ -35,7 +35,7 @@ function parsePatterns(p) {
   return {counts,together,compared:p.compared,broad:p.broad,limited:p.limited===true};
 }
 
-export function sampleSize(p) {
+function sampleSize(p) {
   const skipped=p.broad?' Skipped '+fmt(p.broad)+' with more than 32 paths.':'';
   return 'Compared '+fmt(p.compared)+(p.compared===1?' recent commit.':' recent commits.')+skipped+
     (p.limited?' Showing a selection of the strongest matches.':'');

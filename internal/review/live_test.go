@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/anemos-labs/argus/internal/codemap"
-	"github.com/anemos-labs/argus/internal/github"
 	"github.com/anemos-labs/argus/internal/harness"
 )
 
@@ -56,16 +55,13 @@ func TestLiveSyntheticReview(t *testing.T) {
 	base := snapshot("base")
 	run("rm", "-q", "-r", "--", ".")
 	head := snapshot("head")
-	pr := new(github.PullRequest)
-	pr.Head.SHA, pr.Base.SHA = head, base
 	rep, err := codemap.Analyze(ctx, codemap.Request{Dir: src, CacheDir: filepath.Join(dir, "cache"), Installation: 1, Repo: "tests/wall", Base: base, Head: head})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rn := Runner{Cfg: Config{Sleipnir: cap.Binary, Team: 8, Depth: "standard", Budget: 4, Timeout: 10 * time.Minute, Image: "python:3.13-bookworm", ChatGPTFile: os.Getenv("REVIEWER_CHATGPT_FILE")}}
-	out := Outcome{Map: &rep}
-	r, err := rn.scan(ctx, src, dir, pr, base, &out)
-	t.Logf("responding workers %d, input tokens %d, output tokens %d", out.Workers, out.InputTokens, out.OutputTokens)
+	cfg := Config{Sleipnir: cap.Binary, Team: 8, Depth: "standard", Budget: 4, Timeout: 10 * time.Minute, Image: "python:3.13-bookworm", ChatGPTFile: os.Getenv("REVIEWER_CHATGPT_FILE"), RelatedPaths: rep.ImpactedPaths}
+	r, stats, err := Assess(ctx, cfg, src, dir, base, head, rep.Context(12288))
+	t.Logf("responding workers %d, input tokens %d, output tokens %d", stats.Workers, stats.InputTokens, stats.OutputTokens)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -48,7 +48,7 @@ func TestScriptOnlyClassificationRequiresExactManifestProof(t *testing.T) {
 		t.Fatal("false proof changed the categories")
 	}
 	other := []string{"other/package.json", "ui/Package.json", "ui/go.mod", "../bad"}
-	if !slices.Equal(SupplyChain(other), SupplyChainWithScripts(other, nil, proofs)) {
+	if !slices.Equal(SupplyChainWithGitlinks(other, nil), SupplyChainWithScripts(other, nil, proofs)) {
 		t.Fatal("non-matching paths changed classification")
 	}
 	if !slices.Equal(SupplyChainWithGitlinks(names, names), SupplyChainWithScripts(names, names, proofs)) || proofs[manifest] != ScriptAutomation {
@@ -72,7 +72,7 @@ func TestRemovedTestInputsDoNotClearOtherRequirements(t *testing.T) {
 	if rows := SupplyChainWithScripts([]string{ui}, []string{ui}, proofs); !slices.Equal(rows, SupplyChainWithGitlinks([]string{ui}, []string{ui})) {
 		t.Fatal("unexpected gitlink exemption")
 	}
-	if rows := SupplyChainWithScripts([]string{ui}, nil, map[string]ScriptEdit{ui: 99}); !slices.Equal(rows, SupplyChain([]string{ui})) {
+	if rows := SupplyChainWithScripts([]string{ui}, nil, map[string]ScriptEdit{ui: 99}); !slices.Equal(rows, SupplyChainWithGitlinks([]string{ui}, nil)) {
 		t.Fatal("unknown classification accepted")
 	}
 }

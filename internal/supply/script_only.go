@@ -10,13 +10,6 @@ import (
 	"unicode"
 )
 
-// ScriptOnly reports whether two complete versions of an existing package.json
-// differ only in top-level npm scripts.
-func ScriptOnly(before, after []byte) bool {
-	only, _ := InspectScripts(before, after)
-	return only
-}
-
 // InspectScripts compares both complete manifests. For a script-only
 // change it also identifies any strict removal of literal Node test inputs.
 // The caller must confirm each file deletion in the same Git comparison.

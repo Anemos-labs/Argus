@@ -46,17 +46,13 @@ var supplyRules = [supplyKinds]InputChange{
 	},
 }
 
-// SupplyChain groups dependency and build inputs by category. Include
+// SupplyChainWithGitlinks groups dependency and build inputs by category. Include
 // removed paths and both names of a move. Results are plain text.
 //
 // Work is linear in the path list and its bytes. State is bounded independently
 // of the number of paths. Do not sort or otherwise modify the caller's slice.
-func SupplyChain(paths []string) []InputChange {
-	return SupplyChainWithGitlinks(paths, nil)
-}
-
-// SupplyChainWithGitlinks adds verified Git mode information to the path
-// rules. gitlinks is the subset of paths with mode 160000 on either side.
+//
+// Pass paths with mode 160000 on either side of the change in gitlinks.
 // An empty entry indicates an undisplayable pointer in a partial diff.
 // Custom locations get the same label as conventional ones.
 func SupplyChainWithGitlinks(paths, gitlinks []string) []InputChange {

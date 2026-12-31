@@ -3,17 +3,11 @@
 package review
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -46,9 +40,7 @@ type Report struct {
 	// Seams are where two parts of the change, or the change and the code it talks to, meet: each checked from both sides.
 	Seams []Seam `json:"seams"`
 	Map   struct {
-		Scan   string `json:"scan"`
-		Commit string `json:"commit"`
-		Nodes  []Node `json:"nodes"`
+		Nodes []Node `json:"nodes"`
 	} `json:"-"`
 }
 
@@ -128,98 +120,13 @@ type Verdict = struct {
 	Note    string `json:"note"`
 }
 
-// Node is a shard or a point of map.json.
+// Node describes a group of edits or another location checked alongside it.
 type Node struct {
 	ID      string `json:"id"`
 	Label   string `json:"label"`
 	Kind    string `json:"kind"`
 	Lane    string `json:"lane"`
 	Summary string `json:"summary"`
-}
-
-// Load reads an exported report. Resolve every directory beneath the project
-// root through an os.Root, including .sleipnir for older exported reports.
-func Load(dir string) (*Report, error) {
-	dir = filepath.Clean(dir)
-	parent := filepath.Dir(dir)
-	for p := parent; p != filepath.Dir(p); p = filepath.Dir(p) {
-		if filepath.Base(p) == ".sleipnir" {
-			parent = filepath.Dir(p)
-			break
-		}
-	}
-	rel, err := filepath.Rel(parent, dir)
-	if err != nil || !filepath.IsLocal(rel) {
-		return nil, errors.New("invalid report directory")
-	}
-	root, err := os.OpenRoot(parent)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { root.Close() }()
-	for _, part := range strings.Split(rel, string(filepath.Separator)) {
-		info, err := root.Lstat(part)
-		if err != nil {
-			return nil, err
-		}
-		if !info.IsDir() {
-			return nil, errors.New("expected a real directory in the report path")
-		}
-		next, err := root.OpenRoot(part)
-		if err != nil {
-			return nil, err
-		}
-		root.Close()
-		root = next
-		if opened, err := root.Stat("."); err != nil || !os.SameFile(info, opened) {
-			return nil, errors.New("report directory changed while opening")
-		}
-	}
-	var r Report
-	if err := readReportFile(root, "findings.json", &r); err != nil {
-		return nil, err
-	}
-	if err := readReportFile(root, "map.json", &r.Map); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	if (r.Map.Scan != "" && r.Map.Scan != r.Scan) || (r.Map.Commit != "" && r.Map.Commit != r.Commit) {
-		return nil, errors.New("map and findings describe different reviews")
-	}
-	return &r, nil
-}
-
-const maxReportBytes = 16 << 20
-
-func readReportFile(root *os.Root, name string, out any) error {
-	info, err := root.Lstat(name)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxReportBytes {
-		return fmt.Errorf("%s must be a regular file of at most 16 MiB", name)
-	}
-	f, err := root.Open(name)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if opened, err := f.Stat(); err != nil || !os.SameFile(info, opened) {
-		return fmt.Errorf("%s changed while opening", name)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxReportBytes+1))
-	if err != nil {
-		return err
-	}
-	// Even a small JSON array of null or empty findings can expand to many
-	// times its size when decoded into a slice of structs.
-	if len(data) > maxReportBytes || bytes.Count(data, []byte(",")) > 250_000 {
-		return fmt.Errorf("%s exceeds the report size limit", name)
-	}
-	data = bytes.TrimSpace(data)
-	if len(data) == 0 || data[0] != '{' || json.Unmarshal(data, out) != nil {
-		return fmt.Errorf("%s is not a valid report object", name)
-	}
-	return nil
 }
 
 // Markers are recognized only in comments authored by the authenticated app.

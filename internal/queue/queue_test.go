@@ -15,6 +15,13 @@ func job(id string, installation int64, number int) webhook.Job {
 	return webhook.Job{ID: id, Installation: installation, Repo: "o/r", RepositoryID: 77, Number: number, Reason: "opened", Head: id}
 }
 
+func enqueue(t testing.TB, q *Queue, j webhook.Job) {
+	t.Helper()
+	if r := q.Submit(j); !r.Accepted || r.Duplicate {
+		t.Fatalf("expected a new job %q, got %+v", j.ID, r)
+	}
+}
+
 // Hold the first worker through cancellation so both pushes arrive before its
 // successor can start. Concurrent scheduling must not decide which job wins.
 func TestNewestWins(t *testing.T) {
@@ -36,11 +43,11 @@ func TestNewestWins(t *testing.T) {
 				close(release)
 			}
 		}()
-		q.Add(job("a", 1, 12))
+		enqueue(t, q, job("a", 1, 12))
 		synctest.Wait()
 		next := job("b", 1, 12)
 		next.Reason, next.Head = "synchronize", "a"
-		if ok, old, duplicate := q.TryAddDetail(next); !ok || !duplicate || old != "" {
+		if got := q.Submit(next); got != (Admission{Accepted: true, Duplicate: true}) {
 			t.Fatal("an identical head should be a no-op")
 		}
 		synctest.Wait()
@@ -48,14 +55,14 @@ func TestNewestWins(t *testing.T) {
 			t.Fatal("an identical head stopped or duplicated the running review")
 		}
 		next.Head = "b"
-		q.Add(next)
+		enqueue(t, q, next)
 		synctest.Wait()
 		next.ID, next.Head, next.Repo = "c", "c", "new/name"
-		if ok, old, duplicate := q.TryAddDetail(next); !ok || old != "b" || duplicate {
+		if got := q.Submit(next); got != (Admission{Accepted: true, SupersededID: "b"}) {
 			t.Fatal("a rename must preserve PR identity and replace the waiting review")
 		}
 		next.ID = "redelivered"
-		if ok, old, duplicate := q.TryAddDetail(next); !ok || old != "" || !duplicate {
+		if got := q.Submit(next); got != (Admission{Accepted: true, Duplicate: true}) {
 			t.Fatal("a duplicate replaced the waiting job")
 		}
 		synctest.Wait()
@@ -88,11 +95,11 @@ func TestCommandWaits(t *testing.T) {
 		})
 		defer q.Close()
 		j := job("original", 1, 4)
-		q.Add(j)
+		enqueue(t, q, j)
 		synctest.Wait()
 		j.ID, j.Reason = "rerun", "command"
-		q.Add(j)
-		q.Add(job("other", 1, 5))
+		enqueue(t, q, j)
+		enqueue(t, q, job("other", 1, 5))
 		synctest.Wait()
 		if len(done) != 1 || <-done != "other" {
 			t.Fatal("worker didn't bypass blocked rerun or ran same PR concurrently")
@@ -119,7 +126,7 @@ func TestIsolationAndFairAdmission(t *testing.T) {
 			}
 		}, Limits{Waiting: 5, PerInstallation: 3})
 		defer q.Close()
-		q.Add(job("a1", 1, 1))
+		enqueue(t, q, job("a1", 1, 1))
 		synctest.Wait()
 		for i := 2; i <= 4; i++ {
 			if !q.TryAdd(job(fmt.Sprint("a", i), 1, i)) {
@@ -135,7 +142,7 @@ func TestIsolationAndFairAdmission(t *testing.T) {
 		if q.TryAdd(job("c1", 3, 1)) || q.Len() != 5 {
 			t.Fatal("global queue limit not enforced")
 		}
-		if ok, old, dup := q.TryAddDetail(job("updated", 1, 3)); !ok || old != "a3" || dup {
+		if got := q.Submit(job("updated", 1, 3)); got != (Admission{Accepted: true, SupersededID: "a3"}) {
 			t.Fatal("replacement should not consume a new slot")
 		}
 		waiting, running := q.Snapshot()
@@ -163,18 +170,18 @@ func TestScopedCancellationAndShutdown(t *testing.T) {
 		})
 		defer q.Close()
 		a, b := job("a", 1, 1), job("b", 2, 1)
-		q.Add(a)
-		q.Add(b)
+		enqueue(t, q, a)
+		enqueue(t, q, b)
 		synctest.Wait()
 		if q.TryAdd(job("a", 2, 2)) || q.TryAdd(job("b", 1, 2)) {
 			t.Fatal("accepted another job's live ID")
 		}
-		if ok, _, dup := q.TryAddDetail(a); !ok || !dup {
+		if got := q.Submit(a); got != (Admission{Accepted: true, Duplicate: true}) {
 			t.Fatal("repeat of same job ID not deduplicated")
 		}
 		next := job("next", 1, 1)
 		next.Reason = "command"
-		q.Add(next)
+		enqueue(t, q, next)
 		if !q.CancelID("a") || q.CancelID("a") {
 			t.Fatal("cancel by ID must affect exactly one active job")
 		}
@@ -186,9 +193,11 @@ func TestScopedCancellationAndShutdown(t *testing.T) {
 		if len(active) != 2 || active[0].ID != "b" || active[1].ID != "next" {
 			t.Fatalf("cancellation affected successor or other installation: %v", active)
 		}
-		q.Add(job("later", 2, 1))
-		if !q.Cancel(2, "O/R", 1) || q.Cancel(3, "o/r", 1) || q.Len() != 0 {
-			t.Fatal("cancellation by name ignored installation, case, or waiting work")
+		enqueue(t, q, job("later", 2, 1))
+		wrong := b
+		wrong.Installation = 3
+		if q.CancelJob(wrong) || !q.CancelJob(b) || q.Len() != 0 {
+			t.Fatal("cancellation ignored installation or waiting work")
 		}
 		synctest.Wait()
 		if got := <-stopped; got != "b "+ErrCanceled.Error() {
@@ -202,15 +211,47 @@ func TestScopedCancellationAndShutdown(t *testing.T) {
 		if got := <-stopped; got != "next "+ErrCanceled.Error() {
 			t.Fatal(got)
 		}
-		q.Add(job("end", 4, 9))
+		enqueue(t, q, job("end", 4, 9))
 		synctest.Wait()
-		q.Add(job("discard", 4, 9))
+		enqueue(t, q, job("discard", 4, 9))
 		q.Close()
 		if got := <-stopped; got != "end "+ErrClosed.Error() {
 			t.Fatal(got)
 		}
 		if q.TryAdd(a) || q.Len() != 0 || len(stopped) != 0 {
 			t.Fatal("closed queue accepted, ran or retained work")
+		}
+	})
+}
+
+func TestCancellationWhenARepositoryNameIsReused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := New(1, func(ctx context.Context, _ webhook.Job) { <-ctx.Done() })
+		defer q.Close()
+		first := job("first", 1, 5)
+		other := job("reused", 1, 5)
+		other.RepositoryID++
+		byName := job("legacy", 1, 5)
+		byName.RepositoryID = 0
+		enqueue(t, q, first)
+		synctest.Wait()
+		enqueue(t, q, other)
+		enqueue(t, q, byName)
+		byName.Repo = "O/R"
+		if !q.CancelJob(byName) || q.CancelJob(byName) {
+			t.Fatal("the name should identify only the waiting request without an ID")
+		}
+		waiting, active := q.Snapshot()
+		if len(active) != 1 || active[0].ID != first.ID || len(waiting) != 1 || waiting[0].ID != other.ID {
+			t.Fatal("a name matched a different repository with the same PR number")
+		}
+		first.Repo = "new/name"
+		if !q.CancelJob(first) {
+			t.Fatal("original project lost its identity across a rename")
+		}
+		synctest.Wait()
+		if waiting, active = q.Snapshot(); len(waiting) != 0 || len(active) != 1 || active[0].ID != other.ID {
+			t.Fatal("reusing a name prevented another repository's review")
 		}
 	})
 }
@@ -233,13 +274,13 @@ func TestMapUpdatesAndPRsAreIndependent(t *testing.T) {
 		defer q.Close()
 		m := job("map", 1, 0)
 		m.Reason = "push"
-		q.Add(m)
+		enqueue(t, q, m)
 		synctest.Wait()
 		for _, id := range []string{"intermediate", "latest"} {
 			m.ID, m.Head = id, id
-			q.Add(m)
+			enqueue(t, q, m)
 		}
-		q.Add(job("pr", 1, 1))
+		enqueue(t, q, job("pr", 1, 1))
 		synctest.Wait()
 		if len(done) != 1 || <-done != "pr" || q.Len() != 1 {
 			t.Fatal("map updates interrupted work or blocked PRs")
@@ -306,7 +347,7 @@ func BenchmarkReplacement(b *testing.B) {
 				<-ctx.Done()
 			})
 			defer q.Close()
-			q.Add(job("active", 99, 1))
+			enqueue(b, q, job("active", 99, 1))
 			<-started
 			for i := range size {
 				if !q.TryAdd(job(fmt.Sprint(i), int64(i/64)+1, i+1)) {
@@ -317,8 +358,7 @@ func BenchmarkReplacement(b *testing.B) {
 			first.Reason, second.Reason = "synchronize", "synchronize"
 			b.ReportAllocs()
 			for b.Loop() {
-				ok, old, dup := q.TryAddDetail(first)
-				if !ok || old == "" || dup {
+				if got := q.Submit(first); !got.Accepted || got.SupersededID == "" || got.Duplicate {
 					b.Fatal("lost replacement")
 				}
 				first, second = second, first
@@ -335,10 +375,10 @@ func TestIDIndexReleased(t *testing.T) {
 			}
 		})
 		defer q.Close()
-		q.Add(job("busy", 1, 1))
+		enqueue(t, q, job("busy", 1, 1))
 		synctest.Wait()
-		q.Add(job("old", 1, 2))
-		q.Add(job("new", 1, 2))
+		enqueue(t, q, job("old", 1, 2))
+		enqueue(t, q, job("new", 1, 2))
 		if !q.TryAdd(job("old", 2, 1)) || !q.CancelID("old") || !q.TryAdd(job("old", 3, 1)) {
 			t.Fatal("replaced or canceled ID still reserved")
 		}

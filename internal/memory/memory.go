@@ -307,17 +307,14 @@ func ordered(project, org []Entry) []Entry {
 	return entries
 }
 
-// Validate must receive the full, independently fetched default-branch commit
+// ValidateFor must receive the full, independently fetched default-branch commit
 // for this scope. The caller must never pass a PR head or a user-selected ref.
 // Each call rechecks every live project note, including when reviews skipped
 // some intervening commits. An error always returns an empty result.
-func (s *Store) Validate(ctx context.Context, sc Scope, checkout, baseSHA string) (Result, error) {
-	return s.ValidateFor(ctx, sc, checkout, baseSHA, nil)
-}
-
-// ValidateFor performs the same checks as Validate. Put changed paths first,
-// followed by related paths, in focus. Exact matches only influence ranking
-// in this review. Raw focus values never enter prompts or stored evidence.
+//
+// In focus, put changed paths first, followed by related paths.
+// Exact matches only influence ranking in this review. Raw focus values
+// never enter prompts or stored evidence.
 func (s *Store) ValidateFor(ctx context.Context, sc Scope, checkout, baseSHA string, focus []string) (Result, error) {
 	if !shaPattern.MatchString(baseSHA) {
 		return Result{}, fmt.Errorf("%w: expected a full trusted Git commit ID", ErrInvalid)
