@@ -35,8 +35,8 @@ func TestGitHubReportBodySavedModes(t *testing.T) {
 		strings.Index(body, "Wrong result") > strings.Index(body, "Missing input") || out.Findings[0].Severity != "low" {
 		t.Fatal("incorrect disclosure or order", err)
 	}
-	for _, want := range []string{"Partial review", "13 of 16 changed paths verified", "Dependency and build changes · **1** category", "Project rules requiring attention · **2**", "| 1 | 0 | 0 | 1 | 0 |",
-		"/commit/" + out.Base, "/commit/" + out.Head, "[Wrong result](https://github.com/o/r/blob/" + out.Head + "/src/a%20file.go#L5)", "`src/a file.go:5` | 4 |", "0 withheld"} {
+	for _, want := range []string{"Partial review", "13 of 16 changed paths verified", "Dependency and build changes · **1** category", "Project rules requiring attention · **2**", "**2 confirmed findings** · 1 critical · 1 low",
+		"/commit/" + out.Base, "/commit/" + out.Head, "[Wrong result](https://github.com/o/r/blob/" + out.Head + "/src/a%20file.go#L5)", "`src/a file.go:5` · 4 confirmations", "### Findings"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -48,8 +48,8 @@ func TestGitHubReportBodySavedModes(t *testing.T) {
 	}
 	out.Status = "completed"
 	summary, shown, withheld, err := GitHubReportBody("o/r", 3, out, "summary")
-	if err != nil || shown != 0 || withheld != 2 || !strings.Contains(summary, "2 withheld") || !strings.Contains(summary, "Completed review") ||
-		!strings.Contains(summary, "| 1 | 0 | 0 | 1 | 0 |") {
+	if err != nil || shown != 0 || withheld != 2 || !strings.Contains(summary, "2 withheld") || !strings.Contains(summary, "## Argus · 2 confirmed findings") ||
+		!strings.Contains(summary, "1 critical · 1 low") {
 		t.Fatal("invalid summary")
 	}
 	for _, unsafe := range []string{"private", "Missing input", "Wrong result", "src/", "/blob/"} {
@@ -187,7 +187,7 @@ func TestGitHubReportBodyBoundsAndRevision(t *testing.T) {
 			out.Findings[i] = Summary{Path: strings.Repeat("文/", 76) + "a.go", Line: i + 1, Severity: "medium", Title: strings.Repeat("範", 78), Confirms: 256}
 		}
 		body, shown, withheld, err := GitHubReportBody("o/r", 3, out, "findings")
-		if err != nil || !utf8.ValidString(body) || len(body) > 60000 || shown < 30 || shown+withheld != n || strings.Count(body, "/blob/") != shown || !strings.Contains(body, fmt.Sprintf("%d withheld", withheld)) {
+		if err != nil || !utf8.ValidString(body) || len(body) > 60000 || shown < 30 || shown+withheld != n || strings.Count(body, "/blob/") != shown || strings.Contains(body, fmt.Sprintf("· %d withheld", withheld)) != (withheld > 0) {
 			t.Fatalf("incorrect report size %d shown %d withheld %d", len(body), shown, withheld)
 		}
 	}

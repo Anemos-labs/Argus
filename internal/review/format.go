@@ -28,15 +28,16 @@ type Report struct {
 	// Only assemble can attest to individual gaps. Never restore this
 	// evidence from a saved report, or expose it in a public report.
 	gaps           map[string]string
-	testLinkNotice string    // only aggregated map counts for the final walkthrough
-	Scan           string    `json:"scan"`
-	Commit         string    `json:"commit"`
-	Base           string    `json:"base"`
-	Depth          string    `json:"depth"`
-	Phase          string    `json:"phase"`
-	Counts         Counts    `json:"counts"`
-	Findings       []Finding `json:"findings"`
-	Changes        []Change  `json:"changes"`
+	testLinkNotice string      // only aggregated map counts for the final walkthrough
+	brief          reviewBrief // transient details for the ordinary PR comment
+	Scan           string      `json:"scan"`
+	Commit         string      `json:"commit"`
+	Base           string      `json:"base"`
+	Depth          string      `json:"depth"`
+	Phase          string      `json:"phase"`
+	Counts         Counts      `json:"counts"`
+	Findings       []Finding   `json:"findings"`
+	Changes        []Change    `json:"changes"`
 	// Seams are where two parts of the change, or the change and the code it talks to, meet: each checked from both sides.
 	Seams []Seam `json:"seams"`
 	Map   struct {
@@ -122,11 +123,9 @@ type Verdict = struct {
 
 // Node describes a group of edits or another location checked alongside it.
 type Node struct {
-	ID      string `json:"id"`
-	Label   string `json:"label"`
-	Kind    string `json:"kind"`
-	Lane    string `json:"lane"`
-	Summary string `json:"summary"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Kind  string `json:"kind"`
 }
 
 // Markers are recognized only in comments authored by the authenticated app.
@@ -420,61 +419,128 @@ const maxWalkthroughFindings = 5
 
 // Walkthrough reports actual coverage and distinguishes partial, disputed and
 // unsupported results from a completed review with no confirmed findings.
+
 func Walkthrough(repo string, number int, r *Report, state string) string {
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format, a...) }
-	w("%s\n## Argus · Pull request review\n\n", WalkthroughMarker)
-	if state != "" {
-		w("> %s\n\n", markdown(state, 420))
-	}
+	w("%s\n", WalkthroughMarker)
 	if r == nil {
+		w("## Argus · Pull request review\n")
+		if state != "" {
+			w("\n> %s\n", markdown(state, 420))
+		}
 		return b.String()
 	}
 	c := r.Counts
 	items, withheld := r.actionable()
 	shown := items[:min(maxWalkthroughFindings, len(items))]
-	var locations []PlanItem
-	un := r.Unproven()
-	if r.Phase == "partial" {
-		w("**Partial review** · Findings cover only the work Argus could verify.\n\n")
-	} else if r.Phase != "done" {
-		w("**Incomplete review** · stopped during %s with %d open %s.\n\n", markdown(r.Phase, 64), c.Open, plural(c.Open, "lead", "leads"))
+	un := max(len(r.Unproven()), c.Unproven)
+	clear := withheld == 0 && state == "" && un == 0 && c.Open == 0 && c.Deferred == 0 && c.Disputed == 0
+	switch {
+	case r.Phase == "partial":
+		w("## Argus · **Partial review**\n\n")
+	case r.Phase != "done":
+		w("## Argus · Incomplete review\n\n")
+	case len(items) > 0:
+		w("## Argus · %d confirmed %s\n\n", len(items), plural(len(items), "finding", "findings"))
+	case clear:
+		w("## Argus · No confirmed findings\n\n")
+	default:
+		w("## Argus · Review results\n\n")
 	}
-	if len(items) > 0 {
-		w("**%d actionable %s**", len(items), plural(len(items), "finding", "findings"))
-		if len(items) > maxPublished {
-			w(" · up to %d new findings per review, highest severity first", maxPublished)
+	if github.ValidRepo(repo) && commitRE.MatchString(r.Commit) && number > 0 {
+		w("[`%s`](https://github.com/%s/commit/%s)", short(r.Commit), repo, r.Commit)
+		if commitRE.MatchString(r.Base) {
+			w(" · [Reviewed changes](https://github.com/%s/compare/%s...%s)", repo, r.Base, r.Commit)
+		}
+		if prev := r.brief.since; prev != nil && r.brief.head == r.Commit && objectID.MatchString(prev.From) && prev.From != r.Commit &&
+			len(prev.From) == len(r.Commit) && prev.Changed >= 0 && prev.Changed <= prev.Files && prev.Dropped >= 0 {
+			w(" · [Since the last review](https://github.com/%s/compare/%s..%s)", repo, prev.From, r.Commit)
+			w(" (%d of %d PR files changed", prev.Changed, prev.Files)
+			if prev.Dropped > 0 {
+				w(", %d left the diff", prev.Dropped)
+			}
+			w(")")
 		}
 		w("\n\n")
-		// Include still-present findings even if they already have an inline
-		// thread from an earlier push. Link to this commit's evidence.
-		for _, f := range shown {
+	}
+	if state != "" || r.Phase != "done" || withheld > 0 {
+		w("> [!WARNING]\n")
+		if r.Phase == "partial" {
+			w("> Findings cover only the changes Argus could verify.\n")
+		} else if r.Phase != "done" {
+			w("> Stopped during %s with %d open %s.\n", markdown(r.Phase, 64), c.Open, plural(c.Open, "lead", "leads"))
+		}
+		if state != "" {
+			w("> %s\n", markdown(state, 820))
+		}
+		if withheld > 0 {
+			w("> **Evidence missing** for %d %s. Argus withheld these from publication.\n", withheld, plural(withheld, "finding", "findings"))
+		}
+		w("\n")
+	}
+	var locations []PlanItem
+	if len(items) > 0 {
+		if r.Phase != "done" {
+			w("**%d confirmed %s**\n\n", len(items), plural(len(items), "finding", "findings"))
+		}
+		for i, f := range shown {
 			at := f.at()
 			label, linked := renderedLocation(repo, r.Commit, at)
 			if linked {
 				locations = append(locations, locationItem(at.File, at.Line, f.Severity))
 			}
-			w("- %s · **%s** · %s\n", severity(f.Severity), markdown(f.Title, 160), label)
+			w("%d. %s · **%s**  \n   %s", i+1, severity(f.Severity), markdown(f.Title, 180), label)
+			if fix := strings.TrimSpace(f.Fix); fix != "" && fix != strings.TrimSpace(f.Title) {
+				// Never truncate a proposed correction into a misleading instruction.
+				if safe := markdown(fix, 260); safe != "Sensitive text omitted" && !strings.HasSuffix(safe, "…") {
+					w("  \n   **Suggested fix** %s", safe)
+				}
+			}
+			w("\n")
 		}
 		w("\n")
-		omitted(&b, len(items)-maxWalkthroughFindings)
+		if n := len(items) - len(shown); n > 0 {
+			w("%d more confirmed %s. See the full report in Argus.\n\n", n, plural(n, "finding", "findings"))
+		}
+		if len(items) > maxPublished {
+			w("Argus posts up to %d new findings per review, highest severity first.\n\n", maxPublished)
+		}
 	} else if r.Phase == "partial" && withheld == 0 {
 		w("No confirmed findings in the verified changes.\n\n")
-	} else if r.Phase == "done" && state == "" && withheld == 0 && len(un)+c.Unproven+c.Open+c.Deferred+c.Disputed == 0 {
-		w("No confirmed findings in the reviewed change.\n\n")
-	}
-	if withheld > 0 {
-		w("**Evidence missing** for %d %s. Argus withheld these from publication.\n\n", withheld, plural(withheld, "finding", "findings"))
+		// When just one file passed, a permalink makes the boundary clear
+		// without publishing the names of omitted or partly reviewed paths.
+		if c.Files == 1 && len(r.Changes) == 1 {
+			edit := r.Changes[0]
+			if len(edit.Lines) > 0 && r.gaps[edit.File] == "" && reportFieldOK(edit.File) {
+				if label, linked := renderedLocation(repo, r.Commit, Cite{File: edit.File, Line: edit.Lines[0][0]}); linked {
+					w("**Verified change** · %s\n\n", label)
+				}
+			}
+		}
+	} else if r.Phase == "done" && withheld == 0 && un > 0 && c.Open == 0 && c.Disputed == 0 && c.Deferred == 0 {
+		w("No confirmed findings. %d %s lacked independent agreement.\n\n", un, plural(un, "concern", "concerns"))
 	}
 	if r.testLinkNotice != "" {
-		w("%s\n\n", r.testLinkNotice)
+		w("**Check test coverage.** %s\n\n", r.testLinkNotice)
 	}
 	if c.Deferred > 0 || c.Disputed > 0 {
-		w("%d leads deferred and %d disputed. These need manual review.\n\n", c.Deferred, c.Disputed)
+		w("%d leads deferred and %d disputed. Check these in Argus.\n\n", c.Deferred, c.Disputed)
 	}
-	w("`%s` → `%s` · %s depth", short(r.Base), short(r.Commit), markdown(r.Depth, 40))
-	if r.Phase != "partial" {
-		w(" · %d %s", c.Files, plural(c.Files, "file", "files"))
+	if complete(r) {
+		b.WriteString(r.brief.impact(repo, r.Commit))
+	}
+	label := "Review details"
+	if r.Phase == "done" && c.Files > 0 {
+		label = fmt.Sprintf("How Argus checked %d %s", c.Files, plural(c.Files, "file", "files"))
+	}
+	w("<details>\n<summary>%s</summary>\n\n", label)
+	if r.brief.head == r.Commit {
+		b.WriteString(extraSources(r.brief.outside))
+	}
+	w("`%s` → `%s`", short(r.Base), short(r.Commit))
+	if r.Depth != "" {
+		w(" · %s review", markdown(r.Depth, 40))
 	}
 	if c.Funcs > 0 {
 		w(" · %d %s", c.Funcs, plural(c.Funcs, "function", "functions"))
@@ -483,69 +549,32 @@ func Walkthrough(repo string, number int, r *Report, state string) string {
 		w(" · %d %s", c.Lines, plural(c.Lines, "line", "lines"))
 	}
 	if r.Phase == "partial" && c.Hunted > 0 {
-		// The combined report only contains retained sections. Presenting
-		// that subset as the denominator would imply full coverage.
 		w(" · %d verified %s", c.Hunted, plural(c.Hunted, "section", "sections"))
 	} else if c.Shards > 0 && r.Phase != "partial" {
 		w(" · %d/%d %s reviewed", c.Hunted, c.Shards, plural(c.Shards, "section", "sections"))
 	}
 	w("\n\n")
-
-	const limit = 12
-	n := 0
-	for _, part := range r.Map.Nodes {
-		if part.Kind != "shard" || strings.TrimSpace(part.Summary) == "" {
-			continue
-		}
-		if n == 0 {
-			w("| Scope | Review coverage |\n|---|---|\n")
-		}
-		n++
-		if n <= limit {
-			label := markdown(part.Label, 160)
-			for _, change := range r.Changes {
-				if change.File == part.Label && len(change.Lines) > 0 {
-					at := Cite{File: change.File, Line: change.Lines[0][0]}
-					if validCite(at) {
-						label = location(repo, r.Commit, at)
-					}
-					break
-				}
-			}
-			w("| %s | %s |\n", label, markdown(part.Summary, 400))
-		}
-	}
-	if n > 0 {
-		w("\n")
-		omitted(&b, n-limit)
-	}
-	if n := max(len(un), c.Unproven); n > 0 {
-		w("Withheld %d %s without enough independent corroboration.\n\n", n, plural(n, "suggestion", "suggestions"))
-	}
-	if seams := r.checkedSeams(); len(seams) > 0 {
-		w("<details>\n<summary>%d %s where the change meets other code, checked from both sides</summary>\n\n| Where | Contract |\n|---|---|\n", len(seams), plural(len(seams), "seam", "seams"))
-		for _, sm := range seams[:min(limit, len(seams))] {
-			w("| %s ↔ %s | %s |\n", markdown(r.sideLabel(sm.A), 120), markdown(r.sideLabel(sm.B), 120), markdown(sm.Checked, 400))
-		}
-		omitted(&b, len(seams)-limit)
-		w("\n</details>\n\n")
+	if un > 0 && (len(items) > 0 || r.Phase != "done" || withheld > 0) {
+		w("Withheld %d %s without enough independent corroboration.\n\n", un, plural(un, "suggestion", "suggestions"))
 	}
 	if c.Rejected > 0 {
 		w("%d %s rejected during independent review.\n\n", c.Rejected, plural(c.Rejected, "lead was", "leads were"))
 	}
-	if botRE.MatchString(r.Scan) && !sensitive.MatchString(r.Scan) {
-		w("<sub>Run `%s`</sub>\n", r.Scan)
+	if seams := r.checkedSeams(); len(seams) > 0 {
+		w("**Verified interactions**\n\n")
+		for _, sm := range seams[:min(5, len(seams))] {
+			w("- %s ↔ %s · %s\n", markdown(r.sideLabel(sm.A), 120), markdown(r.sideLabel(sm.B), 120), markdown(sm.Checked, 400))
+		}
+		w("\n")
 	}
+	if botRE.MatchString(r.Scan) && !sensitive.MatchString(r.Scan) {
+		w("<sub>Run `%s`</sub>\n\n", r.Scan)
+	}
+	w("</details>\n")
 	if complete(r) && withheld == 0 && len(shown) > 0 && len(locations) == len(shown) {
 		b.WriteString(planSection(repo, number, r.Commit, locations, githubReportLimit-b.Len()))
 	}
 	return b.String()
-}
-
-func omitted(b *strings.Builder, n int) {
-	if n > 0 {
-		fmt.Fprintf(b, "\n%d more entries omitted.\n\n", n)
-	}
 }
 
 func ReviewBody(repo string, r *Report, posted int) string {

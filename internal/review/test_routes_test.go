@@ -79,6 +79,24 @@ func TestLiveReviewFollowsTestThroughRenamedCallers(t *testing.T) {
 		if len(packet) > maxEvidenceSource || out.Sources.Files == nil || out.Sources.Files.Edited != 1 || out.Sources.Files.Tests != 1 || out.Sources.Files.Source < 2 {
 			t.Fatal("incorrect context counts", out.Sources.Files)
 		}
+		ordinary := out
+		ordinary.Restricted = false
+		ordinary.Coverage = &ReviewCoverage{Paths: 1, Verified: 1}
+		report := &Report{Phase: "done", Commit: head, Base: base, Counts: Counts{Files: 1, Shards: 1, Mapped: 1, Hunted: 1},
+			Changes: []Change{{File: "price.ts", Lines: [][2]int{{1, 1}}}}}
+		cfg.live.prepareBrief(report, &ordinary)
+		body := Walkthrough("org/shop", 1, report, "")
+		if !strings.Contains(body, "Test outside this PR → 2 other files → [`price.ts:1`]") ||
+			strings.Contains(body, "payment.test.ts") || strings.Contains(body, "cart.ts") || strings.Contains(body, "submit.ts") || strings.Contains(body, "```mermaid") {
+			t.Error("expected a private test hint without supporting filenames", body)
+		}
+		// A file appearing only in the graph cannot supply a published hint.
+		report.brief = reviewBrief{}
+		delete(cfg.live.files.paths, "shop/cart.ts")
+		cfg.live.prepareBrief(report, &ordinary)
+		if len(report.brief.routes) > 0 {
+			t.Error("unseen dependency used in suggested test")
+		}
 		data, err := json.Marshal(out)
 		if err != nil || strings.Contains(string(data), "payment.test.ts") || strings.Contains(string(data), "submitOrder") {
 			t.Fatal("transient routes or source retained")

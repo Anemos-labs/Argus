@@ -22,7 +22,7 @@ func TestGitHubThreadPlanPreview(t *testing.T) {
 	if err != nil || plan.Shown != 3 || len(plan.Threads) != 3 || plan.Withheld != 2 {
 		t.Fatal("incorrect thread count", err)
 	}
-	for _, want := range []string{githubReportMarker + "\n", "Partial review", "13 of 16 changed paths verified", "3 shown · 2 withheld", "https://github.com/o/r/pull/3/files", "Reply", "Resolve conversation", "outdated", "<details>", "</details>", "Reviewed files with findings · 2", "[`src/a file.go`](https://github.com/o/r/blob/" + out.Head + "/src/a%20file.go#L5) | 🔴 Critical | 2 |"} {
+	for _, want := range []string{githubReportMarker + "\n", "Partial review", "13 of 16 changed paths verified", "3 shown · 2 withheld", "https://github.com/o/r/pull/3/files", "Reply", "Resolve conversation", "outdated", "<details>", "</details>", "2 files with findings", "🔴 Critical · **Wrong result**", "[`src/a file.go:5`](https://github.com/o/r/blob/" + out.Head + "/src/a%20file.go#L5) · Discuss L5"} {
 		if !strings.Contains(plan.Body, want) {
 			t.Errorf("missing %q in summary", want)
 		}
@@ -106,7 +106,7 @@ func TestGitHubThreadPlanLimits(t *testing.T) {
 	}
 	out.Findings = []Summary{{Title: "token = private", Path: "x.go", Line: 1, Severity: "high", Confirms: 2}}
 	p, err = GitHubThreadPlan("o/r", 3, out)
-	if err != nil || len(p.Threads) != 0 || p.Withheld != 1 || p.ReviewBody != "" || strings.Contains(p.Body, "x.go") || strings.Contains(p.Body, "<details>") {
+	if err != nil || len(p.Threads) != 0 || p.Withheld != 1 || p.ReviewBody != "" || strings.Contains(p.Body, "x.go") || strings.Contains(p.Body, "### Discussions") || strings.Contains(p.Body, out.Findings[0].Title) {
 		t.Fatal("empty thread plan exposed a file")
 	}
 	out.Head = "abcdef"

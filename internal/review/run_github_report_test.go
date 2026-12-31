@@ -174,7 +174,9 @@ func TestRestrictedReportDelivery(t *testing.T) {
 				case "POST " + comments:
 					summaries++
 					var payload struct{ Body string }
-					if planErr != nil || json.NewDecoder(r.Body).Decode(&payload) != nil || !strings.Contains(payload.Body, "Files changed") || strings.Contains(payload.Body, "Sensitive text omitted") || strings.Contains(payload.Body, "#discussion_r73") == tc.threadFailure {
+					if planErr != nil || json.NewDecoder(r.Body).Decode(&payload) != nil ||
+						!strings.Contains(payload.Body, "[Reviewed changes](https://github.com/"+f.job.Repo+"/compare/"+f.out.Base+"..."+f.out.Head+")") ||
+						strings.Contains(payload.Body, "Sensitive text omitted") || strings.Contains(payload.Body, "#discussion_r73") == tc.threadFailure {
 						t.Fatal("unexpected summary payload")
 					}
 					if tc.name == "summary denied" {

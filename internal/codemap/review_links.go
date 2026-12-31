@@ -17,6 +17,11 @@ type ReviewLinks struct {
 	lost     *LostTestLinks
 }
 
+// IsTest identifies a test in the same HEAD graph used for Links.
+func (r ReviewLinks) IsTest(head, name string) bool {
+	return head != "" && r.head == head && r.tests[name]
+}
+
 // LostTests describes the change from the PR fork, never a newer target
 // branch. Keep the comparison independent of the sampled impact graph.
 func (r ReviewLinks) LostTests(base, head string) *LostTestLinks {

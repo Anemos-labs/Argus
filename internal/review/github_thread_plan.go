@@ -34,14 +34,12 @@ func githubDiscussionKey(repo string, number int, f Summary) string {
 }
 
 const (
-	threadCounts = "**Finding details** · %d shown · %d withheld.\n\n"
-	threadIndex  = "Open [**Files changed**](https://github.com/%s/pull/%d/files) to see eligible findings inline. Argus reuses existing threads, which GitHub may mark as outdated after a push.\n\n" +
-		"Choose **Reply** on each finding. " + discussionInstructions + " Use **Resolve conversation** on the thread.\n\n" +
-		"<details>\n<summary>Reviewed files with findings · %d</summary>\n\n" +
-		"| File at reviewed head | Highest severity | Findings | Discussion |\n|---|---|---:|---|\n"
-	threadRow         = "| [`%s`](%s) | %s | %d | %s |\n"
-	threadSeparator   = " · "
-	threadFooter      = "\n</details>\n"
+	threadCounts      = "\n**Finding details** · %d shown · %d withheld.\n\n"
+	threadIndex       = "### Discussions\n\n[Open the diff](https://github.com/%s/pull/%d/files) · %d %s with findings\n\n"
+	threadRow         = "- %s%s  \n  [`%s:%d`](%s) · %s\n"
+	threadMore        = "\n<details>\n<summary>More discussions</summary>\n\n"
+	threadEnd         = "\n</details>\n"
+	threadFooter      = "\n<details>\n<summary>How to close a finding</summary>\n\nChoose **Reply** on the finding. " + discussionInstructions + " Use **Resolve conversation**. GitHub may mark a reused thread as outdated after a push.\n\n</details>\n"
 	threadLink        = "[Discuss L%d](%s)"
 	threadUnconfirmed = "Delivery unconfirmed"
 	threadIncomplete  = "\n> **Inline review incomplete.** GitHub confirmed %d of %d discussions. Check the review before retrying.\n"
@@ -51,25 +49,20 @@ const (
 // Budget the index before approving any inline writes. A confirmed link can
 // be longer than its placeholder, and partial delivery adds a warning.
 func GitHubThreadPlan(repo string, number int, out Outcome) (plan ThreadPlan, err error) {
-	var b strings.Builder
-	if err := githubReportHeader(&b, repo, number, out); err != nil {
+	var b, footer strings.Builder
+	if err := githubReportLayout(&b, &footer, repo, number, out); err != nil {
 		return ThreadPlan{}, err
 	}
 	plan.Threads = []ThreadDraft{}
 	// The total finding count bounds every displayed count, including the
 	// number of issues in a file and the number of confirmed discussions.
 	n := len(out.Findings)
-	remaining := githubReportLimit - b.Len() - len(fmt.Sprintf(threadCounts, n, n)) -
-		len(fmt.Sprintf(threadIndex, repo, number, n)) - len(threadFooter) - len(fmt.Sprintf(threadIncomplete, n, n))
+	remaining := githubReportLimit - b.Len() - footer.Len() - len(fmt.Sprintf(threadCounts, n, n)) -
+		len(fmt.Sprintf(threadIndex, repo, number, n, "files")) - len(threadMore) - len(threadEnd) - len(threadFooter) - len(fmt.Sprintf(threadIncomplete, n, n))
 	longestURL := fmt.Sprintf("https://github.com/%s/pull/%d#discussion_r%d", repo, number, int64(math.MaxInt64))
-	type fileGroup struct {
-		path, link, severity string
-		links                []string
-	}
-	var files []*fileGroup
-	byPath := make(map[string]*fileGroup)
+	files := map[string]bool{}
 	seen := make(map[string]bool)
-	for _, row := range githubReportRows(repo, out, b.Len()) {
+	for _, row := range githubReportRows(repo, out, b.Len()+footer.Len()) {
 		f := out.Findings[row.index]
 		key := githubDiscussionKey(repo, number, f)
 		if seen[key] {
@@ -78,35 +71,45 @@ func GitHubThreadPlan(repo string, number int, out Outcome) (plan ThreadPlan, er
 		seen[key] = true
 		link := Link(repo, out.Head, Cite{File: f.Path, Line: f.Line})
 		placeholder := discussionPlaceholder(row.index, f.Line)
-		size := max(len(placeholder), len(threadUnconfirmed), len(fmt.Sprintf(threadLink, f.Line, longestURL)))
-		file := byPath[f.Path]
-		if file == nil {
-			size += len(fmt.Sprintf(threadRow, f.Path, link, severity(f.Severity), n, ""))
-		} else {
-			size += len(threadSeparator)
-		}
+		size := len(fmt.Sprintf(threadRow, severity(f.Severity), "", f.Path, f.Line, link, "")) +
+			max(len(placeholder), len(threadUnconfirmed), len(fmt.Sprintf(threadLink, f.Line, longestURL)))
 		if size > remaining {
 			continue
 		}
 		remaining -= size
 		body := fmt.Sprintf("<!-- argus:discussion:v1:%s -->\n**%s · %s**\n\n[`%s:%d`](%s) · %d independent confirmations", key, severity(f.Severity), markdown(f.Title, 480), f.Path, f.Line, link, f.Confirms)
 		plan.Threads = append(plan.Threads, ThreadDraft{Index: row.index, Path: f.Path, Line: f.Line, Body: body + "\n\n" + discussionInstructions, Key: key})
-		if file == nil {
-			file = &fileGroup{path: f.Path, link: link, severity: severity(f.Severity)}
-			byPath[f.Path] = file
-			files = append(files, file)
-		}
-		file.links = append(file.links, placeholder)
+		files[f.Path] = true
 	}
 	plan.Shown = len(plan.Threads)
 	plan.Withheld = len(out.Findings) - plan.Shown
-	fmt.Fprintf(&b, threadCounts, plan.Shown, plan.Withheld)
+	if plan.Withheld > 0 {
+		fmt.Fprintf(&b, threadCounts, plan.Shown, plan.Withheld)
+	}
 	if len(files) > 0 {
-		fmt.Fprintf(&b, threadIndex, repo, number, len(files))
-		for _, file := range files {
-			fmt.Fprintf(&b, threadRow, file.path, file.link, file.severity, len(file.links), strings.Join(file.links, threadSeparator))
+		fmt.Fprintf(&b, threadIndex, repo, number, len(files), plural(len(files), "file", "files"))
+		// Budget full discussion URLs before allowing optional title text.
+		// A long title must never displace another eligible discussion.
+		for i, d := range plan.Threads {
+			if i == maxWalkthroughFindings {
+				b.WriteString(threadMore)
+			}
+			f := out.Findings[d.Index]
+			link := Link(repo, out.Head, Cite{File: f.Path, Line: f.Line})
+			label := " · **" + markdown(f.Title, 480) + "**"
+			if len(label) > remaining {
+				label = ""
+			}
+			remaining -= len(label)
+			fmt.Fprintf(&b, threadRow, severity(f.Severity), label, f.Path, f.Line, link, discussionPlaceholder(d.Index, d.Line))
+		}
+		if len(plan.Threads) > maxWalkthroughFindings {
+			b.WriteString(threadEnd)
 		}
 		b.WriteString(threadFooter)
+	}
+	b.WriteString(footer.String())
+	if len(files) > 0 {
 		status := "Completed review"
 		if out.Status == "partial" {
 			status = "Partial review"
