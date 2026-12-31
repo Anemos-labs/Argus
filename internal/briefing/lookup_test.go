@@ -135,12 +135,12 @@ func TestLookupFollowsVisibleDefinition(t *testing.T) {
 
 func TestLookupDeclarationPositions(t *testing.T) {
 	for _, line := range []string{"func (s Shop) PlaceOrder()", "func (s *Store) \tPlaceOrder(order Order)", "export const PlaceOrder = async () => {}", "  class PlaceOrder {}", "pub fn PlaceOrder()", "let PlaceOrder = 8", "func PlaceOrder()"} {
-		if _, declared := lookupScore([]byte(line), strings.Index(line, "PlaceOrder"), 3); !declared {
+		if _, declared := lookupScore(".go", []byte(line), strings.Index(line, "PlaceOrder"), 3); !declared {
 			t.Errorf("lost definition in %q", line)
 		}
 	}
 	for _, line := range []string{"PlaceOrder", "  PlaceOrder", "send(x, PlaceOrder)", "let a = PlaceOrder()", "x := PlaceOrder()", "call( PlaceOrder )"} {
-		if _, declared := lookupScore([]byte(line), strings.Index(line, "PlaceOrder"), 1); declared {
+		if _, declared := lookupScore(".go", []byte(line), strings.Index(line, "PlaceOrder"), 1); declared {
 			t.Errorf("mistook a use in %q for a definition", line)
 		}
 	}

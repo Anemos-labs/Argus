@@ -122,6 +122,27 @@ changed function. Reviewers still have to check the actual use.
 - Names near edits and removed lines guide the search. When several parts of a file change, Argus first looks near a cluster of edits, then revisits more places after giving other files a turn. Related files, tests and documentation share the remaining space with surrounding code. Matches are ordered by local evidence, frequency and dependency hints. If a widely used function such as `calculatePrice` has more callers than the dependency map can show, Argus can still find likely calls in the same language. A matching name does not establish a link. Source is untrusted. Excerpts cannot authorize findings outside the assigned changes.
 - The catalog saves counts. The search requests, selected paths and excerpts stay out of these counts, the GitHub report and project memory.
 
+### Finding a caller when the diff has no name
+
+A pricing change might only touch a number in a method. Argus looks
+back up to 4 KiB for a likely declaration. It also checks for several
+new methods in the same edit. When a file has more than 24 changed
+sections, it spreads those starting points across the file, including
+the first and last. This affects how Argus ranks supporting code.
+Reviewers still receive the assigned edits.
+
+When a reviewer asks for a definition, Argus looks for method headers
+including Java and C# return types, JavaScript methods, TypeScript
+class fields, Kotlin extensions and Rust functions. A request for
+uses favors calls such as `rates.price<Order>(item)` or `price?.(item)`.
+An unchanged test can come into view through an intermediate caller
+even if the test never names the edited method.
+
+These are text hints. A same-named method on another type can be
+unrelated. Long or unusual signatures, comments, quoted examples and
+nested functions can mislead the search. See [how we checked
+navigation](review-navigation.md).
+
 ### Files often edited together
 
 When the PR starts at the tip of its target branch, Argus can use

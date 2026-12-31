@@ -13,6 +13,10 @@ a known issue without confirming it. Those concerns stay local. The
 tables count each reference at most once per review even when several
 comments describe it. An unmatched report needs independent assessment.
 
+For a separate check of how well Argus [finds functions and recognizes
+calls](review-navigation.md), we used a parser on the public snapshots.
+Those counts give no credit toward bug detection.
+
 ## Does seeing other files help?
 
 On 2026-12-31 we tested [16 more PRs](reviewbench.md#does-reading-other-files-help)

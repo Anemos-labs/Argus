@@ -106,7 +106,8 @@ func withdrawn(o observation) bool {
 		"no regression", "no regression confirmed", "no regression demonstrated",
 		"the claim is incorrect", "this claim is incorrect", "this proposal is incorrect", "this finding is incorrect",
 		"retracted as not a bug", "i retract this finding", "i withdraw this finding", "i retract the original claim",
-		"withdrawing this finding", "retracting this finding", "i retract this proposal":
+		"withdrawing this finding", "retracting this finding", "i retract this proposal",
+		"rejecting this proposal", "i reject this proposal", "rejecting this finding", "i reject this finding":
 		return true
 	}
 	// A reason can follow a final dismissal. Keep a mixed verdict such

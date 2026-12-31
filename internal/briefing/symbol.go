@@ -24,7 +24,6 @@ const maxSymbols = 24
 const declarationPattern = `^[ \t]*(?:(?:(?:export|default|async|pub|public|private|protected|static|abstract|final|const|let|var)[ \t]+)*(?:func(?:[ \t]+\([^)\n]*\))?|function|fn|def|class|type|struct|interface|enum|trait|module)[ \t]+([[:alpha:]_$][[:alnum:]_$]*)|(?:export[ \t]+)?(?:const|let|var)[ \t]+([[:alpha:]_$][[:alnum:]_$]*)[ \t]*=)`
 
 var (
-	declaration      = regexp.MustCompile("(?m)" + declarationPattern)
 	lineDeclaration  = regexp.MustCompile(declarationPattern)
 	assignedFunction = regexp.MustCompile(`^[ \t]*(?:async[ \t]+)?(?:(?:function|func)\b|(?:\([^\n)]*\)|[[:alpha:]_$][[:alnum:]_$]*)[ \t]*=>)`)
 )
@@ -73,16 +72,53 @@ type symbol struct {
 
 var words = regexp.MustCompile(`[A-Z]?[a-z]{3,}`)
 
-func declarationNear(data []byte, offset int) string {
+// Prefer the surrounding function to a local variable assigned nearer
+// the edit. Don't infer a declaration across a masked line or start a
+// match halfway through a long line. This guides search only.
+func declarationNear(lang string, data []byte, offset int) string {
 	if offset < 0 || offset >= len(data) {
 		return ""
 	}
-	near := data[max(offset-4096, 0):min(lineEnd(data, offset), offset+1024)]
-	if m := declaration.FindAllSubmatch(near, -1); len(m) > 0 {
-		last := m[len(m)-1]
-		return string(last[1]) + string(last[2])
+	left := max(0, offset-4096)
+	end := offset
+	var fallback string
+	indentLimit := 1025
+	for {
+		begin := left + bytes.LastIndexByte(data[left:end], '\n') + 1
+		if begin == left && left != 0 {
+			break
+		}
+		source := data[begin:]
+		line, _, _ := bytes.Cut(source[:min(len(source), 1024)], []byte{'\n'})
+		if bytes.IndexByte(line, 0) >= 0 {
+			break
+		}
+		// A nested Python helper may end just above the edited line.
+		// An intervening dedent takes its definition out of scope.
+		eligible := true
+		if lang == ".py" {
+			body := bytes.TrimLeft(line, " \t")
+			// A closing delimiter can line up with the def in a
+			// multiline signature without ending the function.
+			if len(body) > 0 && (body[0] >= 'a' && body[0] <= 'z' || body[0] == '_') {
+				indent := len(line) - len(body)
+				eligible = indent < indentLimit
+				indentLimit = min(indentLimit, indent)
+			}
+		}
+		if eligible {
+			if name, primary := leadingName(lang, source); primary {
+				return name
+			} else if fallback == "" {
+				fallback = name
+			}
+		}
+		if begin == 0 {
+			break
+		}
+		end = begin - 1
 	}
-	return ""
+	return fallback
 }
 
 // A hunk can touch several functions or start far below a declaration.
@@ -107,6 +143,41 @@ func changedGoFunctions(data []byte, spans [][2]int, add func(string)) {
 		}
 		if spans[0][0] <= fs.PositionFor(fn.End(), false).Line {
 			add(fn.Name.Name)
+		}
+	}
+}
+
+// Follow the enclosing declaration at each hunk, including late edits.
+// One insertion can introduce several methods. Walk forward within it,
+// without searching for the same newline from the start of the file.
+// When hunks alone outnumber the search terms, spread the probes over
+// the file so that both the first and last edit get a turn.
+func changedNames(lang string, data []byte, spans [][2]int, add func(string)) {
+	line, offset := 1, 0
+	probes := min(len(spans), maxSymbols)
+	for i := range probes {
+		at := i * (len(spans) - 1) / max(1, probes-1)
+		span := spans[at]
+		if span[0] < line {
+			continue
+		}
+		jump := lineOffset(data[offset:], span[0]-line+1)
+		if jump < 0 {
+			return
+		}
+		line, offset = span[0], offset+jump
+		if name := declarationNear(lang, data, offset); name != "" {
+			add(name)
+		}
+		for line < span[1] {
+			line++
+			offset = lineEnd(data, offset)
+			if offset == len(data) {
+				return
+			}
+			if name, primary := leadingName(lang, data[offset:]); primary {
+				add(name)
+			}
 		}
 	}
 }
@@ -165,9 +236,7 @@ func (l *Library) terms(d changes.Diff) []symbol {
 			parseRoom -= len(f.data)
 			changedGoFunctions(f.data, target.Lines, declare)
 		}
-		for _, span := range target.Lines[:min(len(target.Lines), 4)] {
-			declare(declarationNear(f.data, lineOffset(f.data, span[0])))
-		}
+		changedNames(languageGroup(f.name), f.data, target.Lines, declare)
 	}
 	// Include removed identifiers. A deleted function can still have live callers.
 	for line := range strings.Lines(d.Context) {
@@ -247,6 +316,36 @@ func (s symbol) find(data []byte) (int, int) {
 	return -1, 0
 }
 
+// A call can separate its name from the argument list with whitespace,
+// optional chaining or type arguments. Keep this a bounded ranking hint.
+// Don't consume another statement or treat a comparison as an open list.
+func callAfter(tail []byte) bool {
+	tail = tail[:min(len(tail), 256)]
+	tail = bytes.TrimLeft(tail, " \t")
+	tail = bytes.TrimPrefix(tail, []byte("?."))
+	if bytes.HasPrefix(tail, []byte("::<")) {
+		tail = tail[2:]
+	}
+	if len(tail) > 0 && tail[0] == '<' {
+		depth := 0
+		for i, c := range tail {
+			switch c {
+			case '<':
+				depth++
+			case '>':
+				depth--
+				if depth == 0 {
+					return i > 1 && bytes.HasPrefix(bytes.TrimLeft(tail[i+1:], " \t"), []byte("("))
+				}
+			case 0, '\n', '\r', ';', '=', '{', '}', '(', ')':
+				return false
+			}
+		}
+		return false
+	}
+	return len(tail) > 0 && tail[0] == '('
+}
+
 // Both automatic selection and explicit lookups use whole, case-sensitive
 // identifiers. Yield byte offsets and a cheap hint about the surrounding syntax.
 func identifiers(data []byte, name string) iter.Seq2[int, int] {
@@ -264,7 +363,7 @@ func identifiers(data []byte, name string) iter.Seq2[int, int] {
 				continue
 			}
 			quality := 1
-			if after == '(' {
+			if callAfter(data[pos:]) {
 				quality = 3
 			} else if before == '.' || after == '.' || after == '[' {
 				quality = 2

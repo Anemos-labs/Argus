@@ -95,10 +95,19 @@ func TestRedactedPathNeedsEveryVisibleSectionAndNeverClaimsFullReview(t *testing
 		if limit == 1 {
 			continue
 		}
+		// Generated Git IDs may contain the same digits as the hidden
+		// line number. Moving the omission must leave every byte unchanged.
+		moved, coverage := out, *c
+		coverage.Omissions = []ReviewOmission{c.Omissions[0]}
+		coverage.Omissions[0].Line = 7
+		moved.Coverage = &coverage
 		for _, mode := range []string{"summary", "findings"} {
 			body, _, _, err := GitHubReportBody("o/r", 1, out, mode)
-			if err != nil || !strings.Contains(body, "reviewed 1 file in part") || strings.Contains(body, "example.ts") || strings.Contains(body, "951") {
+			if err != nil || !strings.Contains(body, "reviewed 1 file in part") || strings.Contains(body, "example.ts") {
 				t.Fatal("wrong public disclosure", err)
+			}
+			if other, _, _, err := GitHubReportBody("o/r", 1, moved, mode); err != nil || other != body {
+				t.Fatal("public report disclosed a hidden location", err)
 			}
 		}
 		if out.coverageNotice() != "Partial review." {

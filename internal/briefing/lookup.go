@@ -118,7 +118,7 @@ func (h lookupHints) boost(name, kind string) int {
 }
 
 // A lexical match can suggest a definition or call, never prove binding.
-func lookupScore(data []byte, pos, rank int) (int, bool) {
+func lookupScore(lang string, data []byte, pos, rank int) (int, bool) {
 	score := syntaxWeight * rank
 	// A receiver helps distinguish a call from an interface signature.
 	if rank == 3 && pos > 0 && data[pos-1] == '.' {
@@ -134,6 +134,9 @@ func lookupScore(data []byte, pos, rank int) (int, bool) {
 	if bytes.HasPrefix(prefix, []byte("//")) || bytes.HasPrefix(prefix, []byte("#")) ||
 		bytes.HasPrefix(prefix, []byte("/*")) || bytes.HasPrefix(prefix, []byte("* ")) {
 		return 0, false
+	}
+	if lo, _ := methodHeader(lang, data[begin:]); lo == pos-begin {
+		return syntaxWeight*4 + callSyntax, true
 	}
 	// Only a name preceded by horizontal space can match the declaration
 	// grammar. Anchor at this line to avoid scanning the rest of the window.
@@ -177,6 +180,7 @@ func (r *lookupResult) search(f *file, data []byte, q Lookup, prior []Span, hint
 	kind := ""
 	boost := 0
 	line, start, seen := 1, 0, 0
+	lang := languageGroup(f.name)
 	for pos, rank := range identifiers(data, q.Symbol) {
 		line += bytes.Count(data[start:pos], []byte{'\n'})
 		start = pos
@@ -195,7 +199,7 @@ func (r *lookupResult) search(f *file, data []byte, q Lookup, prior []Span, hint
 			r.included = true
 			continue
 		}
-		score, declared := lookupScore(data, pos, rank)
+		score, declared := lookupScore(lang, data, pos, rank)
 		if q.Find == "definition" && !declared || q.Find == "uses" && (declared || score == 0) {
 			continue
 		}

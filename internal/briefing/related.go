@@ -231,7 +231,7 @@ func (l *Library) related(ctx context.Context, focus Focus) (map[string][]candid
 			if linked || quality == 3 && term.distinctiveIn(f.name) {
 				// Skip declarations and leading comments, including a
 				// commented-out call above the real one.
-				if pos, rank := useOffset(data, term.name); rank == 3 {
+				if pos, rank := useOffset(f.name, data, term.name); rank == 3 {
 					h.offset, h.call, h.likely = pos, linked, !linked
 				}
 			}

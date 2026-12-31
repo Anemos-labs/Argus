@@ -65,6 +65,7 @@ func TestExplicitRetractionsCannotNominateOrConfirm(t *testing.T) {
 	for _, s := range []string{"This is intended behavior, not a bug.", "This is the intended local limit, not a bug.", "Not a bug.", "NO BUG HERE.", "This is correct. No bug.", "Consistent. No bug found.", "No bug - both branches work.", "No bug here. The claim is incorrect.", " No regression confirmed. ", "I withdraw this finding!", "Retracting the original claim — matches the spec.", "No defect found - the guard handles it.", "No bug here — the check is redundant.",
 		"Retracted as not a bug.", "This proposal is incorrect.", "This claim is incorrect.",
 		"This finding is incorrect!", "No defect.", "No defect at this line.", "No regression demonstrated.",
+		"No mismatch. Rejecting this proposal.", "I reject this proposal!", "Rejecting this finding.", "I reject this finding.",
 		"No regression.", "Withdrawing this finding.", "Retracting this finding.", "I retract this proposal.",
 	} {
 		if !withdrawn(observation{Claim: f.Claim + " " + s}) {
@@ -74,6 +75,7 @@ func TestExplicitRetractionsCannotNominateOrConfirm(t *testing.T) {
 	for _, s := range []string{"The warning says this is the intended limit, but it skips the calculation, not a bug.", "This was not an issue.", "That input is not a bug.", "The message says 'Not a bug.'", "Not a bug. However, retry drops the order.", "No bug here if the user starts over.", "No bug - in the previous code. This edit newly accepts zero.", "No bug — on base, but the edit now skips retries.", "No bug - if all requests succeed.", "This is a performance problem, not a correctness defect.",
 		"This proposal is incorrect for deleted users.", "This proposal is incorrect. The true trigger is a retry.",
 		"This proposal is incorrect if the queue drains first.", "The status is 'No regression'.",
+		"Rejecting this proposal breaks retries.", "The message says 'I reject this proposal'.", "I reject this finding. Retrying still fails.",
 		"No regression on the default path.", "The output reads: This proposal is incorrect.",
 	} {
 		if withdrawn(observation{Claim: f.Claim + " " + s}) {
