@@ -39,6 +39,7 @@ type ReviewSources struct {
 	Changed               int    `json:"changed,omitempty"`
 	Source                int    `json:"source,omitempty"`
 	Tests                 int    `json:"tests,omitempty"`
+	TestRoutes            int    `json:"testRoutes,omitempty"`
 	Docs                  int    `json:"docs,omitempty"`
 	Guidance              int    `json:"guidance,omitempty"`
 	Together              int    `json:"together,omitempty"`

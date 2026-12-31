@@ -44,6 +44,17 @@ use the changed function and tries to include those lines in the review.
 It also looks for tests that connect several edits. The same limits on
 file access, review size and model requests still apply.
 
+When a reviewer gets all three files, Argus can also give it the path
+above. This helps the reviewer check what the cart passes to the price
+function and what the test expects. If a follow-up search adds a missing
+caller, Argus can include the path then. An earlier version of a file
+can't fill a gap in the current code.
+
+Under **Supporting context**, open **Excerpts and search details** to
+see how many paths Argus supplied. It sends at most one path per edit
+in each review group, as space allows. The report saves the count.
+These links tell you where to look. They don't show that a test ran.
+
 The search follows up to three imports or uses. It skips uncertain links,
 files included only as packaged resources and any path that crosses an
 excluded file. A large graph can reach the search limit. Argus still looks

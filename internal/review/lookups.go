@@ -15,6 +15,7 @@ import (
 
 type searchRoom struct {
 	budget      int
+	tests       testPaths
 	prior       []briefing.Span
 	spare       briefing.Selection
 	recurring   []string
@@ -82,6 +83,9 @@ func (r *reviewContext) supplement(job *batchPass, pack briefing.Selection, miss
 	r.record(pack, job.search.recurring, requested)
 	if pack.Context != "" {
 		job.evidence += extraHeader + pack.Context
+		hint, count := job.search.tests.explain(pack.Spans, maxEvidenceSource-len(job.evidence))
+		job.evidence += hint
+		r.counts.TestRoutes += count
 	}
 }
 

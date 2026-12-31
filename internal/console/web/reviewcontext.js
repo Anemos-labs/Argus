@@ -133,6 +133,9 @@ export function reviewSources(run,view) {
       s.limited===true && ' Some files exceeded search limits.',
       s.clipped===true && ' Only a selection fit alongside the changes.'),
     searchSummary(s),
+    validCount(s.testRoutes) && s.testRoutes>0 && total>0 && s.searchable>1 && h('p','result-reasons',
+      'Argus traced '+fmt(s.testRoutes)+(s.testRoutes===1?' path from a test to an edit.':' paths from tests to edits.')+
+      ' Reviewers can follow the links. Argus didn’t run the tests.'),
     validCount(s.together) && s.together>0 && s.together<=(s.source||0)+(s.tests||0) && h('p','result-reasons',
       'Current code includes '+fmt(s.together)+(s.together===1?' excerpt':' excerpts')+
       ' from files often edited alongside this change.'),

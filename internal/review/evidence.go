@@ -193,6 +193,7 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 	}
 	excerpts := "Optional surrounding lines and source excerpts omitted. Line numbers refer to the original revisions."
 	var selection briefing.Selection
+	var tests testPaths
 	var recurring []string
 	var decisionIDs []int64
 	if cfg.live != nil && !d.OmitExcerpts && !borrowsExcerptSpace {
@@ -202,6 +203,7 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 		}
 		var focus briefing.Focus
 		focus, impact = r.focus(d, mapping, min(3<<10, mapLimit))
+		tests = pathsForTests(focus)
 		recurring = focus.Together
 		budget := currentBudget(d, guide, notes, impact)
 		if cfg.DiscussionContext {
@@ -245,7 +247,7 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 		}
 		selection = related.Selection
 		if len(selection.Spans) > 0 && selection.Spans[0].RelatedTo != "" {
-			guide += "In optional excerpts, changedLine marks an edit in another assignment. Check how it interacts with the relatedTo file. A file link alone proves no behavior. Report and count only the assigned changes.\n"
+			guide += "changedLine is another group's edit. Verify its effect on relatedTo in code. Report and count only the assigned changes.\n"
 		}
 		for _, span := range selection.Spans {
 			if span.Kind == "guidance" {
@@ -257,9 +259,9 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 			selection, search.spare = splitSelection(selection, budget, maxPanelRecords)
 			search.budget = automatic - len(selection.Context)
 		}
-		excerpts = "Optional HEAD excerpts. Start and end are inclusive line numbers. Check actual usage, tests and requirements. Only assigned changes count toward coverage.\n" + selection.Context
+		excerpts = "Optional HEAD excerpts (inclusive lines). Check usage, tests and requirements. Count only assigned changes.\n" + selection.Context
 		if older.Context != "" && len(older.Spans)+len(selection.Spans) <= maxPanelRecords {
-			excerpts += "Earlier code from before the merge base. Use as background only. This may be obsolete. The numbered comparison above determines current behavior.\n" + older.Context
+			excerpts += "Earlier code from before the merge base. Background only. Use the numbered diff for current behavior.\n" + older.Context
 			selection.Spans = append(selection.Spans, older.Spans...)
 		} else if older.Context != "" {
 			r.counts.EarlierLimited = true
@@ -311,9 +313,20 @@ func (cfg Config) prepareEvidence(ctx context.Context, src, base, head string, d
 	if hint := cfg.live.updateHint(d); hint != "" && len(hint) <= free {
 		if !cfg.suppliedOnly() || !cfg.Panel || panelEvidenceFits(cfg, hint+source) {
 			source = hint + source
+			free -= len(hint)
 		}
 	}
 	if cfg.live != nil {
+		// Name paths only after fitting the complete diff, existing
+		// annotations and all space reserved for follow-up excerpts.
+		hint, count := tests.explain(selection.Spans, free)
+		if count > 0 && (!cfg.Panel || panelEvidenceFits(cfg, source+hint)) {
+			source += hint
+			cfg.live.counts.TestRoutes += count
+		}
+		if search != nil && cfg.nativeBatch() {
+			search.tests = tests
+		}
 		cfg.live.record(selection, recurring, 0)
 		for _, id := range decisionIDs {
 			if cfg.live.included[id] {
