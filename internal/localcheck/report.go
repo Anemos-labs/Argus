@@ -20,6 +20,7 @@ type Report struct {
 	Version        int                     `json:"version"`
 	Scope          Scope                   `json:"scope"`
 	Head           string                  `json:"head,omitempty"`
+	CanCheckParent bool                    `json:"-"` // Hint for an empty local comparison.
 	BaseCommit     string                  `json:"baseCommit,omitempty"`
 	MergeBase      string                  `json:"mergeBase,omitempty"`
 	BeforeTree     string                  `json:"beforeTree"`
@@ -160,6 +161,12 @@ func analyze(ctx context.Context, req Request, dir string) (Report, error) {
 		r.MergeBase = s.base
 	}
 	empty := req.Scope != Scan && req.Scope != FollowUp && s.before == s.after
+	// Offer the previous commit only when Git can resolve it locally.
+	// The first commit and a shallow checkout can both lack a parent.
+	if w := r.Workspace; empty && req.Scope == Tracked && s.head != "" && !r.Gaps && w != nil && !w.Unavailable && w.Restored == 0 {
+		_, err := s.source.ref(ctx, s.head+"~1")
+		r.CanCheckParent = err == nil
+	}
 	if empty && len(req.Coverage) == 0 {
 		return r, nil
 	}

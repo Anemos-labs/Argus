@@ -34,7 +34,7 @@ Each pass gives reviewers one set of numbered changes to check. Argus starts wit
 2. Argus considers up to 512 direct imports, references and embedded resources between edited files in the proposed code map. It can move or swap whole edits when that keeps more links in the same pass. This step adds no passes. It leaves screened groups, split files, deletions and submodule pointers in place.
 3. If the original plan already exceeds the Astra pass limit, Argus keeps the original order and assignments. Any new plan must fit the approved limit. All passes share the existing time and spending limits.
 
-These links are static hints. Dynamic dispatch, missing imports and partial maps can obscure a relationship. Use the [local group preview](local-check.md#see-which-edits-reviewers-read-together) to find dependencies that still cross passes.
+These links are static hints. Dynamic dispatch, missing imports and partial maps can obscure a relationship. Use the [local group preview](offline-report.md#see-which-edits-reviewers-read-together) to find dependencies that still cross passes.
 
 ### Large changes
 

@@ -6,11 +6,12 @@
 
 | I want to… | Where to start |
 | --- | --- |
-| Pick tests before committing | [Local CLI](local-check.md) and [Repository scan](repository-scan.md) |
+| Pick tests before committing | [Choose a change](local-check.md) and [select tests](local-tests.md) |
+| Use Argus in a script | [JSON fields and exit codes](local-output.md) |
 | See which edits your test run missed | [Import test coverage](test-coverage.md) |
-| Decide where to add tests across a repository | [Test priorities](repository-scan.md#where-to-add-tests-first) or [scan locally](local-check.md#find-where-to-add-tests) |
-| Explore changes without a server | [Offline report and checklist](local-check.md#open-an-offline-report) |
-| Check which files can inform a review | [Preview context locally](local-check.md#preview-review-context) and [write project guidance](briefing.md#project-guidance) |
+| Decide where to add tests across a repository | [Test priorities](repository-scan.md#where-to-add-tests-first) or [scan locally](local-tests.md#find-where-to-add-tests) |
+| Explore changes without a server | [Offline report and checklist](offline-report.md#open-an-offline-report) |
+| Check which files can inform a review | [Preview context locally](offline-report.md#preview-review-context) and [write project guidance](briefing.md#project-guidance) |
 | Find who calls a file | [Code map](codemap.md) and [C# projects](codemap-dotnet.md) |
 | Review an open PR | [First review](first-review.md#review-a-real-pr) and [PR picker](github-inbox.md) |
 | Check why a run is slow | [Live progress](operations.md#why-is-my-review-taking-so-long) and [stage comparisons](operations.md#compare-review-stages) |

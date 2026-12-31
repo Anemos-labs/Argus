@@ -358,6 +358,36 @@ func tentativeLinks(b *strings.Builder, m *localcheck.MapStats) {
 	}
 }
 
+type nextStep struct {
+	Title   string `json:"title"`
+	Command string `json:"command"`
+}
+
+// Only fixed examples, never a command assembled from the user's input.
+func emptyStep(r localcheck.Report) *nextStep {
+	if r.Gaps || r.Review != nil || r.Workspace != nil && (r.Workspace.Restored > 0 || r.Workspace.Unavailable) {
+		return nil
+	}
+	switch r.Scope {
+	case localcheck.Staged:
+		return &nextStep{"See edits you haven't staged", "argus check --unstaged"}
+	case localcheck.Unstaged:
+		return &nextStep{"Check what you staged", "argus check --staged"}
+	case localcheck.Tracked:
+		if r.CanCheckParent {
+			return &nextStep{"Review the last commit", "argus check --base HEAD~1"}
+		}
+		if r.Head != "" {
+			return &nextStep{"Explore the current commit", "argus scan"}
+		}
+	case localcheck.Base:
+		if r.Workspace == nil {
+			return &nextStep{"See your local edits", "argus check"}
+		}
+	}
+	return nil
+}
+
 func renderText(r localcheck.Report, testsOnly bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Argus  ·  %s", label(r))
@@ -379,7 +409,15 @@ func renderText(r localcheck.Report, testsOnly bool) string {
 			planProgress(&b, r.FollowUp)
 		}
 		if r.Review == nil {
-			return b.String() + "\nNo changes in this comparison. Untracked files stay outside the review.\n"
+			b.WriteString("\nNo changes in this comparison.")
+			if r.Scope == localcheck.Tracked || r.Scope == localcheck.Staged {
+				b.WriteString(" New files appear after staging.")
+			}
+			b.WriteByte('\n')
+			if next := emptyStep(r); next != nil {
+				fmt.Fprintf(&b, "%s with %s\n", next.Title, next.Command)
+			}
+			return b.String()
 		}
 		if testsOnly {
 			if r.Gaps {

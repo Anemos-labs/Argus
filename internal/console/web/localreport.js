@@ -1,7 +1,9 @@
-import {h,button,modal,icon,anchor,fmt,hash,validCount,pullURL,sourceURL} from './ui.js';
+import {h,button,field,select,modal,icon,anchor,fmt,hash,validCount,pullURL,sourceURL} from './ui.js';
 
 export function commandLine(command,label,status,showLabel='') {
-  const code=h('code','',command);
+  // Keep --worktree and similar flags together on narrow screens. The
+  // selectable text must still exactly match the clipboard contents.
+  const code=h('code','',command.split(/(--[a-z-]+)/g).map((word,i)=>i%2?h('span','',word):word));
   const disclosure=showLabel && h('details','command-source',h('summary','',showLabel),code);
   const copy=button(label,async()=>{
     status.textContent='';
@@ -147,32 +149,61 @@ export function localAction(item) {
   }},'Check locally');
 }
 
+// Only these constants may become command options. The picker has no
+// form name and cannot change the settings of a GitHub review.
+const changeTargets=[
+  ['edits','All tracked edits','', 'Staged and unstaged changes together. Stage new files to include them.'],
+  ['staged','Next commit',' --staged','Only what you staged. Later edits stay out.'],
+  ['unstaged','Edits since staging',' --unstaged','Only changes to tracked files since you last staged them.'],
+  ['last','Last commit',' --base HEAD~1','Compare the last commit with its first parent. Both must be available locally.'],
+  ['branch','Branch commits',' --base main','Committed changes since the branch split from main.'],
+  ['next','Branch and next commit',' --base main --staged','Branch commits and staged changes. Later edits stay out.'],
+  ['working','Branch and all edits',' --base main --worktree','Branch commits and all tracked edits. Stage new files to include them.']
+];
+const scanTargets=[
+  ['head','Current commit','','Scan the project at your local HEAD.'],
+  ['staged','Next commit',' --staged','Scan the project as it would look after you commit the staged changes.'],
+  ['working','All tracked edits',' --worktree','Include staged and unstaged edits. Stage new files to include them.']
+];
+
+function instructions(scan,filename,choice) {
+  const [,,flags,info]=choice;
+  const output=filename?filename.replace(/\.json$/,'.html'):scan?'scan.html':'review.html';
+  const command='argus '+(filename?'check --plan '+filename:scan?'scan':'check')+flags;
+  const status=h('small',{role:'status'});
+  return h('div','stack local-options',
+    h('p','',info,(scan || flags.startsWith(' --base main')) && ' Replace main with your local base branch if needed.'),
+    commandLine(command+' --html '+output,'Copy command',status),
+    scan && [
+      h('p','','Compare checks and test links since your branch split from the base branch.'),
+      commandLine('argus scan --base main'+flags+' --html branch.html','Copy comparison',status)
+    ],
+    h('p','',scan?'See where to add tests':'See which tests to run first'),
+    commandLine(command+' --tests','Copy test command',status),status,
+    h('small','','Open ',h('code','',output),scan && [' or ',h('code','','branch.html')],' in a browser. Use a new filename each time and keep reports private.'),
+    h('small','','Have test results? Add ',h('code','','--coverage coverage.xml'),' using your report for this version.'));
+}
+
 // The console only describes offline commands. Keep shell text independent
 // of repository, branch, model output and arbitrary paths in findings.
 export function localReport(kind='check',filename='') {
   const plan=kind==='plan', scan=kind==='scan';
   if (plan && !/^argus-[1-9][0-9]*-[a-f0-9]{8}\.json$/.test(filename)) return null;
-  const output=plan?filename.replace(/\.json$/,'.html'):scan?'scan.html':'review.html';
-  const command='argus '+(plan?'check --plan '+filename:scan?'scan':'check');
-  const status=h('small',{role:'status'});
+  const targets=scan?scanTargets:changeTargets;
+  const commands=h('div','',instructions(scan,plan?filename:'',plan?
+    ['plan','','', 'Save the plan first. Use its actual path to check the selected lines and find nearby tests.']:targets[0]));
+  const title=scan?'Version to scan':'What to check locally';
+  const picker=!plan && select(title,targets,targets[0][0],event=>{
+    const target=targets.find(([id])=>id===event.target.value);
+    commands.replaceChildren(...(target?[instructions(scan,'',target)]:[]));
+  });
   return h('details','local-report',
     h('summary','',plan?'Open the plan as an offline report':scan?'Scan a local checkout':'Check changes before opening a PR'),
     h('div','stack',
-      h('p','',scan?'Explore the committed files and edit history at your local HEAD.':
-        plan?'Save the plan first. Use its actual path to recheck the selected lines and find nearby tests.':
-          'Find tests, callers and review gaps for tracked edits. Stage new files to include them.'),
-      h('p','','Run in your checkout with the Argus CLI. No upload or model call.'),
-      commandLine(command+' --html '+output,'Copy command',status),
-      scan ? [
-        h('p','','Compare checks and test links since the branch split from ',h('code','','main'),'. Replace main with your local base branch.'),
-        commandLine('argus scan --base main --html branch.html','Copy comparison',status),
-        h('p','','To decide where to add or extend tests, start with test priorities.'),
-        commandLine('argus scan --tests','Copy test command',status)
-      ] : [
-        h('p','','To see which tests to run first in the terminal, use this command. It runs no tests.'),
-        commandLine(command+' --tests','Copy test command',status)
-      ],
-      status,
-      h('small','','Have test results? Add ',h('code','','--coverage coverage.xml'),' using the path to your Cobertura, LCOV or Go report for this revision.'),
-      h('small','','Open ',h('code','',output),scan && [' or ',h('code','','branch.html')],' in your browser. Use a new filename each time. Keep project paths and Git IDs private.')));
+      h('p','','Run these commands in your project. Argus keeps the code local and suggests tests without running them.'),
+      picker && field(title,picker),
+      commands,
+      h('details','cli-help',h('summary','','Need the CLI?'),
+        h('p','','In a trusted Argus checkout, run ',h('code','','go install ./cmd/argus'),
+          '. Then run ',h('code','',scan?'argus help scan':'argus help check'),' in your project.'))));
 }

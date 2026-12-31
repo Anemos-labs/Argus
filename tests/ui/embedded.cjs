@@ -405,6 +405,36 @@ test('offline checks, scans and checklists identify the selected commits after a
   }
 });
 
+test('an empty report offers a local command that matches the comparison',async t=>{
+  const {page,open,git,write,button}=await reportFixture(t);
+  await page.setViewportSize({width:320,height:680});
+  await open('check');
+  const next=page.locator('#notices .empty-check');
+  await next.getByText('Explore the current commit').waitFor();
+  assert.equal(await next.locator('code').textContent(),'argus scan');
+  write('price.ts','export const price = 5;\n');
+  git('commit','-qam','Update price');
+  await open('check');
+  const last='argus check --base HEAD~1';
+  await next.getByText('Review the last commit').waitFor();
+  assert.equal(await next.locator('code').textContent(),last);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{
+    async writeText(text) { window.copied=text; }
+  }}));
+  await button('Copy command '+last).press('Enter');
+  await next.getByRole('status').getByText('Copied').waitFor();
+  assert.equal(await page.evaluate(()=>window.copied),last);
+  await open('check','--staged');
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}));
+  await button('Copy command argus check --unstaged').press('Space');
+  await next.getByText('Copy this command manually',{exact:false}).waitFor();
+  assert.equal(await next.getByRole('status').locator('code').textContent(),'argus check --unstaged');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await open('check','--base','HEAD~1');
+  assert.equal(await next.count(),0);
+});
+
 test('staging details explain an empty review without adding undone edits to the checklist',async t=>{
   const {page,open,git,write,button,details}=await reportFixture(t);
   const panel=page.locator('#workspace');
@@ -416,6 +446,7 @@ test('staging details explain an empty review without adding undone edits to the
   write('price.ts','export const price = 4;\n');
   await open('check');
   await page.getByText('No changes in this comparison.',{exact:true}).waitFor();
+  assert.equal(await page.locator('.next-step').count(),0);
   assert.equal(await button('Save checklist').isVisible(),false);
   assert.match(await toggle.innerText(),/1 file edited after staging/);
   await toggle.press('Enter');

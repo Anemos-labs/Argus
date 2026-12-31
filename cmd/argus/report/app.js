@@ -336,8 +336,18 @@ function openReport(data) {
   $('explorer').hidden=!files.size;
   $('download').parentElement.hidden=!files.size;
   if (!files.size) {
-    $('notices').append(element('p','',scan?'There are no indexed files to explore.':
-      r.gaps?'No paths could be listed. Check the comparison in Git.':'No changes in this comparison.'));
+    if (scan || r.gaps) {
+      $('notices').append(element('p','',scan?'There are no indexed files to explore.':
+        'No paths could be listed. Check the comparison in Git.'));
+    } else {
+      const empty=element('section','empty-check',element('h2','','No changes in this comparison.'));
+      if (data.next) {
+        const {title,command}=data.next;
+        const step=element('div','next-step',element('code','',command),copyReference('command',command));
+        empty.append(element('div','',title),step);
+      }
+      $('notices').append(empty);
+    }
     $('downloadHint').hidden=true;
   }
   filter();
