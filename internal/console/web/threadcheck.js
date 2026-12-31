@@ -103,6 +103,6 @@ function showThreads(ctx,run,url) {
 export function checkThreads(ctx,project,run,url) {
   if (ctx.demo) return run.exampleThreads && button('View sample threads',()=>showThreads(ctx,run,null),'branch','small');
   if (!url || !ctx.system.discussionChecks || !ctx.system.github || ctx.system.offline || !project?.enabled ||
-      project.repo!==run.repo || run.status!=='completed' || ['merged','closed'].includes(run.pullState)) return null;
+      project.repo!==run.repo || !['completed','partial'].includes(run.status) || ['merged','closed'].includes(run.pullState)) return null;
   return button('Check current threads',()=>showThreads(ctx,run,url),'branch','small');
 }

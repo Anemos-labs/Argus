@@ -142,7 +142,7 @@ func (s *Service) refreshCheck(ctx context.Context, t checkTarget) time.Duration
 	if err != nil {
 		return time.Minute
 	}
-	reason, summary, change := r.Reconsider(status, anchors)
+	reason, summary, change := r.Reconsider(p.Repo, r.Number, status, anchors)
 	if !change {
 		return time.Minute
 	}

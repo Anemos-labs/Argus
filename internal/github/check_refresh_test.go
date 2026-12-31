@@ -1,6 +1,7 @@
 package github
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -56,6 +57,35 @@ func TestResolvedAnchorMatchesOnlyExplainedCurrentThreads(t *testing.T) {
 		_, anchors, err := c.ResolvedFindings(t.Context(), "team/project", 7)
 		if err != nil || len(anchors) != tc.want {
 			t.Fatal(tc, err, len(anchors))
+		}
+	}
+}
+
+func TestResolvedHeadingRetainsOnlyThePublishedMarkdownAndKey(t *testing.T) {
+	c, f := resolutionClient(t)
+	key := strings.Repeat("a", 64)
+	title := `run\_job passes a\[b\] &gt; limit &amp; fails`
+	root := decisionRoot(1)
+	root["body"] = "<!-- argus:discussion:v1:" + key + " -->\n**🔵 Low · " + title + "**\n\nprivate extra details"
+	reply := resolutionReply(2, 1, "False positive: The caller checks the count")
+	load := func() { f.load(resolutionListing(t, root, reply), resolutionNode(1, 1, true, false)) }
+	load()
+	_, anchors, err := c.ResolvedFindings(t.Context(), "team/project", 7)
+	if err != nil || len(anchors) != 1 || anchors[0].Title != title || anchors[0].DiscussionKey != key {
+		t.Fatal("could not bind raw heading", err)
+	}
+	wire, err := json.Marshal(anchors)
+	if err != nil || string(wire) != "[{}]" {
+		t.Fatal("serialized resolution")
+	}
+	load()
+	decisions, err := c.ReviewDecisions(t.Context(), "team/project", 7)
+	if err != nil || len(decisions) != 1 || decisions[0].Title != "" {
+		t.Fatal("changed decision disclosure")
+	}
+	for _, body := range []string{"unknown\n**Low · title**", "X · **Policy**\n\n**a\nb**", "X · **Policy**\n\n**a\tb**", "<!-- argus:discussion:v1:" + key + " -->\nLow · title**"} {
+		if s, k := publishedHeading(body); s != "" || k != "" {
+			t.Error("accepted malformed heading")
 		}
 	}
 }

@@ -143,3 +143,40 @@ func TestExtraPairsRevisitDifferentHunks(t *testing.T) {
 		}
 	}
 }
+
+func TestPerspectiveCoverageAcrossReaderSchedules(t *testing.T) {
+	t.Parallel()
+	// A large roster spans multiple passes. No pass gets more than
+	// eight readers. Within the pass, slots start at zero across models.
+	for _, models := range []int{1, 3, 8} {
+		for _, team := range []int{8, 11, 32, 128, 256} {
+			cfg := Config{Team: team, Models: make([]string, models), Depth: "deep", FileOnly: true}.forReview(&Outcome{})
+			for _, n := range []int{1, 3, 9, 31, 32} {
+				jobs := make([]batchPass, n)
+				size := assignmentsForBatch(cfg, n)
+				allocateBatch(jobs, size, models)
+				views := make([]strings.Builder, n)
+				for i := range jobs {
+					if jobs[i].team > readersPerFile {
+						t.Fatal("reader cap exceeded")
+					}
+					jobs[i].diff.Files = []changes.File{{Path: "order.go"}}
+				}
+				for _, round := range cfg.readerPlan(jobs, size, 5) {
+					for _, group := range round {
+						for _, a := range group {
+							views[a.pass].WriteString(jobs[a.pass].interactionGuide(a.slot))
+						}
+					}
+				}
+				for i := range views {
+					for _, f := range investigationFocus {
+						if strings.Count(views[i].String(), f) != 1 {
+							t.Fatalf("focus lost or repeated with %d readers, %d models and %d assignments", team, models, n)
+						}
+					}
+				}
+			}
+		}
+	}
+}

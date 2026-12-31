@@ -152,8 +152,10 @@ It doesn't run another model review or post more comments.
 
 - All Argus threads across revisions must have a valid reason and be resolved.
 - To clear a confirmed finding this way, its current thread must match the
-  reviewed commit, file, line and title. A missing or outdated thread can't
-  clear a finding. A new revision needs its own review.
+  reviewed commit, file, line and title. Argus compares the title as
+  formatted for GitHub, so operators like `>` and names with underscores
+  still match. A missing or outdated thread can't clear a finding.
+  A new revision needs its own review.
 - Required rules and strict checks still apply. Partial coverage alone
   leaves a neutral check. Reopening a thread or removing a required reply
   can block the PR again.
@@ -164,7 +166,7 @@ threads or check identity, Argus leaves the check alone.
 
 ### Checking replies before a rerun
 
-If an open PR has a blocked discussion check, open **PR discussion requirements → Check current threads**.
+On an open PR with a completed or partial review, open **PR discussion requirements → Check current threads**.
 This reads GitHub across all revisions without starting a model or posting to the PR.
 Argus lists each thread that still needs a reply or resolution once. A resolved
 thread may still need a valid reason. **Outdated** means the line has changed.
